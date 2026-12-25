@@ -23,6 +23,7 @@ export interface ShareCardCopy {
   readonly mainModel: string;
   readonly mainModelDays: string;
   readonly prompts: string;
+  readonly longestThread: string;
   readonly threads: string;
   readonly agents: string;
   readonly agentsRank: string | null;
@@ -275,12 +276,16 @@ export function buildShareCard(
     brand.w - pad * 2,
   );
 
-  const settled = report.settledThreads > 0;
+  const secondStat = report.longestThread
+    ? { value: report.longestThread.prompts, label: copy.longestThread }
+    : report.settledThreads > 0
+      ? { value: report.settledThreads, label: copy.threads }
+      : null;
   // Without a main model the large tile already counts the prompts.
-  const counted = !top && settled;
+  const counted = !top && secondStat !== null;
   if (!counted) {
     stat(
-      { x: right.x, y: row(1), w: settled ? half : right.w, h: rowH },
+      { x: right.x, y: row(1), w: secondStat ? half : right.w, h: rowH },
       "#B81D0C",
       format.count(report.prompts, copy.locale),
       copy.prompts,
@@ -288,7 +293,7 @@ export function buildShareCard(
       "rgba(255,246,236,.88)",
     );
   }
-  if (settled) {
+  if (secondStat) {
     stat(
       {
         x: counted ? right.x : right.x + half + gap,
@@ -297,8 +302,8 @@ export function buildShareCard(
         h: rowH,
       },
       "#CFF3E1",
-      format.count(report.settledThreads, copy.locale),
-      copy.threads,
+      format.count(secondStat.value, copy.locale),
+      secondStat.label,
       "#04261C",
       "rgba(4,38,28,.76)",
     );

@@ -28,6 +28,7 @@ export type SlideId =
   | "start"
   | "families"
   | "mainModel"
+  | "spend"
   | "launches"
   | "handoffs"
   | "hours"
@@ -77,6 +78,15 @@ export const LOOKS: Record<Exclude<SlideId, "finale">, SlideLook> = {
     dim: "rgba(16,20,42,.68)",
     accent: "#B4461F",
     dark: false,
+  },
+  spend: {
+    id: "spend",
+    dur: 9000,
+    bg: "#082A20",
+    ink: "#F7F3E8",
+    dim: "rgba(247,243,232,.72)",
+    accent: "#6EE7B7",
+    dark: true,
   },
   launches: {
     id: "launches",
@@ -184,16 +194,18 @@ export const ENDING: SlideLook = {
 /** Which slides a year has enough history for, in order. */
 export function slidesOf(report: WrappedReport): ReadonlyArray<SlideId> {
   const story = report.families ? familyStory(report.families) : null;
+  const showAgents = report.peakAgents >= 2 && report.peak && !report.away && !report.workday;
   return [
     "start",
     ...(story ? (["families"] as const) : []),
     ...(report.mainModel ? (["mainModel"] as const) : []),
+    ...(report.spend ? (["spend"] as const) : []),
     ...(report.launches ? (["launches"] as const) : []),
     ...(report.handoffs?.length ? (["handoffs"] as const) : []),
     ...(report.hours ? (["hours"] as const) : []),
     ...(report.promptsPerDay ? (["promptsPerDay"] as const) : []),
     ...(bestRanking(report) ? (["ranking"] as const) : []),
-    ...(report.peakAgents >= 2 && report.peak ? (["agents"] as const) : []),
+    ...(showAgents ? (["agents"] as const) : []),
     ...(report.away ? (["away"] as const) : []),
     ...(report.longestThread ? (["longestThread"] as const) : []),
     ...(report.workday ? (["workday"] as const) : []),
@@ -1150,6 +1162,596 @@ export function MainModelSlide({ report, vp }: SlideProps) {
       >
         <Label vp={vp}>{format.shortDay(days[0]!.day, locale)}</Label>
         <Label vp={vp}>{format.shortDay(days.at(-1)!.day, locale)}</Label>
+      </div>
+    </Slide>
+  );
+}
+
+/* ───────────────────────── Spend (API value) ───────────────────────── */
+
+const BILL_ART = {
+  paperLight: "#DCF2E4",
+  paperMid: "#C3E5D0",
+  paperDark: "#9ECBAE",
+  leafLight: "#C7E6D3",
+  leafMid: "#A5D2B8",
+  leafShade: "#86BA9D",
+  line: "#134E38",
+  ink: "#0B402D",
+  sealFill: "#0D4833",
+  sealInk: "#ECFAF2",
+  bandTop: "#F8EBC9",
+  bandFront: "#E4CF9D",
+  bandFrontShade: "#D2B87F",
+  bandEdge: "#B89A58",
+  bandShadow: "rgba(5,30,21,.28)",
+  restPaperLight: "#6E8B80",
+  restPaperMid: "#59756B",
+  restPaperDark: "#455E55",
+  restLeafLight: "#5B766C",
+  restLeafMid: "#496259",
+  restLeafShade: "#3B524A",
+  restLine: "#182D26",
+  restInk: "#D9EBE4",
+  restSealFill: "#203830",
+} as const;
+
+const BILL_JITTER = [0, 0.7, -0.5, 0.4, -0.8, 0.6, -0.3, 0.5, -0.6, 0.3] as const;
+
+/** A crisp, proportion-true stack of engraved currency notes with a folded bank strap. */
+function CashStack({
+  id,
+  layers,
+  muted = false,
+}: {
+  readonly id: string;
+  readonly layers: number;
+  readonly muted?: boolean;
+}) {
+  const step = 5;
+  const faceH = 74;
+  const pad = 4;
+  const stackH = layers * step;
+  const totalH = faceH + stackH + pad * 2;
+  const line = muted ? BILL_ART.restLine : BILL_ART.line;
+  const ink = muted ? BILL_ART.restInk : BILL_ART.ink;
+  const sealFill = muted ? BILL_ART.restSealFill : BILL_ART.sealFill;
+  const showBand = !muted && layers >= 6;
+  const paperGrad = `bill-paper-${id}`;
+  const leafGrad = `bill-leaf-${id}`;
+  const bandGrad = `bill-band-${id}`;
+
+  return (
+    <svg
+      viewBox={`0 0 220 ${totalH}`}
+      aria-hidden="true"
+      style={{ display: "block", width: "100%", maxWidth: 248, height: "auto" }}
+    >
+      <defs>
+        <linearGradient id={paperGrad} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={muted ? BILL_ART.restPaperLight : BILL_ART.paperLight} />
+          <stop offset="55%" stopColor={muted ? BILL_ART.restPaperMid : BILL_ART.paperMid} />
+          <stop offset="100%" stopColor={muted ? BILL_ART.restPaperDark : BILL_ART.paperDark} />
+        </linearGradient>
+        <linearGradient id={leafGrad} x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor={muted ? BILL_ART.restLeafShade : BILL_ART.leafShade} />
+          <stop offset="18%" stopColor={muted ? BILL_ART.restLeafLight : BILL_ART.leafLight} />
+          <stop offset="82%" stopColor={muted ? BILL_ART.restLeafMid : BILL_ART.leafMid} />
+          <stop offset="100%" stopColor={muted ? BILL_ART.restLeafShade : BILL_ART.leafShade} />
+        </linearGradient>
+        <linearGradient id={bandGrad} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor={BILL_ART.bandFront} />
+          <stop offset="100%" stopColor={BILL_ART.bandFrontShade} />
+        </linearGradient>
+      </defs>
+
+      {/* Crisp stacked paper leaves from bottom up */}
+      {Array.from({ length: layers }, (_, idx) => {
+        const y = pad + stackH - idx * step;
+        const dx = BILL_JITTER[idx % BILL_JITTER.length]!;
+        return (
+          <rect
+            key={idx}
+            x={6 + dx}
+            y={y}
+            width="208"
+            height={faceH}
+            rx="7"
+            fill={`url(#${leafGrad})`}
+            stroke={line}
+            strokeWidth="1.05"
+            strokeOpacity="0.88"
+          />
+        );
+      })}
+
+      {/* Top engraved banknote face */}
+      <g transform={`translate(0, ${pad})`}>
+        <rect
+          x="6"
+          y="0"
+          width="208"
+          height={faceH}
+          rx="7"
+          fill={`url(#${paperGrad})`}
+          stroke={line}
+          strokeWidth="1.6"
+        />
+        {/* Outer double currency frame */}
+        <rect
+          x="12"
+          y="6"
+          width="196"
+          height={faceH - 12}
+          rx="4"
+          fill="none"
+          stroke={ink}
+          strokeWidth="1.4"
+          strokeOpacity="0.72"
+        />
+        <rect
+          x="15.5"
+          y="9.5"
+          width="189"
+          height={faceH - 19}
+          rx="2.5"
+          fill="none"
+          stroke={ink}
+          strokeWidth="0.75"
+          strokeOpacity="0.42"
+        />
+        {/* Subtle guilloche engraving lines */}
+        {[22, 27, 32, 37, 42, 47, 52].map((ly) => (
+          <line
+            key={ly}
+            x1="28"
+            y1={ly}
+            x2="192"
+            y2={ly}
+            stroke={ink}
+            strokeWidth="0.55"
+            strokeOpacity="0.14"
+          />
+        ))}
+        {/* Four classic corner denomination cartouches */}
+        {[
+          [24, 18],
+          [196, 18],
+          [24, faceH - 18],
+          [196, faceH - 18],
+        ].map(([cx, cy]) => (
+          <g key={`${cx}-${cy}`}>
+            <ellipse
+              cx={cx}
+              cy={cy}
+              rx="8.5"
+              ry="6"
+              fill={muted ? BILL_ART.restPaperLight : BILL_ART.paperLight}
+              stroke={ink}
+              strokeWidth="1"
+              strokeOpacity="0.65"
+            />
+            <text
+              x={cx}
+              y={cy! + 3.4}
+              textAnchor="middle"
+              fill={ink}
+              fontSize="9.5"
+              fontWeight="800"
+              fontFamily="ui-sans-serif, system-ui, sans-serif"
+            >
+              $
+            </text>
+          </g>
+        ))}
+        {/* Left & right treasury seal and serial-number engraving marks */}
+        <circle
+          cx="54"
+          cy={faceH / 2}
+          r="9"
+          fill="none"
+          stroke={ink}
+          strokeWidth="1"
+          strokeDasharray="2 1.5"
+          strokeOpacity="0.45"
+        />
+        <circle
+          cx="54"
+          cy={faceH / 2}
+          r="4.5"
+          fill="none"
+          stroke={ink}
+          strokeWidth="0.9"
+          strokeOpacity="0.45"
+        />
+        <line
+          x1="150"
+          y1="23"
+          x2="178"
+          y2="23"
+          stroke={ink}
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeOpacity="0.32"
+        />
+        <circle
+          cx="164"
+          cy="43"
+          r="7.5"
+          fill="none"
+          stroke={ink}
+          strokeWidth="1"
+          strokeOpacity="0.42"
+        />
+        {/* Center currency medallion */}
+        <ellipse
+          cx="110"
+          cy={faceH / 2}
+          rx="22"
+          ry="18"
+          fill={muted ? BILL_ART.restPaperLight : BILL_ART.paperLight}
+          stroke={ink}
+          strokeWidth="1.2"
+          strokeOpacity="0.6"
+        />
+        <ellipse cx="110" cy={faceH / 2} rx="17" ry="13.5" fill={sealFill} />
+        <text
+          x="110"
+          y={faceH / 2 + 6}
+          textAnchor="middle"
+          fill={BILL_ART.sealInk}
+          fontSize="18"
+          fontWeight="800"
+          fontFamily="ui-sans-serif, system-ui, sans-serif"
+        >
+          $
+        </text>
+      </g>
+
+      {/* Shaded 2-plane bank currency strap with soft cast shadow */}
+      {showBand ? (
+        <g>
+          {/* Cast shadow next to strap */}
+          <rect
+            x="89"
+            y={pad}
+            width="42"
+            height={faceH + stackH}
+            rx="2"
+            fill={BILL_ART.bandShadow}
+          />
+          {/* Top face of strap */}
+          <rect
+            x="92"
+            y={pad - 0.5}
+            width="36"
+            height={faceH + 0.5}
+            rx="1.5"
+            fill={BILL_ART.bandTop}
+            stroke={BILL_ART.bandEdge}
+            strokeWidth="1.1"
+          />
+          {/* Folded front face of strap down the stack edge */}
+          <rect
+            x="92"
+            y={pad + faceH}
+            width="36"
+            height={stackH + 0.5}
+            rx="1"
+            fill={`url(#${bandGrad})`}
+            stroke={BILL_ART.bandEdge}
+            strokeWidth="1.1"
+          />
+          {/* Fold crease highlight */}
+          <line
+            x1="92.5"
+            y1={pad + faceH}
+            x2="127.5"
+            y2={pad + faceH}
+            stroke={BILL_ART.bandEdge}
+            strokeWidth="1.3"
+          />
+          {/* Subtle printed stripe lines on strap */}
+          <line
+            x1="97"
+            y1={pad + 1}
+            x2="97"
+            y2={pad + faceH + stackH - 1}
+            stroke={BILL_ART.bandEdge}
+            strokeWidth="0.9"
+            strokeOpacity="0.55"
+          />
+          <line
+            x1="123"
+            y1={pad + 1}
+            x2="123"
+            y2={pad + faceH + stackH - 1}
+            stroke={BILL_ART.bandEdge}
+            strokeWidth="0.9"
+            strokeOpacity="0.55"
+          />
+          <text
+            x="110"
+            y={pad + faceH / 2 + 6}
+            textAnchor="middle"
+            fill={BILL_ART.ink}
+            fontSize="16"
+            fontWeight="800"
+            fontFamily="ui-sans-serif, system-ui, sans-serif"
+          >
+            $
+          </text>
+        </g>
+      ) : null}
+    </svg>
+  );
+}
+
+export function SpendSlide({ report, vp }: SlideProps) {
+  const gt = useGT();
+  const locale = useLocale();
+  const spend = report.spend!;
+  const columns = [
+    ...spend.models.map(({ model, usd }) => ({
+      key: model.name,
+      family: model.family as WrappedFamily | null,
+      label: model.name,
+      usd,
+      share: usd / Math.max(1, spend.totalUsd),
+    })),
+    ...(spend.restUsd >= 1
+      ? [
+          {
+            key: "__rest__",
+            family: null,
+            label: gt`The rest`,
+            usd: spend.restUsd,
+            share: spend.restUsd / Math.max(1, spend.totalUsd),
+          },
+        ]
+      : []),
+  ];
+  const maxUsd = Math.max(1, ...columns.map((column) => column.usd));
+  const maxLayers = vp.portrait ? 18 : 26;
+  const lastDay = report.daily.at(-1)?.day;
+  const periodLabel =
+    lastDay && lastDay !== spend.since
+      ? format.longDays(spend.since, lastDay, locale)
+      : format.longDay(spend.since, locale);
+
+  return (
+    <Slide
+      vp={vp}
+      title={
+        <T>
+          You ran at least{" "}
+          <Key>
+            <Count to={Math.round(spend.totalUsd)} fmt={(n) => format.dollars(n, locale)} />
+          </Key>{" "}
+          worth of agents.
+        </T>
+      }
+      line={
+        spend.contrast && spend.peakDay ? (
+          <T>
+            You married <Var>{familyName(spend.contrast.promptFamily)}</Var>, but{" "}
+            <Var>{familyName(spend.contrast.spendFamily)}</Var> got{" "}
+            <Var>{format.percent(spend.contrast.spendShare, locale)}</Var> of the money. Peak day:{" "}
+            <b>
+              <Var>{format.dollars(spend.peakDay.usd, locale)}</Var>
+            </b>{" "}
+            on <Var>{format.longDay(spend.peakDay.day, locale)}</Var>.
+          </T>
+        ) : spend.peakDay ? (
+          <T>
+            <Var>{periodLabel}</Var> at API prices. Peak day:{" "}
+            <b>
+              <Var>{format.dollars(spend.peakDay.usd, locale)}</Var>
+            </b>{" "}
+            on <Var>{format.longDay(spend.peakDay.day, locale)}</Var>.
+          </T>
+        ) : (
+          <T>
+            <Var>{periodLabel}</Var>, at API prices. Not what you paid.
+          </T>
+        )
+      }
+    >
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: vp.portrait ? "flex-end" : undefined,
+        }}
+      >
+        {vp.portrait ? (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+              gap: "24px 16px",
+              alignItems: "end",
+            }}
+          >
+            {columns.map((column, index) => {
+              const layers = Math.max(3, Math.round((column.usd / maxUsd) * maxLayers));
+              return (
+                <div
+                  key={column.key}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "flex-end",
+                    minWidth: 0,
+                  }}
+                >
+                  <div
+                    className="hz-fade"
+                    style={{
+                      marginBottom: 6,
+                      fontSize: 22,
+                      fontWeight: 700,
+                      letterSpacing: "-0.045em",
+                      lineHeight: 1.05,
+                      fontVariantNumeric: "tabular-nums",
+                      color: column.family === null ? "var(--hg-dim)" : "var(--hg-ink)",
+                      ...d(340 + index * 90),
+                    }}
+                  >
+                    {format.dollars(column.usd, locale)}
+                  </div>
+                  <div
+                    className="hz-growy"
+                    style={{
+                      width: "100%",
+                      borderBottom: "2px solid rgba(247,243,232,.2)",
+                      paddingBottom: 2,
+                      ...d(180 + index * 90),
+                    }}
+                  >
+                    <CashStack id={String(index)} layers={layers} muted={column.family === null} />
+                  </div>
+                  <div
+                    className="hz-fade"
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "0.35em",
+                      paddingTop: 8,
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: "var(--hg-ink)",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      minWidth: 0,
+                      ...d(420 + index * 70),
+                    }}
+                  >
+                    {column.family && column.family !== "other" ? (
+                      <span
+                        style={{ color: "var(--hg-accent)", display: "inline-flex", flexShrink: 0 }}
+                      >
+                        <Logo family={column.family} />
+                      </span>
+                    ) : null}
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {column.label}
+                    </span>
+                    <span style={{ color: "var(--hg-dim)", fontWeight: 500, flexShrink: 0 }}>
+                      {format.percent(column.share, locale)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                display: "grid",
+                gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`,
+                gap: clamp(18, vp.w * 0.026, 36),
+                alignItems: "end",
+                borderBottom: "2px solid rgba(247,243,232,.2)",
+                paddingBottom: 2,
+              }}
+            >
+              {columns.map((column, index) => {
+                const layers = Math.max(3, Math.round((column.usd / maxUsd) * maxLayers));
+                return (
+                  <div
+                    key={column.key}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "flex-start",
+                      justifyContent: "flex-end",
+                      minWidth: 0,
+                    }}
+                  >
+                    <div
+                      className="hz-fade"
+                      style={{
+                        marginBottom: 10,
+                        fontSize: clamp(22, vp.w * 0.024, 38),
+                        fontWeight: 700,
+                        letterSpacing: "-0.045em",
+                        lineHeight: 1.05,
+                        fontVariantNumeric: "tabular-nums",
+                        color: column.family === null ? "var(--hg-dim)" : "var(--hg-ink)",
+                        ...d(340 + index * 90),
+                      }}
+                    >
+                      {format.dollars(column.usd, locale)}
+                    </div>
+                    <div
+                      className="hz-growy"
+                      style={{
+                        width: "100%",
+                        ...d(180 + index * 90),
+                      }}
+                    >
+                      <CashStack
+                        id={String(index)}
+                        layers={layers}
+                        muted={column.family === null}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))`,
+                gap: clamp(18, vp.w * 0.026, 36),
+                paddingTop: 14,
+              }}
+            >
+              {columns.map((column, index) => (
+                <div
+                  key={column.key}
+                  className="hz-fade"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.4em",
+                    fontSize: clamp(14, vp.w * 0.013, 20),
+                    fontWeight: 600,
+                    color: "var(--hg-ink)",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    minWidth: 0,
+                    ...d(420 + index * 70),
+                  }}
+                >
+                  {column.family && column.family !== "other" ? (
+                    <span
+                      style={{ color: "var(--hg-accent)", display: "inline-flex", flexShrink: 0 }}
+                    >
+                      <Logo family={column.family} />
+                    </span>
+                  ) : null}
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {column.label}
+                  </span>
+                  <span style={{ color: "var(--hg-dim)", fontWeight: 500 }}>
+                    {format.percent(column.share, locale)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </Slide>
   );
@@ -2875,37 +3477,39 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
   );
 }
 
-/** What got the person the job, in a few words. */
+/** Why the person earned the title, as one complete sentence. */
 function useQualification(report: WrappedReport): string {
   const gt = useGT();
   const locale = useLocale();
   const best = report.rankings[0];
-  const n = format.count(Math.round(best?.value ?? 0), locale);
-  const share = format.percent(best?.value ?? 0, locale);
-  switch (best?.stat) {
+  if (!best) {
+    return gt`${{ prompts: format.count(report.prompts, locale) }} prompts this year.`;
+  }
+  const n = format.count(Math.round(best.value), locale);
+  const share = format.percent(best.value, locale);
+  const beat = format.beatPercent(best.topPercent, locale);
+  switch (best.stat) {
     case "agentsAtOnce":
-      return gt`${{ n }} agents at once`;
+      return gt`You ran ${{ n }} agents at once, more than ${{ beat }} of people.`;
     case "tasksHandedOff":
-      return gt`${{ n }} tasks handed off in a month`;
+      return gt`Your agents handed off ${{ n }} tasks in a month, more than ${{ beat }} of people.`;
     case "agentMinutesPerPrompt":
-      return gt`${{ n }} minutes of work per prompt`;
+      return gt`Your agents worked ${{ n }} minutes per prompt, more than ${{ beat }} of people.`;
     case "busiestDay": {
       // The title compares the last weeks. A day before them can stand taller in the city.
       const busiest = report.daily.findLast(({ prompts }) => prompts === best.value);
       return busiest
-        ? gt`${{ n }} prompts on ${{ date: format.longDay(busiest.day, locale) }}`
-        : gt`${{ n }} prompts in one day`;
+        ? gt`You sent ${{ n }} prompts on ${{ date: format.longDay(busiest.day, locale) }}, more than ${{ beat }} of people on their busiest day.`
+        : gt`You sent ${{ n }} prompts in one day, more than ${{ beat }} of people.`;
     }
     case "nightPrompts":
-      return gt`${{ share }} of prompts after midnight`;
+      return gt`${{ share }} of your prompts came after midnight, more than ${{ beat }} of people.`;
     case "earlyPrompts":
-      return gt`${{ share }} of prompts from 5 to 9 AM`;
+      return gt`${{ share }} of your prompts came from 5 to 9 AM, more than ${{ beat }} of people.`;
     case "weekendPrompts":
-      return gt`${{ share }} of prompts on weekends`;
+      return gt`${{ share }} of your prompts came on weekends, more than ${{ beat }} of people.`;
     case "phonePrompts":
-      return gt`${{ share }} of prompts from a phone`;
-    case undefined:
-      return gt`${{ prompts: format.count(report.prompts, locale) }} prompts`;
+      return gt`${{ share }} of your prompts came from a phone, more than ${{ beat }} of people.`;
   }
 }
 
@@ -2917,7 +3521,6 @@ export function TitleSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const name = useWrappedTitle(report.title);
   const qualification = useQualification(report);
-  const rank = report.rankings[0]?.topPercent;
   const { w, h, m, portrait } = vp;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
@@ -3052,16 +3655,7 @@ export function TitleSlide({ report, vp }: SlideProps) {
           className="hz-statement hz-fade"
           style={{ marginTop: portrait ? 12 : clamp(10, h * 0.02, 22), ...d(200) }}
         >
-          {rank === undefined ? (
-            qualification
-          ) : (
-            <T>
-              <Var>{qualification}</Var>.{" "}
-              <b style={{ color: "var(--hg-accent)", whiteSpace: "nowrap" }}>
-                Top <Var>{format.topPercent(rank, locale)}</Var>.
-              </b>
-            </T>
-          )}
+          {qualification}
         </p>
       </div>
       <div ref={tagRef} className="hz-abs wr-tag" style={{ left: 0, top: 0 }}>

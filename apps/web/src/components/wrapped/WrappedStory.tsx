@@ -28,6 +28,7 @@ import {
   type SlideId,
   type SlideLook,
   slidesOf,
+  SpendSlide,
   StartSlide,
   TitleSlide,
   WorkdaySlide,
@@ -82,6 +83,10 @@ function useShareCopy(report: WrappedReport): ShareCardCopy {
       },
     )}`,
     prompts: gt`${plural({ count: report.prompts }, { one: "prompt", other: "prompts" })}`,
+    longestThread: gt`${plural(
+      { count: report.longestThread?.prompts ?? 0 },
+      { one: "prompt in one thread", other: "prompts in one thread" },
+    )}`,
     threads: gt`${plural({ count: report.settledThreads }, { one: "thread done", other: "threads done" })}`,
     agents: gt`${plural({ count: agents }, { one: "agent at once", other: "agents at once" })}`,
     agentsRank: place ? gt`Top ${{ percent: format.topPercent(place.topPercent, locale) }}` : null,
@@ -202,6 +207,8 @@ export function WrappedStory({
         return <FamiliesSlide {...props} />;
       case "mainModel":
         return <MainModelSlide {...props} />;
+      case "spend":
+        return <SpendSlide {...props} />;
       case "launches":
         return <LaunchesSlide {...props} />;
       case "handoffs":

@@ -18,6 +18,21 @@ export const topPercent = (value: number, locale: string) =>
     minimumFractionDigits: 0,
   });
 
+/** "93%", or "99.6%" for the rarest places. */
+export const beatPercent = (top: number, locale: string) =>
+  ((100 - top) / 100).toLocaleString(locale, {
+    style: "percent",
+    maximumFractionDigits: top < 1 ? 1 : 0,
+    minimumFractionDigits: 0,
+  });
+
+export const dollars = (usd: number, locale: string) =>
+  Math.round(usd).toLocaleString(locale, {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  });
+
 const date = (day: string | number, locale: string, options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(
     typeof day === "string" ? Date.parse(day) : day,

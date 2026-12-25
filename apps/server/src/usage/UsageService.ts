@@ -341,6 +341,7 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    readonly readRates: Effect.Effect<RateTable | null>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -728,6 +729,11 @@ export const make = Effect.gen(function* () {
   const refreshRates = ensureRates(true).pipe(
     Effect.map(pricing),
     Effect.withSpan("UsageService.refreshRates"),
+  );
+
+  const readRates = ensureRates(false).pipe(
+    Effect.map(() => (rates.size > 0 ? rates : null)),
+    Effect.withSpan("UsageService.readRates"),
   );
 
   const readSettings = settingsService.getSettings.pipe(
@@ -2678,7 +2684,7 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  return { readSummary, refreshRates, readRates, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

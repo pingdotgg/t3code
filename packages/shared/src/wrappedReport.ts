@@ -188,6 +188,24 @@ export interface WrappedReport {
     readonly launchedAt: number;
     readonly triedAt: number;
   }>;
+  /** API-price USD from T3 Code's own turns, only when at least $20 was priced. */
+  readonly spend?: {
+    /** Earliest priced day (`YYYY-MM-DD`). */
+    readonly since: string;
+    readonly totalUsd: number;
+    /** Top priced models (up to 3), most first. */
+    readonly models: ReadonlyArray<{ readonly model: WrappedModel; readonly usd: number }>;
+    /** Everything beyond the top 3 models (including unlisted models). */
+    readonly restUsd: number;
+    /** Single highest-spend day across all machines. */
+    readonly peakDay?: { readonly day: string; readonly usd: number };
+    /** Set when one family led prompts in the priced window while another took the majority of spend. */
+    readonly contrast?: {
+      readonly promptFamily: WrappedFamily;
+      readonly spendFamily: WrappedFamily;
+      readonly spendShare: number;
+    };
+  };
   readonly title: WrappedTitle;
 }
 
@@ -222,6 +240,12 @@ interface Task {
   readonly endedAt: number;
   readonly from: WrappedModel | undefined;
   readonly to: WrappedModel | undefined;
+}
+
+interface SpendItem {
+  readonly threadId: string;
+  readonly model: WrappedModel | undefined;
+  readonly usd: number;
 }
 
 interface Period {
@@ -602,6 +626,10 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const settled = new Map<string, number>();
   const turns: Turn[] = [];
   const tasks: Task[] = [];
+  // Keep the larger USD per (thread, model) when a thread moved between machines.
+  const spendByKey = new Map<string, SpendItem>();
+  const spendByThreadDay = new Map<string, { readonly dayMs: number; readonly usd: number }>();
+  let spendSince = Infinity;
   // Only another machine's copy is a duplicate: one machine can have two events at one moment.
   const seen = new Set<string>();
   for (const history of histories) {
@@ -642,6 +670,27 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       if (!isNew("task", thread(t), at)) continue;
       tasks.push({ threadId: thread(t), endedAt: at, from: model(from), to: model(to) });
     }
+    if (history.spend) {
+      if (history.spend.since > 0 && history.spend.since < spendSince) {
+        spendSince = history.spend.since;
+      }
+      for (const item of history.spend.items) {
+        const threadId = thread(item.t);
+        const named = model(item.m);
+        const key = `${threadId}\n${named?.name ?? ""}`;
+        const existing = spendByKey.get(key);
+        if (!existing || item.usd > existing.usd) {
+          spendByKey.set(key, { threadId, model: named, usd: item.usd });
+        }
+      }
+      for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
+        const key = `${thread(t)}\n${dayMs}`;
+        const existing = spendByThreadDay.get(key);
+        if (!existing || usd > existing.usd) {
+          spendByThreadDay.set(key, { dayMs, usd });
+        }
+      }
+    }
     for (const key of own) seen.add(key);
   }
   return {
@@ -649,6 +698,82 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
     settled: Array.from(settled, ([threadId, settledAt]) => ({ threadId, settledAt })),
     turns,
     tasks,
+    spend: Array.from(spendByKey.values()),
+    spendByDay: Array.from(spendByThreadDay.values()),
+    spendSince: Number.isFinite(spendSince) ? spendSince : null,
+  };
+}
+
+const MIN_SPEND_USD = 20;
+
+function spendReport(
+  items: ReadonlyArray<SpendItem>,
+  byDay: ReadonlyArray<{ readonly dayMs: number; readonly usd: number }>,
+  sinceAt: number | null,
+  prompts: ReadonlyArray<Prompt>,
+  dayOf: (at: number) => string,
+): WrappedReport["spend"] {
+  if (sinceAt === null || items.length === 0) return undefined;
+  let totalUsd = 0;
+  let unlistedUsd = 0;
+  const byModel = new Map<string, { model: WrappedModel; usd: number }>();
+  const byFamily = new Map<WrappedFamily, number>();
+  for (const item of items) {
+    totalUsd += item.usd;
+    if (!item.model) {
+      unlistedUsd += item.usd;
+      continue;
+    }
+    const existing = byModel.get(item.model.name);
+    if (existing) existing.usd += item.usd;
+    else byModel.set(item.model.name, { model: item.model, usd: item.usd });
+    byFamily.set(item.model.family, (byFamily.get(item.model.family) ?? 0) + item.usd);
+  }
+  if (totalUsd < MIN_SPEND_USD) return undefined;
+  const sorted = Array.from(byModel.values()).sort((a, b) => b.usd - a.usd);
+  const topModels = sorted.slice(0, 3);
+  const restUsd = sorted.slice(3).reduce((sum, entry) => sum + entry.usd, unlistedUsd);
+
+  // Only compare prompt leader vs spend leader inside the priced window.
+  const windowPrompts = prompts.filter((prompt) => prompt.sentAt >= sinceAt);
+  const [topPromptFamily] = Array.from(
+    Map.groupBy(windowPrompts, (prompt) => prompt.family),
+    ([family, list]) => ({ family, count: list.length }),
+  ).sort((a, b) => b.count - a.count);
+  const [topSpendFamily] = Array.from(byFamily, ([family, usd]) => ({ family, usd })).sort(
+    (a, b) => b.usd - a.usd,
+  );
+  const spendShare = topSpendFamily ? topSpendFamily.usd / totalUsd : 0;
+  const contrast =
+    topPromptFamily &&
+    topSpendFamily &&
+    topPromptFamily.family !== topSpendFamily.family &&
+    spendShare >= 0.55
+      ? {
+          promptFamily: topPromptFamily.family,
+          spendFamily: topSpendFamily.family,
+          spendShare,
+        }
+      : undefined;
+
+  const dailySpend = new Map<string, number>();
+  for (const { dayMs, usd } of byDay) {
+    // UTC day start maps directly to its YYYY-MM-DD date.
+    const day = DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayMs));
+    dailySpend.set(day, (dailySpend.get(day) ?? 0) + usd);
+  }
+  const [peakDayEntry] = Array.from(dailySpend, ([day, usd]) => ({ day, usd })).sort(
+    (a, b) => b.usd - a.usd,
+  );
+  const peakDay = peakDayEntry && peakDayEntry.usd >= 1 ? peakDayEntry : undefined;
+
+  return {
+    since: dayOf(sinceAt),
+    totalUsd,
+    models: topModels,
+    restUsd,
+    ...(peakDay ? { peakDay } : {}),
+    ...(contrast ? { contrast } : {}),
   };
 }
 
@@ -804,6 +929,7 @@ export function buildWrappedReport(
   rankings.sort((a, b) => a.topPercent - b.topPercent);
   const runs = workingRuns(history.turns);
   const families = new Set(prompts.map((prompt) => prompt.family));
+  const hours = hoursOfDay(prompts);
 
   const optional = {
     peak,
@@ -821,11 +947,12 @@ export function buildWrappedReport(
     away: busiestBreak(compared, history.turns),
     workday: busiestWorkday(runs, dayOf),
     launches: launches(prompts),
+    spend: spendReport(history.spend, history.spendByDay, history.spendSince, prompts, dayOf),
     families: familyShares(periods, unit),
     mainModel: mainModel(withModel),
     handoffs: handoffs(history.tasks, ownThreads),
     promptsPerDay: trend(periods, unit),
-    hours: hoursOfDay(prompts),
+    hours,
     startedBeforePercent:
       startedPercent !== null && startedPercent <= 40
         ? Math.floor(100 - startedPercent)

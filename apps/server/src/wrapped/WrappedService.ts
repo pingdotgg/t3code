@@ -13,7 +13,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
+import * as UsageService from "../usage/UsageService.ts";
 import { resolveModelAliases } from "../usage/usageAggregation.ts";
+import { lookupRate, type RateTable } from "../usage/usagePricing.ts";
 import { makeModelResolver } from "./modelNames.ts";
 
 const readFailed = (cause: unknown) => new WrappedReadError({ cause });
@@ -46,10 +49,23 @@ interface TaskRow {
   readonly toModel: string | null;
 }
 
+interface SpendTurnRow {
+  readonly threadId: string;
+  readonly endedAt: string;
+  readonly model: string | null;
+  readonly driver: string | null;
+  readonly localCommand: number | null;
+  readonly inputTokens: number | null;
+  readonly cachedInputTokens: number | null;
+  readonly cacheCreationTokens: number | null;
+  readonly outputTokens: number | null;
+}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const settings = yield* ServerSettings.ServerSettingsService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
+  const usage = yield* UsageService.UsageService;
 
   // Threads from before runs were stored have none. Their model is the last one the thread used.
   const readPrompts = sql<PromptRow>`
@@ -116,18 +132,41 @@ const make = Effect.gen(function* () {
       AND task.completed_at < ${WRAPPED_UNTIL}
   `;
 
+  const readSpendTurns = sql<SpendTurnRow>`
+    SELECT
+      turn.thread_id AS "threadId",
+      turn.completed_at AS "endedAt",
+      COALESCE(
+        json_extract(turn.payload_json, '$.turnTokenUsage.models[0]'),
+        json_extract(turn.payload_json, '$.model'),
+        json_extract(thread.payload_json, '$.modelSelection.model')
+      ) AS "model",
+      thread.default_provider AS "driver",
+      json_extract(turn.payload_json, '$.turnTokenUsage.localCommand') AS "localCommand",
+      json_extract(turn.payload_json, '$.turnTokenUsage.inputTokens') AS "inputTokens",
+      json_extract(turn.payload_json, '$.turnTokenUsage.cachedInputTokens') AS "cachedInputTokens",
+      json_extract(turn.payload_json, '$.turnTokenUsage.cacheCreationTokens') AS "cacheCreationTokens",
+      json_extract(turn.payload_json, '$.turnTokenUsage.outputTokens') AS "outputTokens"
+    FROM orchestration_v2_projection_provider_turns AS turn
+    JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = turn.thread_id
+    WHERE thread.deleted_at IS NULL
+      AND turn.completed_at >= ${WRAPPED_FROM}
+      AND turn.completed_at < ${WRAPPED_UNTIL}
+      AND json_extract(turn.payload_json, '$.turnTokenUsage.usageStatus') = 'complete'
+  `;
+
   const read = Effect.fn("WrappedService.read")(function* () {
     const { usageModelAliases } = yield* settings.getSettings.pipe(Effect.mapError(readFailed));
-    const resolveModel = makeModelResolver(
-      resolveModelAliases(usageModelAliases),
-      yield* providers.getProviders,
-    );
-    const [promptRows, settledRows, turnRows, taskRows] = yield* Effect.all([
-      readPrompts,
-      readSettledThreads,
-      readTurns,
-      readTasks,
-    ]).pipe(readOnly, Effect.mapError(readFailed));
+    const aliases = resolveModelAliases(usageModelAliases);
+    const resolveModel = makeModelResolver(aliases, yield* providers.getProviders);
+    const [promptRows, settledRows, turnRows, taskRows, spendRows, rateTable] = yield* Effect.all([
+      readPrompts.pipe(readOnly, Effect.mapError(readFailed)),
+      readSettledThreads.pipe(readOnly, Effect.mapError(readFailed)),
+      readTurns.pipe(readOnly, Effect.mapError(readFailed)),
+      readTasks.pipe(readOnly, Effect.mapError(readFailed)),
+      readSpendTurns.pipe(readOnly, Effect.mapError(readFailed)),
+      usage.readRates.pipe(Effect.catchCause(() => Effect.succeed<RateTable | null>(null))),
+    ]);
 
     const threads = new Map<string, number>();
     const thread = (id: string) => {
@@ -145,6 +184,77 @@ const make = Effect.gen(function* () {
       modelIndexes.set(named.name, models.length);
       return models.push({ name: named.name, family: wrappedFamilyOf(driver, named.slug) }) - 1;
     };
+
+    const rateFor = (table: RateTable, rawModel: string, namedSlug: string | undefined) => {
+      for (const candidate of [
+        rawModel,
+        ...modelIdCandidates(aliases.get(rawModel) ?? rawModel),
+        ...(namedSlug ? [namedSlug] : []),
+      ]) {
+        const rate = lookupRate(table, candidate);
+        if (rate !== null) return rate;
+      }
+      return null;
+    };
+
+    let spend: WrappedHistory["spend"] = undefined;
+    if (rateTable !== null) {
+      const totals = new Map<string, { t: number; m: number | undefined; usd: number }>();
+      const dayTotals = new Map<string, { t: number; dayMs: number; usd: number }>();
+      let earliestAt = Infinity;
+      for (const row of spendRows) {
+        if (row.localCommand === 1 || row.model === null) continue;
+        const inputTokens = row.inputTokens ?? 0;
+        const outputTokens = row.outputTokens ?? 0;
+        if (inputTokens <= 0 && outputTokens <= 0) continue;
+        const named = resolveModel(row.model);
+        const rate = rateFor(rateTable, row.model, named?.slug);
+        if (rate === null) continue;
+        // Stored counts are per-turn totals (not per-request), so use base rates to avoid overcharging.
+        const cached = Math.min(inputTokens, Math.max(0, row.cachedInputTokens ?? 0));
+        const cacheWrite = Math.min(
+          Math.max(0, inputTokens - cached),
+          Math.max(0, row.cacheCreationTokens ?? 0),
+        );
+        const uncached = Math.max(0, inputTokens - cached - cacheWrite);
+        const usd =
+          uncached * rate.inputCostPerToken +
+          cached * (rate.cacheReadCostPerToken ?? rate.inputCostPerToken) +
+          cacheWrite * rate.cacheCreationCostPerToken +
+          outputTokens * rate.outputCostPerToken;
+        if (!(usd > 0) || !Number.isFinite(usd)) continue;
+        const at = Date.parse(row.endedAt);
+        if (Number.isFinite(at) && at < earliestAt) earliestAt = at;
+        const t = thread(row.threadId);
+        const m = model(row.driver, row.model);
+        const key = `${t}:${m ?? ""}`;
+        const existing = totals.get(key);
+        if (existing) existing.usd += usd;
+        else totals.set(key, { t, m, usd });
+        if (Number.isFinite(at)) {
+          const dayMs = Math.floor(at / 86_400_000) * 86_400_000;
+          const dayKey = `${t}:${dayMs}`;
+          const existingDay = dayTotals.get(dayKey);
+          if (existingDay) existingDay.usd += usd;
+          else dayTotals.set(dayKey, { t, dayMs, usd });
+        }
+      }
+      const items = Array.from(totals.values())
+        .map(({ t, m, usd }) => ({
+          t,
+          ...(m === undefined ? {} : { m }),
+          usd: Math.round(usd * 100) / 100,
+        }))
+        .filter((item) => item.usd > 0);
+      const byDay = Array.from(dayTotals.values())
+        .map(({ t, dayMs, usd }) => [t, dayMs, Math.round(usd * 100) / 100] as const)
+        .filter(([, , usd]) => usd > 0);
+      spend = {
+        since: Number.isFinite(earliestAt) ? earliestAt : 0,
+        items,
+        byDay,
+      };
+    }
 
     return {
       prompts: promptRows.map((row): WrappedHistory["prompts"][number] => {
@@ -181,6 +291,7 @@ const make = Effect.gen(function* () {
           ...(to === undefined ? {} : { to }),
         };
       }),
+      ...(spend === undefined ? {} : { spend }),
       threads: Array.from(threads.keys()),
       models,
     } satisfies WrappedHistory;

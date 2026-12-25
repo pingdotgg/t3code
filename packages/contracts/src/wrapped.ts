@@ -57,6 +57,33 @@ export const WrappedHistory = Schema.Struct({
       to: Schema.optionalKey(WrappedIndex),
     }),
   ),
+  /**
+   * API-price USD per thread and model, from T3 Code's own turns. Omitted when rates could not
+   * load so clients re-read later; `items` is empty when rates loaded with no priced turns.
+   * `m` is omitted for unlisted models so private names never leave the machine.
+   */
+  spend: Schema.optionalKey(
+    Schema.Struct({
+      since: WrappedMillis,
+      items: Schema.Array(
+        Schema.Struct({
+          t: WrappedIndex,
+          m: Schema.optionalKey(WrappedIndex),
+          usd: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+        }),
+      ),
+      /** Thread, UTC day start millis, and USD, for finding the peak spend day across machines. */
+      byDay: Schema.optionalKey(
+        Schema.Array(
+          Schema.Tuple([
+            WrappedIndex,
+            WrappedMillis,
+            Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+          ]),
+        ),
+      ),
+    }),
+  ),
   /** Set by a client that read an older server's threads. The server's own answer replaces it. */
   fromThreads: Schema.optionalKey(Schema.Literal(1)),
 });
