@@ -187,6 +187,25 @@ export const LAPTOP = EnvironmentId.make("laptop");
 export const playComposer = (server: Omit<PlayHost, "environmentId"> = {}) =>
   composerApp({ url: "/threads/thread-1", primary: server });
 
+/** The primary server now takes files up to `maxUploadBytes`, as a new config snapshot says. */
+export const advertiseFileLimit = (maxUploadBytes: number) =>
+  Effect.map(PlayServers, ({ primary: { host } }) =>
+    host.pushServerConfig({
+      version: 1,
+      type: "snapshot",
+      config: {
+        ...host.serverConfig,
+        environment: {
+          ...host.serverConfig.environment,
+          capabilities: {
+            ...host.serverConfig.environment.capabilities,
+            fileAttachments: { maxUploadBytes },
+          },
+        },
+      },
+    }),
+  );
+
 /** The messages the composer dispatched to its server, in order. */
 export const sentMessages = Effect.map(PlayServers, (servers) =>
   servers.primary.commands.messages(),

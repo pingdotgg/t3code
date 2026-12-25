@@ -861,6 +861,11 @@ export const ComposerModel = Schema.Struct({
   questionAttachments: Schema.Array(QuestionAttachment),
   /** Pasted files still downloading for a question's answer. */
   questionImports: Schema.Array(QuestionImport),
+  /**
+   * Files, in the draft or a question's answer, whose upload stopped because the server's file
+   * limit no longer takes them; each starts again once it fits.
+   */
+  limitHeld: Schema.Array(Schema.String),
   /** The model fallback windows dismissed in this composer (apps/web's dismissedFallbackWindow). */
   dismissedFallback: Schema.NullOr(Schema.String),
   /** apps/web's draft replyTo: the response the next message replies to. */
@@ -1184,6 +1189,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   SavedDraft: { unsaved: Schema.Array(Schema.String) },
   RemovedPendingAttachment: { id: Schema.String },
   RemovedQuestionAttachment: { id: Schema.String },
+  /** The files not uploaded yet that the server's known file limit doesn't take. */
+  ChangedUploadLimit: { oversized: Schema.Array(Schema.String) },
   PressedRetryQuestionAttachment: { id: Schema.String },
   /** An image tile pressed: the lightbox opens on it, with the draft's other images. */
   PressedAttachmentImage: { id: Schema.String },

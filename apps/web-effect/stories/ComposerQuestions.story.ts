@@ -53,6 +53,7 @@ import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import { threadApp } from "../testkit/ThreadHost.ts";
 
 import {
+  advertiseFileLimit,
   COPIED_SHOT,
   HostedComposer,
   LAPTOP,
@@ -466,6 +467,41 @@ it.effect(
       ),
     );
   },
+);
+
+it.effect(
+  "a question's file the server's new limit doesn't take stops uploading and holds the answer, and uploads once it fits, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, edited("MySQL"));
+      yield* play.drop(surface, { files: [new File(["some notes"], "schema.sql")] });
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(server.attachments.uploads, 1);
+
+      yield* advertiseFileLimit(4);
+      yield* TestClock.adjust("1 second");
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Retry upload for schema.sql" }))
+        .toBeAbsent();
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "MySQL"));
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      yield* play
+        .expect(Locator.text("'schema.sql' exceeds the 4 bytes attachment limit."))
+        .toExist();
+      assert.lengthOf(answeredQuestions(play), 0);
+
+      yield* advertiseFileLimit(50 * 1024 * 1024);
+      yield* TestClock.adjust("1 second");
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      yield* play
+        .expect(Locator.text("Wait for attachments to finish uploading, or remove failed uploads."))
+        .toExist();
+      assert.lengthOf(server.attachments.uploads, 2);
+    }).pipe(Effect.provide(playComposer({ attachments: { upload: () => Effect.never } }))),
 );
 
 it.effect("a question refuses files while it cannot take them, as apps/web", () =>
