@@ -199,7 +199,11 @@ export function AppBar(props: AppBarProps) {
           ...(props.guardBack !== undefined ? { gestureEnabled: !props.guardBack } : undefined),
           title,
           headerTitleMenu: props.titleMenu?.items.length
-            ? titleMenu(props.titleMenu.items, headerId)
+            ? {
+                ...titleMenu(props.titleMenu.items, headerId),
+                // A shortened title is readable in full as the menu's header.
+                title: title === props.title ? undefined : props.title,
+              }
             : undefined,
           unstable_headerSubtitle: subtitle || undefined,
           // Always set, so a header that drops the accent goes back to the system style.
