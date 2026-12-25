@@ -115,9 +115,15 @@ const STOP_RETRY_INTERVAL = "5 seconds";
 const STOP_RETRY_ATTEMPTS = 5;
 const STOPPING_POLL_INTERVAL = "100 millis";
 const STOPPING_POLL_ATTEMPTS = 20;
+const MIGRATION_POLL_INTERVAL = "100 millis";
+const MIGRATION_POLL_ATTEMPTS = 20;
 const CLEAR_FAILED_INTERVAL = "1 second";
 const CLEAR_FAILED_ATTEMPTS = 120;
 const MAX_TRACKED_THREADS = 500;
+
+// GnuPG's per-user daemons autostart inside the agent that first ran gpg, but serve the whole
+// login session. Matches a bare Linux `comm` and a macOS or Windows executable path.
+export const GNUPG_USER_DAEMON = /(?:^|[/\\])(?:gpg-agent|dirmngr|keyboxd|scdaemon)(?:\.exe)?$/i;
 
 const unitName = (name: string, suffix: string) =>
   `t3code-${name}-${NodeCrypto.randomUUID().slice(0, 8)}.${suffix}`;
@@ -141,11 +147,14 @@ function makeWindows(): AgentScopeShape {
       }),
     windowsJobPids: (unit) => jobs.get(unit)?.pids() ?? [],
     stop: (unit, options) => {
-      const stopJob = Effect.sync(() => {
-        const job = jobs.get(unit);
-        jobs.delete(unit);
-        job?.stop();
-      });
+      // Uninterruptible as the synchronous stop was: the job is closed before this returns.
+      const stopJob = Effect.uninterruptible(
+        Effect.promise(() => {
+          const job = jobs.get(unit);
+          jobs.delete(unit);
+          return job?.stop((executable) => GNUPG_USER_DAEMON.test(executable)) ?? Promise.resolve();
+        }),
+      );
       return options?.stopDelay === undefined ? stopJob : Effect.delay(stopJob, options.stopDelay);
     },
   };
@@ -248,20 +257,23 @@ export const make = Effect.gen(function* () {
     }
     const systemdRun = yield* resolve("systemd-run", hostEnvironment);
     const systemctl = yield* resolve("systemctl", hostEnvironment);
+    const busctl = yield* resolve("busctl", hostEnvironment);
     if (systemdRun === null || systemctl === null) {
       yield* Effect.logInfo("Agent scopes are off: systemd-run or systemctl not found");
       return undefined;
     }
-    return { systemdRun, systemctl, runtimeDir };
+    return { systemdRun, systemctl, busctl, runtimeDir };
   });
 
   const setUpScopes = Effect.fn("agentScope.setUpScopes")(function* ({
     systemdRun,
     systemctl,
+    busctl,
     runtimeDir,
   }: {
     readonly systemdRun: string;
     readonly systemctl: string;
+    readonly busctl: string | null;
     readonly runtimeDir: string;
   }) {
     const probe = (options: ReadonlyArray<string>) =>
@@ -345,6 +357,7 @@ export const make = Effect.gen(function* () {
     return {
       systemdRun,
       systemctl,
+      busctl,
       runtimeDir,
       supportsOomPolicy,
       applyMemoryLimits,
@@ -534,9 +547,73 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // Stopping a scope kills its whole cgroup, so GnuPG daemons move to a scope of their own first,
+  // as `systemd-run --scope` does for itself. They land in app.slice, where they outlive the server.
+  const spareGnuPgDaemons = Effect.fn("agentScope.spareGnuPgDaemons")(function* (
+    busctl: string,
+    controlGroup: string,
+  ) {
+    const pids = (yield* readCgroupFile(controlGroup, "cgroup.procs")).split("\n").filter(Boolean);
+    const daemons = yield* Effect.forEach(
+      pids,
+      (pid) =>
+        fileSystem.readFileString(`/proc/${pid}/comm`).pipe(
+          Effect.map((comm) => (GNUPG_USER_DAEMON.test(comm.trim()) ? [pid] : [])),
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.map((found) => found.flat()));
+    if (daemons.length === 0) return;
+    // StartTransientUnit only enqueues the scope start; the PIDs move when that job runs and can
+    // lag the reply, losing a race with stopping the original scope. A failed move leaves the
+    // daemons to the stop, as before.
+    const moved = yield* run(busctl, [
+      "--user",
+      "call",
+      "org.freedesktop.systemd1",
+      "/org/freedesktop/systemd1",
+      "org.freedesktop.systemd1.Manager",
+      "StartTransientUnit",
+      "ssa(sv)a(sa(sv))",
+      unitName("gnupg", "scope"),
+      "fail",
+      "2",
+      "PIDs",
+      "au",
+      String(daemons.length),
+      ...daemons,
+      "CollectMode",
+      "s",
+      "inactive-or-failed",
+      "0",
+    ]);
+    if (moved._tag === "None" || moved.value.code !== 0) {
+      yield* Effect.logWarning("Could not move GnuPG daemons out of an agent scope", {
+        controlGroup,
+        exitCode: moved._tag === "Some" ? moved.value.code : undefined,
+      });
+      return;
+    }
+    for (let attempt = 0; attempt < MIGRATION_POLL_ATTEMPTS; attempt++) {
+      const remaining = (yield* readCgroupFile(controlGroup, "cgroup.procs"))
+        .split("\n")
+        .filter(Boolean);
+      if (daemons.every((pid) => !remaining.includes(pid))) return;
+      yield* Effect.sleep(MIGRATION_POLL_INTERVAL);
+    }
+    yield* Effect.logWarning("GnuPG daemons did not leave an agent scope before it stopped", {
+      controlGroup,
+      pids: daemons.join(","),
+    });
+  });
+
   /** Succeeds with false when systemctl failed, so the scope may still be loaded. */
   const stopExited = Effect.fn("agentScope.stopExited")(function* (
-    scope: { readonly systemctl: string; readonly supportsOomPolicy: boolean },
+    scope: {
+      readonly systemctl: string;
+      readonly busctl: string | null;
+      readonly supportsOomPolicy: boolean;
+    },
     unit: string,
     options: Parameters<AgentScopeShape["stop"]>[1],
   ) {
@@ -573,6 +650,8 @@ export const make = Effect.gen(function* () {
     )
       return true;
     if (options?.stopDelay !== undefined) yield* Effect.sleep(options.stopDelay);
+    if (scope.busctl !== null && state.controlGroup.length > 0)
+      yield* spareGnuPgDaemons(scope.busctl, state.controlGroup);
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
     // systemctl exits 5 for a unit that has unloaded since the read above.
     return stopped._tag === "Some" && (stopped.value.code === 0 || stopped.value.code === 5);

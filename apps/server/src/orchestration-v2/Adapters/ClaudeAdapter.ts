@@ -111,6 +111,7 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
+import { GNUPG_USER_DAEMON } from "../../process/agentScope.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -649,6 +650,23 @@ function killClaudeDescendant(row: ClaudeProcessRow) {
     if (row.pgid === row.pid) signalProcessGroup(row.pid, "SIGKILL");
     else process.kill(row.pid, "SIGKILL");
   } catch {}
+}
+
+/** Drops GnuPG user daemons from leftovers; an unknown executable stays killable. */
+export function selectKillableClaudeDescendants(
+  rows: ReadonlyArray<ClaudeProcessRow>,
+  readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
+): Effect.Effect<ReadonlyArray<ClaudeProcessRow>> {
+  if (rows.length === 0) return Effect.succeed([]);
+  return readExecutables(rows.map((row) => row.pid)).pipe(
+    Effect.map((psCommOutput) => {
+      const executables = parsePsExecutablePaths(psCommOutput);
+      return rows.filter((row) => {
+        const executable = executables.get(row.pid);
+        return executable === undefined || !GNUPG_USER_DAEMON.test(executable);
+      });
+    }),
+  );
 }
 
 const MACOS_APP_BUNDLE_EXECUTABLE = /^\/(?:.+\/)?[^/]+\.app\/Contents\/MacOS\/.+/i;
@@ -1823,6 +1841,18 @@ export const makeClaudeQueryRunner = (
         ),
       );
     };
+    const readExecutables = (pids: ReadonlyArray<number>) =>
+      processRunner
+        .run({
+          command: "ps",
+          args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+          timeout: "5 seconds",
+        })
+        // `ps -p` exits 1 when any pid has exited but still lists the rest.
+        .pipe(
+          Effect.map((result) => result.stdout),
+          Effect.orElseSucceed(() => ""),
+        );
     /** Which rows still carry `marker` (`NAME=value`) in their launch environment. */
     const withMarker = (rows: ReadonlyArray<ClaudeProcessRow>, marker: string) => {
       if (rows.length === 0) return Effect.succeed([]);
@@ -1847,23 +1877,17 @@ export const makeClaudeQueryRunner = (
         })
         .pipe(
           Effect.flatMap((result) =>
-            selectMarkedMacOsDescendants(rows, result.stdout, marker, (pids) =>
-              processRunner
-                .run({
-                  command: "ps",
-                  args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-                  timeout: "5 seconds",
-                })
-                // `ps -p` exits 1 when any pid has exited but still lists the rest.
-                .pipe(
-                  Effect.map((comm) => comm.stdout),
-                  Effect.orElseSucceed(() => ""),
-                ),
-            ),
+            selectMarkedMacOsDescendants(rows, result.stdout, marker, readExecutables),
           ),
           Effect.orElseSucceed(() => []),
         );
     };
+    const killDescendants = (rows: ReadonlyArray<ClaudeProcessRow>) =>
+      selectKillableClaudeDescendants(rows, readExecutables).pipe(
+        Effect.map((killable) => {
+          for (const row of killable) killClaudeDescendant(row);
+        }),
+      );
     const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);
       const work = () => {
@@ -1874,13 +1898,10 @@ export const makeClaudeQueryRunner = (
       // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
       // shell's group, so what started since the CLI is also checked for the CLI's marker.
       const stop = tracker.leftovers.pipe(
-        Effect.flatMap(({ tracked, startedSince }) => {
-          for (const row of tracked) killClaudeDescendant(row);
-          return withMarker(startedSince, marker);
-        }),
-        Effect.map((rows) => {
-          for (const row of rows) killClaudeDescendant(row);
-        }),
+        Effect.flatMap(({ tracked, startedSince }) =>
+          killDescendants(tracked).pipe(Effect.andThen(withMarker(startedSince, marker))),
+        ),
+        Effect.flatMap(killDescendants),
       );
       return {
         refresh: tracker.refresh,

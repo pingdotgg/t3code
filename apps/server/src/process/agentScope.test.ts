@@ -61,7 +61,7 @@ const withFakeSystemd = <A, E>(
 ) =>
   Effect.gen(function* () {
     const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
-    for (const name of ["systemd-run", "systemctl", "agent"]) {
+    for (const name of ["systemd-run", "systemctl", "busctl", "agent"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
@@ -91,6 +91,20 @@ const withFakeSystemd = <A, E>(
           }
           const [, verb, unit = ""] = args;
           if (failingVerbs.has(verb!)) return output("", 1);
+          // Starting the daemon scope moves its PIDs out of every other cgroup.
+          if (args.includes("StartTransientUnit") && NodeFS.existsSync(cgroupRoot)) {
+            const pidsAt = args.indexOf("PIDs");
+            const moved = new Set(args.slice(pidsAt + 3, pidsAt + 3 + Number(args[pidsAt + 2])));
+            for (const entry of NodeFS.readdirSync(cgroupRoot, { withFileTypes: true })) {
+              if (!entry.isDirectory()) continue;
+              const procs = NodePath.join(cgroupRoot, entry.name, "cgroup.procs");
+              if (!NodeFS.existsSync(procs)) continue;
+              const left = NodeFS.readFileSync(procs, "utf8")
+                .split("\n")
+                .filter((pid) => pid.length > 0 && !moved.has(pid));
+              NodeFS.writeFileSync(procs, left.length === 0 ? "" : `${left.join("\n")}\n`);
+            }
+          }
           if (verb?.startsWith("--user-unit=")) {
             return output(oomdKills.has(verb.slice("--user-unit=".length)) ? "killed\n" : "");
           }
@@ -131,7 +145,9 @@ const withFakeSystemd = <A, E>(
             if (path === "/proc/meminfo") {
               return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`;
             }
-            const target = path.replace("/sys/fs/cgroup", cgroupRoot);
+            const target = path
+              .replace("/sys/fs/cgroup", cgroupRoot)
+              .replace(/^\/proc\//, `${cgroupRoot}/proc/`);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
         readDirectory: (path, options) =>
@@ -587,6 +603,34 @@ describe("AgentScope service", () => {
         yield* scope.stop(unit);
         expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
         expect(yield* scope.oomKilled("a")).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("moves GnuPG daemons out of a scope before stopping it", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+      Effect.gen(function* () {
+        const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+        const unit = unitOf(agent);
+        exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0 });
+        const processes = { 10: "gpg-agent", 11: "node", 12: "scdaemon" };
+        for (const [pid, comm] of Object.entries(processes)) {
+          NodeFS.mkdirSync(NodePath.join(cgroupRoot, "proc", pid), { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(cgroupRoot, "proc", pid, "comm"), `${comm}\n`);
+        }
+        NodeFS.writeFileSync(
+          NodePath.join(cgroupRoot, unit, "cgroup.procs"),
+          `${Object.keys(processes).join("\n")}\n`,
+        );
+
+        yield* scope.stop(unit);
+        const moveAt = calls.findIndex((args) => args.includes("StartTransientUnit"));
+        const pidsAt = calls[moveAt]!.indexOf("PIDs");
+        expect(calls[moveAt]!.slice(pidsAt, pidsAt + 5)).toEqual(["PIDs", "au", "2", "10", "12"]);
+        expect(calls.indexOf(stopsOf(calls)[0]!)).toBeGreaterThan(moveAt);
+        expect(NodeFS.readFileSync(NodePath.join(cgroupRoot, unit, "cgroup.procs"), "utf8")).toBe(
+          "11\n",
+        );
       }),
     ),
   );
