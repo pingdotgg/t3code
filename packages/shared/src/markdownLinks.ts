@@ -858,6 +858,7 @@ export function visitMarkdownLines(
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
   let fence: { marker: string; indented: boolean } | null = null;
+  let htmlComment = false;
   // Whether the previous line left a paragraph open, and whether indented code is still open:
   // micromark lets neither be interrupted by an empty list item or one not numbered 1.
   let paragraph = false;
@@ -923,6 +924,16 @@ export function visitMarkdownLines(
       paragraph = false;
       indentedCode = false;
     }
+    if (htmlComment) {
+      const closes = content.includes("-->");
+      visit(line, start, false, "around");
+      if (closes) {
+        htmlComment = false;
+        paragraph = false;
+        indentedCode = false;
+      }
+      continue;
+    }
     // micromark decides this once per line, and not at all on a line that closed a container.
     const interrupts = paragraph || indentedCode;
     const closedContainer = matched < containerCount;
@@ -944,6 +955,13 @@ export function visitMarkdownLines(
         } else {
           visit(line, start, !paragraph);
         }
+        break;
+      }
+      if (content.startsWith("<!--")) {
+        visit(line, start, false, "around");
+        htmlComment = !content.includes("-->", 4);
+        paragraph = false;
+        indentedCode = false;
         break;
       }
       indentedCode = false;
@@ -1122,7 +1140,7 @@ export function markdownLinkDestinationScanner(markdown: string) {
 }
 
 const LINK_SCAN_BLOCK_PATTERN =
-  / {4}|\t|```|~~~|#|>|\||:-|-:|[-*_=] *(?:[\r\n]|$)|(?:^|\n) {0,3}(?:[-+*]|\d{1,9}[.)])(?: |[\r\n]|$)|\[\^/;
+  / {4}|\t|```|~~~|#|>|\||:-|-:|[-*_=] *(?:[\r\n]|$)|(?:^|\n) {0,3}(?:[-+*]|\d{1,9}[.)])(?: |[\r\n]|$)|(?:^|[\r\n]) {0,3}<!--|\[\^/;
 
 export function hasMarkdownBlockSyntax(text: string) {
   return LINK_SCAN_BLOCK_PATTERN.test(text);
