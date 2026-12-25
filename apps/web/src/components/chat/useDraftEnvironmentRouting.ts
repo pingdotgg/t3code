@@ -360,7 +360,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         const title = m(msg("Could not switch machine"));
         projectId = (await openScratchProject(target.environmentId, title))?.id;
         // The draft still has the machine it was on, so it sends from there.
-        if (!projectId) return true;
+        if (!projectId) return readCurrentRouting() ? true : "changed";
       }
       if (!target || !projectId) {
         toastManager.add({
