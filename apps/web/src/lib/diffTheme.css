@@ -31,7 +31,7 @@
     var(--code-foreground)
   );
 
-  /* These are the painted colors: the mix rule below stops Pierre from fading them again. */
+  /* Painted as written: the --mix-* rule below stops Pierre from fading them again. */
   --diffs-bg-addition-override: light-dark(
     color-mix(
       in srgb,
@@ -66,9 +66,9 @@
     var(--code-background) 85%,
     var(--diff-addition)
   );
-  /* Pierre resolves emphasis on the host, before the diff's overrides can inherit. */
-  /* Emphasis is drawn over the row tint, so the two together set how dark a changed word gets. */
-  /* Light emphasis stays above t3-light's readable syntax luminance floor. */
+  /* Pierre resolves emphasis on the host, before the diff's overrides can inherit.
+     It is drawn over the row tint; in light mode the two together must stay above t3-light's
+     readable syntax luminance floor. */
   --diffs-bg-addition-emphasis: light-dark(
     rgb(from var(--diffs-addition-base) r g b / 9%),
     rgb(
@@ -121,8 +121,8 @@
   color: var(--code-foreground) !important;
 }
 
-/* Pierre treats the row and number overrides as a mix target and keeps 80-91% of the code surface.
-   Keep none of it, so changed rows get the colors above as written. */
+/* Pierre mixes the row and number overrides into the code surface again. These undocumented
+   variables are the share of the surface it keeps; recheck them when bumping @pierre/diffs. */
 :is([data-line], [data-no-newline], [data-gutter-buffer], [data-column-number]):is(
   [data-line-type="change-addition"],
   [data-line-type="change-deletion"]
