@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { trimMessageText } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
@@ -33,8 +34,10 @@ import {
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
 import {
+  clearComposerDraft,
   type ComposerDraft,
   composerDraftsAtom,
+  flushComposerDrafts,
   forgetNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
@@ -176,10 +179,14 @@ export async function restoreUnsentNewChats(): Promise<void> {
   ]);
   if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
-  for (const [key, { newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
+  for (const [key, { text, newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
     if (!newChatFromCache || !newChat) continue;
     if (appAtomRegistry.get(creationStartedAtom(newChat))) {
       forgetNewChatTarget(key);
+      // A kill during the send can leave its text here too; anything else is a follow-up.
+      if (appAtomRegistry.get(threadPendingMessageAtom(key))?.text === trimMessageText(text)) {
+        clearComposerDraft(key);
+      }
       continue;
     }
     if (!newChatPicks) continue;
@@ -439,6 +446,8 @@ export async function startNewChat(input: {
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */
 export function resetNewChat(sent: NewChatDraft): void {
   forgetNewChatTarget(`${sent.environmentId}:${sent.threadId}`);
+  // The outbox already holds the chat; a kill before the delayed save would bring the draft back.
+  void flushComposerDrafts();
   // A draft opened since is the user's next thread; only the one sent is replaced.
   if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
   appAtomRegistry.set(
