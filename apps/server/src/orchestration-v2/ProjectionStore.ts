@@ -13700,7 +13700,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT t.thread_id, json_remove(t.payload_json, ${unusedSweepPaths}) AS payload_json,
               t.updated_at,
               r.run_id AS latest_run_id,
-              r.status AS latest_run_status,
+              -- A run held in the queue must not hide the failure that held it.
+              CASE WHEN r.status = 'queued' THEN (
+                SELECT presented.status FROM orchestration_v2_projection_runs presented
+                WHERE presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
+              ) ELSE r.status END AS latest_run_status,
               r.requested_at AS latest_run_requested_at,
               json_extract(r.payload_json, '$.startedAt') AS latest_run_started_at,
               r.completed_at AS latest_run_completed_at,
