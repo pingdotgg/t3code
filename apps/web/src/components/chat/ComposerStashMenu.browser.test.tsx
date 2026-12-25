@@ -189,3 +189,22 @@ it("shows a listed model mention in a stashed prompt as its slug and leaves othe
     .element(stash().getByRole("button", { name: /Compare/ }))
     .toHaveTextContent("Compare gpt-6.1 with (anthropic/opus). on data model:a/b");
 });
+
+it("keeps a listed model's full text inside a fenced code block of a stashed prompt", () => {
+  const code = `${formatComposerModelMention("codex", "gpt-6.1")} x`;
+  const rows = ["```", "~~~"].map(
+    (fence) =>
+      stashEntrySnippet(
+        {
+          id: "code",
+          createdAt: "2026-10-01T00:00:00.000Z",
+          prompt: `${fence}yaml\n${code}\n${fence}`,
+          attachments: [],
+          droppedImageNames: [],
+        },
+        undefined,
+        new Set([modelMentionKey("codex", "gpt-6.1")]),
+      ).text,
+  );
+  expect(rows).toEqual([`\`\`\`yaml ${code} \`\`\``, `~~~yaml ${code} ~~~`]);
+});
