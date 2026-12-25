@@ -1020,6 +1020,53 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     ),
   );
 
+  // regression: #26156 the user's own Codex config can refuse a symlinked cwd while loading AGENTS.md
+  it.effect(
+    "loads a thread in the physical folder when Codex refuses its symlinked workspace",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-codex-symlink-" });
+        const alias = `${root}/alias`;
+        yield* fileSystem.makeDirectory(`${root}/physical`);
+        yield* fileSystem.symlink(`${root}/physical`, alias);
+        const runtimePolicy = { ...CODEX_TEST_RUNTIME_POLICY, cwd: alias };
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "symlinked-workspace-load",
+          runtimePolicy,
+          client: {
+            onRequest: (_method, params, _controller, fallback) =>
+              (params as { readonly cwd?: string } | undefined)?.cwd === alias
+                ? Effect.fail(
+                    new CodexError.CodexAppServerRequestError({
+                      code: -32603,
+                      errorMessage: `error creating thread: failed to load AGENTS.md instructions: writable root ${alias} contains symlink component ${alias}; symlinked writable roots are not supported.`,
+                    }),
+                  )
+                : fallback(),
+          },
+        });
+        const providerThread = thread.currentProviderThread();
+        yield* harness.session.resumeThread({ providerThread, runtimePolicy });
+        yield* harness.session.forkThread({
+          sourceProviderThread: providerThread,
+          targetThreadId: ThreadId.make("thread-symlink-fork"),
+          runtimePolicy,
+        });
+        const physical = yield* fileSystem.realPath(`${root}/physical`);
+        assert.deepEqual(
+          controller
+            .requests()
+            .filter(({ method }) => /^thread\/(start|resume|fork)$/.test(method))
+            .map(({ method, params }) => [method, (params as { readonly cwd?: string }).cwd]),
+          ["thread/start", "thread/resume", "thread/fork"].flatMap((method) => [
+            [method, alias],
+            [method, physical],
+          ]),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>
     Effect.gen(function* () {
