@@ -1117,18 +1117,24 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     ],
   );
 
+  const galleryRef = useRef(gallery);
+  useEffect(() => {
+    galleryRef.current = gallery;
+  }, [gallery]);
+
   const onImagePress = useCallback(
     (href: string) => {
+      const currentGallery = galleryRef.current;
       const resolved = resolveMessageMedia(href, "", mediaContext);
       if (resolved.kind === "environment-image") {
-        openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
+        openImageInPreview(navigation, threadRef.environmentId, currentGallery, href, {
           title: resolved.title,
           resource: resolved.resource,
         });
         return;
       }
       if (resolved.kind === "direct-image") {
-        openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
+        openImageInPreview(navigation, threadRef.environmentId, currentGallery, href, {
           title: resolved.title,
           ...(resolved.forgeResource
             ? { resource: resolved.forgeResource }
@@ -1150,7 +1156,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       }
       onLinkPress(href);
     },
-    [gallery, m, mediaContext, navigation, onLinkPress, threadRef.environmentId],
+    [m, mediaContext, navigation, onLinkPress, threadRef.environmentId],
   );
 
   const renderImage = useCallback(

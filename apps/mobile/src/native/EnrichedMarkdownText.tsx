@@ -286,18 +286,22 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     () => enrichedTextLinkRegex(props.skills, props.models),
     [props.skills, props.models],
   );
+  const globalTextLinkRegex = useMemo(
+    () => (textLinkRegex ? new RegExp(textLinkRegex.source, "gu") : null),
+    [textLinkRegex],
+  );
   // Recognized text links are added as the text is drawn, so
   // onLinksChange never reports them. Joined so a streaming tick keeps the value.
   const textLinkKey = useMemo(
     () =>
-      textLinkRegex
-        ? [...new Set(markdown.match(new RegExp(textLinkRegex.source, "gu")) ?? [])].join("\n")
-        : "",
-    [markdown, textLinkRegex],
+      globalTextLinkRegex ? [...new Set(markdown.match(globalTextLinkRegex) ?? [])].join("\n") : "",
+    [markdown, globalTextLinkRegex],
   );
-  const linkUrls = textLinkKey
-    ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])]
-    : parsedLinkUrls;
+  const linkUrls = useMemo(
+    () =>
+      textLinkKey ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])] : parsedLinkUrls,
+    [parsedLinkUrls, textLinkKey],
+  );
   const { linkVariants, linkPillContent } = useEnrichedLinkVariants(linkUrls, props, fileHrefs);
   const linkRecognition = useMemo(() => ({ text: textLinkRegex ?? undefined }), [textLinkRegex]);
   const [activeMenu, setActiveMenu] = useState<{
