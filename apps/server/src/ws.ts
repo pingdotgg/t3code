@@ -205,6 +205,8 @@ import {
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
   loadOlderSettledThreadsPage,
+  EncodedArchivedShellSnapshot,
+  encodeArchivedShellSnapshot,
   loadShellSnapshotParts,
   guardShellChains,
   shellStreamItemFromEnrichmentRefresh,
@@ -1246,8 +1248,13 @@ function projectFileFailureContext(
 
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
+const archivedShellSnapshotRpc = Array.from(WsRpcGroup.requests.values()).find(
+  (rpc) => rpc._tag === ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
+)!;
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
-const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
+const ServerWsRpcGroup = WsRpcGroup.omit(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot)
+  .add(archivedShellSnapshotRpc.setSuccess(EncodedArchivedShellSnapshot))
+  .middleware(RpcInstrumentation.RpcInstrumentation);
 
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
@@ -3704,17 +3711,18 @@ const layerWsRpc = (
         const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
           "ws.orchestrationV2.getArchivedShellSnapshot",
         )(
-          function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
+          function* ({ range, ...input }: OrchestrationV2GetArchivedShellSnapshotInput) {
+            if (range !== undefined) {
+              return yield* threadManagement.getArchivedRange({ ...input, range });
+            }
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
               readThreads: threadManagement.readArchivedThreads(input),
-              // The answer that listed this range already named the projects.
-              listProjects:
-                input.range === undefined ? projectStore.listShells() : Effect.succeed([]),
+              listProjects: projectStore.listShells(),
               latestSequence: applicationEvents.latestApplicationSequence,
             });
             const enriched = yield* enrichProjectShells(projects);
-            return {
+            return yield* encodeArchivedShellSnapshot({
               schemaVersion: threads.schemaVersion,
               snapshotSequence,
               projects: enriched.projects,
@@ -3722,7 +3730,7 @@ const layerWsRpc = (
               ...(threads.older.length === 0 ? {} : { older: threads.older }),
               ...(input.compactShell === true ? { compactShell: true as const } : {}),
               ...(input.compactIds === true ? { idTable: true as const } : {}),
-            } as const;
+            });
           },
           Effect.mapError(
             (cause) =>

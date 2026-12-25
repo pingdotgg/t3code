@@ -708,6 +708,17 @@ export interface OrchestratorV2Shape {
   readonly listArchivedThreadRanges: (
     newest: number,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2ArchivedThreadRange>, OrchestratorV2Error>;
+  readonly readArchivedRange: (range: OrchestrationV2ArchivedThreadRange) => Effect.Effect<
+    {
+      readonly snapshotSequence: number;
+      readonly decode: Effect.Effect<
+        ReadonlyArray<OrchestrationV2ThreadShell>,
+        OrchestratorV2Error
+      >;
+      readonly unchanged?: Effect.Effect<boolean>;
+    },
+    OrchestratorV2Error
+  >;
   readonly readShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<
@@ -21596,6 +21607,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
+    readArchivedRange: Effect.fn("OrchestratorV2.readArchivedRange")(function (range) {
+      return projectionStore.readArchivedRange(range).pipe(
+        Effect.mapError(shellProjectionError),
+        Effect.map((read) => ({
+          ...read,
+          decode: Effect.mapError(read.decode, shellProjectionError),
+        })),
+      );
+    }),
     readShellSnapshot: Effect.fn("OrchestratorV2.readShellSnapshot")(function (options) {
       return projectionStore
         .readShellSnapshot(options)

@@ -56,6 +56,42 @@ export const readOnly = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect
     restore(Effect.provideService(effect, ReadOnly, restore)),
   );
 
+interface DigestedRead {
+  readonly sql: string;
+  readonly params: ReadonlyArray<unknown>;
+  readonly digest: string;
+}
+
+const Digested = Context.Reference<Array<DigestedRead> | undefined>(
+  "@t3tools/shared/nodeSqliteClient/Digested",
+  { defaultValue: () => undefined },
+);
+const sameRows = new WeakMap<
+  SqlConnection.Connection,
+  (reads: ReadonlyArray<DigestedRead>) => Effect.Effect<boolean, SqlError.SqlError>
+>();
+
+/**
+ * Runs `reads` with a later check whether the same statements still return the same rows. The
+ * reader worker compares digests, so an unchanged answer costs the event loop no rows. `unchanged`
+ * is absent when the reads did not run on a reader. Choosing a statement must depend on earlier rows only.
+ */
+export const repeatable = Effect.fnUntraced(function* <A, E, R>(
+  sql: Client.SqlClient,
+  reads: Effect.Effect<A, E, R>,
+) {
+  const digested: Array<DigestedRead> = [];
+  const value = yield* Effect.provideService(reads, Digested, digested);
+  if (digested.length === 0) return { value };
+  const unchanged = Effect.scoped(
+    Effect.flatMap(
+      sql.reserve,
+      (connection) => sameRows.get(connection)?.(digested) ?? Effect.succeed(false),
+    ),
+  );
+  return { value, unchanged: readOnly(unchanged) };
+});
+
 interface Acquired {
   readonly connection: "writer" | "reader";
   readonly lockWaitMs: number;
@@ -209,6 +245,7 @@ const incrementalVacuum = /^\s*PRAGMA\s+incremental_vacuum\s*\(\s*[1-9]\d{0,3}\s
 const workerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
+const { createHash } = require("node:crypto");
 const describe = (error) => ({
   message: String(error && error.message ? error.message : error),
   code: error && error.code,
@@ -243,6 +280,32 @@ const prepare = (sql, cached) => {
   statements.set(sql, entry);
   return entry;
 };
+// Digests cover the statement, so one value stands for both the read and its rows.
+const digestOf = (query) => createHash("sha256").update(JSON.stringify([query.sql, query.params]));
+const confirmed = new Map();
+const isSame = (reads, canceled) => {
+  const key = reads.map((read) => read.digest).join();
+  db.exec("BEGIN");
+  try {
+    // Changes with every commit of another connection, and a read-only one never commits itself.
+    const version = db.prepare("PRAGMA data_version").get().data_version;
+    if (confirmed.get(key) === version) return true;
+    for (const read of reads) {
+      if (canceled()) return false;
+      const { statement } = prepare(read.sql, true);
+      statement.setReadBigInts(false);
+      if (statement.setReturnArrays) statement.setReturnArrays(false);
+      const hash = digestOf(read);
+      for (const row of statement.all(...read.params)) hash.update(JSON.stringify(row));
+      if (hash.digest("base64") !== read.digest) return false;
+    }
+    if (confirmed.size >= 1000) confirmed.clear();
+    confirmed.set(key, version);
+    return true;
+  } finally {
+    db.exec("COMMIT");
+  }
+};
 parentPort.on("message", (request) => {
   if (request.type === "close") {
     // Closing lets SQLite checkpoint and remove the WAL, which terminating would skip.
@@ -266,6 +329,11 @@ parentPort.on("message", (request) => {
     }
     for (const savepoint of savepoints) db.exec(savepoint);
     const canceled = () => workerData.readOnly && Atomics.load(received, 1);
+    if (request.reads) {
+      parentPort.postMessage({ id, rows: [isSame(request.reads, canceled)] });
+      return;
+    }
+    const hash = request.digest ? digestOf(request) : undefined;
     let rows = [];
     let bytes = 0;
     let pendingBatch = false;
@@ -309,6 +377,7 @@ parentPort.on("message", (request) => {
           bytes = 0;
           pendingBatch = true;
         }
+        hash?.update(JSON.stringify(row));
         rows.push(row);
         count++;
         bytes += rowBytes;
@@ -321,7 +390,7 @@ parentPort.on("message", (request) => {
       atomic = false;
     }
     if (counts) parentPort.postMessage({ id, rows, counts });
-    else parentPort.postMessage({ id, rows: canceled() ? [] : rows });
+    else parentPort.postMessage({ id, rows: canceled() ? [] : rows, digest: hash?.digest("base64") });
   } catch (error) {
     // A step that throws leaves its statement active; an active write blocks every later COMMIT.
     try {
@@ -389,7 +458,12 @@ interface WorkerStatement {
 }
 
 type WorkerRequest =
-  | (WorkerStatement & { readonly values: boolean; readonly raw: boolean })
+  | (WorkerStatement & {
+      readonly values: boolean;
+      readonly raw: boolean;
+      readonly digest?: boolean;
+    })
+  | { readonly reads: ReadonlyArray<DigestedRead> }
   | { readonly batch: ReadonlyArray<WorkerStatement>; readonly atomic?: boolean };
 
 interface WorkerFailure {
@@ -408,6 +482,7 @@ type WorkerReply =
       readonly id: number;
       readonly rows: ReadonlyArray<any>;
       readonly more?: boolean;
+      readonly digest?: string;
       readonly counts?: ReadonlyArray<number>;
     }
   | {
@@ -647,6 +722,18 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             : Effect.fail(failedWith({ message: stoppedMessage }, "execute"));
         }
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
+        const digested =
+          options.role === "reader" && "sql" in input
+            ? Context.get(fiber.context, Digested)
+            : undefined;
+        // Other result shapes keep an empty digest, which never matches.
+        const digest =
+          digested !== undefined &&
+          "sql" in input &&
+          input.cached &&
+          !input.values &&
+          !input.raw &&
+          !safeIntegers;
         const reply = Effect.callback<ReadonlyArray<any>, SqlError.SqlError>((resume) => {
           const id = nextRequestId++;
           // A late batch acknowledgment in slot 0 must not clear the cancellation flag in slot 1.
@@ -658,6 +745,13 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             resume: (reply) => {
               if ("error" in reply)
                 return resume(Effect.fail(failedWith(reply.error, reply.error.operation)));
+              if ("sql" in input) {
+                digested?.push({
+                  sql: input.sql,
+                  params: input.params,
+                  digest: reply.digest ?? "",
+                });
+              }
               if (!reply.counts) return resume(Effect.succeed(reply.rows));
               let offset = 0;
               return resume(
@@ -678,6 +772,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             safeIntegers,
             ...input,
             cached,
+            digest,
             received,
             savepoints: [...pendingSavepoints],
           };
@@ -780,6 +875,11 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         return Stream.die(new UnsupportedNodeSqliteOperationError());
       },
     });
+    if (options.role === "reader") {
+      sameRows.set(connection, (reads) =>
+        Effect.map(request({ reads }), ([same]) => same === true),
+      );
+    }
     current = { worker, connection, started };
     return current;
   };

@@ -24,7 +24,7 @@ import {
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Actor,
-  type OrchestrationV2ArchivedThreadRange,
+  OrchestrationV2ArchivedThreadRange,
   type OrchestrationV2Command,
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2GetTurnItemResult,
@@ -47,13 +47,15 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
-import type {
-  ActiveThreadListEntry,
-  ProjectionRecordField,
-  ProjectionRecordFilter,
-  ProjectionRecords,
-  ShellSnapshotOptions,
+import {
+  type ActiveThreadListEntry,
+  ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+  type ProjectionRecordField,
+  type ProjectionRecordFilter,
+  type ProjectionRecords,
+  type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
+import { encodeArchivedShellSnapshot, type EncodedArchivedShellSnapshot } from "./ShellStream.ts";
 import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
@@ -537,11 +539,11 @@ export interface ThreadManagementServiceShape {
   readonly listActiveThreadPage: Orchestrator.OrchestratorV2["Service"]["listActiveThreadPage"];
   readonly listOlderSettledThreads: Orchestrator.OrchestratorV2["Service"]["listOlderSettledThreads"];
   /**
-   * Reads one part of the archive, or all of it. `older` lists the ranges after the `newest` threads.
+   * Reads the `newest` archived threads and lists the ranges of `older` ones, or reads all of them.
    * The returned decode runs after the caller's transaction, like that of `readShellSnapshot`.
    */
   readonly readArchivedThreads: (
-    part: Pick<OrchestrationV2GetArchivedShellSnapshotInput, "newest" | "range">,
+    part: Pick<OrchestrationV2GetArchivedShellSnapshotInput, "newest">,
   ) => Effect.Effect<
     Effect.Effect<
       OrchestrationV2ThreadShellSnapshot & {
@@ -550,6 +552,18 @@ export interface ThreadManagementServiceShape {
       Orchestrator.OrchestratorV2Error
     >,
     Orchestrator.OrchestratorV2Error
+  >;
+  /**
+   * The encoded answer for one of those ranges. Archived threads rarely change, so it is kept and
+   * sent again, with the sequence of its first read, while the database still holds the same rows.
+   */
+  readonly getArchivedRange: (
+    input: Pick<OrchestrationV2GetArchivedShellSnapshotInput, "compactShell" | "compactIds"> & {
+      readonly range: OrchestrationV2ArchivedThreadRange;
+    },
+  ) => Effect.Effect<
+    EncodedArchivedShellSnapshot,
+    Orchestrator.OrchestratorV2Error | Schema.SchemaError
   >;
   readonly readShellSnapshot: (
     options?: Pick<ShellSnapshotOptions, "location" | "familyOf" | "worktreePath" | "threadIds">,
@@ -736,6 +750,12 @@ const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 
+const encodeArchivedRange = Schema.encodeSync(
+  Schema.fromJsonString(OrchestrationV2ArchivedThreadRange),
+);
+/** Covers 25,000 archived threads. */
+const MAX_ARCHIVED_RANGE_ANSWERS = 100;
+
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -755,6 +775,12 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  // One at a time, so refreshing a large archive leaves the other database readers to everyone else.
+  const archivedRangeChecks = yield* Semaphore.make(1);
+  const archivedRangeAnswers = new Map<
+    string,
+    { readonly answer: EncodedArchivedShellSnapshot; readonly unchanged: Effect.Effect<boolean> }
+  >();
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -2665,17 +2691,44 @@ const make = Effect.gen(function* () {
     listOlderSettledThreads: orchestrator.listOlderSettledThreads,
     readArchivedThreads: Effect.fn("ThreadManagementService.readArchivedThreads")(function* ({
       newest,
-      range,
     }) {
       const ranges =
-        range !== undefined || newest === undefined
-          ? []
-          : yield* orchestrator.listArchivedThreadRanges(newest);
+        newest === undefined ? [] : yield* orchestrator.listArchivedThreadRanges(newest);
       const decode = yield* orchestrator.readShellSnapshot({
         location: "archive",
-        archivedRange: range ?? ranges[0],
+        archivedRange: ranges[0],
       });
       return Effect.map(decode, (snapshot) => ({ ...snapshot, older: ranges.slice(1) }));
+    }),
+    getArchivedRange: Effect.fn("ThreadManagementService.getArchivedRange")(function* (input) {
+      const compactShell = input.compactShell === true;
+      const compactIds = input.compactIds === true;
+      const key = `${compactShell} ${compactIds} ${encodeArchivedRange(input.range)}`;
+      const kept = archivedRangeAnswers.get(key);
+      if (kept !== undefined && (yield* archivedRangeChecks.withPermits(1)(kept.unchanged))) {
+        // Last in the map means used last.
+        archivedRangeAnswers.delete(key);
+        archivedRangeAnswers.set(key, kept);
+        return kept.answer;
+      }
+      const read = yield* orchestrator.readArchivedRange(input.range);
+      const answer = yield* encodeArchivedShellSnapshot({
+        schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+        snapshotSequence: read.snapshotSequence,
+        projects: [],
+        threads: yield* read.decode,
+        ...(compactShell ? { compactShell } : {}),
+        ...(compactIds ? { idTable: true } : {}),
+      });
+      archivedRangeAnswers.delete(key);
+      if (read.unchanged !== undefined) {
+        const [leastRecent] = archivedRangeAnswers.keys();
+        if (leastRecent !== undefined && archivedRangeAnswers.size >= MAX_ARCHIVED_RANGE_ANSWERS) {
+          archivedRangeAnswers.delete(leastRecent);
+        }
+        archivedRangeAnswers.set(key, { answer, unchanged: read.unchanged });
+      }
+      return answer;
     }),
     readShellSnapshot: orchestrator.readShellSnapshot,
     getThreadShell: orchestrator.getThreadShell,

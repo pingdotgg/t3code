@@ -3817,6 +3817,10 @@ it.effect("reads the archive in ranges without decoding threads outside them", (
       [2, 3],
     );
     assert.sameDeepMembers(parts.flat(), [...whole]);
+    // The store in memory has no reader that could compare a later read.
+    const range = yield* store.readArchivedRange(ranges[1]!);
+    assert.sameDeepMembers([...(yield* range.decode)], [...parts[1]!]);
+    assert.isUndefined(range.unchanged);
     // One range holds an archive of at most the asked size.
     assert.deepEqual(yield* store.listArchivedThreadRanges(5), [{ through: place("e") }]);
 
@@ -3828,6 +3832,41 @@ it.effect("reads the archive in ranges without decoding threads outside them", (
       [id("a"), id("c")],
     );
     assert.isTrue(Exit.isFailure(yield* Effect.exit(read(ranges[1]))));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("archiving a thread moves only the range next to the newest threads", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = DateTime.makeUnsafe(Date.UTC(2026, 9, 1));
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:archive-order",
+        makeThread(ThreadId.make("thread:archive-order"), now, { archivedAt: now }),
+      ),
+    );
+    const archive = (first: number, last: number) => sql`
+      WITH RECURSIVE place(n) AS (
+        SELECT ${first} UNION ALL SELECT n + 1 FROM place WHERE n < ${last}
+      )
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+        interaction_mode, created_at, updated_at, archived_at, payload_json
+      )
+      SELECT printf('archived-%04d', n), project_id, title, default_provider, provider_instance_id,
+        runtime_mode, interaction_mode, created_at, updated_at,
+        printf('2026-11-01T%02d:%02d:%02d.000Z', n / 3600, n / 60 % 60, n % 60), payload_json
+      FROM orchestration_v2_projection_threads, place
+      WHERE thread_id = 'thread:archive-order'`;
+    yield* archive(1, 599);
+    const ends = Effect.map(store.listArchivedThreadRanges(50), (ranges) =>
+      ranges.map(({ through }) => through.threadId),
+    );
+    const settled = ["archived-0500", "archived-0250", "thread:archive-order"];
+    assert.deepEqual(yield* ends, ["archived-0550", ...settled]);
+    yield* archive(600, 600);
+    assert.deepEqual(yield* ends, ["archived-0551", ...settled]);
   }).pipe(Effect.provide(layerTest)),
 );
 
