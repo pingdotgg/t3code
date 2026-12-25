@@ -643,10 +643,11 @@ function pairKeylessCandidates(
 
     // Pass 2: deterministic augmenting paths guarantee maximum-cardinality matching across asymmetric
     // lead/lag bounds and mixed model-less records while preserving follows-first as the tie-break.
+    // Reuse visitedSteps across failed searches until the matching changes to avoid O(n^3) rescanning.
     if (matchedCount < sortedGens.length && matchedCount < sortedSteps.length) {
+      const visitedSteps = new Uint8Array(sortedSteps.length);
       for (let start = 0; start < sortedGens.length; start += 1) {
         if (matchedStepPosForGen[start]! >= 0) continue;
-        const visitedSteps = new Uint8Array(sortedSteps.length);
         const augment = (gPos: number): boolean => {
           const gen = records[sortedGens[gPos]!]!;
           const genTime = gen.record.timestampMs;
@@ -677,7 +678,10 @@ function pairKeylessCandidates(
           }
           return false;
         };
-        if (augment(start)) matchedCount += 1;
+        if (augment(start)) {
+          matchedCount += 1;
+          visitedSteps.fill(0);
+        }
       }
     }
 
@@ -713,9 +717,16 @@ function pairKeylessCandidates(
       const sPos = matchedStepPosForGen[gPos]!;
       if (sPos >= 0) {
         const stepIndex = sortedSteps[sPos]!;
+        const gen = records[genIndex]!;
+        const stepCandidate = records[stepIndex]!;
+        // Anchor paired key identity to the generation's timestamp (unless only the step has higher quality)
+        // so re-pairing a generation to a different step across DB snapshots cannot shift its key.
+        const keyTimestampMs =
+          stepCandidate.timestampQuality > gen.timestampQuality
+            ? stepCandidate.record.timestampMs
+            : gen.record.timestampMs;
         emittedCalls.push({
-          timestampMs: bestCandidateTime(records[genIndex]!, records[stepIndex]!).record
-            .timestampMs,
+          timestampMs: keyTimestampMs,
           kind: KEYLESS_CALL_KIND.paired,
           indices: [genIndex, stepIndex],
         });

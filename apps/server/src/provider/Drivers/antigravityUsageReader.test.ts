@@ -852,6 +852,7 @@ describe("readAntigravityUsage", () => {
           ...protoNumber(3, 15),
         ];
         const windowUsage = [...protoNumber(2, 500), ...protoNumber(3, 50)];
+        const augUsage = [...protoNumber(2, 610), ...protoNumber(3, 61)];
         const dir2 = yield* tempDir;
         yield* seedDatabase(path.join(dir2, "model-and-window.db"), (db) =>
           Effect.gen(function* () {
@@ -919,7 +920,6 @@ describe("readAntigravityUsage", () => {
             ]);
             // Asymmetric lead/lag augmenting-path case: gens at 0s and 6s with steps at -1s and 1s
             // must pair (G0, S-1) and (G6, S1) => 2 records, not 3.
-            const augUsage = [...protoNumber(2, 610), ...protoNumber(3, 61)];
             yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
               4,
               new Uint8Array(
@@ -955,9 +955,82 @@ describe("readAntigravityUsage", () => {
           }),
         );
         const edgeRecords = records(yield* readAntigravityUsage(dir2, 0));
-        assert.strictEqual(
-          edgeRecords.filter((record) => record.totals.uncachedInputTokens === 610).length,
-          2,
+        assert.deepStrictEqual(
+          edgeRecords
+            .filter((record) => record.totals.uncachedInputTokens === 610)
+            .map((record) => record.timestampMs)
+            .sort((a, b) => a - b),
+          [1780259999000, 1780260001000],
+        );
+
+        // Cross-snapshot stability across augmenting-path re-pairing:
+        // Snapshot A has (G0@0s, S1@+1s); Snapshot B adds G6@6s and S-1@-1s so G0 re-pairs to S-1.
+        // Reading both snapshots must still emit 2 records (not 3).
+        const reassignA = yield* tempDir;
+        const reassignB = yield* tempDir;
+        yield* seedDatabase(path.join(reassignA, "reassign-session.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, augUsage),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780260000))),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([
+                ...protoBytes(9, augUsage),
+                ...protoBytes(8, protoNumber(1, 1780260001)),
+              ]),
+            ]);
+          }),
+        );
+        yield* seedDatabase(path.join(reassignB, "reassign-session.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, augUsage),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780260000))),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              1,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, augUsage),
+                  ...protoBytes(9, protoBytes(4, protoNumber(1, 1780260006))),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([
+                ...protoBytes(9, augUsage),
+                ...protoBytes(8, protoNumber(1, 1780259999)),
+              ]),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              1,
+              new Uint8Array([
+                ...protoBytes(9, augUsage),
+                ...protoBytes(8, protoNumber(1, 1780260001)),
+              ]),
+            ]);
+          }),
+        );
+        assert.deepStrictEqual(
+          records(yield* readAntigravityUsage([reassignA, reassignB], 0))
+            .map((record) => record.timestampMs)
+            .sort((a, b) => a - b),
+          [1780259999000, 1780260001000],
         );
         assert.strictEqual(
           edgeRecords.filter((record) => record.totals.uncachedInputTokens === 333).length,
