@@ -31467,6 +31467,54 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("keeps a workflow member's command when Claude moves it to the background", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const harness = yield* makeWorkflowHarness;
+      const command = "cd /repo\nvp run build";
+      yield* fileSystem.writeFileString(
+        NodePath.join(harness.transcriptDir, "agent-a1.jsonl"),
+        memberAssistantLine("line-build", "msg_a1", [
+          { type: "tool_use", id: "toolu_a1_build", name: "Bash", input: { command } },
+        ]),
+      );
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-workflow-member-background"),
+          text: "Run the alpha workflow.",
+          attachments: [],
+        }),
+      );
+      yield* launchWorkflow({ harness, snapshotUuid: "00000000-0000-4000-8000-000000001395" });
+      const threadId = workflowMemberEvents(harness.events, 1)[0]?.subagent.childThreadId;
+      const item = memberThreadItems(harness.events, threadId).find(
+        ({ type }) => type === "command_execution",
+      );
+      assert.isDefined(item);
+
+      const launched = [
+        F.taskStarted({
+          taskId: "member-build",
+          toolUseId: "toolu_a1_build",
+          description: command,
+          isBackgrounded: false,
+          taskType: "local_bash",
+        }),
+        F.bgTasksChanged([
+          { task_id: "member-build", task_type: "local_bash", description: command },
+        ]),
+      ];
+      for (const frame of launched) yield* harness.offerAndWait(frame);
+      const published = () =>
+        publishedRoster(harness).find(({ taskId }) => taskId === "member-build");
+      yield* harness.until(() => published() !== undefined);
+      assert.deepInclude(published(), { command, itemId: item!.id, sourceThreadId: threadId! });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // Claude throttles full workflow snapshots; between them it sends only tool-count deltas.
   it.effect("shows a running workflow member's new transcript lines without another snapshot", () =>
     Effect.gen(function* () {
