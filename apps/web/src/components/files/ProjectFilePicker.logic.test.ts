@@ -29,4 +29,18 @@ describe("getProjectFilePickerMatches", () => {
       pathMatchIndices: [4, 6, 8, 9],
     });
   });
+
+  it("highlights whole Sinhala, Burmese, Thai, and Lao grapheme clusters", () => {
+    const entries = [
+      { kind: "file", path: "ශ්\u200dරී.md" },
+      { kind: "file", path: "ပါ.md" },
+      { kind: "file", path: "ค\u0e4d\u0e32.md" },
+      { kind: "file", path: "ຄ\u0ecd\u0eb2.md" },
+    ] as const;
+
+    assert.deepEqual(getProjectFilePickerMatches(entries, "ශ")[0]?.nameMatchIndices, [0, 1, 2, 3, 4]);
+    assert.deepEqual(getProjectFilePickerMatches(entries, "ပ")[0]?.nameMatchIndices, [0, 1]);
+    assert.deepEqual(getProjectFilePickerMatches(entries, "ค")[0]?.nameMatchIndices, [0, 1, 2]);
+    assert.deepEqual(getProjectFilePickerMatches(entries, "ຄ")[0]?.nameMatchIndices, [0, 1, 2]);
+  });
 });
