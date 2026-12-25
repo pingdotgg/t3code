@@ -2700,11 +2700,16 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
     const counted = number.textContent;
     number.textContent = format.count(Math.round(agentHours), locale);
     const least = headlineSize(vp);
-    let next = portrait ? least : Math.floor(least * 1.5);
-    const fits = () => {
-      title.style.fontSize = `${next}px`;
-      return words.scrollWidth <= words.clientWidth && text.offsetHeight <= h - top - bottom - 48;
+    const linesAt = (size: number) => {
+      title.style.fontSize = `${size}px`;
+      return Math.round(title.offsetHeight / size);
     };
+    const lines = linesAt(least);
+    let next = portrait ? least : Math.floor(least * 1.5);
+    const fits = () =>
+      linesAt(next) <= lines &&
+      words.scrollWidth <= words.clientWidth &&
+      text.offsetHeight <= h - top - bottom - 48;
     while (next > least && !fits()) next = Math.max(least, next - 2);
     title.style.fontSize = `${next}px`;
     number.textContent = counted;
