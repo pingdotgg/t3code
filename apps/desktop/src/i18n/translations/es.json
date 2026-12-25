@@ -24,6 +24,7 @@
   "2a1bb6d6e945a5e9": "Copiar detalles",
   "36376190a4b2e0fa": "Salir",
   "8ac85f6f6b935f15": "El servidor no escribió ninguna salida.",
+  "7ac6c5e098aabe51": "Se agotó el tiempo de espera de wslpath mientras esperaba una respuesta de WSL.",
   "4b99117c06a10209": ["Versión ", ["version"], ". Registros: ", ["logDir"]],
   "c7854618856ecd2f": ["Versión ", ["version"], ". T3 Code lo vuelve a intentar en segundo plano. Registros: ", ["logDir"]],
   "4f12f349194f1c68": "El backend de WSL sigue sin estar disponible",
@@ -54,6 +55,9 @@
     ["port"],
     "). Si lo inició por SSH una app de T3 Code en otra máquina, esa app lo reinicia: quita o desconecta allí ese entorno SSH, o cierra esa app. Después detén el servidor y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
+  "98f22d2462790e6b": "¿Desactivar el entorno local?",
+  "d477df43f982cd14": "El servicio en segundo plano ya está en ejecución, así que T3 Code no puede iniciar su propio servidor. El servicio seguirá en ejecución y puedes conectarte a él en Ajustes → Entornos.",
+  "ef38662af2745542": "Desactivar y abrir",
   "8d0e24a49eef1cd1": "Comprueba el servidor de desarrollo y vuelve a intentarlo.",
   "84da4a267b180590": "Compila la app web en esta carpeta. La ventana se recarga cuando aparece index.html.",
   "248cca9d2ff58753": "Frontend personalizado no disponible",

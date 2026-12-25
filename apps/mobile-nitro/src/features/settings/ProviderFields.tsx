@@ -1,6 +1,5 @@
+import type { ArgumentRow } from "@t3tools/client-runtime/argument-rows";
 import {
-  newProviderArgument,
-  type ProviderArgumentRow,
   type ProviderInstanceDraft,
   providerArgumentRows,
   type ProviderTextId,
@@ -24,10 +23,11 @@ import {
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { msg } from "gt-i18n";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { ArgumentsSection } from "./ArgumentsSection.tsx";
 import { ActionRow, ChoiceRow, FieldRow, ToggleRow } from "./controls.tsx";
 
 const HIDDEN_VALUE = "••••••••";
@@ -99,7 +99,7 @@ export function providerConfigSections(
     readonly problems: ReadonlySet<ProviderTextId>;
     readonly onOpenSecret: (setting: ProviderSecretSetting) => void;
     readonly onChangeText: (id: ProviderTextId, text: string) => void;
-    readonly onChangeArguments: (rows: ReadonlyArray<ProviderArgumentRow>) => void;
+    readonly onChangeArguments: (rows: ReadonlyArray<ArgumentRow>) => void;
     readonly onApply: (next: ProviderInstanceConfig) => void;
   },
 ): ReadonlyArray<ReactNode> {
@@ -113,6 +113,11 @@ export function providerConfigSections(
     const id: ProviderTextId = `config.${field.key}`;
     const managedReason = locks?.configKeys.has(field.key) ? locks.reason : undefined;
     const footer = footerOf(field.description, managedReason);
+    const problem = !props.problems.has(id)
+      ? undefined
+      : (draft.texts[id] ?? savedProviderText(instance, id)).trim() === "" && !field.secret
+        ? m(msg("Enter a value."))
+        : m(msg("Enter a valid value. It was not saved."));
     if (field.control === "switch") {
       return (
         <GroupedSection key={id} {...footer}>
@@ -150,7 +155,7 @@ export function providerConfigSections(
     if (field.secret) {
       const setting = providerConfigSecret(description, field);
       return (
-        <GroupedSection key={id} {...footer}>
+        <GroupedSection key={id} problem={problem} {...footer}>
           <SecretRow
             setting={setting}
             disabled={disabled}
@@ -161,14 +166,7 @@ export function providerConfigSections(
     }
     const saved = savedProviderText(instance, id);
     return (
-      <GroupedSection
-        key={id}
-        title={field.label}
-        problem={
-          props.problems.has(id) ? m(msg("Enter a valid value. It was not saved.")) : undefined
-        }
-        {...footer}
-      >
+      <GroupedSection key={id} title={field.label} problem={problem} {...footer}>
         <FieldRow
           key={`${draft.revision}:${saved}`}
           {...(field.placeholder === undefined ? {} : { placeholder: field.placeholder })}
@@ -193,52 +191,6 @@ export function providerConfigSections(
       onChange={props.onChangeArguments}
     />,
   ];
-}
-
-function ArgumentsSection(props: {
-  readonly rows: ReadonlyArray<ProviderArgumentRow>;
-  readonly revision: number;
-  readonly managedReason: string | undefined;
-  readonly locked: boolean;
-  readonly onChange: (rows: ReadonlyArray<ProviderArgumentRow>) => void;
-}) {
-  const m = useMessages();
-  const { rows, revision } = props;
-  const [addedKey, setAddedKey] = useState<string | null>(null);
-  const locked = props.locked || props.managedReason !== undefined;
-  const keyOf = (row: ProviderArgumentRow) => `${revision}:${row.id}`;
-  return (
-    <GroupedSection
-      title={m(msg("Arguments"))}
-      separated
-      {...footerOf(m(msg("One literal argument per row, in launch order.")), props.managedReason)}
-    >
-      {rows.map((row, index) => (
-        <FieldRow
-          key={keyOf(row)}
-          placeholder={m(msg`Argument ${{ number: index + 1 }}`)}
-          defaultValue={row.value}
-          verbatim
-          autoFocus={keyOf(row) === addedKey}
-          disabled={locked}
-          onRemove={() => props.onChange(rows.filter(({ id }) => id !== row.id))}
-          onChange={(value) =>
-            props.onChange(rows.map((entry) => (entry.id === row.id ? { ...entry, value } : entry)))
-          }
-        />
-      ))}
-      <ActionRow
-        icon="plus"
-        title={m(msg("Add argument"))}
-        disabled={locked}
-        onPress={() => {
-          const added = newProviderArgument();
-          setAddedKey(keyOf(added));
-          props.onChange([...rows, added]);
-        }}
-      />
-    </GroupedSection>
-  );
 }
 
 export function ProviderEnvironmentSection(props: {

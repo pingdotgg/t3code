@@ -167,7 +167,7 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 });
 
 describe("cooperative thread cache encoding", () => {
-  it.effect("reads a stored record's sequence from its head in both formats", () =>
+  it.effect("reads a stored record's cursor from its head in both formats", () =>
     Effect.gen(function* () {
       // Thread ids have no length cap, so the sequence can sit far into the record.
       const longId = ThreadId.make("a".repeat(1100));
@@ -183,15 +183,45 @@ describe("cooperative thread cache encoding", () => {
           expect(storedThreadIsOlderThan(raw, { snapshotSequence: 8 })).toBe(true);
           expect(storedThreadIsOlderThan(raw, { snapshotSequence: 7 })).toBe(false);
         }
-        // The full page completes a first look of its own sequence, never a newer one.
         const record = stored(projection);
         const raw = Option.getOrThrow(
+          yield* encode({ ...record, snapshot: { ...record.snapshot, eventLogId: "run-1" } }),
+        );
+        const isOlderThan = (snapshotSequence: number, eventLogId?: string) =>
+          storedThreadIsOlderThan(raw, {
+            snapshotSequence,
+            ...(eventLogId === undefined ? {} : { eventLogId }),
+          });
+        expect(isOlderThan(8, "run-1")).toBe(true);
+        expect(isOlderThan(6, "run-1")).toBe(false);
+        // A restored backup hands out lower sequences again, under a new id.
+        expect(isOlderThan(6, "run-2")).toBe(true);
+        // An older server sends no id, so only the sequence can tell.
+        expect(isOlderThan(6)).toBe(false);
+        // The full page completes a first look of its own sequence, never a newer one.
+        const look = Option.getOrThrow(
           yield* encode({ ...record, snapshot: { ...record.snapshot, firstLook: true } }),
         );
-        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 7 })).toBe(true);
-        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 6 })).toBe(false);
-        expect(storedThreadIsOlderThan(raw, { snapshotSequence: 7, firstLook: true })).toBe(false);
-        expect((yield* decodeStoredThreadSnapshot(raw)).snapshot.firstLook).toBe(true);
+        expect(storedThreadIsOlderThan(look, { snapshotSequence: 7 })).toBe(true);
+        expect(storedThreadIsOlderThan(look, { snapshotSequence: 6 })).toBe(false);
+        expect(storedThreadIsOlderThan(look, { snapshotSequence: 7, firstLook: true })).toBe(false);
+        expect((yield* decodeStoredThreadSnapshot(look)).snapshot.firstLook).toBe(true);
+        // Both marks sit in the head together, in this order.
+        const namedLook = Option.getOrThrow(
+          yield* encode({
+            ...record,
+            snapshot: { ...record.snapshot, eventLogId: "run-1", firstLook: true },
+          }),
+        );
+        expect(
+          storedThreadIsOlderThan(namedLook, { snapshotSequence: 7, eventLogId: "run-1" }),
+        ).toBe(true);
+        expect(
+          storedThreadIsOlderThan(namedLook, { snapshotSequence: 6, eventLogId: "run-1" }),
+        ).toBe(false);
+        expect(
+          storedThreadIsOlderThan(namedLook, { snapshotSequence: 6, eventLogId: "run-2" }),
+        ).toBe(true);
       }
       expect(storedThreadIsOlderThan(undefined, { snapshotSequence: 0 })).toBe(true);
       // A record whose sequence cannot be read is left for a reader to discard.

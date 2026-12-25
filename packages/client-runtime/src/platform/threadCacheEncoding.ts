@@ -218,22 +218,31 @@ interface EncodedRow {
 }
 
 /**
- * Whether a stored thread record is absent, older than `snapshot`, or its first look, without
- * decoding it. A record leads with its ids, then its snapshot's sequence and first look mark;
- * quotes inside an id are escaped, so the first match is those fields. A record with no readable
- * sequence is not older: a reader discards it.
+ * Whether a stored record is absent, older than `snapshot`, or its first look. It reads the head
+ * without decoding: ids (quotes escaped), then sequence, first look mark and event log id, in this
+ * order. A record with no readable sequence is left for a reader to discard. A restored backup
+ * reuses sequences, so those of two `eventLogId`s do not compare.
  */
 export function storedThreadIsOlderThan(
   raw: unknown,
-  snapshot: Pick<StoredThread["snapshot"], "snapshotSequence" | "firstLook">,
+  snapshot: Pick<StoredThread["snapshot"], "snapshotSequence" | "firstLook" | "eventLogId">,
 ): boolean {
   if (raw === undefined) return true;
   if (typeof raw !== "string") return false;
-  const stored = /"snapshot":\{"snapshotSequence":(\d+)(,"firstLook":true)?[,}]/.exec(raw);
+  const stored =
+    /"snapshot":\{"snapshotSequence":(\d+)(,"firstLook":true)?(?:,"eventLogId":"([^"\\]*)")?[,}]/.exec(
+      raw,
+    );
   if (stored === null) return false;
-  const sequence = Number(stored[1]);
+  const [, position, firstLook, eventLogId] = stored;
+  const sameLog =
+    eventLogId === undefined ||
+    snapshot.eventLogId === undefined ||
+    eventLogId === snapshot.eventLogId;
+  if (!sameLog) return true;
+  const sequence = Number(position);
   // On a quiet server the full page has the sequence of the first look it completes.
-  const completes = stored[2] !== undefined && snapshot.firstLook !== true;
+  const completes = firstLook !== undefined && snapshot.firstLook !== true;
   return completes ? sequence <= snapshot.snapshotSequence : sequence < snapshot.snapshotSequence;
 }
 

@@ -163,7 +163,7 @@ function commandOutputTail(text: string, lines: number) {
   for (let line = 0; line < lines && cut >= 0; line += 1) {
     cut = cut === 0 ? -1 : text.lastIndexOf("\n", cut - 1);
   }
-  const plain = terminalOutputPlainText(text.slice(cut + 1, end));
+  const plain = terminalOutputPlainText(text.slice(cut + 1, end)).replaceAll("\t", "    ");
   return { text: plain.slice(-OUTPUT_CHARS), clipped: cut >= 0 || plain.length > OUTPUT_CHARS };
 }
 
@@ -795,6 +795,7 @@ function BackgroundWorkLine(props: {
       {props.onClose ? (
         <Pressable
           onPress={props.onClose}
+          accessibilityTitle={m(msg("Close"))}
           layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
         >
           <Icon name="xmark" size={11} color={theme.secondary} />

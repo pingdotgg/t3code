@@ -96,6 +96,14 @@ export const makeCursorRunner = (
                   sendIndex,
                 });
               }
+              if (sendInput.onPromptReady !== undefined) {
+                yield* sendInput.onPromptReady.pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "run.start", cause }),
+                  ),
+                );
+              }
               const promptText =
                 typeof sendInput.message === "string" ? sendInput.message : sendInput.message.text;
               yield* emitDelta({

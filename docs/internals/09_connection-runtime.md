@@ -92,7 +92,7 @@ active connections stay manageable without extending the credential's lifetime.
   and skips a thread that has a reader or a resume snapshot: that state, not the saved copy, seeds
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
   store refused could be written over a newer copy. The store replaces only an absent or older
-  copy, checked at the write, because another tab can save in between.
+  copy, or one with another `eventLogId`, checked at the write, because another tab can save in between.
 - When one row update shows several stopped threads, as after a wake, the end of each loads in one
   request before any full page (`saveFirstLooks`). The rows trigger it, not the connection: most
   connections find nothing finished and must not pay for asking. A saved first look lacks the
