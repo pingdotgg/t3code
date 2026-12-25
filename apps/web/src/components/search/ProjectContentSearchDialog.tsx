@@ -4,6 +4,7 @@ import type { ProjectContentMatch } from "@t3tools/contracts/project";
 
 import { plural, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
+import { createStore, useStore } from "zustand";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
@@ -83,6 +84,77 @@ const scrollSelectedRowIntoView = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: "nearest" });
 };
 
+interface SearchSelectionState {
+  readonly generation: number;
+  readonly selectedIndex: number;
+  readonly scrollSelectionIntoView: boolean;
+}
+
+const createSearchSelection = () =>
+  createStore<SearchSelectionState>(() => ({
+    generation: 0,
+    selectedIndex: 0,
+    scrollSelectionIntoView: true,
+  }));
+
+type SearchSelectionStore = ReturnType<typeof createSearchSelection>;
+
+function ContentSearchMatchRow(props: {
+  readonly match: ProjectContentMatch;
+  readonly resultsGeneration: number;
+  readonly resultIndex: number;
+  readonly groupPath: string;
+  readonly lineNumberWidth: string;
+  readonly theme: ReturnType<typeof useRenderedAppearance>;
+  readonly canOpenMatches: boolean;
+  readonly selection: SearchSelectionStore;
+  readonly onOpenMatch: (match: ProjectContentMatch) => void;
+}) {
+  const isSelected = useStore(
+    props.selection,
+    (state) =>
+      (state.generation === props.resultsGeneration ? state.selectedIndex : 0) ===
+      props.resultIndex,
+  );
+  const shouldScroll = useStore(
+    props.selection,
+    (state) =>
+      (state.generation === props.resultsGeneration ? state.selectedIndex : 0) ===
+        props.resultIndex &&
+      (state.generation === props.resultsGeneration ? state.scrollSelectionIntoView : true),
+  );
+  return (
+    <button
+      type="button"
+      ref={shouldScroll ? scrollSelectedRowIntoView : undefined}
+      className={cn(
+        "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-xs hover:bg-accent/60 disabled:pointer-events-none",
+        isSelected &&
+          "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
+      )}
+      disabled={!props.canOpenMatches}
+      onMouseEnter={() => {
+        props.selection.setState({
+          generation: props.resultsGeneration,
+          selectedIndex: props.resultIndex,
+          scrollSelectionIntoView: false,
+        });
+      }}
+      onClick={() => props.onOpenMatch(props.match)}
+    >
+      <span
+        className="shrink-0 text-right tabular-nums text-muted-foreground/70"
+        style={{ width: props.lineNumberWidth }}
+      >
+        {props.match.lineNumber}
+      </span>
+      <span dir="ltr" className="min-w-0 flex-1 truncate whitespace-pre">
+        <HighlightedSearchLine match={props.match} path={props.groupPath} theme={props.theme} />
+      </span>
+    </button>
+  );
+}
+
 function OpenContentSearchDialog(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly target: ActiveProjectTarget;
@@ -97,8 +169,6 @@ function OpenContentSearchDialog(props: {
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [scrollSelectionIntoView, setScrollSelectionIntoView] = useState(true);
 
   const [visibleCount, setVisibleCount] = useState(VISIBLE_MATCH_WINDOW);
 
@@ -115,15 +185,13 @@ function OpenContentSearchDialog(props: {
   );
   const canOpenMatches = search.canReadFiles && !search.isPending && search.error === null;
   const matches = search.matches;
-  const [resultsFor, setResultsFor] = useState(matches);
-  if (resultsFor !== matches) {
-    setResultsFor(matches);
-    setSelectedIndex(0);
-    setScrollSelectionIntoView(true);
+  const [selection] = useState(createSearchSelection);
+  const [resultsState, setResultsState] = useState({ matches, generation: 0 });
+  const resultsGeneration =
+    resultsState.matches === matches ? resultsState.generation : resultsState.generation + 1;
+  if (resultsState.matches !== matches) {
+    setResultsState({ matches, generation: resultsGeneration });
     setVisibleCount(VISIBLE_MATCH_WINDOW);
-  }
-  if (selectedIndex >= visibleCount) {
-    setVisibleCount(selectedIndex + VISIBLE_MATCH_WINDOW);
   }
   const visibleMatches = matches.slice(0, visibleCount);
   const groups = groupContentMatches(visibleMatches);
@@ -199,20 +267,37 @@ function OpenContentSearchDialog(props: {
         placeholder: gt`Search in ${{ project: target.projectName }}`,
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          const currentState = selection.getState();
+          const currentIndex =
+            currentState.generation === resultsGeneration ? currentState.selectedIndex : 0;
           if (event.key === "ArrowDown" && matches.length > 0) {
             event.preventDefault();
-            setScrollSelectionIntoView(true);
-            setSelectedIndex((current) => (current + 1) % matches.length);
+            const nextIndex = (currentIndex + 1) % matches.length;
+            if (nextIndex >= visibleCount) {
+              setVisibleCount(nextIndex + VISIBLE_MATCH_WINDOW);
+            }
+            selection.setState({
+              generation: resultsGeneration,
+              selectedIndex: nextIndex,
+              scrollSelectionIntoView: true,
+            });
           } else if (event.key === "ArrowUp" && matches.length > 0) {
             event.preventDefault();
-            setScrollSelectionIntoView(true);
-            setSelectedIndex((current) => (current - 1 + matches.length) % matches.length);
+            const nextIndex = (currentIndex - 1 + matches.length) % matches.length;
+            if (nextIndex >= visibleCount) {
+              setVisibleCount(nextIndex + VISIBLE_MATCH_WINDOW);
+            }
+            selection.setState({
+              generation: resultsGeneration,
+              selectedIndex: nextIndex,
+              scrollSelectionIntoView: true,
+            });
           } else if (event.key === "Enter") {
             if (!canOpenMatches) {
               event.preventDefault();
               return;
             }
-            const match = matches[selectedIndex];
+            const match = matches[currentIndex];
             if (match) {
               event.preventDefault();
               openMatch(match);
@@ -266,7 +351,7 @@ function OpenContentSearchDialog(props: {
           <div className="py-2">
             {groups.map((group) => (
               <section className="pb-2" key={group.path}>
-                <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover/95 px-3 text-xs backdrop-blur-sm">
+                <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover px-3 text-xs">
                   <PierreEntryIcon
                     pathValue={group.path}
                     kind="file"
@@ -284,40 +369,18 @@ function OpenContentSearchDialog(props: {
                   </span>
                 </div>
                 {group.matches.map(({ match, resultIndex }) => (
-                  <button
-                    type="button"
+                  <ContentSearchMatchRow
                     key={`${match.path}:${match.lineNumber}:${resultIndex}`}
-                    ref={
-                      scrollSelectionIntoView && resultIndex === selectedIndex
-                        ? scrollSelectedRowIntoView
-                        : undefined
-                    }
-                    className={cn(
-                      "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-xs hover:bg-accent/60 disabled:pointer-events-none",
-                      resultIndex === selectedIndex &&
-                        "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
-                    )}
-                    disabled={!canOpenMatches}
-                    onMouseEnter={() => {
-                      setScrollSelectionIntoView(false);
-                      setSelectedIndex(resultIndex);
-                    }}
-                    onClick={() => openMatch(match)}
-                  >
-                    <span
-                      className="shrink-0 text-right tabular-nums text-muted-foreground/70"
-                      style={{ width: lineNumberWidth }}
-                    >
-                      {match.lineNumber}
-                    </span>
-                    <span dir="ltr" className="min-w-0 flex-1 truncate whitespace-pre">
-                      <HighlightedSearchLine
-                        match={match}
-                        path={group.path}
-                        theme={renderedAppearance}
-                      />
-                    </span>
-                  </button>
+                    match={match}
+                    resultsGeneration={resultsGeneration}
+                    resultIndex={resultIndex}
+                    groupPath={group.path}
+                    lineNumberWidth={lineNumberWidth}
+                    theme={renderedAppearance}
+                    canOpenMatches={canOpenMatches}
+                    selection={selection}
+                    onOpenMatch={openMatch}
+                  />
                 ))}
               </section>
             ))}
