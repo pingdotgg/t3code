@@ -10,6 +10,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -206,16 +207,22 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
     /** Forgets a removed environment's sign-ins, which its profile keeps on disk. Main thread only. */
     fun clearData(environmentId: String) {
       if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
-      // Emptied, not deleted: deleting a profile throws while a WebView still uses it.
-      val profile = ProfileStore.getInstance().getProfile(profileName(environmentId)) ?: return
+      val store = ProfileStore.getInstance()
+      val name = profileName(environmentId)
+      // Deletes everything, but throws once this launch has opened the profile.
+      if (runCatching { store.deleteProfile(name) }.isSuccess) return
+      store.getProfile(name)?.let { emptyProfile(it) }
+    }
+
+    private fun emptyProfile(profile: Profile) {
       if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
         WebStorageCompat.deleteBrowsingData(profile.webStorage) {}
-        return
+      } else {
+        // Older WebViews: this leaves service workers and Cache Storage behind.
+        profile.webStorage.deleteAllData()
+        profile.cookieManager.removeAllCookies(null)
+        profile.cookieManager.flush()
       }
-      // Older WebViews: this leaves service workers and Cache Storage behind.
-      profile.webStorage.deleteAllData()
-      profile.cookieManager.removeAllCookies(null)
-      profile.cookieManager.flush()
     }
   }
 }
