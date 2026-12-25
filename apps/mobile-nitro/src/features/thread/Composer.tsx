@@ -1463,7 +1463,11 @@ export const Composer = memo(function Composer(props: {
       text: reviewComments.text,
       attachments: references,
       ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
-      ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
+      ...(approvals.length > 0
+        ? { followUp: "steer" as const, redirectsApproval: true }
+        : followUp
+          ? { followUp }
+          : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),

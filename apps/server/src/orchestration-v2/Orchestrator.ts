@@ -9300,34 +9300,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // A person's later message must not overtake their earlier one that has to wait. One they
-    // queued on purpose, or a steer parked until this turn is ready, holds nothing back.
+    // queued on purpose, or a steer parked until this turn is ready, holds nothing back. A
+    // redirect answers the approval the turn was blocked on, so it never waits.
     if (
       (command.deliveryIntent === "auto" || command.deliveryIntent === "steer") &&
       command.createdBy === "user" &&
       command.scheduledTaskId === undefined &&
-      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
-    ) {
-      const waitingMessageIds = new Set(
-        projection.runs.flatMap((run) =>
+      command.redirectsApproval !== true &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
+      projection.runs.some(
+        (run) =>
           run.status === "queued" &&
           run.queueHeld !== true &&
           run.explicitQueue !== true &&
-          run.steerWhenReadyRunId === undefined
-            ? [run.userMessageId]
-            : [],
-        ),
-      );
-      if (
-        waitingMessageIds.size > 0 &&
-        projection.messages.some(
-          (message) =>
-            waitingMessageIds.has(message.id) &&
-            message.createdBy === "user" &&
-            message.scheduledTaskId === undefined,
-        )
-      ) {
-        dispatchMode = { type: "queue_after_active" };
-      }
+          run.steerWhenReadyRunId === undefined &&
+          projection.messages.some(
+            (message) =>
+              message.id === run.userMessageId &&
+              message.createdBy === "user" &&
+              message.scheduledTaskId === undefined,
+          ),
+      )
+    ) {
+      dispatchMode = { type: "queue_after_active" };
     }
     // An explicit restart that Stop reached has only its start left, so it
     // queues behind the stopping run like any other start.

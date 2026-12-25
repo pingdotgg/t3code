@@ -800,6 +800,28 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  it.effect(
+    "a message that redirects a declined approval passes the user's waiting command",
+    () => {
+      const target = Thread.ref("approval-redirect");
+      const composer = { deliveryIntent: "steer" } as const;
+      return story(
+        Story.runningTurn(target, "first"),
+        Story.when(Thread.send(target, "/context", composer)),
+        Story.emit(Provider.approvalRequest(target, { id: "redirected" })),
+        Story.when(Thread.respond(target, "redirected", { decision: "decline" })),
+        Story.call(Provider.respondToRuntimeRequest, { threadId: target, decision: "decline" }),
+        Story.succeed(Provider.respondToRuntimeRequest),
+        Story.when(
+          Thread.send(target, "use the other path", { ...composer, redirectsApproval: true }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: target, text: "use the other path" }),
+        Story.succeed(Provider.steerTurn),
+        Story.runs(target, ["running", "queued"]),
+      );
+    },
+  );
+
   it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
     const target = Thread.ref("queued-turn-fairness");
     const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
