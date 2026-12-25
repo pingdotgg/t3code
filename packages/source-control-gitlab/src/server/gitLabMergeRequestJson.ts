@@ -2346,10 +2346,10 @@ export function decodeMergeRequestFileStatsJson(raw: string): Result.Result<
 }
 
 /**
- * One cheap read that tells a watch whether anything it reports on changed. Edits to comments
- * older than the newest 100 are missed here and left to the watch's periodic full reread.
- * Finished job counts move whenever one job settles while its pipeline still runs, and bridge
- * jobs are read because their downstream pipelines are checks of their own.
+ * One cheap read that tells a watch whether anything it reports on changed. Current approvers and
+ * approval/withdrawal system notes move remarks while other system activity is ignored; edits to
+ * comments older than the newest 100 notes are left to the periodic full reread. Finished job
+ * counts and bridge pipelines are read because they settle while their statuses still run.
  */
 export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
   project(fullPath: $fullPath) {
@@ -2367,8 +2367,14 @@ export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: I
         }
       }
       userNotesCount
-      notes(filter: ONLY_COMMENTS, last: 100) {
-        nodes { lastEditedAt lastEditedBy { username } resolved }
+      approvedBy(first: 100) {
+        nodes { username }
+      }
+      notes(last: 100) {
+        nodes {
+          system body createdAt author { username }
+          lastEditedAt lastEditedBy { username } resolved
+        }
       }
     }
   }
@@ -2378,6 +2384,24 @@ const PipelineIdentitySchema = Schema.Struct({ id: Schema.String, status: Schema
 const JobCountSchema = Schema.NullOr(Schema.Struct({ count: Schema.Int }));
 // GitLab's connection `count` stops at its default limit and answers `limit + 1` above it.
 const JOB_COUNT_LIMIT = 1000;
+
+const WatchFingerprintNoteSchema = Schema.Struct({
+  system: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  body: Schema.optional(Schema.NullOr(Schema.String)),
+  createdAt: Schema.optional(Schema.NullOr(Schema.String)),
+  author: Schema.optional(
+    Schema.NullOr(Schema.Struct({ username: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+  lastEditedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  lastEditedBy: Schema.optional(
+    Schema.NullOr(Schema.Struct({ username: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+  resolved: Schema.optional(Schema.NullOr(Schema.Boolean)),
+});
+
+const WatchFingerprintApproverSchema = Schema.Struct({
+  username: Schema.optional(Schema.NullOr(Schema.String)),
+});
 
 const decodeMergeRequestWatchFingerprint = decodeJsonResult(
   Schema.Struct({
@@ -2415,18 +2439,17 @@ const decodeMergeRequestWatchFingerprint = decodeJsonResult(
                 }),
               ),
               userNotesCount: Schema.NullOr(Schema.Int),
-              notes: Schema.Struct({
-                nodes: Schema.Array(
-                  Schema.NullOr(
-                    Schema.Struct({
-                      lastEditedAt: Schema.NullOr(Schema.String),
-                      lastEditedBy: Schema.NullOr(
-                        Schema.Struct({ username: Schema.NullOr(Schema.String) }),
-                      ),
-                      resolved: Schema.NullOr(Schema.Boolean),
-                    }),
-                  ),
+              approvedBy: Schema.optional(
+                Schema.NullOr(
+                  Schema.Struct({
+                    nodes: Schema.optional(
+                      Schema.NullOr(Schema.Array(Schema.NullOr(WatchFingerprintApproverSchema))),
+                    ),
+                  }),
                 ),
+              ),
+              notes: Schema.Struct({
+                nodes: Schema.Array(Schema.NullOr(WatchFingerprintNoteSchema)),
               }),
             }),
           ),
@@ -2435,6 +2458,17 @@ const decodeMergeRequestWatchFingerprint = decodeJsonResult(
     }),
   }),
 );
+
+function approvalNoteFingerprint(
+  note: typeof WatchFingerprintNoteSchema.Type | null,
+): string | null {
+  if (note?.system !== true) return null;
+  const reviewState = APPROVAL_NOTE_REVIEW_STATES.get(note.body?.trim() ?? "");
+  if (reviewState === undefined) return null;
+  const author = trimmed(note.author?.username) ?? "";
+  const createdAt = trimmed(note.createdAt) ?? "";
+  return JSON.stringify([reviewState, author, createdAt]);
+}
 
 /** Null when GitLab returned no merge request, so the watch falls back to full reads. */
 export function decodeMergeRequestWatchFingerprintJson(
@@ -2447,9 +2481,22 @@ export function decodeMergeRequestWatchFingerprintJson(
   const mr = decoded.success.data.project?.mergeRequest;
   if (mr == null) return Result.succeed(null);
   const newestEdit = mr.notes.nodes.reduce((newest, note) => {
+    if (note?.system === true) return newest;
     const editedAt = textEditedAt(note);
     return editedAt !== null && editedAt > newest ? editedAt : newest;
   }, "");
+  const approvalNotes = mr.notes.nodes
+    .flatMap((note) => {
+      const key = approvalNoteFingerprint(note);
+      return key === null ? [] : [key];
+    })
+    .toSorted();
+  const approvers = (mr.approvedBy?.nodes ?? [])
+    .flatMap((approver) => {
+      const username = trimmed(approver?.username);
+      return username === null ? [] : [username];
+    })
+    .toSorted();
   const pipeline = mr.headPipeline;
   const jobCounts = [pipeline?.succeeded, pipeline?.failed, pipeline?.stopped].map(
     (jobs) => jobs?.count ?? null,
@@ -2470,6 +2517,10 @@ export function decodeMergeRequestWatchFingerprintJson(
     )
     .toSorted()
     .join(",");
+  // Approval and withdrawal system notes are remarks, unlike other system activity.
+  const remarks = [`${mr.userNotesCount ?? ""} ${newestEdit}`];
+  if (approvalNotes.length > 0) remarks.push(`approvals ${approvalNotes.join(",")}`);
+  if (approvers.length > 0) remarks.push(`approvers ${approvers.join(",")}`);
   return Result.succeed({
     status: [
       mr.state,
@@ -2482,7 +2533,7 @@ export function decodeMergeRequestWatchFingerprintJson(
       jobCounts.map((count) => count ?? "").join("/"),
       bridges,
     ].join(" "),
-    remarks: [mr.userNotesCount ?? "", newestEdit].join(" "),
+    remarks: remarks.join(" "),
     // GraphQL never asks GitLab to recheck mergeability. The REST detail read does, but only for
     // viewers who can update the merge request, so only they keep detail reads going until it settles.
     coversDetail:

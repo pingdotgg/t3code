@@ -13,6 +13,7 @@ import {
   decodeNotesJson,
   decodeListStatesJson,
   decodePipelineStageChecksJson,
+  MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY,
 } from "./gitLabMergeRequestJson.ts";
 
 function listJson(entries: ReadonlyArray<Record<string, unknown>>): string {
@@ -715,4 +716,77 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
     // A target branch moving on leaves merge_status at can_be_merged on fast-forward projects.
     expect(read({ detailedMergeStatus: "NEED_REBASE" })?.status).not.toBe(base?.status);
   });
+
+  it("selects approval system notes and current approvers in the watch query", () => {
+    const query = MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY;
+    expect(query).not.toContain("ONLY_COMMENTS");
+    expect(query).toContain("approvedBy(first: 100)");
+    expect(query).toContain("system body createdAt");
+  });
+
+  // Approvals and withdrawals are review remarks, unlike other system activity.
+  it("moves approvals and withdrawals into remarks but ignores other system activity", () => {
+    const base = read({});
+    const approval = (body: string, at = "2026-07-03T00:00:00Z", author = "reviewer") => ({
+      system: true,
+      body,
+      author: { username: author },
+      createdAt: at,
+      lastEditedAt: null,
+      lastEditedBy: null,
+      resolved: null,
+    });
+    const approved = read({
+      notes: { nodes: [approval("approved this merge request"), ...baseNotes()] },
+    });
+    const withdrawn = read({
+      notes: {
+        nodes: [
+          approval("approved this merge request", "2026-07-03T00:00:00Z"),
+          approval("unapproved this merge request", "2026-07-04T00:00:00Z"),
+          ...baseNotes(),
+        ],
+      },
+    });
+    const otherSystem = read({
+      notes: { nodes: [approval("added 1 commit"), ...baseNotes()] },
+    });
+    const approver = read({ approvedBy: { nodes: [{ username: "reviewer" }] } });
+    const reorderedApprovers = read({
+      approvedBy: { nodes: [{ username: "reviewer" }, { username: "alice" }] },
+    });
+    const reversedApprovers = read({
+      approvedBy: { nodes: [{ username: "alice" }, { username: "reviewer" }] },
+    });
+    const secondApprover = read({
+      approvedBy: {
+        nodes: [{ username: "reviewer" }, { username: "alice" }, { username: "bilal" }],
+      },
+    });
+
+    expect(approved?.remarks).not.toBe(base?.remarks);
+    expect(withdrawn?.remarks).not.toBe(approved?.remarks);
+    expect(withdrawn?.remarks).not.toBe(base?.remarks);
+    expect(otherSystem?.remarks).toBe(base?.remarks);
+    expect(otherSystem?.status).toBe(base?.status);
+    expect(approver?.remarks).not.toBe(base?.remarks);
+    expect(reorderedApprovers?.remarks).toBe(reversedApprovers?.remarks);
+    expect(secondApprover?.remarks).not.toBe(reorderedApprovers?.remarks);
+  });
 });
+
+function baseNotes() {
+  return [
+    {
+      lastEditedAt: "2026-07-02T00:00:00Z",
+      lastEditedBy: { username: "reviewer" },
+      resolved: false,
+    },
+    { lastEditedAt: null, lastEditedBy: null, resolved: null },
+    {
+      lastEditedAt: "2026-07-01T00:00:00Z",
+      lastEditedBy: { username: "reviewer" },
+      resolved: false,
+    },
+  ];
+}
