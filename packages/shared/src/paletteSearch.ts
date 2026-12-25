@@ -1215,6 +1215,7 @@ function matchSearchFields(
   let notWhole = false;
   let strong = true;
   let contextOnly = true;
+  let primaryMeaningful = false;
   for (let tokenIndex = 0; tokenIndex < preparedTokens.length; tokenIndex++) {
     const token = preparedTokens[tokenIndex]!;
     let best = 0;
@@ -1257,6 +1258,7 @@ function matchSearchFields(
     strong &&= atWordStart;
     if (inContent && !(fillerOptional && token.isFiller)) contextOnly = false;
     if (hasTokenPrimary) {
+      if (!token.isFiller) primaryMeaningful = true;
       if (!hasSinglePrimary && primaryRanges === null) {
         hasSinglePrimary = true;
         singlePrimaryStart = tokenPrimaryStart;
@@ -1302,6 +1304,7 @@ function matchSearchFields(
   } else {
     resolvedRanges = EMPTY_RANGES;
   }
+  if (fillerOptional && !primaryMeaningful) resolvedRanges = EMPTY_RANGES;
   return {
     quality,
     wholeWords: !notWhole,
