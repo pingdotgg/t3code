@@ -67,7 +67,10 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
+  linkedAdminDir,
+  REMOVAL_MARK,
   removeLinkedWorktree,
+  undoStoppedRemoval,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
@@ -1502,13 +1505,15 @@ const make = Effect.gen(function* () {
         nestedCheckouts: ReadonlySet<string> = new Set(),
       ) {
         const gitlinks: Gitlink[] = [];
-        const reason =
+        const moved =
           (yield* worktreePathReason(checkoutPath)) ??
-          ((yield* branchChanged(checkoutPath, undefined))
-            ? "repository or branch changed"
-            : null) ??
-          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks));
-        if (reason !== null) return { keep: reason, force: false, bytes: null };
+          ((yield* branchChanged(checkoutPath, undefined)) ? "repository or branch changed" : null);
+        if (moved !== null) return { keep: moved, force: false, bytes: null };
+        // Its missing files would count as local changes and keep it forever.
+        const adminDir = Option.getOrNull(yield* linkedAdminDir(checkoutPath));
+        if (adminDir !== null) yield* undoStoppedRemoval(checkoutPath, adminDir);
+        const changes = yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks);
+        if (changes !== null) return { keep: changes, force: false, bytes: null };
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
           checkoutPath,
           true,
@@ -2255,6 +2260,16 @@ const make = Effect.gen(function* () {
         }
         if (!eligible) return yield* keepNotDue(notDueReason);
         const mergedHead = detached ? head.commitSha : undefined;
+        // Its missing files would count as local changes and keep it forever.
+        const stoppedAdminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
+        if (
+          stoppedAdminDir !== null &&
+          (yield* fs.exists(path.join(stoppedAdminDir, REMOVAL_MARK)))
+        )
+          yield* withWorkspaceLease(
+            worktreePath,
+            undoStoppedRemoval(worktreePath, stoppedAdminDir),
+          );
         // A full status walks the whole checkout, so only a removable worktree pays for it.
         const changes = yield* localChangesReason(worktreePath, settings);
         if (changes !== null) {

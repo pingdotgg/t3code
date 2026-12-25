@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import { linkedAdminDir, REMOVAL_MARK, undoStoppedRemoval } from "../vcs/worktreeRemoval.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -171,6 +172,18 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         ),
       );
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const finishInterruptedRemoval = Effect.fn("restoreMissingWorktree.finishInterruptedRemoval")(
+    function* (worktreePath: string) {
+      const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
+      if (adminDir === null) return;
+      const interrupted = yield* fileSystem
+        .exists(path.join(adminDir, REMOVAL_MARK))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (interrupted) yield* undoStoppedRemoval(worktreePath, adminDir);
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
 
   const resolveRecreateBase = Effect.fn("restoreMissingWorktree.resolveRecreateBase")(function* (
     cwd: string,
@@ -272,6 +285,16 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
             ),
         })
         .pipe(
+          Effect.andThen(
+            Effect.forEach(
+              [
+                ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+                ...taskFolder.repositories.map((repository) => repository.worktreePath),
+              ],
+              finishInterruptedRemoval,
+              { discard: true },
+            ),
+          ),
           Effect.mapError((cause) =>
             cause._tag === "WorktreeRecreateNoBaseError"
               ? cause
@@ -281,7 +304,12 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
-    if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
+    if (exists && !leftover) {
+      return yield* finishInterruptedRemoval(worktreePath).pipe(
+        Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
+      );
+    }
+    if (!(yield* isManagedWorktreePath(worktreePath))) return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),

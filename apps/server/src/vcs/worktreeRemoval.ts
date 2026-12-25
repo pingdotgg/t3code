@@ -4,15 +4,20 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
 const STDERR_TAIL_CHARS = 2000;
+// Kept in the worktree's Git admin folder while its files move out, naming where they go. It
+// outlasts a killed server and leaves with the worktree.
+export const REMOVAL_MARK = "t3-removing";
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
@@ -52,12 +57,88 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
   );
 });
 
+/** A linked worktree's folder under its repository's `.git/worktrees`, read without Git. */
+export const linkedAdminDir = Effect.fn("WorktreeRemoval.linkedAdminDir")(function* (
+  worktreePath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
+    Effect.map((contents) =>
+      Option.map(Option.fromUndefinedOr(parseGitfileTarget(contents)), (target) =>
+        path.resolve(worktreePath, target),
+      ),
+    ),
+    Effect.catch(() => annexedAdminDir(worktreePath)),
+  );
+});
+
+/** Whether everything in `from` is now in `to`. What `to` already has is newer, so it stays. */
+const putBack = Effect.fnUntraced(function* (
+  from: string,
+  to: string,
+): Effect.fn.Return<boolean, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let emptied = true;
+  for (const { name, type } of yield* fileSystem.readDirectoryEntries(from)) {
+    const source = path.join(from, name);
+    const target = path.join(to, name);
+    const existing = yield* fileSystem.lstat(target).pipe(
+      Effect.map((info) => info.type),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+    );
+    if (existing === null) yield* fileSystem.rename(source, target);
+    else if (type !== "Directory" || existing !== "Directory" || !(yield* putBack(source, target)))
+      emptied = false;
+  }
+  if (emptied) yield* fileSystem.remove(from, { recursive: true });
+  return emptied;
+});
+
+/**
+ * Puts back the files of a removal that was killed while it moved them (see
+ * `worktreeContentsWorker.ts`). Hold the worktree's workspace lease: a running removal has the
+ * same mark. The worker finishes one folder before the next, so only the folders on one path are
+ * split and every other one returns in a single rename.
+ */
+export const undoStoppedRemoval = Effect.fn("WorktreeRemoval.undoStoppedRemoval")(function* (
+  worktreePath: string,
+  adminDir: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const mark = path.join(adminDir, REMOVAL_MARK);
+  const aside = yield* fileSystem
+    .readFileString(mark)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+  if (aside === null) return;
+  const root = yield* fileSystem.realPath(worktreePath);
+  // A mark cut short while it was written names no such folder, and nothing had moved yet.
+  if (
+    path.isAbsolute(aside) &&
+    path.basename(aside).startsWith(`${path.basename(root)}.removing-`) &&
+    (yield* fileSystem.exists(aside))
+  ) {
+    yield* Effect.logWarning("undoing a stopped worktree removal", { worktreePath, aside });
+    if (!(yield* putBack(aside, root)))
+      yield* Effect.logWarning("kept files a stopped worktree removal moved and that exist again", {
+        worktreePath,
+        aside,
+      });
+  }
+  yield* fileSystem.remove(mark, { force: true });
+});
+
 /**
  * Removing a worktree with `node_modules` in the server process would stall its other file I/O
  * for minutes. A child process removes the folder instead, or leaves it as it was and returns
  * why (see `removeWorktreeContents`).
  */
-const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktreePath: string) {
+const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
+  worktreePath: string,
+  mark: string,
+) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
@@ -73,6 +154,8 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
         ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
         "__remove-worktree-contents",
         worktreePath,
+        mark,
+        String(process.pid),
       ],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
@@ -248,6 +331,12 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
     );
   }
+  // Moving the rest aside as well would leave the first removal's files behind for good.
+  yield* undoStoppedRemoval(worktreePath, adminDir).pipe(
+    Effect.mapError((cause) =>
+      refuse(`failed to undo an earlier removal of '${worktreePath}'`, cause),
+    ),
+  );
   if (!input.force) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
     const boundEnv = { GIT_DIR: gitFile, GIT_WORK_TREE: worktreePath };
@@ -284,7 +373,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   }
 
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  const folderFailure = yield* removeFolder(worktreePath).pipe(
+  const folderFailure = yield* removeFolder(worktreePath, path.join(adminDir, REMOVAL_MARK)).pipe(
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
