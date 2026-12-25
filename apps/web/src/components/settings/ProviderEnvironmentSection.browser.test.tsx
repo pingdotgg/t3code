@@ -2,7 +2,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
+import { ProviderEnvironmentSection } from "./ProviderEnvironmentSection";
 
 const savedSecret = {
   name: "FAKE_API_KEY",
@@ -51,6 +51,27 @@ describe("ProviderEnvironmentSection saved secrets", () => {
       screen.getByRole("button", { name: "Remove environment variable RENAMED_KEY" }),
     );
     expect(onChange).toHaveBeenLastCalledWith([]);
+  });
+});
+
+describe("ProviderEnvironmentSection failed saves", () => {
+  it("keeps the edit, says it was not saved, and saves it on retry", async () => {
+    const saved = { name: "BASE_URL", value: "old", sensitive: false };
+    const onChange = vi.fn(async () => false);
+    await using screen = await render(
+      <ProviderEnvironmentSection environment={[saved]} onChange={onChange} />,
+    );
+    const status = screen.getByRole("status");
+
+    await userEvent.fill(screen.getByLabelText("Environment variable value 1"), "new");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status).toHaveTextContent("Not saved");
+    await expect.element(screen.getByLabelText("Environment variable value 1")).toHaveValue("new");
+
+    onChange.mockResolvedValue(true);
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onChange).toHaveBeenLastCalledWith([{ ...saved, value: "new", valueRedacted: false }]);
+    await expect.element(status).toHaveTextContent("Saved");
   });
 });
 
@@ -136,7 +157,7 @@ describe("ProviderEnvironmentSection external settings writes", () => {
       screen.getByRole("textbox", { name: "Environment variable name 1" }),
       "GAMMA",
     );
-    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
     await userEvent.type(screen.getByLabelText("Environment variable value 1"), "X");
     await screen.rerender(
       <ProviderEnvironmentSection

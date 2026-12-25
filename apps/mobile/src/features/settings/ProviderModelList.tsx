@@ -263,7 +263,7 @@ export function ProviderModelList(props: {
                   {builtIn.length === 0 ? null : (
                     <ListActionRow
                       icon={allBuiltInHidden ? "eye" : "eye.slash"}
-                      label={allBuiltInHidden ? gt`Enable all` : gt`Disable all`}
+                      label={allBuiltInHidden ? gt`Show all` : gt`Hide all`}
                       disabled={!canHide}
                       onPress={() => props.onHideAll(!allBuiltInHidden)}
                     />
@@ -397,7 +397,7 @@ function ModelRow(props: {
   const topRadius = lifted ? 12 : index === 0 ? LIST_SECTION_RADIUS : 0;
   const bottomRadius = lifted ? 12 : last ? LIST_SECTION_RADIUS : 0;
   const details = [
-    ...(model.name === model.slug ? [] : [model.slug]),
+    ...(model.name.toLowerCase() === model.slug.toLowerCase() ? [] : [model.slug]),
     ...describeModelCapabilities(model, props.flagMissingReasoning, m),
     ...(model.isCustom ? [gt({ context: "badge, user-added model" })`custom`] : []),
   ].join(" · ");
