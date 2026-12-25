@@ -1,3 +1,4 @@
+import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS } from "@t3tools/contracts/composerContext";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestCheck,
@@ -707,6 +708,90 @@ describe("adding a remark to the chat", () => {
 
     expect(kept("🇧🇩", 2).slice(-3)).toBe("xxx");
     expect(kept("👨‍👩‍👧", 3).slice(-3)).toBe("xxx");
+  });
+
+  it("brings an overview thread's replies along with its opening remark", () => {
+    const context = buildPullRequestCommentContext(pullRequest, {
+      kind: "thread",
+      thread: {
+        id: "t1",
+        path: null,
+        line: null,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments: [
+          remark("c1", "Does this skip the prompt?"),
+          {
+            ...remark("c2", "One concern remains."),
+            author: { login: "coderabbit", name: null, avatarUrl: null },
+          },
+        ],
+      },
+    });
+
+    expect(context && reviewCommentContextLabel(context)).toBe("#42 @octocat thread");
+    expect(context?.text).toBe(
+      "octocat: Does this skip the prompt?\ncoderabbit: One concern remains.",
+    );
+  });
+
+  it("sends a thread whole when it fits, and keeps the reply when its opening remark does not", () => {
+    const send = (opening: string) =>
+      buildPullRequestCommentContext(pullRequest, {
+        kind: "thread",
+        thread: {
+          id: "t1",
+          path: "src/app.ts",
+          line: 3,
+          side: "right",
+          isResolved: false,
+          isOutdated: false,
+          comments: [remark("c1", opening), remark("c2", "One concern remains.")],
+        },
+      });
+
+    const long = "x".repeat(5_000);
+    expect(send(long)?.text).toBe(`octocat: ${long}\noctocat: One concern remains.`);
+    expect(send("x".repeat(20_000))?.text).toMatch(
+      /x{5000}\.\.\.\noctocat: One concern remains\.$/u,
+    );
+  });
+
+  it("puts a remark's visible text ahead of its collapsed details", () => {
+    const context = buildPullRequestCommentContext(pullRequest, {
+      kind: "comment",
+      comment: remark(
+        "c1",
+        `<details title="open logs">\n<summary>Analysis chain</summary>\n\n${"script ".repeat(2_400)}\n</details>\n\nOne concern remains.`,
+      ),
+    });
+
+    expect(context?.text).toMatch(/^octocat: One concern remains\.\n\n<details title/u);
+  });
+
+  it("gives way to the newest replies when a thread outgrows what the composer sends", () => {
+    const comments = Array.from({ length: 20 }, (_, index) =>
+      remark(`c${index}`, `${index} ${"x".repeat(990)}`),
+    );
+    const context = buildPullRequestCommentContext(pullRequest, {
+      kind: "thread",
+      thread: {
+        id: "t1",
+        path: null,
+        line: null,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments,
+        nextCommentsCursor: "more",
+      },
+    });
+
+    expect(context?.text.length).toBeLessThanOrEqual(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS);
+    expect(context?.text).toMatch(/^octocat: 0 /u);
+    expect(context?.text).toMatch(/\n\(5 earlier replies omitted\.\)\noctocat: 6 /u);
+    expect(context?.text).toMatch(/octocat: 19 x+\.\.\.\n\(More replies are on the host/u);
   });
 
   it("drops a bot's bookkeeping so it cannot crowd the remark out of the bound", () => {
