@@ -36,7 +36,6 @@ export const es: Messages = {
     appOfTheYear: "App del año",
     sourceLink: "Roba nuestro código (legalmente)",
     screenshotAlt: "T2 Code ejecutando subagentes de Claude, Codex, Muse y Gemini en un mismo hilo",
-    endorsementsTitle: "Tolerado por más de {users} desarrolladores",
     harnessTitle: ["Trae tu propia", "suscripción."],
     googleSignIn: "Inicio de sesión con Google",
     browserSignIn: "Inicio de sesión en el navegador",

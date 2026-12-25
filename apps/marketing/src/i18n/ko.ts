@@ -37,7 +37,6 @@ export const ko: Messages = {
     appOfTheYear: "올해의 앱",
     sourceLink: "코드 훔쳐 가기(합법적으로)",
     screenshotAlt: "하나의 스레드에서 Claude, Codex, Muse, Gemini 서브에이전트를 실행 중인 T2 Code",
-    endorsementsTitle: "{users}명이 넘는 개발자가 나쁘지 않다고 합니다",
     harnessTitle: ["쓰던 구독", "그대로."],
     googleSignIn: "Google 로그인",
     browserSignIn: "브라우저 로그인",

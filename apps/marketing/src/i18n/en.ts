@@ -36,7 +36,6 @@ export const en = {
     appOfTheYear: "App of the Year",
     sourceLink: "Steal our code (legally)",
     screenshotAlt: "T2 Code running Claude, Codex, Muse, and Gemini subagents in one thread",
-    endorsementsTitle: "Tolerated by over {users} devs",
     harnessTitle: ["Bring your", "own sub."],
     googleSignIn: "Google sign-in",
     browserSignIn: "Browser sign-in",

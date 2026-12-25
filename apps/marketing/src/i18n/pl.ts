@@ -38,7 +38,6 @@ export const pl: Messages = {
     appOfTheYear: "Aplikacja roku",
     sourceLink: "Ukradnij nasz kod (legalnie)",
     screenshotAlt: "T2 Code uruchamiający subagenty Claude, Codex, Muse i Gemini w jednym wątku",
-    endorsementsTitle: "Tolerowany przez ponad {users} programistów",
     harnessTitle: ["Przynieś własną", "subskrypcję."],
     googleSignIn: "Logowanie Google",
     browserSignIn: "Logowanie w przeglądarce",

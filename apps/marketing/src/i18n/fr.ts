@@ -37,7 +37,6 @@ export const fr: Messages = {
     sourceLink: "Volez notre code (légalement)",
     screenshotAlt:
       "T2 Code exécutant des sous-agents Claude, Codex, Muse et Gemini dans un même fil",
-    endorsementsTitle: "Toléré par plus de {users} devs",
     harnessTitle: ["Apportez votre", "abonnement."],
     googleSignIn: "Connexion Google",
     browserSignIn: "Connexion dans le navigateur",

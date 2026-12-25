@@ -36,7 +36,6 @@ export const sv: Messages = {
     appOfTheYear: "Årets app",
     sourceLink: "Sno koden (lagligt)",
     screenshotAlt: "T2 Code kör subagenter från Claude, Codex, Muse och Gemini i samma tråd",
-    endorsementsTitle: "Tolererat av över {users} utvecklare",
     harnessTitle: ["Ta med eget", "abonnemang."],
     googleSignIn: "Inloggning med Google",
     browserSignIn: "Inloggning i webbläsaren",

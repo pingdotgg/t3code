@@ -37,7 +37,6 @@ export const de: Messages = {
     sourceLink: "Klau unseren Code (legal)",
     screenshotAlt:
       "T2 Code führt Subagenten von Claude, Codex, Muse und Gemini in einem Thread aus",
-    endorsementsTitle: "Toleriert von über {users} Devs",
     harnessTitle: ["Eigenes Abo", "mitbringen."],
     googleSignIn: "Google-Anmeldung",
     browserSignIn: "Anmeldung im Browser",

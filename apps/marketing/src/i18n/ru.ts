@@ -36,7 +36,6 @@ export const ru: Messages = {
     appOfTheYear: "Приложение года",
     sourceLink: "Украдите наш код (легально)",
     screenshotAlt: "T2 Code запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
-    endorsementsTitle: "Более {users} разработчиков не против",
     harnessTitle: ["Со своей", "подпиской."],
     googleSignIn: "Вход через Google",
     browserSignIn: "Вход в браузере",

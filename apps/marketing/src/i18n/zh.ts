@@ -36,7 +36,6 @@ export const zh: Messages = {
     appOfTheYear: "年度应用",
     sourceLink: "来偷我们的代码（合法地）",
     screenshotAlt: "T2 Code 在同一个线程中运行 Claude、Codex、Muse 和 Gemini 子智能体",
-    endorsementsTitle: "超过 {users} 名开发者觉得还行",
     harnessTitle: ["自带", "订阅。"],
     googleSignIn: "Google 登录",
     browserSignIn: "浏览器登录",

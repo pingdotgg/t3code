@@ -26,5 +26,4 @@ async function fetchGithubStars(): Promise<string> {
 
 export const MARKETING_STATS = {
   githubStars: await fetchGithubStars(),
-  users: "500,000",
 } as const;

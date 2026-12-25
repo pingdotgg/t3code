@@ -37,7 +37,6 @@ export const ptBR: Messages = {
     sourceLink: "Roube nosso código (legalmente)",
     screenshotAlt:
       "T2 Code executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
-    endorsementsTitle: "Tolerado por mais de {users} devs",
     harnessTitle: ["Traga sua própria", "assinatura."],
     googleSignIn: "Login com Google",
     browserSignIn: "Login no navegador",
