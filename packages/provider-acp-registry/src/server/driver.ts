@@ -771,7 +771,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     // Retains the last settled catalog so readiness stays populated after a probe clears live state.
     const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
     // The model a live session reported as current, kept after a fresh probe clears that session's
-    // configuration: the probe runs in an empty directory, which may not choose the same model.
+    // configuration: the probe runs in its own directory, which may not choose the same model.
     const lastLiveModelId = yield* Ref.make<string | null>(null);
     const forgetAcceptedCatalog = Ref.set(lastAcceptedCatalog, null).pipe(
       Effect.andThen(Ref.set(lastLiveModelId, null)),
