@@ -804,6 +804,14 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         auth: { type: "oauth-personal" },
         permissions,
       });
+
+      const broken = '{"permissions":{"deny":["command(rm)"]}';
+      yield* fs.writeFileString(settingsPath, broken);
+      const error = yield* prepareAntigravityProfile({
+        profileDirectory: temporaryDirectory,
+      }).pipe(Effect.flip);
+      expect(error.message).toContain(settingsPath);
+      expect(yield* fs.readFileString(settingsPath)).toBe(broken);
     }),
   );
 });

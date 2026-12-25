@@ -66,6 +66,7 @@ import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
   AntigravityHelperResourceError,
+  AntigravityProfileSettingsError,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
@@ -111,6 +112,7 @@ const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
 const isAntigravityHelperResourceError = Schema.is(AntigravityHelperResourceError);
+const isAntigravityProfileSettingsError = Schema.is(AntigravityProfileSettingsError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
@@ -677,7 +679,14 @@ export const AntigravityDriver: ProviderDriver<
                   detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
                   cause,
                 })
-              : cause,
+              : isAntigravityProfileSettingsError(cause.cause)
+                ? new ProviderSetupError({
+                    instanceId,
+                    operation: "start",
+                    detail: cause.cause.message,
+                    cause,
+                  })
+                : cause,
         ),
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
