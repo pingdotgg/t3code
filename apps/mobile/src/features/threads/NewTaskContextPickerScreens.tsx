@@ -1,5 +1,5 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -345,9 +345,7 @@ export function NewTaskBranchPickerRouteScreen() {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
           gt`Could not switch branch`,
-          gitCommandErrorDetail(error) ??
-            errorDisplayMessage(error, m) ??
-            gt`The branch could not be checked out.`,
+          errorDisplayMessage(error, m) ?? gt`The branch could not be checked out.`,
         );
       }
       return;

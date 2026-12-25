@@ -16,7 +16,8 @@ const isGitActionError = Schema.is(
 );
 
 // Toasts clamp to a line or a few, so a Git failure shows its detail and reason
-// rather than the message's internal operation and cwd prefix.
+// rather than the message's internal operation and cwd prefix. `errorDisplayMessage` and
+// `thrownErrorMessage` already apply this.
 export function gitCommandErrorDetail(error: unknown): string | null {
   if (isGitActionError(error)) return error.detail;
   if (!isGitCommandError(error)) return null;

@@ -1,4 +1,5 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   getNewProjectRepository,
   type NewProjectPublishTarget,
@@ -20,9 +21,9 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
 
 function errorMessage(error: unknown, m: M): string {
-  return error instanceof Error && error.message.trim().length > 0
-    ? error.message
-    : m(msg("An error occurred."));
+  return (
+    (error instanceof Error ? errorDisplayMessage(error, m) : null) ?? m(msg("An error occurred."))
+  );
 }
 
 export function useNewProject() {
