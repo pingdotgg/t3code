@@ -910,6 +910,48 @@ it.live("a chosen thread or task title names the branch without asking a model",
   ),
 );
 
+it.live("a new worktree's setup script starts on the branch the thread keeps", () =>
+  withGitRepo("launch-setup-branch-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const setupBranch = yield* Deferred.make<string>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        // A setup script that does not wait for the name always starts before it is ready.
+        generateBranchName: () =>
+          Deferred.await(setupBranch).pipe(
+            Effect.timeoutOption("1 second"),
+            Effect.as({ branch: "generated-branch" }),
+          ),
+        runSetup: ({ worktreePath }) =>
+          git
+            .execute({
+              operation: "launch-test",
+              cwd: worktreePath,
+              args: ["branch", "--show-current"],
+            })
+            .pipe(
+              Effect.orDie,
+              Effect.flatMap(({ stdout }) => Deferred.succeed(setupBranch, stdout.trim())),
+              Effect.as({ status: "no-script" as const }),
+            ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:setup-branch",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.thread.branch, "generated-branch");
+        assert.equal(yield* Deferred.await(setupBranch), settled.thread.branch);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("a custom generated branch name that is taken gets a free suffix", () =>
   withGitRepo("launch-custom-taken-", ({ repo, git }) =>
     Effect.gen(function* () {
