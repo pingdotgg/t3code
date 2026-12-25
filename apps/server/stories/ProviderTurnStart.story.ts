@@ -309,7 +309,7 @@ describe("Regressions: Provider turn startup", () => {
             driver,
             providerThreadId,
             providerSessionId: ProviderSessionId.make("import"),
-            nativeSessionLoadFailure: "request",
+            nativeSessionLoadFailed: true,
           }),
       ),
     ];

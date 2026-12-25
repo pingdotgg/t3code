@@ -1647,8 +1647,10 @@ export const layer: Layer.Layer<
               providerInstanceId: providerThread.providerInstanceId,
               nativeThreadId: initialNativeThreadId,
             });
+      // A subagent's provider thread derives the same id but records what it was forked from.
       const requireExistingSession =
         importedId !== undefined &&
+        providerThread.forkedFrom === null &&
         (providerThread.id === importedId ||
           providerThread.id ===
             IdAllocator.deriveReimportedProviderThread(importedId, projection.thread.id));
@@ -2913,14 +2915,15 @@ export const layer: Layer.Layer<
         resumedHandoffContext = undefined;
         resumedRetryHandoff = undefined;
         if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
-        // Another client is still writing to the native thread, or the provider may have
-        // resumed it without answering. A fresh session would split the conversation.
+        // Another client is still writing to the native thread, the provider may have resumed it
+        // without answering, or the user picked this session to import. A fresh session would split
+        // the conversation.
         if (
           resumed._tag === "Failure" &&
           (resumed.failure._tag === "ProviderAdapterThreadInUseError" ||
             (requireExistingSession &&
               resumed.failure._tag === "ProviderAdapterResumeThreadError" &&
-              resumed.failure.nativeSessionLoadFailure === "request") ||
+              resumed.failure.nativeSessionLoadFailed === true) ||
             outcomeUnknown(resumed.failure))
         ) {
           return yield* loadFromProvider(Effect.fail(resumed.failure));
@@ -3506,7 +3509,7 @@ export const layer: Layer.Layer<
             Effect.tapError((error) =>
               refusedBeforePrompt(error) ||
               (error._tag === "ProviderAdapterTurnStartError" &&
-                error.nativeSessionLoadFailure !== undefined)
+                error.nativeSessionLoadFailed === true)
                 ? Effect.all(
                     [
                       delivery.unsent,
@@ -3588,14 +3591,11 @@ export const layer: Layer.Layer<
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           error: ProviderAdapter.ProviderAdapterError,
         ) {
-          const failure =
-            error._tag === "ProviderAdapterTurnStartError"
-              ? error.nativeSessionLoadFailure
-              : undefined;
           if (
             resumeFellBack ||
-            failure === undefined ||
-            (requireExistingSession && failure === "request") ||
+            requireExistingSession ||
+            error._tag !== "ProviderAdapterTurnStartError" ||
+            error.nativeSessionLoadFailed !== true ||
             outcomeUnknown(error) ||
             !(yield* isCurrentAttemptInStatus("running")) ||
             (yield* hasPendingWork(runningProviderThread))

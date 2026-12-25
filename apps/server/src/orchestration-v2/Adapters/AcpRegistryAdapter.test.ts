@@ -2392,7 +2392,7 @@ describe("AcpRegistryAdapter", () => {
       const error = yield* reg.thread.startTurn("second").pipe(Effect.flip);
       assert.include(error, {
         _tag: "ProviderAdapterTurnStartError",
-        nativeSessionLoadFailure: "request",
+        nativeSessionLoadFailed: true,
       });
       const retry = yield* reg.thread.turn("retry").pipe(Effect.forkScoped);
       yield* Deferred.await(retryStarted);

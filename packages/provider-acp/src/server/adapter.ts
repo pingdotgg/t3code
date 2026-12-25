@@ -387,21 +387,23 @@ const refusedWithSessionIntact = (cause: unknown) =>
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
-const nativeSessionLoadFailure = (error: unknown): "request" | "connection" | undefined => {
-  if (
-    (isAcpRequestError(error) || Predicate.isTagged(error, "AcpTransportError")) &&
-    Predicate.hasProperty(error, "method") &&
-    (error.method === "session/load" || error.method === "session/resume")
-  )
-    return "request";
-  if (
-    Predicate.isTagged(error, "AcpTransportError") ||
-    Predicate.isTagged(error, "AcpProcessExitedError") ||
-    Predicate.isTagged(error, "AcpInputStreamEndedError")
-  )
-    return "connection";
-  return Predicate.hasProperty(error, "cause") ? nativeSessionLoadFailure(error.cause) : undefined;
-};
+const NATIVE_SESSION_LOAD_METHODS: ReadonlySet<unknown> = new Set([
+  "session/load",
+  "session/resume",
+]);
+
+// A lost connection names no method. Resuming and starting a turn both fail before the prompt, so
+// the load never finished.
+const ACP_CONNECTION_LOST_TAGS = [
+  "AcpTransportError",
+  "AcpProcessExitedError",
+  "AcpInputStreamEndedError",
+] as const;
+
+const nativeSessionLoadFailed = (error: unknown): boolean =>
+  (isAcpRequestError(error) && NATIVE_SESSION_LOAD_METHODS.has(error.method)) ||
+  ACP_CONNECTION_LOST_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
+  (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
 
 /** A prompt-steered turn spans several prompts, each reporting its own usage. */
 function addAcpUsage(
@@ -9948,6 +9950,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             started.initializeResult.agentCapabilities?.promptCapabilities?.image === true,
         });
 
+        // Loads the session as part of startup: loading it after a plain start would first create
+        // another one with session/new. A failed start leaves no process, so the next try restarts.
         const resumeRestartedRuntime = () =>
           runtime.start().pipe(Effect.onError(() => Ref.set(runtimeRestartRequired, true)));
 
@@ -11624,8 +11628,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* reportStartupPhase("launch");
           const resumeOnStart =
             input.requireExistingSession === true &&
-            sessionId === input.initialNativeThreadId &&
-            sessionId !== undefined;
+            sessionId !== undefined &&
+            sessionId === input.initialNativeThreadId;
           yield* Effect.gen(function* () {
             yield* spawnAcpRuntime(threadId, resumeOnStart ? sessionId : undefined);
             yield* wireAcpRuntimeHandlers(runtime, yield* Ref.get(runtimeCallbackGeneration));
@@ -12517,7 +12521,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
                     cause,
-                    nativeSessionLoadFailure: nativeSessionLoadFailure(cause),
+                    ...(nativeSessionLoadFailed(cause) ? { nativeSessionLoadFailed: true } : {}),
                     // The prompt is sent from a forked fiber, and its failures settle the turn
                     // instead of reaching here, so no prompt was sent when this fails.
                     ...(refusedWithSessionIntact(cause) ? { refusedBeforePrompt: true } : {}),
@@ -13129,7 +13133,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       providerSessionId: input.providerSessionId,
                       providerThreadId: threadInput.providerThread.id,
                       cause,
-                      nativeSessionLoadFailure: nativeSessionLoadFailure(cause),
+                      ...(nativeSessionLoadFailed(cause) ? { nativeSessionLoadFailed: true } : {}),
                     }),
                 ),
               ),
