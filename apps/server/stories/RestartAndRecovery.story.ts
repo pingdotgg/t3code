@@ -132,6 +132,27 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  it.effect("[#30206] runs a cut /compact again, then sends the message queued behind it", () => {
+    const t1 = Thread.ref("restart-compact");
+    return autoContinueStory(
+      Story.runningTurn(t1, "hello"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "/compact")),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.when(Thread.queue(t1, "queued follow-up")),
+      Story.runs(t1, ["completed", "running", "queued"]),
+
+      Story.reconcile("startup"),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "queued follow-up"),
+    );
+  });
+
   it.effect("does not continue a run the user already asked to stop before the restart", () => {
     const t1 = Thread.ref("restart-after-stop");
     return autoContinueStory(
