@@ -251,6 +251,7 @@ interface Wake {
   readonly children: Set<string>;
   readonly awaited: Set<string>;
   readonly needsUserAction: Set<string>;
+  readonly shellDirectories: Map<string, string>;
   /** Held shell launches whose end report arrived first; the report already cleared their status. */
   readonly ended: Map<
     string,
@@ -2396,7 +2397,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               (task) => task.taskId === info.id,
             );
             const held = wakeLaunchingShell(state, info.id);
-            const startedIn = shellInfo.get(info.id)?.directory;
+            const startedIn =
+              shellInfo.get(info.id)?.directory ?? held?.shellDirectories.get(info.id);
             shells.set(info.id, {
               state: owner,
               directory: startedIn ?? owner.directory,
@@ -3486,9 +3488,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ) {
             const known = shellInfo.get(shellId);
             const ended = replaying?.ended.get(shellId);
+            const recovered = shells.get(shellId);
+            const startedIn = known?.directory ?? replaying?.shellDirectories.get(shellId);
             shells.set(shellId, {
               state,
-              directory: known?.directory ?? ended?.directory ?? state.directory,
+              directory: startedIn ?? recovered?.directory ?? ended?.directory ?? state.directory,
+              directoryUnconfirmed:
+                startedIn === undefined && recovered?.directoryUnconfirmed === true,
               turn,
               toolId: event.data.id,
               tool,
@@ -3661,6 +3667,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         children: new Set(),
         awaited: new Set(),
         needsUserAction: new Set(),
+        shellDirectories: new Map(),
         ended: new Map(),
       };
       state.wakes.push(wake);
@@ -4121,6 +4128,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (event.type === "shell.created") {
         const sessionId = stringField(event.data.info.metadata, "sessionID");
         if (sessionId !== undefined && ownerOf(sessionId) !== undefined) {
+          // A queued launch can outlive both the bounded shell cache and its completion report.
+          if (event.location !== undefined) {
+            holderOf(sessionId)
+              ?.wakes.at(-1)
+              ?.shellDirectories.set(event.data.info.id, event.location.directory);
+          }
           shellInfo.set(event.data.info.id, {
             ...event.data.info,
             directory: event.location?.directory,
