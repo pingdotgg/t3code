@@ -764,9 +764,8 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
           const stdout = (yield* Ref.get(stdoutRef)) ?? "";
           const stderr = (yield* Ref.get(stderrRef)) ?? "";
           // A process ended by a signal has no exit code: reading it fails and names the signal.
-          const exitCode = Result.isSuccess(exited) ? Number(exited.success) : null;
           const status = Result.isSuccess(exited)
-            ? `code: ${String(exitCode)}`
+            ? `code: ${String(exited.success)}`
             : openCodeRuntimeErrorDetail(exited.failure.reason.cause);
           const reason = classifyStartupExit(stderr);
           yield* Deferred.fail(
@@ -781,7 +780,9 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
               ]
                 .filter(Boolean)
                 .join("\n\n"),
-              cause: { exitCode, stdout, stderr },
+              cause: Result.isSuccess(exited)
+                ? { exitCode: Number(exited.success), stdout, stderr }
+                : exited.failure,
             }),
           ).pipe(Effect.ignore);
         }),
