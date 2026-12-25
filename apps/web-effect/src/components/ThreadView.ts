@@ -1,3 +1,4 @@
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
 import { bidiTitle } from "../lib/bidi.ts";
 import { recallableComposerPrompt } from "../lib/recallablePrompt.ts";
@@ -5974,7 +5975,7 @@ type ThreadViewStep<R, L> = Component.Step<
  */
 const panelPathOf = (path: string, cwd: string) => {
   const relative = cwd.length > 0 ? workspaceRelativeFilePath(path, cwd) : null;
-  return relative === null || relative === "." ? path : relative;
+  return relative === null || relative === "." ? path : projectPanelPath(relative);
 };
 
 const opensFileLinksInDialog = (
