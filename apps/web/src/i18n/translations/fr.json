@@ -10845,8 +10845,6 @@
   "eca00c837b4b287f": ["Jeton ", ["host"]],
   "e35363e1e444e3b5": ["Aucun jeton enregistré ; le serveur utilise ", ["envVar"], " ou l’identifiant ", ["cliName"], "."],
   "5b477f9fe68cfe61": ["Enregistré pour ", ["hosts"], "."],
-  "386b078b44bca100": ["Aucun jeton enregistré sur ", ["environment"], " ; son serveur utilise ", ["envVar"], " ou l’identifiant ", ["cliName"], "."],
-  "6c12942d0279a08f": ["Enregistré sur ", ["environment"], " pour ", ["hosts"], "."],
   "915b8067988c0cf0": [
     "Un jeton enregistré ici est utilisé avant",
     " ",
@@ -10867,6 +10865,8 @@
   ],
   "c3b322e041dd88da": "Créer un jeton",
   "ded875ce84c22d60": "Jeton",
+  "e5e16df928a89be1": ["Aucun jeton enregistré sur ", { "i": 1, "v": "v" }, " ; son serveur utilise ", { "i": 2, "v": "v" }, " ou l’identifiant ", { "i": 3, "v": "v" }, "."],
+  "6386c90172c34ec2": ["Enregistré sur ", { "i": 1, "v": "v" }, " pour ", { "i": 2, "v": "v" }, "."],
   "64f07bc30640ed5c": "Les messages de commit ainsi que les titres et descriptions des pull requests suivent l’historique de chaque projet.",
   "ca81a81ea1106af9": "Préfixes Conventional Commits, avec des titres et descriptions de pull request courts.",
   "7a065a0adc81854f": "Vos instructions guident les messages de commit ainsi que les titres et descriptions des pull requests.",

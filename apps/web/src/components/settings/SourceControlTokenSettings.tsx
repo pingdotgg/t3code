@@ -16,6 +16,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { textDirection } from "../../textDirection";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -64,6 +65,10 @@ export function SourceControlTokenSettings({
   const savedHosts = Object.entries(tokens)
     .filter(([, value]) => hasToken(value))
     .map(([saved]) => saved);
+  const environmentName =
+    environmentLabel === undefined ? null : (
+      <bdi dir={textDirection(environmentLabel)}>{environmentLabel}</bdi>
+    );
   const sourceKey = JSON.stringify([normalizedHost, savedToken ?? ""]);
   const draft =
     pending?.key === sourceKey ? pending.draft : isSecretReference(savedToken) ? savedToken : "";
@@ -159,13 +164,22 @@ export function SourceControlTokenSettings({
         </div>
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
-            {environmentLabel === undefined
-              ? savedHosts.length === 0
-                ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
-                : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`
-              : savedHosts.length === 0
-                ? gt`No token saved on ${{ environment: environmentLabel }}; its server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
-                : gt`Saved on ${{ environment: environmentLabel }} for ${{ hosts: savedHosts.join(", ") }}.`}
+            {environmentName === null ? (
+              savedHosts.length === 0 ? (
+                gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+              ) : (
+                gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`
+              )
+            ) : savedHosts.length === 0 ? (
+              <T>
+                No token saved on <Var>{environmentName}</Var>; its server uses{" "}
+                <Var>{credentials.tokenEnvVar}</Var> or the <Var>{credentials.cliName}</Var> login.
+              </T>
+            ) : (
+              <T>
+                Saved on <Var>{environmentName}</Var> for <Var>{savedHosts.join(", ")}</Var>.
+              </T>
+            )}
           </p>
           <div className="flex shrink-0 gap-2">
             {isSaved ? (

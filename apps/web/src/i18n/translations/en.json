@@ -10258,8 +10258,6 @@
   "eca00c837b4b287f": [["host"], " token"],
   "e35363e1e444e3b5": ["No token saved; the server uses ", ["envVar"], " or the ", ["cliName"], " login."],
   "5b477f9fe68cfe61": ["Saved for ", ["hosts"], "."],
-  "386b078b44bca100": ["No token saved on ", ["environment"], "; its server uses ", ["envVar"], " or the ", ["cliName"], " login."],
-  "6c12942d0279a08f": ["Saved on ", ["environment"], " for ", ["hosts"], "."],
   "915b8067988c0cf0": [
     "A token saved here is used before",
     " ",
@@ -10280,6 +10278,8 @@
   ],
   "c3b322e041dd88da": "Create a token",
   "ded875ce84c22d60": "Token",
+  "e5e16df928a89be1": ["No token saved on ", { "i": 1, "v": "v" }, "; its server uses", " ", { "i": 2, "v": "v" }, " or the ", { "i": 3, "v": "v" }, " login."],
+  "6386c90172c34ec2": ["Saved on ", { "i": 1, "v": "v" }, " for ", { "i": 2, "v": "v" }, "."],
   "64f07bc30640ed5c": "Commit messages and pull request titles and descriptions match each project's history.",
   "ca81a81ea1106af9": "Conventional Commit prefixes, with short pull request titles and descriptions.",
   "7a065a0adc81854f": "Your instructions shape commit messages and pull request titles and descriptions.",
