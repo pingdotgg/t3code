@@ -265,9 +265,9 @@ function wrapCommandForCompletion(
     }
     case "fish": {
       // A parse error leaves the input in fish's line editor, trapping the marker and the next
-      // retry. Parse the script inside eval so the submitted line itself is always valid.
+      // retry. Parse inside eval and keep the block so local exports end before the next prompt.
       const script = encodePosixScript(command.replace(/\r\n/g, "\n"));
-      return `eval (printf '%b' '${script}' | string collect -N); printf '\\n${sentinel}%s\\n' $status`;
+      return `begin; eval (printf '%b' '${script}' | string collect -N); end; printf '\\n${sentinel}%s\\n' $status`;
     }
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
