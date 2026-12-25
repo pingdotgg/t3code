@@ -167,7 +167,7 @@ export interface CopilotSessionHandle {
   /** The skills, and those of Copilot's own commands that T3 offers. */
   readonly commandNames: () => Promise<ReadonlyArray<string>>;
   /** The prompt a skill or command stands for, as when it is invoked in Copilot's own CLI. */
-  readonly commandPrompt: (name: string, input: string) => Promise<string | undefined>;
+  readonly commandPrompt: (name: string, input: string) => Promise<string>;
 }
 
 export interface CopilotClientHandle {
@@ -191,6 +191,8 @@ export interface CopilotClientHandle {
   readonly account: () => Promise<{
     readonly plan: string | undefined;
     readonly quotaReset: string | undefined;
+    readonly chatEnabled: boolean | undefined;
+    readonly canSignUp: boolean | undefined;
   }>;
   readonly settings: () => Promise<CopilotSettingsDocument>;
   readonly models: () => Promise<ReadonlyArray<CopilotModel>>;
@@ -553,7 +555,17 @@ function sessionHandle(
       ),
     commandPrompt: async (name, input) => {
       const result = await session.rpc.commands.invoke({ name, input });
-      return result.kind === "agent-prompt" ? result.prompt : undefined;
+      switch (result.kind) {
+        case "agent-prompt":
+          return result.prompt;
+        // Copilot answers this way when it cannot run the command, such as without its topic.
+        case "text":
+          throw new Error(result.text);
+        case "completed":
+          throw new Error(result.message ?? `/${name} gave the agent nothing to do.`);
+        default:
+          throw new Error(`/${name} works only in Copilot's own CLI.`);
+      }
     },
   };
 }
@@ -715,6 +727,8 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       return {
         plan: user?.copilot_plan,
         quotaReset: user?.quota_reset_date_utc ?? user?.quota_reset_date,
+        chatEnabled: user?.chat_enabled,
+        canSignUp: user?.can_signup_for_limited,
       };
     },
     settings: async () => (await client.rpc.user.settings.get()).settings,

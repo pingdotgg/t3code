@@ -27,6 +27,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
@@ -94,10 +95,12 @@ import {
   type CopilotUserInputRequest,
 } from "./sdk.ts";
 import { copilotBackgroundShell, copilotTodoSteps, isHiddenTool } from "./toolItems.ts";
+import { copilotUsageLimits } from "./usageLimits.ts";
 import { copilotUserSettings, type CopilotUserSettings } from "./userSettings.ts";
 
 const OPEN_TIMEOUT = "30 seconds";
 const MODELS_TIMEOUT = "10 seconds";
+const USAGE_INTERVAL_MS = 60_000;
 const INTERRUPT_TIMEOUT_MS = 10_000;
 const TEXT_FLUSH_INTERVAL = "50 millis";
 // The SDK reports a dead runtime only to requests, so running work needs one to notice.
@@ -491,32 +494,49 @@ const sessionConfigKey = ({ cwd, trusted, extraRoots, systemMessage, mcp, user }
 const modelKey = (selection: ModelSelection, inference: CopilotSessionOptions["inference"]) =>
   JSON.stringify([copilotModel(selection), inference, copilotAutoTier(selection)]);
 
+/** Copilot also accepts a name in another case, and a plugin's skill without the plugin. */
+function knownCommand(known: ReadonlyArray<string>, name: string): string | undefined {
+  if (known.includes(name)) return name;
+  const wanted = name.toLowerCase();
+  const matches = known.filter((candidate) => {
+    const lower = candidate.toLowerCase();
+    return lower === wanted || lower.endsWith(`:${wanted}`);
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /**
  * A skill or one of Copilot's commands is a prompt only its runtime can write out, so it is asked to.
  * T3 composers insert `$name`; `/name` is Copilot's own form and counts only at the start.
  */
 const expandCommands = Effect.fnUntraced(function* (session: CopilotSessionHandle, text: string) {
-  const command = /^\s*\/([\w:-]+)(?:\s+([\s\S]*))?$/u.exec(text);
+  const command = /^\s*\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text);
   const mentioned = new Set(
     Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => match[2] ?? ""),
   );
   if (command === null && mentioned.size === 0) return text;
-  const known = new Set(
-    yield* copilotCall("commands.list", () => session.commandNames()).pipe(
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
-    ),
+  const known = yield* copilotCall("commands.list", () => session.commandNames()).pipe(
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
   const commandPrompt = (name: string, input: string) =>
-    copilotCall("commands.invoke", () => session.commandPrompt(name, input)).pipe(
-      Effect.orElseSucceed(() => undefined),
+    copilotCall("commands.invoke", () => session.commandPrompt(name, input));
+  const invoked = knownCommand(known, command?.[1] ?? "");
+  if (invoked !== undefined) {
+    return yield* commandPrompt(invoked, command?.[2] ?? "").pipe(
+      Effect.mapError((cause) =>
+        protocolError(
+          errorText(cause.cause).replace(
+            /^Request session\.commands\.invoke failed with message: /u,
+            "",
+          ) || cause.message,
+          { cause },
+        ),
+      ),
     );
-  const invoked = command?.[1];
-  if (invoked !== undefined && known.has(invoked)) {
-    return (yield* commandPrompt(invoked, command?.[2] ?? "")) ?? text;
   }
   const prompts = yield* Effect.forEach(
-    [...mentioned].filter((name) => known.has(name)),
-    (name) => commandPrompt(name, ""),
+    new Set([...mentioned].flatMap((name) => knownCommand(known, name) ?? [])),
+    (name) => commandPrompt(name, "").pipe(Effect.orElseSucceed(() => undefined)),
   );
   return [text, ...prompts.filter((prompt) => prompt !== undefined)].join("\n\n");
 });
@@ -549,6 +569,7 @@ export interface CopilotAdapterOptions {
   readonly environment: NodeJS.ProcessEnv;
   /** The last catalog Copilot listed, which holds each model's context sizes. */
   readonly getModels?: () => ReadonlyArray<CopilotModel>;
+  readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
 }
 
 /**
@@ -857,6 +878,32 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* cancelTasks(state, stopped);
       });
 
+      let usageReadAt = 0;
+      /** A turn spends the allowance, which T3 otherwise reads only every few minutes. */
+      const refreshUsageLimits = Effect.gen(function* () {
+        const { onUsageLimits } = options;
+        const now = yield* DateTime.now;
+        const at = DateTime.toEpochMillis(now);
+        if (onUsageLimits === undefined || lost || at - usageReadAt < USAGE_INTERVAL_MS) return;
+        usageReadAt = at;
+        yield* copilotCall("account.getQuota", () =>
+          Promise.all([client.quota(), client.account()]),
+        ).pipe(
+          Effect.flatMap(([quota, { quotaReset }]) => {
+            const limits = copilotUsageLimits(quota, DateTime.formatIso(now), quotaReset);
+            return limits === undefined
+              ? Effect.void
+              : onUsageLimits({
+                  checkedAt: limits.checkedAt,
+                  windows: limits.windows,
+                  complete: true,
+                });
+          }),
+          Effect.ignore({ log: true }),
+          Effect.forkIn(scope),
+        );
+      });
+
       // Callers hold the permit.
       const finalizeTurn = Effect.fnUntraced(function* (
         state: ThreadState,
@@ -932,6 +979,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         );
         state.turn = null;
         yield* Deferred.succeed(turn.completed, undefined);
+        yield* refreshUsageLimits;
       });
 
       const settleTurn = (state: ThreadState, turn: ActiveTurn) =>

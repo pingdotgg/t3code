@@ -123,20 +123,22 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
     );
 
     let models: ReadonlyArray<CopilotModel> = [];
-    const orchestrationAdapter = yield* makeLazyProviderAdapter({
-      instanceId,
-      driver: COPILOT_PROVIDER,
-      getCapabilities: () => Effect.succeed(CopilotProviderCapabilities),
-      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-      loadModule: () => import("./adapter.ts"),
-      create: ({ makeCopilotAdapter }) =>
-        makeCopilotAdapter({
-          instanceId,
-          binaryPath: settings.binaryPath,
-          environment: processEnv,
-          getModels: () => models,
-        }),
-    });
+    const orchestrationAdapter: ProviderInstance["orchestrationAdapter"] =
+      yield* makeLazyProviderAdapter({
+        instanceId,
+        driver: COPILOT_PROVIDER,
+        getCapabilities: () => Effect.succeed(CopilotProviderCapabilities),
+        planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+        loadModule: () => import("./adapter.ts"),
+        create: ({ makeCopilotAdapter }) =>
+          makeCopilotAdapter({
+            instanceId,
+            binaryPath: settings.binaryPath,
+            environment: processEnv,
+            getModels: () => models,
+            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+          }),
+      });
     const textGeneration = yield* makeLazyProviderTextGeneration({
       driver: COPILOT_PROVIDER,
       load: Effect.promise(() => import("./textGeneration.ts")).pipe(

@@ -157,7 +157,11 @@ export class FakeCopilotSession {
       },
       abortCompaction: () => call("abortCompaction"),
       commandNames: async () => Object.keys(this.skills),
-      commandPrompt: async (name) => this.skills[name],
+      commandPrompt: async (name) => {
+        const prompt = this.skills[name];
+        if (prompt === undefined) throw new Error("Unknown command");
+        return prompt;
+      },
     };
   }
 }
@@ -226,7 +230,12 @@ export class FakeCopilotRuntime {
       this.accountCalls.push(["signOut"]);
       if (this.signOutError) throw this.signOutError;
     },
-    account: async () => ({ plan: "individual", quotaReset: undefined }),
+    account: async () => ({
+      plan: "individual",
+      quotaReset: undefined,
+      chatEnabled: true,
+      canSignUp: false,
+    }),
     settings: async () => this.settings,
     models: async () => [],
     autoTiers: async () => [],
