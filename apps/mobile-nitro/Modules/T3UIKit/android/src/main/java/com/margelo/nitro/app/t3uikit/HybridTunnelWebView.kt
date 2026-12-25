@@ -12,9 +12,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.margelo.nitro.core.Callback
@@ -99,6 +101,29 @@ private constructor(
   }
 }
 
+private fun tunnelProfileName(environmentId: String) = "t3-preview-tunnel-$environmentId"
+
+/** Forgets a removed environment's sign-ins, which its profile keeps on disk. Main thread only. */
+internal fun clearTunnelProfile(environmentId: String) {
+  if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+  val store = ProfileStore.getInstance()
+  val name = tunnelProfileName(environmentId)
+  // Deletes everything, but throws once this launch has opened the profile.
+  if (runCatching { store.deleteProfile(name) }.isSuccess) return
+  store.getProfile(name)?.let { emptyProfile(it) }
+}
+
+private fun emptyProfile(profile: Profile) {
+  if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+    WebStorageCompat.deleteBrowsingData(profile.webStorage) {}
+  } else {
+    // Older WebViews: this leaves service workers and Cache Storage behind.
+    profile.webStorage.deleteAllData()
+    profile.cookieManager.removeAllCookies(null)
+    profile.cookieManager.flush()
+  }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
   var onAccessRequest: ((String) -> Unit)? = null
@@ -129,14 +154,12 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
     if (envId == this.environmentId) return
     destroyWebView()
     this.environmentId = envId
+    // Without profiles, environments would share one store; onAttachedToWindow reports it.
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+    val profile = tunnelProfileName(envId)
+    ProfileStore.getInstance().getOrCreateProfile(profile)
     val wv = WebView(context)
-    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-      val profile = "t3-preview-tunnel-$envId"
-      runCatching {
-        ProfileStore.getInstance().getOrCreateProfile(profile)
-        WebViewCompat.setProfile(wv, profile)
-      }
-    }
+    WebViewCompat.setProfile(wv, profile)
     wv.settings.javaScriptEnabled = true
     wv.settings.domStorageEnabled = true
     wv.webViewClient = object : WebViewClient() {
@@ -217,6 +240,16 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+      fail(
+        -1,
+        "This WebView cannot keep environments apart. Update Android System WebView.",
+        "",
+        null,
+        "MULTI_PROFILE unsupported",
+      )
+      return
+    }
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
       fail(-1, "This WebView cannot route localhost.", "", null, "PROXY_OVERRIDE unsupported")
       return

@@ -26,6 +26,7 @@ import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/cl
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveBrowserProfiles } from "@t3tools/contracts/browserProfile";
 import {
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
@@ -41,6 +42,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
@@ -899,19 +901,73 @@ const layerPlatformConnectionSource = Layer.effect(
   }),
 );
 
+class PreviewDataClearError extends Schema.TaggedError<PreviewDataClearError>()(
+  "PreviewDataClearError",
+  { cause: Schema.Defect() },
+) {}
+
+/** Every profile has its own partition per environment, and only a saved environment's can be cleared in Settings. */
+const clearPreviewData = Effect.fn("clearPreviewData")(function* (environmentId: EnvironmentId) {
+  const preview = window.desktopBridge?.preview;
+  if (!preview) return;
+  // The app's loaded settings, so a settings file that has since become unreadable hides no profile.
+  // Imported here because useSettings imports the connection runtime this module builds.
+  const settings = yield* Effect.tryPromise({
+    try: async () => {
+      const clientSettings = await import("../hooks/useSettings");
+      await clientSettings.ensureClientSettingsHydrated();
+      return clientSettings.getClientSettings();
+    },
+    catch: (cause) => new PreviewDataClearError({ cause }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning("Could not read browser profiles after environment removal.", {
+        environmentId,
+        error,
+      }),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
+  // Each clear settles on its own, so one failure does not stop the others.
+  yield* Effect.forEach(
+    resolveBrowserProfiles(settings?.browserProfiles ?? []).flatMap((profile) => [
+      () => preview.clearCookies(environmentId, profile.id),
+      () => preview.clearCache(environmentId, profile.id),
+    ]),
+    (clear) =>
+      Effect.tryPromise({
+        try: clear,
+        catch: (cause) => new PreviewDataClearError({ cause }),
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not clear browser data after environment removal.", {
+            environmentId,
+            error,
+          }),
+        ),
+      ),
+    { concurrency: "unbounded", discard: true },
+  );
+});
+
 const layerEnvironmentOwnedDataCleanup = Layer.succeed(
   Persistence.EnvironmentOwnedDataCleanup,
   Persistence.EnvironmentOwnedDataCleanup.of({
-    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
-      return Effect.sync(() => {
-        clearComposerDraftsEnvironment(environmentId);
-        clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
-      }).pipe(
-        Effect.andThen(
-          Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
-        ),
-      );
-    }),
+    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(
+      function (environmentId, options) {
+        return Effect.sync(() => {
+          clearComposerDraftsEnvironment(environmentId);
+          clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
+        }).pipe(
+          Effect.andThen(
+            Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
+          ),
+          Effect.andThen(
+            options?.withdrawn === true ? Effect.void : clearPreviewData(environmentId),
+          ),
+        );
+      },
+    ),
   }),
 );
 

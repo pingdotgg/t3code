@@ -287,6 +287,9 @@ export declare class T3UIKit extends HybridObject {
   /** Delivers the open viewer a URL that was still resolving; an empty one marks the page failed. */
   updateImageViewer(index: number, url: string): void;
 
+  /** Forgets the cookies and site data TunnelWebView keeps for an environment. */
+  clearTunnelData(environmentId: string): void;
+
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;
 

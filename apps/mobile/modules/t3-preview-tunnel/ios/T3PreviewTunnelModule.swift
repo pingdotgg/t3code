@@ -9,6 +9,10 @@ public final class T3PreviewTunnelModule: Module {
       T3TunnelAccess.shared.resolve(requestId: requestId, url: url)
     }
 
+    AsyncFunction("clearData") { (environmentId: String) in
+      clearTunnelWebsiteData(environmentId: environmentId)
+    }.runOnQueue(.main)
+
     View(T3TunnelWebView.self) {
       Events("onAccessRequest", "onNavigationChange", "onLoadError", "onPageScroll")
 

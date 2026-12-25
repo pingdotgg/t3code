@@ -1,5 +1,6 @@
 package expo.modules.t3previewtunnel
 
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.concurrent.CompletableFuture
@@ -14,6 +15,10 @@ class T3PreviewTunnelModule : Module() {
     Function("resolveAccess") { requestId: String, url: String? ->
       TunnelAccess.resolve(requestId, url)
     }
+
+    AsyncFunction("clearData") { environmentId: String ->
+      T3TunnelWebView.clearData(environmentId)
+    }.runOnQueue(Queues.MAIN)
 
     View(T3TunnelWebView::class) {
       Events("onAccessRequest", "onNavigationChange", "onLoadError", "onPageScroll")

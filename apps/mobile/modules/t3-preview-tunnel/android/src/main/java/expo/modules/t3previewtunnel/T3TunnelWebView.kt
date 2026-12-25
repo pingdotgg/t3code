@@ -10,9 +10,11 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import expo.modules.kotlin.AppContext
@@ -55,7 +57,7 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
       fail("This WebView cannot keep environments apart. Update Android System WebView.")
       return
     }
-    val profile = "t3-preview-tunnel-$environmentId"
+    val profile = profileName(environmentId)
     ProfileStore.getInstance().getOrCreateProfile(profile)
     val webView = WebView(context)
     // The profile must be set before anything else touches this WebView.
@@ -197,7 +199,30 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
 
   fun reload() = main.post { webView?.reload() }
 
-  private companion object {
-    const val SCROLL_STEP_DP = 24f
+  companion object {
+    private const val SCROLL_STEP_DP = 24f
+
+    private fun profileName(environmentId: String) = "t3-preview-tunnel-$environmentId"
+
+    /** Forgets a removed environment's sign-ins, which its profile keeps on disk. Main thread only. */
+    fun clearData(environmentId: String) {
+      if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+      val store = ProfileStore.getInstance()
+      val name = profileName(environmentId)
+      // Deletes everything, but throws once this launch has opened the profile.
+      if (runCatching { store.deleteProfile(name) }.isSuccess) return
+      store.getProfile(name)?.let { emptyProfile(it) }
+    }
+
+    private fun emptyProfile(profile: Profile) {
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+        WebStorageCompat.deleteBrowsingData(profile.webStorage) {}
+      } else {
+        // Older WebViews: this leaves service workers and Cache Storage behind.
+        profile.webStorage.deleteAllData()
+        profile.cookieManager.removeAllCookies(null)
+        profile.cookieManager.flush()
+      }
+    }
   }
 }
