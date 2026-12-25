@@ -26,7 +26,9 @@ export const revisionOf = (value: string) =>
 const failure = (message: string) => new ProjectContextError({ message });
 const isProjectContextError = Schema.is(ProjectContextError);
 const ioError = (cause: unknown) =>
-  isProjectContextError(cause) ? cause : failure("Cannot access project memory.");
+  isProjectContextError(cause)
+    ? cause
+    : new ProjectContextError({ message: "Cannot access project memory.", cause });
 const missing = (cause: unknown) =>
   cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 

@@ -2221,4 +2221,38 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+
+  it.effect(
+    "re-injects project instructions and memory after a rewind removes the delivering turn",
+    () => {
+      const t = Thread.ref("rewind-delivery");
+      return Story.make({
+        name: "rewind-delivery",
+        coordinator: { threadId: t, tokenThreshold: 7000, rolloverOnCacheExpiry: false },
+      })(
+        Story.when(Thread.create(t), Thread.send(t, "first")),
+        Story.turnStarts(t, /VERIFY_FIRST.*PROJECT_MAP.*first$/s),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.projection(t, ({ providerThreads }) => {
+          assert.isDefined(providerThreads[0]?.projectContextRevision);
+        }),
+        Story.when(Thread.send(t, "second")),
+        Story.turnStarts(t, "second"),
+        Story.emit(Provider.turnCompleted(t)),
+
+        // Rewind to the thread start: the turn that received the project context is gone.
+        Story.when(Thread.rollback(t, 0, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: t }),
+        Story.succeed(Provider.rollbackThread),
+        Story.projection(t, ({ providerThreads }) => {
+          assert.isUndefined(providerThreads[0]?.projectContextRevision);
+          assert.isUndefined(providerThreads[0]?.projectContextPreviewRevision);
+        }),
+
+        Story.when(Thread.send(t, "third")),
+        Story.turnStarts(t, /VERIFY_FIRST.*PROJECT_MAP.*third$/s),
+        Story.emit(Provider.turnCompleted(t)),
+      );
+    },
+  );
 });

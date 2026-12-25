@@ -5,6 +5,8 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import * as Atom from "effect/reactivity/Atom";
 import {
   coordinatorChoices,
   readProjectWorkerTarget,
@@ -36,6 +38,8 @@ import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ActionRow, FieldRow, TextBlock, ToggleRow } from "./controls.tsx";
 
+const NO_CONFIGURED_COORDINATOR = Atom.make(null);
+
 export function ProjectOverviewSection({ member }: { member: EnvironmentProject }) {
   const m = useMessages();
   const ref = { environmentId: member.environmentId, projectId: member.id };
@@ -56,10 +60,18 @@ export function ProjectOverviewSection({ member }: { member: EnvironmentProject 
   const [search, setSearch] = useState("");
   const [visibleCount, setVisibleCount] = useState(20);
   const [choosing, setChoosing] = useState(false);
+  const configured = useAtomValue(
+    current
+      ? environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(member.environmentId, current.threadId),
+        )
+      : NO_CONFIGURED_COORDINATOR,
+  );
   const choices = coordinatorChoices(
     ref,
     useAtomValue(environmentThreadShells.threadShellsAtom),
     search,
+    configured,
   );
   const selectedThread = choices.find((thread) => thread.id === selected);
   const [topic, setTopic] = useState("");

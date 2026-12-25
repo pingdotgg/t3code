@@ -10426,7 +10426,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             UNION
             SELECT task.child_thread_id FROM parents
             JOIN orchestration_v2_projection_subagents task ON task.thread_id = parents.id
+            JOIN orchestration_v2_projection_threads child ON child.thread_id = task.child_thread_id
             WHERE task.origin = 'app_owned' AND task.child_thread_id IS NOT NULL
+              AND child.project_id = ${projectId} AND child.deleted_at IS NULL
           ), tasks AS (
             SELECT task.subagent_id, task.updated_at, task.status,
               ifnull(json_extract(task.payload_json, '$.remoteChild.environmentId'), '') AS environment_id,

@@ -1,12 +1,17 @@
 // Node's rename unlinks the destination. Only an exchange (or ReplaceFile's
 // backup) captures the exact inode at the instant of publication.
+import * as NodeModule from "node:module";
+
+// A single-executable server resolves packages on disk only through `require`.
+const requireForKoffi = NodeModule.createRequire(import.meta.url);
+
 export async function replace(
   platform: NodeJS.Platform,
   live: string,
   staged: string,
   pending: string,
 ) {
-  const koffi = await import("koffi");
+  const koffi = requireForKoffi("koffi") as typeof import("koffi");
   const call = (library: string | null, signature: string, ...args: readonly unknown[]) =>
     new Promise<number>((resolve, reject) => {
       koffi

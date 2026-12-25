@@ -1,6 +1,7 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import { useProject } from "../../state/entities";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useProject, useQuietThreadShell } from "../../state/entities";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
@@ -59,10 +60,14 @@ export function ProjectOverviewSection({ member }: { member: EnvironmentProject 
   const [search, setSearch] = useState("");
   const [visibleCount, setVisibleCount] = useState(20);
   const [choosing, setChoosing] = useState(false);
+  const configured = useQuietThreadShell(
+    current ? scopeThreadRef(member.environmentId, current.threadId) : null,
+  );
   const choices = coordinatorChoices(
     ref,
     useAtomValue(environmentThreadShells.threadShellsAtom),
     search,
+    configured,
   );
   const selectedThread = choices.find((thread) => thread.id === selected);
   const [topic, setTopic] = useState("");

@@ -45,6 +45,7 @@ import { serverEnvironment } from "../../state/server";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { projectEnvironment } from "../../state/projects";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { textDirection } from "~/textDirection";
 import { Button, InlineButton } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -205,6 +206,7 @@ export function ProjectOverview({ member }: { member: SidebarProjectGroupMember 
         {canEdit ? (
           <div className="flex items-center gap-2">
             <Input
+              dir="ltr"
               size="sm"
               placeholder="decisions.md"
               aria-label={gt`Topic filename`}
@@ -374,6 +376,7 @@ function ProjectWorkers({
                 >
                   <div className="min-w-0 space-y-1">
                     <InlineButton
+                      dir={textDirection(row.title)}
                       className="[--inline-button-text-align:left] [--inline-button-white-space:normal]"
                       onClick={() => void openThread(row)}
                     >
@@ -382,7 +385,12 @@ function ProjectWorkers({
                     <p dir="ltr" className="break-all text-xs text-muted-foreground">
                       {workerIdentity(row, member)}
                     </p>
-                    <p className="break-words text-muted-foreground">{row.summary}</p>
+                    <p
+                      dir={textDirection(row.summary)}
+                      className="break-words text-muted-foreground"
+                    >
+                      {row.summary}
+                    </p>
                   </div>
                   <div className="flex shrink-0 flex-wrap justify-end gap-2">
                     {canEdit ? (

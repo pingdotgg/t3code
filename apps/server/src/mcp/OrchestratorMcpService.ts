@@ -2327,13 +2327,11 @@ const make = Effect.gen(function* () {
     });
     const present = Effect.fnUntraced(function* (result: OrchestratorMcpDelegateTaskResult) {
       if (detailed || (!result.summary && !result.latestTerminalSummary)) return result;
-      const project = yield* projects
-        .getShell(thread.projectId)
-        .pipe(
-          Effect.mapError(() =>
-            failure("orchestration_error", "Unable to read project coordinator."),
-          ),
-        );
+      const project = yield* projects.getShell(thread.projectId).pipe(
+        // The completion acknowledgement may already be committed, so a failed project read
+        // returns the result as stored instead of failing the delivery.
+        Effect.orElseSucceed(() => Option.none()),
+      );
       if (Option.getOrUndefined(project)?.coordinator?.threadId !== thread.id) return result;
       return {
         ...result,

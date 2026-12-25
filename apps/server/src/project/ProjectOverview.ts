@@ -114,17 +114,39 @@ export function decisionCursor(
   );
 }
 
+// An unlinked pull request stays as a tombstone, so fallbacks must not bring it back.
+function isDismissedPullRequest(
+  thread: Pick<OrchestrationV2ThreadShell, "pullRequests">,
+  candidate: { readonly url: string; readonly repository?: string; readonly number?: number },
+) {
+  const parsed =
+    candidate.number === undefined
+      ? sourceControlDefinitions.parseChangeRequestUrl(candidate.url)?.link
+      : undefined;
+  const repository = candidate.repository ?? parsed?.repository;
+  const number = candidate.number ?? parsed?.number;
+  return (thread.pullRequests ?? []).some(
+    (link) =>
+      link.source === "stack-dismissed" &&
+      (link.url === candidate.url ||
+        (number !== undefined &&
+          repository !== undefined &&
+          link.number === number &&
+          link.repository.toLowerCase() === repository.toLowerCase())),
+  );
+}
+
 export function workerPullRequest(
   thread: Pick<
     OrchestrationV2ThreadShell,
     "pullRequests" | "linkedPullRequest" | "branchPullRequest"
   >,
 ) {
-  return (
-    visibleThreadPullRequests(thread.pullRequests ?? []).at(-1)?.url ??
-    thread.linkedPullRequest?.url ??
-    thread.branchPullRequest?.url
-  );
+  return [
+    visibleThreadPullRequests(thread.pullRequests ?? []).at(-1),
+    thread.linkedPullRequest,
+    thread.branchPullRequest,
+  ].find((link) => link != null && !isDismissedPullRequest(thread, link))?.url;
 }
 
 function workerSummary(
@@ -152,25 +174,32 @@ function workerSummary(
     request?.kind ??
     action ??
     (child?.hasActionableProposedPlan ? "Plan" : output || status);
-  const pullRequest =
-    link && isWebUrl(link)
-      ? link
-      : reportedPullRequest(reportLinks(summary === output ? output : `${output}\n${summary}`));
+  const reported = reportedPullRequest(
+    reportLinks(summary === output ? output : `${output}\n${summary}`).filter(
+      (url) => !child || !isDismissedPullRequest(child, { url }),
+    ),
+  );
+  const pullRequest = link && isWebUrl(link) ? link : reported;
+  // A direct turn after a failed delegation can leave the task record failed while the child
+  // now waits for a decision or runs again, so the child's live state comes first.
+  const closed = Boolean(child?.archivedAt || child?.settledAt);
   const state =
-    task?.status === "failed" || status === "failed"
-      ? "failed"
-      : child?.archivedAt || child?.settledAt
-        ? "idle"
-        : request ||
-            task?.pendingDecision ||
-            action ||
-            child?.hasActionableProposedPlan ||
-            status === "waiting"
-          ? "waiting"
-          : child?.activeRunId ||
-              child?.pendingBackgroundTasks?.length ||
-              ["pending", "preparing", "queued", "starting", "running"].includes(status)
-            ? "working"
+    !closed &&
+    (request ||
+      task?.pendingDecision ||
+      action ||
+      child?.hasActionableProposedPlan ||
+      status === "waiting")
+      ? "waiting"
+      : !closed &&
+          (child?.activeRunId ||
+            child?.pendingBackgroundTasks?.length ||
+            ["pending", "preparing", "queued", "starting", "running"].includes(status))
+        ? "working"
+        : task?.status === "failed" || status === "failed"
+          ? "failed"
+          : closed
+            ? "idle"
             : pullRequest || (status === "completed" && output)
               ? "review"
               : "idle";

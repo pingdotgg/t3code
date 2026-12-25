@@ -1054,7 +1054,9 @@ export const layer: Layer.Layer<
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
         // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
-        const accepted = input.terminal.promptDropped ? {} : input.acceptedProjectContext?.();
+        const accepted = input.terminal.promptDropped
+          ? undefined
+          : input.acceptedProjectContext?.();
         const finalization = {
           projectContextUpdate: accepted && { id: finalizedProviderThread.id, ...accepted },
           // Stored usage is never older than this run's snapshot, and a report that arrived
