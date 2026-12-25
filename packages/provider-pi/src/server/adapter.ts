@@ -13,7 +13,6 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
-import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2ExecutionNode,
@@ -104,6 +103,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RELAYED_PROMPT_MARK,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
@@ -4204,10 +4204,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         );
       });
 
-      const resolvePromptPayload = Effect.fnUntraced(function* (
-        text: string,
-        attachments: ReadonlyArray<ChatAttachment>,
-      ) {
+      const resolvePromptPayload = Effect.fnUntraced(function* ({
+        text,
+        attachments,
+        agentRelayed,
+      }: ProviderAdapter.ProviderAdapterTurnMessage) {
         const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
         const message = yield* providerMessageTextWithAttachmentPaths({
           text,
@@ -4227,7 +4228,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             });
           }
         }
-        return { message, images };
+        const marked = agentRelayed === true && /\p{Sc}/u.test(message);
+        return { message: marked ? PI_T3_RELAYED_PROMPT_MARK + message : message, images };
       });
 
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -4371,7 +4373,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               : parsePiCompactCommand(turnInput.message.text);
             const payload =
               !continuation && compactCommand === null
-                ? yield* resolvePromptPayload(turnInput.message.text, turnInput.message.attachments)
+                ? yield* resolvePromptPayload(turnInput.message)
                 : null;
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
@@ -4541,12 +4543,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             const compactCommand = parsePiCompactCommand(steerInput.message.text);
             const payload =
-              compactCommand === null
-                ? yield* resolvePromptPayload(
-                    steerInput.message.text,
-                    steerInput.message.attachments,
-                  )
-                : null;
+              compactCommand === null ? yield* resolvePromptPayload(steerInput.message) : null;
             // prompt with steer atomically queues or starts; fire-and-forget under the permit avoids dialog deadlocks.
             // /compact uses its RPC, which aborts the agent first.
             yield* sessionEventPermit.withPermits(1)(

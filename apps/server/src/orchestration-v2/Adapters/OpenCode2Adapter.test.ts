@@ -2762,6 +2762,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...req("skill.list", { "location[directory]": WORK }, dirResp([greet])),
             ...promptSeq(),
             execOk(),
+            ...promptSeq(),
+            execOk(),
           ],
           { onPrompt: (i) => prompts.push(i) },
         ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
@@ -2772,6 +2774,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         assert.equal((yield* thread.turn("$greet again")).terminal.status, "completed");
         assert.deepInclude(prompts[0], { skills: [{ id: "greet" }] });
+        yield* thread.turn("The child ran $greet", { agentRelayed: true });
+        assert.notProperty(prompts[1], "skills");
       }),
   );
 

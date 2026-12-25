@@ -502,11 +502,18 @@ export interface AcpAdapterFlavor {
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
    * so a rewrite can turn the user's text into a native command.
+   * A message an agent relayed goes through `inertUserText` instead.
    */
   readonly rewriteUserText?: (
     text: string,
     turnInput: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Effect.Effect<string, never, ChildProcessSpawner.ChildProcessSpawner>;
+  /**
+   * For an agent that runs skills or commands named anywhere in a prompt: the text of a message
+   * another agent relayed, changed so that it runs none. `commandNames` are lowercase, and
+   * undefined until the session advertises them.
+   */
+  readonly inertUserText?: (text: string, commandNames: ReadonlySet<string> | undefined) => string;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
@@ -11474,6 +11481,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
         });
 
+        /** A message's text as every prompt and steer sends it: a relayed one runs nothing. */
+        const messageTextForAgent = Effect.fnUntraced(function* (
+          message: ProviderAdapter.ProviderAdapterTurnMessage,
+          sessionId: string | undefined,
+        ) {
+          if (message.agentRelayed !== true || flavor.inertUserText === undefined) {
+            return message.text;
+          }
+          return flavor.inertUserText(
+            message.text,
+            sessionId === undefined
+              ? undefined
+              : (yield* SubscriptionRef.get(advertisedCommandNames)).get(sessionId),
+          );
+        });
+
         const resolvePromptParts = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           sessionId: string,
@@ -11488,16 +11511,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies T3AcpInstructionState;
           const userText =
-            flavor.rewriteUserText === undefined
-              ? turnInput.message.text
-              : yield* flavor
-                  .rewriteUserText(turnInput.message.text, turnInput)
-                  .pipe(
-                    Effect.provideService(
-                      ChildProcessSpawner.ChildProcessSpawner,
-                      childProcessSpawner,
-                    ),
-                  );
+            turnInput.message.agentRelayed === true
+              ? yield* messageTextForAgent(turnInput.message, sessionId)
+              : flavor.rewriteUserText === undefined
+                ? turnInput.message.text
+                : yield* flavor
+                    .rewriteUserText(turnInput.message.text, turnInput)
+                    .pipe(
+                      Effect.provideService(
+                        ChildProcessSpawner.ChildProcessSpawner,
+                        childProcessSpawner,
+                      ),
+                    );
           const messageText = yield* providerMessageTextWithAttachmentPaths({
             text: userText,
             attachments: turnInput.message.attachments,
@@ -12543,11 +12568,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           turnInput: ProviderAdapter.ProviderAdapterSteerInput,
           trackSteer = true,
         ) {
-          const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(
-            turnInput.message.text.trimStart(),
+          const messageText = yield* messageTextForAgent(
+            turnInput.message,
+            (yield* Ref.get(activeTurn))?.nativeThreadId,
           );
+          const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(messageText.trimStart());
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: turnInput.message.text,
+            text: messageText,
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
             resolveExtractedTextPath: host.resolveExtractedTextPath,
@@ -13184,16 +13211,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Effect.timeoutOption(startHold.bound),
                 );
               }
+              const messageText = yield* messageTextForAgent(
+                turnInput.message,
+                context.nativeThreadId,
+              );
               const text = yield* providerMessageTextWithAttachmentPaths({
-                text: turnInput.message.text,
+                text: messageText,
                 attachments: turnInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               });
               const images = yield* imageAttachmentBlocks(turnInput.message.attachments);
-              const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(
-                turnInput.message.text.trimStart(),
-              );
+              const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(messageText.trimStart());
               const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                 context.nativeThreadId,
               );

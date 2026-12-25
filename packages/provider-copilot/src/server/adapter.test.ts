@@ -827,6 +827,8 @@ describe("CopilotAdapter", () => {
           assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
           assert.equal(sent[1]?.displayPrompt, "Please $review this");
           assert.equal(sent[2]?.prompt, "Pay $unknown nothing");
+          yield* thread.turn("The child ran $review", { agentRelayed: true });
+          assert.equal(sent[3]?.prompt, "The child ran $review");
         }),
       ),
     );

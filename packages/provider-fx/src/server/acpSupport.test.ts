@@ -14,6 +14,7 @@ import {
   fxPermissionDisposition,
   fxSessionModeForPolicy,
   fxToolCallWasCancelled,
+  fenceFxSkillMentions,
 } from "./acpSupport.ts";
 
 const editRequest = {
@@ -135,6 +136,17 @@ describe("fx model selection", () => {
         assert.equal(model, "codex-custom");
       }),
   );
+});
+
+describe("fx relayed messages", () => {
+  // regression: #24667 fx loads a skill a prompt names, unless it stands in fenced code
+  it.each([
+    ["The child ran $deploy", "~~~\nThe child ran $deploy\n~~~"],
+    ["~~~~\n$deploy\n~~~~\n$deploy", "~~~~~\n~~~~\n$deploy\n~~~~\n$deploy\n~~~~~"],
+    ["It costs 5 $ in all", "It costs 5 $ in all"],
+  ])("sends %j as %j", (text, sent) => {
+    assert.equal(fenceFxSkillMentions(text), sent);
+  });
 });
 
 describe("fx cancellation failures", () => {

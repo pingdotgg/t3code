@@ -688,8 +688,28 @@ describe("withMessageSenderNote", () => {
   } as const;
   it.each([
     [thread, "Hi", '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
-    [thread, " /git/review staged", " /git/review staged"],
-    [thread, "$deploy ship it", "$deploy ship it"],
+    [
+      thread,
+      "/loop check the build",
+      '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\n/loop check the build',
+    ],
+    [
+      thread,
+      "$deploy ship it",
+      '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\n$deploy ship it',
+    ],
+    [
+      { createdBy: "agent", creationSource: "server" },
+      "/usr/bin/true exited",
+      "[T3 Code: an agent or T3 Code itself wrote this message, not the user.]\n\n/usr/bin/true exited",
+    ],
+    [thread, "/compact", "/compact"],
+    [thread, "/goal ship the fix", "/goal ship the fix"],
+    [
+      { createdBy: "agent", creationSource: "mcp", scheduledTaskId: ScheduledTaskId.make("s") },
+      "$deploy ship it",
+      "$deploy ship it",
+    ],
     [
       {
         createdBy: "agent",
@@ -715,7 +735,7 @@ describe("withMessageSenderNote", () => {
     ],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
-    expect(withMessageSenderNote(message, text)).toBe(expected);
+    expect(withMessageSenderNote(message, text, false)).toBe(expected);
   });
 });
 

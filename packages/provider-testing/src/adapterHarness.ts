@@ -104,6 +104,7 @@ export const turnMessage = (
     ? {}
     : { scheduledTaskId: overrides.scheduledTaskId }),
   ...(overrides.senderThreadId === undefined ? {} : { senderThreadId: overrides.senderThreadId }),
+  ...(overrides.agentRelayed === undefined ? {} : { agentRelayed: overrides.agentRelayed }),
   ...(overrides.carriedSteerMessageIds === undefined
     ? {}
     : { carriedSteerMessageIds: overrides.carriedSteerMessageIds }),
@@ -208,6 +209,7 @@ export interface StartTurnOptions {
   readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
   readonly scheduledTaskId?: ProviderAdapter.ProviderAdapterTurnMessage["scheduledTaskId"];
   readonly senderThreadId?: ProviderAdapter.ProviderAdapterTurnMessage["senderThreadId"];
+  readonly agentRelayed?: boolean;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
@@ -242,6 +244,7 @@ export interface TurnHandle {
     options?: {
       readonly messageId?: MessageId;
       readonly requeuedIfUnread?: boolean;
+      readonly agentRelayed?: boolean;
       readonly providerTurnId?: ProviderTurnId;
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
@@ -755,6 +758,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             ...(turnOptions.senderThreadId === undefined
               ? {}
               : { senderThreadId: turnOptions.senderThreadId }),
+            ...(turnOptions.agentRelayed === undefined
+              ? {}
+              : { agentRelayed: turnOptions.agentRelayed }),
             ...(turnOptions.carriedSteerMessageIds === undefined
               ? {}
               : { carriedSteerMessageIds: turnOptions.carriedSteerMessageIds }),
@@ -871,7 +877,12 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
                     runId: input.runId,
                     providerThread: refreshProviderThread(),
                     providerTurnId,
-                    message: turnMessage(steerText, { messageId }),
+                    message: turnMessage(steerText, {
+                      messageId,
+                      ...(steerOptions.agentRelayed === undefined
+                        ? {}
+                        : { agentRelayed: steerOptions.agentRelayed }),
+                    }),
                     ...(steerOptions.requeuedIfUnread === undefined
                       ? {}
                       : { requeuedIfUnread: steerOptions.requeuedIfUnread }),

@@ -1939,13 +1939,15 @@ export const layer: Layer.Layer<
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
-      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
-        attempt,
-        attempts: projection.attempts,
-        providerMessage: promptMessage,
-        manualResume,
-        session,
-      }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      const { promptText, promptAttachments, carriedSteerMessageIds, agentRelayed } =
+        yield* restartSteerPrompt({
+          attempt,
+          attempts: projection.attempts,
+          providerMessage: promptMessage,
+          manualResume,
+          opensThread,
+          session,
+        }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
@@ -3768,6 +3770,7 @@ export const layer: Layer.Layer<
           ...(message.senderThreadId === undefined
             ? {}
             : { senderThreadId: message.senderThreadId }),
+          ...(agentRelayed ? { agentRelayed } : {}),
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,

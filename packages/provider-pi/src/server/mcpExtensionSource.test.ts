@@ -13,6 +13,7 @@ import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
+  PI_T3_RELAYED_PROMPT_MARK,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge, mcpExtensionScript } from "./mcpBridge.testkit.ts";
@@ -1011,6 +1012,11 @@ describe("Pi skill references", () => {
       assert.include(fullWidthOnly?.text ?? "", "BETA_INSTRUCTIONS");
       const bold = await hook({ text: "Use **$beta** now" }, { ui: { notify: assert.fail } });
       assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
+      const relayed = await hook(
+        { text: `${PI_T3_RELAYED_PROMPT_MARK}The child ran $beta`, images },
+        { ui: { notify: assert.fail } },
+      );
+      assert.deepEqual(relayed, { action: "transform", text: "The child ran $beta", images });
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }

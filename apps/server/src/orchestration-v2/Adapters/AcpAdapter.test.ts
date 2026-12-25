@@ -1089,6 +1089,74 @@ describe("AcpAdapter", () => {
     assert.include(blocks[1]?.text ?? "", "<runtime_info>");
   };
 
+  it.effect("makes only a message an agent relayed inert, and never a native command", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        flavor: {
+          rewriteUserText: (text) => Effect.succeed(text.replace("$review", "/review")),
+          inertUserText: (text) => `Inert: ${text}`,
+        },
+      });
+      const sent = Effect.fn("relayed.sent")(function* (agentRelayed: boolean) {
+        yield* acp.thread.turn("Then $review it", { agentRelayed });
+        return JSON.stringify(acp.controller().prompts().at(-1));
+      });
+      assert.include(yield* sent(false), "Then /review it");
+      assert.include(yield* sent(true), "Inert: Then $review it");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #24667 a relayed message steered into a running turn skipped the flavor's hook
+  it.effect.each(["prompt", "native"] as const)(
+    "makes a relayed message inert when it steers a running turn (%s steer)",
+    (kind) =>
+      Effect.gen(function* () {
+        const steered: Array<string> = [];
+        const started = yield* Deferred.make<void>();
+        const steerSent = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const acp = yield* openAcpHarness({
+          flavor: {
+            inertUserText: (text) => `Inert: ${text}`,
+            ...(kind === "prompt"
+              ? { steersWithPrompt: () => true, steerPromptMeta: { agent: { steer: true } } }
+              : {
+                  capabilities: {
+                    ...AcpProviderCapabilities,
+                    turns: { ...AcpProviderCapabilities.turns, supportsActiveSteering: true },
+                  },
+                  steering: {
+                    send: (_runtime, _sessionId, text) =>
+                      Effect.sync(() => {
+                        steered.push(text);
+                        return undefined;
+                      }),
+                  },
+                }),
+          },
+          runtime: {
+            onPrompt: Effect.fn("relayedSteer.onPrompt")(function* (payload) {
+              if (payload._meta === undefined) {
+                yield* Deferred.succeed(started, undefined);
+                return yield* Deferred.await(gate);
+              }
+              steered.push(promptText(payload));
+              yield* Deferred.succeed(steerSent, undefined);
+              yield* Deferred.succeed(gate, { stopReason: "cancelled" });
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* acp.thread.startTurn("Start");
+        yield* Deferred.await(started);
+        yield* turn.steer("The child ran $review", { agentRelayed: true });
+        if (kind === "prompt") yield* Deferred.await(steerSent);
+        else yield* Deferred.succeed(gate, END_TURN);
+        assert.include(steered.at(-1) ?? "", "Inert: The child ran $review");
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each(["cancelled", "error"] as const)(
     "reinjects ACP instructions after protocol compaction, during reinjection, prompt preparation, or while idle (%s)",
     (stopReason) =>

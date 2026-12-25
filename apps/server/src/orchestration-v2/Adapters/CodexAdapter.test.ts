@@ -1674,6 +1674,27 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a skill named in a message an agent relayed is not one Codex can load", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({ scenario: "relayed-skill-mention" });
+      const text = "The child ran $zebra-probe and `$acme:deploy` in $HOME for $5";
+      const turn = yield* thread.startTurn(text, { agentRelayed: true });
+      yield* turn.awaitStarted();
+      yield* turn.steer(text, { agentRelayed: true });
+      const inputs = controller.requests().flatMap((request) => {
+        if (request.method !== "turn/start" && request.method !== "turn/steer") return [];
+        const params = request.params as { readonly input: ReadonlyArray<{ text: string }> };
+        return [params.input.map((item) => item.text)];
+      });
+      assert.lengthOf(inputs, 2);
+      for (const parts of inputs) {
+        assert.equal(parts.join(""), text);
+        // Codex reads a mention only within one text item.
+        assert.isFalse(parts.some((part) => /\$[\w:-]*[a-z]/iu.test(part)));
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({

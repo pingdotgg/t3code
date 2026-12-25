@@ -5778,9 +5778,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // OpenCode 2.2.5 answers its model list only once the scan has ended (observed, not documented).
     const skillsMentioned = Effect.fnUntraced(function* (
       location: { readonly directory: string },
-      text: string,
+      message: ProviderAdapter.ProviderAdapterTurnMessage,
     ) {
-      const mentions = skillMentions(text);
+      if (message.agentRelayed === true) return [];
+      const mentions = skillMentions(message.text);
       if (mentions.length === 0) return [];
       const known = yield* listSkills(location);
       if (mentions.some((name) => !known.has(name))) {
@@ -5939,7 +5940,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       }
-      const skills = yield* skillsMentioned(location, text);
+      const skills = yield* skillsMentioned(location, turnInput.message);
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       yield* turnInput.onPromptOffer ?? Effect.void;
@@ -6329,7 +6330,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
             const skills = yield* skillsMentioned(
               { directory: directoryOf(turn.input.runtimePolicy.cwd) },
-              steerInput.message.text,
+              steerInput.message,
             );
             return { files, messageText, skills };
           }).pipe(

@@ -1,4 +1,5 @@
 import {
+  isAgentRelayedPrompt,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RunAttempt,
   withMessageSenderNote,
@@ -18,6 +19,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
+    readonly opensThread: boolean;
     readonly session: ProviderAdapterSessionRuntime;
   }) {
     const { attempt, providerMessage } = input;
@@ -54,6 +56,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
     const promptMessages = [...carriedSteers, providerMessage];
+    const opensThread = (part: (typeof promptMessages)[number]) =>
+      part === providerMessage && input.opensThread;
     const promptText = promptMessages
       .map((part, index) => {
         const text = withMessageSenderNote(
@@ -62,6 +66,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             text: part.text,
             records: part.context?.records ?? [],
           }),
+          opensThread(part),
         );
         return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
           ? `User message:\n${text}`
@@ -72,6 +77,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     return {
       promptText,
       promptAttachments,
+      // One prompt cannot run a person's skill and keep an agent's inert, so an agent's part wins.
+      agentRelayed: promptMessages.some((part) => isAgentRelayedPrompt(part, opensThread(part))),
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };
   },

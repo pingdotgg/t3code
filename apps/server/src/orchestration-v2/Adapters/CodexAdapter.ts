@@ -557,6 +557,14 @@ function codexSkillMentionText(text: string): string {
   return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
 }
 
+/**
+ * Codex loads a skill for a `$name` it finds within one text item, so an item boundary after the
+ * sigil keeps a relayed name inert while the model still reads the text unchanged.
+ */
+function inertCodexText(text: string): ReadonlyArray<string> {
+  return text.split(/(?<=\$)(?=[a-zA-Z0-9:_-]*[a-zA-Z])/u);
+}
+
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
   return text.matchAll(SKILL_MENTION_PATTERN).some((match) => skillNames.has(match[2] ?? ""));
 }
@@ -5052,10 +5060,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
         ) {
-          yield* waitForMentionedPlugin(message.text);
+          const agentRelayed = message.agentRelayed === true;
+          if (!agentRelayed) yield* waitForMentionedPlugin(message.text);
           const inputItems: Array<CodexSchema.V2UserInput> = [];
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(message.text),
+            text: agentRelayed ? message.text : codexSkillMentionText(message.text),
             attachments: message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
@@ -5065,10 +5074,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
           });
           if (text.length > 0) {
-            inputItems.push({
-              type: "text",
-              text,
-            });
+            for (const part of agentRelayed ? inertCodexText(text) : [text]) {
+              inputItems.push({ type: "text", text: part });
+            }
           }
           let sendAudio: boolean | undefined;
           let audioBytes = 0;
@@ -10614,6 +10622,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Codex loads skills only from turn/start; turn/steer ignores even a typed skill item.
               // Declining runs the message as the next turn.
               if (
+                turnInput.message.agentRelayed !== true &&
                 turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
                 mentionsCodexSkill(
                   turnInput.message.text,

@@ -354,6 +354,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
+    if (event.text.startsWith(piMcpConfig.RELAYED_PROMPT_MARK)) {
+      return {
+        action: "transform",
+        text: event.text.slice(piMcpConfig.RELAYED_PROMPT_MARK.length),
+        ...(event.images === undefined ? {} : { images: event.images }),
+      };
+    }
     if (!/\p{Sc}/u.test(event.text)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
