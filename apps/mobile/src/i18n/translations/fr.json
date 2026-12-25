@@ -3005,6 +3005,7 @@
   "d9d985895fec59a3": "Vos paramètres Claude désactivent le mode Auto.",
   "ee9ff58cbf4e181d": "Les paramètres Claude de ce projet désactivent le mode Auto.",
   "4066a6fa46581d96": "Les paramètres de Claude désactivent le mode Auto.",
+  "24437940ff24f3c7": "Cet agent a modifié des fichiers sans demander d’approbation.",
   "38a44e5419e8155a": ["La politique de ", ["organization"], " n’autorise pas la connexion depuis d’autres appareils."],
   "9f63780fba436eaf": ["La politique de ", ["organization"], " n’autorise pas T3 Connect."],
   "ce3cd163937e0408": ["La politique de ", ["organization"], " n’autorise pas les tâches webhook."],

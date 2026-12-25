@@ -681,6 +681,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     if (Option.isSome(runtimeCoordinator)) {
       yield* runtimeCoordinator.value.clearAvailableCommands(instanceId);
       yield* runtimeCoordinator.value.clearLiveConfiguration(instanceId);
+      yield* runtimeCoordinator.value.clearEditsWithoutAsking(instanceId);
       yield* Effect.addFinalizer(() =>
         runtimeCoordinator.value
           .clearAvailableCommands(instanceId)
@@ -1341,6 +1342,15 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         )
         .pipe(Effect.andThen(hasRegistryAgent ? catalog.invalidateIndex() : Effect.void)),
+      runtimeModeLimitsForCwd: (cwd) =>
+        (Option.isSome(runtimeCoordinator)
+          ? runtimeCoordinator.value.editsWithoutAsking(instanceId, cwd)
+          : Effect.succeed(false)
+        ).pipe(
+          Effect.map((unasked) =>
+            unasked ? [{ mode: "approval-required" as const, reason: "never-asks" as const }] : [],
+          ),
+        ),
       orchestrationAdapter,
       textGeneration: yield* makeLazyProviderTextGeneration({
         driver: DRIVER_KIND,
