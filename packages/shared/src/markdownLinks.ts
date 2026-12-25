@@ -1223,7 +1223,7 @@ export function maskMultilineCodeSpans(text: string): string {
 
 /** Blank code blocks and code spans, keeping every offset. */
 export function blankMarkdownCode(text: string): string {
-  const source = linkScanSource(text);
+  const source = linkScanSource(normalizeLoneCarriageReturns(text));
   let blanked = "";
   let cursor = 0;
   const visitCode = (start: number, end: number) => {
