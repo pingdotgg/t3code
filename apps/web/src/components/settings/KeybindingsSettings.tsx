@@ -214,6 +214,11 @@ function defaultWhenCondition(): KeybindingWhenNode {
   return { type: "identifier", name: DEFAULT_WHEN_VARIABLE };
 }
 
+/** Starts a new row on the operator's neutral value, so the shortcut keeps working until a variable is picked. */
+function newWhenCondition(operator: BooleanOperator = "and"): KeybindingWhenNode {
+  return { type: "identifier", name: operator === "and" ? "true" : "false" };
+}
+
 function defaultWhenGroup(operator: BooleanOperator = "and"): KeybindingWhenNode {
   return {
     type: operator,
@@ -497,7 +502,7 @@ function WhenExpressionNodeEditor({
   };
 
   const addCondition = () => {
-    const nextNode = buildWhenExpressionGroup([...children, defaultWhenCondition()], operator);
+    const nextNode = buildWhenExpressionGroup([...children, newWhenCondition(operator)], operator);
     if (nextNode) onChange(nextNode);
   };
 
@@ -617,10 +622,10 @@ function WhenExpressionBuilder({
 
   const addRootCondition = () => {
     if (!value) {
-      updateExpressionValue(defaultWhenCondition());
+      updateExpressionValue(newWhenCondition());
       return;
     }
-    updateExpressionValue({ type: "and", left: value, right: defaultWhenCondition() });
+    updateExpressionValue({ type: "and", left: value, right: newWhenCondition() });
   };
 
   const addRootGroup = () => {
