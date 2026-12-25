@@ -288,6 +288,9 @@ export const acceptAssistedApproval = async (): Promise<CopilotPermissionResult>
 // The SDK gives up after a minute by default; callers here set their own limit.
 const COMPLETE_TIMEOUT_MS = 10 * 60_000;
 
+// Copilot refuses a longer name instead of shortening it.
+const MAX_NAME_LENGTH = 100;
+
 const isWindowsShim = (command: string) => /\.(?:cmd|bat|ps1)$/iu.test(command);
 
 /**
@@ -422,7 +425,7 @@ function sessionHandle(
       }
     },
     rename: async (name) => {
-      await session.rpc.name.set({ name });
+      await session.rpc.name.set({ name: Array.from(name).slice(0, MAX_NAME_LENGTH).join("") });
     },
     mcpConnected: async (server) =>
       (await session.rpc.mcp.list()).servers.some(
@@ -513,7 +516,15 @@ function sessionHandle(
     truncate: async (eventId) => {
       await session.rpc.history.truncate({ eventId });
     },
-    compact: async () => (await session.rpc.history.compact()).success,
+    compact: async () => {
+      try {
+        return (await session.rpc.history.compact()).success;
+      } catch (cause) {
+        // The compaction event already tells the user, and the conversation is intact.
+        if (/nothing to compact/iu.test(errorText(cause))) return true;
+        throw cause;
+      }
+    },
     abortCompaction: async () => {
       await session.rpc.history.abortManualCompaction();
     },

@@ -625,6 +625,52 @@ describe("CopilotAdapter", () => {
         ),
     );
 
+    it.effect("ends a turn whose prompt a hook blocked, and keeps one whose hook only failed", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              session.emit("session.warning", {
+                warningType: "policy_blocked",
+                message: "Blocked by a hook",
+                originatingMessageId: `sent:${message.clientTurnId}`,
+              });
+              session.emit("assistant.idle", {}, { ephemeral: true });
+            },
+          });
+          const { terminal } = yield* thread.turn("Secret");
+          assert.equal(terminal.status, "failed");
+          assert.include(
+            terminal.status === "failed" ? terminal.failure.message : "",
+            "Blocked by a hook",
+          );
+
+          copilot.onSend = (session, message) => {
+            session.readPrompt(message);
+            session.emit("hook.end", {
+              hookInvocationId: "hook-1",
+              hookType: "preToolUse",
+              success: false,
+              error: { message: "exit code 1", source: "lint-plugin" },
+            });
+            session.emit("session.error", { errorType: "hook", message: "Hook timed out" });
+            session.say("Done");
+            session.idle();
+          };
+          assert.equal((yield* thread.turn("Work")).terminal.status, "completed");
+          const notices = harness
+            .events()
+            .flatMap((event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+                ? [event.turnItem.message]
+                : [],
+            );
+          assert.lengthOf(notices, 2);
+          assert.include(notices[0], "lint-plugin");
+        }),
+      ),
+    );
+
     it.effect("keeps a turn whose error Copilot recovered from", () =>
       Effect.scoped(
         Effect.gen(function* () {

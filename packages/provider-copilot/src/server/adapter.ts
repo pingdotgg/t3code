@@ -102,6 +102,7 @@ const LIVENESS_INTERVAL = "4 seconds";
 // An error usually ends the turn, but Copilot retries some and keeps working.
 const ERROR_SETTLE_DELAY = "5 seconds";
 const STEER_SETTLE_DELAY = "10 seconds";
+const MAX_HELD_NOTICES = 10;
 
 const BACKGROUND_WAIT_INSTRUCTIONS =
   'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. It returns at once, and you are woken when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.';
@@ -184,6 +185,8 @@ type RuntimeInput =
     }
   | { readonly type: "lost"; readonly cause: unknown };
 
+type SentMessage = "prompt" | ProviderAdapter.ProviderAdapterTurnMessage["messageId"];
+
 interface ActiveTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   /** The id Copilot echoes on this turn's prompt, or the event that woke the agent. */
@@ -198,6 +201,8 @@ interface ActiveTurn {
   prompted: boolean;
   readonly compacting: boolean;
   readonly unreadSteers: Set<ProviderAdapter.ProviderAdapterTurnMessage["messageId"]>;
+  /** Copilot's own id for each message sent, the only one it gives for a message it refuses. */
+  readonly sent: Map<string, SentMessage>;
   readonly models: Set<string>;
   readonly taskCalls: Map<string, CopilotEventOf<"tool.execution_start">["data"]>;
   usage:
@@ -268,6 +273,8 @@ interface ThreadState {
   readonly finishedAgents: Map<string, CopilotSubagent>;
   /** The turn each agent reports under, which for a background agent may be over. */
   readonly agentTurns: Map<string, ActiveTurn>;
+  /** Problems reported while no turn ran, such as a session start hook that failed. */
+  readonly notices: Array<CopilotEvent>;
   taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
   context: { readonly usedTokens: number; readonly maxTokens: number } | undefined;
@@ -291,6 +298,67 @@ const COPILOT_REQUEST_ERROR_CLASS: Partial<
   policy: "permission_error",
 };
 
+const REMEDIATION: Partial<
+  Record<NonNullable<CopilotEventOf<"session.warning">["data"]["remediation"]>, string>
+> = {
+  sign_in: "Sign in from Settings > Providers.",
+  switch_account: "Sign in with another account from Settings > Providers.",
+  rewind_conversation: "Rewind the conversation to continue.",
+};
+
+/** Copilot leaves the page to open and the step to take out of the message itself. */
+const withGuidance = ({
+  message,
+  url,
+  remediation,
+}: Pick<CopilotEventOf<"session.warning">["data"], "message" | "url" | "remediation">) =>
+  [
+    message,
+    remediation === undefined ? undefined : REMEDIATION[remediation],
+    url === undefined || message.includes(url) ? undefined : url,
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n");
+
+/** What went wrong without ending the turn, or undefined for an event that reports no problem. */
+function sideProblem(
+  event: CopilotEvent,
+): { readonly id: string; readonly message: string } | undefined {
+  switch (event.type) {
+    case "session.warning":
+      return { id: event.id, message: withGuidance(event.data) };
+    case "session.error": {
+      const { errorType } = event.data;
+      return errorType === "hook" || (errorType === "persistence" && event.ephemeral === true)
+        ? { id: event.id, message: withGuidance(event.data) }
+        : undefined;
+    }
+    case "hook.end": {
+      const { success, hookType, error } = event.data;
+      if (success) return undefined;
+      const source = error?.source?.trim();
+      return {
+        // A hook can fail on every tool call, which one notice covers.
+        id: `hook:${hookType}:${source ?? ""}`,
+        message: [
+          `A GitHub Copilot ${hookType} hook${source ? ` from ${source}` : ""} failed.`,
+          error?.message.trim(),
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** Why the model stopped short of a whole reply; Copilot still ends the turn normally. */
+const CUT_OFF: Partial<Record<string, string>> = {
+  length: "This reply was cut off because it reached the model's output limit.",
+  content_filter: "GitHub Copilot's content filter stopped this reply.",
+};
+
 function turnFailure(
   data: CopilotEventOf<"session.error">["data"],
   now: DateTime.Utc,
@@ -308,10 +376,7 @@ function turnFailure(
     });
   }
   return makeProviderFailure({
-    message:
-      data.url === undefined || data.message.includes(data.url)
-        ? data.message
-        : `${data.message}\n${data.url}`,
+    message: withGuidance(data),
     code: data.errorCode ?? data.errorType,
     class:
       // Copilot names the allowance that ran out; a bare rate limit is a busy moment that passes.
@@ -1104,6 +1169,21 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* handleOutput(agent.lane, event);
       });
 
+      const settleSteer = (
+        turn: ActiveTurn,
+        messageId: ProviderAdapter.ProviderAdapterTurnMessage["messageId"],
+      ) => {
+        turn.unreadSteers.delete(messageId);
+        return emit({
+          type: "steer.updated",
+          driver: COPILOT_PROVIDER,
+          threadId: turn.input.threadId,
+          runId: turn.input.runId,
+          messageId,
+          status: "completed",
+        });
+      };
+
       const interruptAnswer = (session: CopilotSessionHandle, turn: ActiveTurn) =>
         copilotCall("abort", () =>
           turn.compacting
@@ -1112,6 +1192,32 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               ? session.interruptAnswer()
               : session.abort(),
         ).pipe(Effect.ignore({ log: true }), Effect.forkIn(scope), Effect.asVoid);
+
+      /** A message a hook or company policy refuses never becomes part of the conversation. */
+      const handleBlockedMessage = Effect.fnUntraced(function* (
+        state: ThreadState,
+        turn: ActiveTurn,
+        event: CopilotEventOf<"session.warning">,
+      ) {
+        const { originatingMessageId } = event.data;
+        const message = withGuidance(event.data);
+        const blocked =
+          originatingMessageId === undefined
+            ? turn.prompted
+              ? undefined
+              : "prompt"
+            : turn.sent.get(originatingMessageId);
+        if (blocked === "prompt") {
+          turn.failure = makeProviderFailure({
+            class: "permission_error",
+            code: event.data.warningType,
+            message,
+          });
+          return yield* settleTurn(state, turn);
+        }
+        if (blocked !== undefined) yield* settleSteer(turn, blocked);
+        yield* projection.emitNotice(turn.lane, event.id, message);
+      });
 
       const handleTurnEvent = Effect.fnUntraced(function* (
         state: ThreadState,
@@ -1148,6 +1254,25 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           };
           return yield* emitRetry(turn, turn.retry, "running");
         }
+        if (event.type === "session.warning" && event.data.warningType === "policy_blocked") {
+          return yield* handleBlockedMessage(state, turn, event);
+        }
+        if (
+          event.type === "session.warning" &&
+          event.data.warningType === "compaction_static_context_blocked"
+        ) {
+          // Without room for its instructions and tools Copilot goes idle, with no error of its own.
+          turn.failure = makeProviderFailure({
+            class: "provider_error",
+            code: event.data.warningType,
+            message: withGuidance(event.data),
+          });
+          return;
+        }
+        const problem = sideProblem(event);
+        if (problem !== undefined) {
+          return yield* projection.emitNotice(turn.lane, problem.id, problem.message);
+        }
         switch (event.type) {
           case "user.message": {
             const { clientTurnId } = event.data;
@@ -1159,17 +1284,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               return;
             }
             const steer = [...turn.unreadSteers].find((messageId) => messageId === clientTurnId);
-            if (steer === undefined) return;
-            turn.unreadSteers.delete(steer);
-            yield* emit({
-              type: "steer.updated",
-              driver: COPILOT_PROVIDER,
-              threadId: turn.input.threadId,
-              runId: turn.input.runId,
-              messageId: steer,
-              status: "completed",
-            });
-            return;
+            return steer === undefined ? undefined : yield* settleSteer(turn, steer);
           }
           case "assistant.idle":
             // Work begun before the prompt ends with its own idle.
@@ -1193,12 +1308,19 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               () => turn.failure === failure,
             );
           }
-          case "session.warning":
-            return yield* projection.emitNotice(turn.lane, event.id, event.data.message);
           case "session.usage_info":
             return yield* publishTurn(state, turn, "running");
           case "assistant.usage": {
             const { data } = event;
+            const cutOff =
+              CUT_OFF[data.contentFilterTriggered ? "content_filter" : (data.finishReason ?? "")];
+            if (
+              cutOff !== undefined &&
+              turn.compaction === undefined &&
+              data.fusion === undefined
+            ) {
+              yield* projection.emitNotice(turn.lane, event.id, cutOff);
+            }
             if (data.model) turn.models.add(data.model);
             turn.usage = {
               inputTokens: (turn.usage?.inputTokens ?? 0) + (data.inputTokens ?? 0),
@@ -1221,10 +1343,18 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             const { compaction } = turn;
             if (compaction === undefined) return;
             turn.compaction = undefined;
+            const { success, outcome } = event.data;
             return yield* projection.emitCompaction(
               turn.lane,
               compaction,
-              event.data.success ? "completed" : "failed",
+              success
+                ? "completed"
+                : turn.interrupted || outcome === "cancelled"
+                  ? "interrupted"
+                  : // Only a compaction the user asked for owes them a reason.
+                    outcome === "not_applicable" && !turn.compacting
+                    ? "cancelled"
+                    : "failed",
               event.data,
             );
           }
@@ -1391,6 +1521,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           if (!ownPrompt) return;
         }
         if (state.turn !== null) return yield* handleTurnEvent(state, state.turn, event);
+        if (state.wake === null && sideProblem(event) !== undefined) {
+          if (state.notices.length < MAX_HELD_NOTICES) state.notices.push(event);
+          return;
+        }
         yield* holdForWake(state, input);
       });
 
@@ -2013,6 +2147,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             agents: new Map(),
             finishedAgents: new Map(),
             agentTurns: new Map(),
+            notices: [],
             taskRevision: 0,
             shells: new Map(),
             context: undefined,
@@ -2154,6 +2289,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           prompted: false,
           compacting,
           unreadSteers: new Set(),
+          sent: new Map(),
           models: new Set(),
           taskCalls: new Map(),
           usage: undefined,
@@ -2174,6 +2310,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             // A queued message waits until every background shell and agent has ended.
             session.send({ ...prompt, mode: "immediate", clientTurnId: nativeTurnId }),
           ).pipe(
+            Effect.map((id) => turn.sent.set(id, "prompt")),
             Effect.onError(() =>
               Effect.sync(() => {
                 state.turn = null;
@@ -2190,6 +2327,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           status: "active",
         };
         yield* publishThread(state);
+        for (const event of state.notices.splice(0)) yield* handleTurnEvent(state, turn, event);
         if (compacting) {
           yield* copilotCall("history.compact", () => session.compact()).pipe(
             Effect.match({
@@ -2451,6 +2589,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 yield* copilotCall("session.steer", () =>
                   session.send({ ...prompt, mode: "immediate", clientTurnId: messageId }),
                 ).pipe(
+                  Effect.map((id) => turn.sent.set(id, messageId)),
                   Effect.onError(() => Effect.sync(() => turn.unreadSteers.delete(messageId))),
                 );
               }),

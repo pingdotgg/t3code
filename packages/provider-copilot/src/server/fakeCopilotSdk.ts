@@ -103,7 +103,7 @@ export class FakeCopilotSession {
       send: async (message) => {
         await call(`send:${message.mode}`);
         this.runtime.onSend(this, message);
-        return "message";
+        return `sent:${message.clientTurnId}`;
       },
       abort: async () => {
         await call("abort");

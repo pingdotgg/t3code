@@ -443,6 +443,7 @@ export function makeCopilotProjection(options: {
   ) {
     const now = yield* DateTime.now;
     const nativeItemId = `${lane.key}:compaction:${id}`;
+    const summary = status === "failed" ? result?.error : result?.summaryContent;
     yield* emitItem({
       ...itemBase({
         lane,
@@ -455,7 +456,7 @@ export function makeCopilotProjection(options: {
       }),
       type: "compaction",
       driver: COPILOT_PROVIDER,
-      ...(result?.summaryContent === undefined ? {} : { summary: result.summaryContent }),
+      ...(summary === undefined ? {} : { summary }),
       ...(result?.preCompactionTokens === undefined
         ? {}
         : { beforeTokenCount: result.preCompactionTokens }),
