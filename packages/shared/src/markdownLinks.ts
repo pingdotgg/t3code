@@ -1147,8 +1147,8 @@ function visitLinkTails(
   text: string,
   visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
+  { markdown, boundaries } = linkScanSource(text),
 ) {
-  const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
@@ -1214,6 +1214,19 @@ export function maskMultilineCodeSpans(text: string): string {
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
+/** Blank code blocks and code spans, keeping every offset. */
+export function blankMarkdownCode(text: string): string {
+  const source = linkScanSource(text);
+  let blanked = "";
+  let cursor = 0;
+  const visitCode = (start: number, end: number) => {
+    blanked += source.markdown.slice(cursor, start) + " ".repeat(end - start);
+    cursor = end;
+  };
+  visitLinkTails(text, undefined, visitCode, source);
+  return blanked + source.markdown.slice(cursor);
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {

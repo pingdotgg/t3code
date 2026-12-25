@@ -721,10 +721,11 @@ export function githubEmojiAliases(
   return found;
 }
 
-export function expandGithubEmojiAliases(text: string): string {
+/** Finds the aliases in `searched`: `text` with any part to leave as written blanked in place. */
+export function expandGithubEmojiAliases(text: string, searched = text): string {
   let expanded = "";
   let start = 0;
-  for (const alias of githubEmojiAliases(text)) {
+  for (const alias of githubEmojiAliases(searched)) {
     expanded += text.slice(start, alias.index) + alias.emoji;
     start = alias.index + alias.text.length;
   }

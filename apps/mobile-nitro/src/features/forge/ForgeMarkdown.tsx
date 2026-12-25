@@ -12,7 +12,7 @@ import {
   resolveRelativeArtifactLink,
 } from "@t3tools/client-runtime/pull-request-references";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
+import { blankMarkdownCode, normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -338,7 +338,10 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     [navigation, environmentId, projectId, props.artifactUrl, resolveUrl],
   );
 
-  const expanded = useMemo(() => expandGithubEmojiAliases(props.text), [props.text]);
+  const expanded = useMemo(
+    () => expandGithubEmojiAliases(props.text, blankMarkdownCode(props.text)),
+    [props.text],
+  );
   const segments = useMemo(
     () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),
     [expanded, resolveUrl],
