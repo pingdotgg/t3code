@@ -333,6 +333,10 @@ describe("Antigravity usage limits", () => {
           }),
         )}`,
         expected: { reason: "unsupported", message: expect.stringContaining("administrator") },
+        externalUsage: {
+          label: "Antigravity quota",
+          url: "https://docs.cloud.google.com/gemini-enterprise/client/team/admin/manage-antigravity",
+        },
       },
       {
         name: "an unexplained empty quota response",
@@ -366,13 +370,14 @@ describe("Antigravity usage limits", () => {
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
-    ])("reports $name as unavailable", ({ script, version, expected }) =>
+    ])("reports $name as unavailable", ({ script, version, expected, externalUsage }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
         const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
+        expect(limits.externalUsage).toEqual(externalUsage);
       }).pipe(Effect.scoped),
     );
 
