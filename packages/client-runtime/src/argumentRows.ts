@@ -36,9 +36,11 @@ export function editArgumentRow(
 }
 
 /** Whether an edit only typed a line break, as Return does where an input offers it as text. */
-export const typesLineBreak = (previous: string, next: string): boolean =>
-  next.length === previous.length + 1 &&
-  next.split("\n").length === previous.split("\n").length + 1;
+export function typesLineBreak(previous: string, next: string): boolean {
+  let at = 0;
+  while (at < previous.length && next[at] === previous[at]) at++;
+  return next.slice(at) === `\n${previous.slice(at)}`;
+}
 
 /**
  * Where Enter in a row goes: the next row, or a new one after a last row with text. Null at the
