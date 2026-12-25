@@ -14,7 +14,10 @@ import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownM
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
+import {
+  type EnrichedMarkdownAstNode,
+  parseEnrichedMarkdown as parseMarkdown,
+} from "./parseEnrichedMarkdown.test-support";
 
 describe("HTML in native Markdown", () => {
   it.each([
@@ -137,6 +140,29 @@ describe("HTML in native Markdown", () => {
 
   it("keeps anchor text unlinked for unsafe hrefs", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
+  });
+
+  it.each([
+    [
+      "Cache holds 10<sup>6</sup> entries and the formula is H<sub>2</sub>O.",
+      "Cache holds 10⁶ entries and the formula is H₂O.",
+    ],
+    ["<p>10<sup>-3</sup> and x<SUB>12</SUB></p>", "10⁻³ and x₁₂"],
+    [
+      "<p>10<sup>&minus;3</sup> and 10<sup>&plus;2</sup> and 10<sup>&#54;</sup></p>",
+      "10⁻³ and 10⁺² and 10⁶",
+    ],
+    ["<p>10<sup>&amp;minus;3</sup> and 10<sup>&MINUS;3</sup></p>", "10&minus;3 and 10&MINUS;3"],
+    ["[10<sup>6</sup> rows](https://example.com)", "10⁶ rows"],
+    [
+      "Note<sup>[2](#n2)</sup>, Q<sup>th</sup> and `10<sup>6</sup>`",
+      "Note2, Qth and 10<sup>6</sup>",
+    ],
+  ])("keeps raised and lowered numbers distinct in %j", async (markdown, expected) => {
+    const native = markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+    const collect = (node: EnrichedMarkdownAstNode): string =>
+      (node.content ?? "") + (node.children ?? []).map(collect).join("");
+    expect(collect(await parseMarkdown(native)).trim()).toBe(expected);
   });
 });
 

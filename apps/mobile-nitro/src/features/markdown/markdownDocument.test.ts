@@ -18,6 +18,7 @@ import {
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
+  markdownWithHtmlScriptNumbers,
   preparedMarkdown,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
@@ -33,6 +34,206 @@ it("keeps artifact tasks read-only without changing links or code examples", () 
   expect(
     markdownWithReadOnlyTasks("- [ ] [Plan](https://example.com)\n  - [X] Done" + example),
   ).toBe("- ☐ [Plan](https://example.com)\n  - ☑ Done" + example);
+});
+
+describe("markdownWithHtmlScriptNumbers", () => {
+  it("converts numeric sup and sub tags while preserving code, comments, attributes, and non-numeric markup", () => {
+    const markdown = [
+      "Cache holds 10<sup>6</sup> entries and H<sub>2</sub>O.",
+      "Signed: 10<sup>-3</sup>, 10<sup>&minus;3</sup>, 10<sup>&plus;2</sup>, 10<sup>&#54;</sup>, x<SUB>12</SUB>.",
+      'Unchanged: 10<sup>&amp;minus;3</sup>, 10<sup>&MINUS;3</sup>, note<sup>[2](#n2)</sup>, note<sup><a href="#n2">2</a></sup>, Q<sup>th</sup>, 10<sup>6</sub>, 10<sup/>6</sup>, 10\\<sup>6</sup>.',
+      "In link and table: [10<sup>6</sup> rows](https://example.com) and | 10<sup>6</sup> |.",
+      'In attributes: <a title="10<sup>6</sup>" href="https://example.com">10<sup>6</sup></a> and <img alt="10<sup>6</sup>" src="/a.png">.',
+      "In code: `10<sup>6</sup>`, `` `10<sup>6</sup>` ``, and `multi\n10<sup>6</sup>\nline`.",
+      "<!-- 10<sup>6</sup> -->",
+      "```html",
+      "10<sup>6</sup>",
+      "```",
+      "    10<sup>6</sup>",
+    ].join("\n");
+    const expected = [
+      "Cache holds 10⁶ entries and H₂O.",
+      "Signed: 10⁻³, 10⁻³, 10⁺², 10⁶, x₁₂.",
+      'Unchanged: 10<sup>&amp;minus;3</sup>, 10<sup>&MINUS;3</sup>, note<sup>[2](#n2)</sup>, note<sup><a href="#n2">2</a></sup>, Q<sup>th</sup>, 10<sup>6</sub>, 10<sup/>6</sup>, 10\\<sup>6</sup>.',
+      "In link and table: [10⁶ rows](https://example.com) and | 10⁶ |.",
+      'In attributes: <a title="10<sup>6</sup>" href="https://example.com">10⁶</a> and <img alt="10<sup>6</sup>" src="/a.png">.',
+      "In code: `10<sup>6</sup>`, `` `10<sup>6</sup>` ``, and `multi\n10<sup>6</sup>\nline`.",
+      "<!-- 10<sup>6</sup> -->",
+      "```html",
+      "10<sup>6</sup>",
+      "```",
+      "    10<sup>6</sup>",
+    ].join("\n");
+    expect(markdownWithHtmlScriptNumbers(markdown)).toBe(expected);
+    for (const nativeAutolinks of [true, false]) {
+      expect(preparedMarkdown("10<sup>6</sup> and H<sub>2</sub>O", nativeAutolinks)).toBe(
+        "10⁶ and H₂O",
+      );
+    }
+  });
+
+  it("preserves link destinations, titles, reference definitions, comments with fences or indented closers, and multiline HTML attributes", () => {
+    expect(
+      markdownWithHtmlScriptNumbers(
+        [
+          '[10<sup>6</sup>](https://example.com/?q=<sup>6</sup> "10<sup>6</sup>")',
+          "[search](https://example.com/ '10<sup>6</sup>') and [p](https://example.com/ (10<sup>6</sup>))",
+          '[search](\nhttps://example.com/?q=<sup>6</sup>\n"10<sup>6</sup>"\n)',
+          "[10<sup>6</sup>][<sup>6</sup>]",
+          "",
+          '[<sup>6</sup>]: https://example.com/?q=<sup>6</sup> "10<sup>6</sup>"',
+          '[ref]:\n  https://example.com/?q=<sup>6</sup>\n  "10<sup>6</sup>"',
+        ].join("\n"),
+      ),
+    ).toBe(
+      [
+        '[10⁶](https://example.com/?q=<sup>6</sup> "10<sup>6</sup>")',
+        "[search](https://example.com/ '10<sup>6</sup>') and [p](https://example.com/ (10<sup>6</sup>))",
+        '[search](\nhttps://example.com/?q=<sup>6</sup>\n"10<sup>6</sup>"\n)',
+        "[10⁶][<sup>6</sup>]",
+        "",
+        '[<sup>6</sup>]: https://example.com/?q=<sup>6</sup> "10<sup>6</sup>"',
+        '[ref]:\n  https://example.com/?q=<sup>6</sup>\n  "10<sup>6</sup>"',
+      ].join("\n"),
+    );
+
+    expect(markdownWithHtmlScriptNumbers("<!--\n```\n-->\n10<sup>6</sup>")).toBe(
+      "<!--\n```\n-->\n10⁶",
+    );
+    expect(markdownWithHtmlScriptNumbers("<!--\n\n    -->\n\n10<sup>6</sup>")).toBe(
+      "<!--\n\n    -->\n\n10⁶",
+    );
+    expect(markdownWithHtmlScriptNumbers("> <!--\n> ```\n> -->\n> 10<sup>6</sup>")).toBe(
+      "> <!--\n> ```\n> -->\n> 10⁶",
+    );
+    expect(markdownWithHtmlScriptNumbers("```html\n<!--\n```\n10<sup>6</sup>")).toBe(
+      "```html\n<!--\n```\n10⁶",
+    );
+    expect(
+      markdownWithHtmlScriptNumbers(
+        '<a title="\n10<sup>6</sup>\n" href="https://example.com">10<sup>6</sup></a>',
+      ),
+    ).toBe('<a title="\n10<sup>6</sup>\n" href="https://example.com">10⁶</a>');
+    expect(
+      markdownWithHtmlScriptNumbers(
+        '<a\n  title="10<sup>6</sup>"\n  href="https://example.com">10<sup>6</sup></a>',
+      ),
+    ).toBe('<a\n  title="10<sup>6</sup>"\n  href="https://example.com">10⁶</a>');
+    expect(markdownWithHtmlScriptNumbers("Compare x <a and\n10<sup>6</sup>")).toBe(
+      "Compare x <a and\n10⁶",
+    );
+    expect(markdownWithHtmlScriptNumbers("10<sup @>6</sup>")).toBe("10<sup @>6</sup>");
+    expect(markdownWithHtmlScriptNumbers('10<sup\nclass="x">6</sup> and 10<sup>7</sup>')).toBe(
+      "10⁶ and 10⁷",
+    );
+    expect(markdownWithHtmlScriptNumbers('> 10<sup\n> class="x">6</sup> and 10<sup>7</sup>')).toBe(
+      "> 10⁶ and 10⁷",
+    );
+    expect(markdownWithHtmlScriptNumbers("<!-- `\n-->\n10<sup>6</sup>\n`")).toBe(
+      "<!-- `\n-->\n10⁶\n`",
+    );
+    expect(markdownWithHtmlScriptNumbers("<!-- comment -->\n    10<sup>6</sup>")).toBe(
+      "<!-- comment -->\n    10<sup>6</sup>",
+    );
+    expect(markdownWithHtmlScriptNumbers("foo <!-- comment -->\n    10<sup>6</sup>")).toBe(
+      "foo <!-- comment -->\n    10⁶",
+    );
+    expect(markdownWithHtmlScriptNumbers("- <!--\n-->\n\n    10<sup>6</sup>")).toBe(
+      "- <!--\n-->\n\n    10<sup>6</sup>",
+    );
+    expect(markdownWithHtmlScriptNumbers("> <!--\n10<sup>6</sup>")).toBe("> <!--\n10⁶");
+    expect(
+      markdownWithHtmlScriptNumbers("[10<sup>6</sup>]\n\n<!--\n\n[10<sup>6</sup>]: /hidden\n-->"),
+    ).toBe("[10⁶]\n\n<!--\n\n[10<sup>6</sup>]: /hidden\n-->");
+    expect(markdownWithHtmlScriptNumbers("- text <!--\n10<sup>6</sup> -->")).toBe(
+      "- text <!--\n10<sup>6</sup> -->",
+    );
+    expect(markdownWithHtmlScriptNumbers("Intro <!--\n~~~\n-->\n`10<sup>6</sup>\nmore`")).toBe(
+      "Intro <!--\n~~~\n-->\n`10<sup>6</sup>\nmore`",
+    );
+    expect(markdownWithHtmlScriptNumbers("Intro <!--\n```\n-->\n`10<sup>6</sup>\nmore`")).toBe(
+      "Intro <!--\n```\n-->\n`10<sup>6</sup>\nmore`",
+    );
+    expect(markdownWithHtmlScriptNumbers("Use `<!--` here\n~~~\n`\n~~~\n10<sup>6</sup>\n`")).toBe(
+      "Use `<!--` here\n~~~\n`\n~~~\n10⁶\n`",
+    );
+    expect(
+      markdownWithHtmlScriptNumbers("Literal \\<!-- here\n~~~\n`\n~~~\n10<sup>6</sup>\n`"),
+    ).toBe("Literal \\<!-- here\n~~~\n`\n~~~\n10⁶\n`");
+    expect(
+      markdownWithHtmlScriptNumbers(
+        "Use `multi\ntext <!--\nend`\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`",
+      ),
+    ).toBe("Use `multi\ntext <!--\nend`\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`");
+    expect(
+      markdownParts(
+        "Use `multi\ntext <!--\nend`\n~~~\n`\n~~~\n![alt](https://example.com/a.png)\n`",
+      ).filter((part) => part.kind === "image"),
+    ).toEqual([
+      { kind: "image", line: 6, image: { alt: "alt", url: "https://example.com/a.png" } },
+    ]);
+    expect(
+      markdownWithHtmlScriptNumbers(
+        '<span title="<!--">example</span>\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`',
+      ),
+    ).toBe('<span title="<!--">example</span>\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`');
+    expect(
+      markdownWithHtmlScriptNumbers(
+        "[x](https://example.com/<!--)\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`",
+      ),
+    ).toBe("[x](https://example.com/<!--)\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`");
+    expect(
+      markdownWithHtmlScriptNumbers(
+        '<span title="<!--">example</span>\n`10<sup>6</sup>\n-->\nmore`',
+      ),
+    ).toBe('<span title="<!--">example</span>\n`10<sup>6</sup>\n-->\nmore`');
+    expect(markdownWithHtmlScriptNumbers("Intro <!--\n\n10<sup>6</sup>")).toBe("Intro <!--\n\n10⁶");
+    expect(markdownWithHtmlScriptNumbers("Intro <!--\n~~~\n-->\n~~~\n10<sup>6</sup>")).toBe(
+      "Intro <!--\n~~~\n-->\n~~~\n10⁶",
+    );
+    expect(
+      markdownWithHtmlScriptNumbers(
+        "Use `multi\n<!--\nend`\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`",
+      ),
+    ).toBe("Use `multi\n<!--\nend`\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`");
+    expect(
+      markdownWithHtmlScriptNumbers("<!-- closed --> <!--\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`"),
+    ).toBe("<!-- closed --> <!--\n~~~\n-->\n~~~\n`10<sup>6</sup>\nmore`");
+    const refLinks = [
+      "![<sup>6</sup>][]",
+      "![<sup>6</sup>]",
+      "[10<sup>6</sup>][]",
+      "[10<sup>6</sup>]",
+      "[10<sup>6</sup>](https://inline.example)",
+      "[10<sup>6</sup>][<sup>6</sup>]",
+      "",
+      "[<sup>6</sup>]: /plot.png",
+      "[10<sup>6</sup>]: https://example.com",
+    ].join("\n");
+    const convertedRefs = markdownWithHtmlScriptNumbers(refLinks);
+    expect(convertedRefs).toBe(
+      [
+        "![<sup>6</sup>][]",
+        "![<sup>6</sup>]",
+        "[10<sup>6</sup>][]",
+        "[10<sup>6</sup>]",
+        "[10⁶](https://inline.example)",
+        "[10⁶][<sup>6</sup>]",
+        "",
+        "[<sup>6</sup>]: /plot.png",
+        "[10<sup>6</sup>]: https://example.com",
+      ].join("\n"),
+    );
+    expect(markdownParts(convertedRefs).filter((part) => part.kind === "image")).toEqual([
+      { kind: "image", line: 0, image: { alt: "<sup>6</sup>", url: "/plot.png" } },
+      { kind: "image", line: 1, image: { alt: "<sup>6</sup>", url: "/plot.png" } },
+    ]);
+    for (const nativeAutolinks of [true, false]) {
+      expect(
+        preparedMarkdown("[search](https://example.com/?q=<sup>6</sup>)", nativeAutolinks),
+      ).toBe("[search](https://example.com/?q=<sup>6</sup>)");
+    }
+  });
 });
 
 describe("markdownWithNativeAutolinks", () => {
@@ -398,6 +599,31 @@ describe("a streaming reply", () => {
       'href="https://example.com/a">this</a> and https://example.com/b.',
     ].join("\n\n"),
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
+    "numeric superscripts, subscripts, and an HTML comment": [
+      "Cache holds 10<sup>6</sup> entries and H<sub>2</sub>O.",
+      "Timeout is 10<sup>&minus;3</sup> s and [10<sup>6</sup> rows](https://example.com).",
+      "See `10<sup>6</sup>`, note<sup>[2](#n2)</sup>, and <!-- 10<sup>6</sup> -->.",
+    ].join("\n\n"),
+    "an HTML comment an earlier block leaves open": [
+      "Note <!-- open comment",
+      "10<sup>6</sup> stays literal --> and 10<sup>6</sup> converts.",
+    ].join("\n\n"),
+    "a fenced comment, indented comment closer, link destination, and multiline HTML attribute": [
+      '<!--\n```\n-->\n10<sup>6</sup> and [10<sup>6</sup>](https://example.com/?q=<sup>6</sup> "10<sup>6</sup>").',
+      "<!--",
+      "    -->",
+      '<a title="\n10<sup>6</sup>\n" href="https://example.com">10<sup>6</sup></a>.',
+    ].join("\n\n"),
+    "collapsed and shortcut reference images and links, comment backticks, and multiline sup tags":
+      [
+        "![<sup>6</sup>][]",
+        "[10<sup>6</sup>][] and [10<sup>6</sup>] and [10<sup>6</sup>][<sup>6</sup>]",
+        '<!-- `\n-->\n10<sup\nclass="x">6</sup>\n`',
+        "<!-- comment -->\n    10<sup>6</sup>",
+        "- <!--\n-->",
+        "    10<sup>6</sup>",
+        "[<sup>6</sup>]: /plot.png\n[10<sup>6</sup>]: https://example.com",
+      ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -408,7 +634,7 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(text);
+        const images = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
         const whole = markdownWithMultilineFileLinks(
           nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
         );

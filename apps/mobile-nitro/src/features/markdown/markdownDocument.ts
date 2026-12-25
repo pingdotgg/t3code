@@ -2,17 +2,20 @@ import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { markdownMathRanges, mayContainMath } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
+  bareMarkdownLinkDestinationEnd,
   decodeMarkdownString,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  markdownLinkDestinationScanner,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
@@ -109,6 +112,23 @@ export function androidMathJson(markdown: string): string {
   return mayContainMath(markdown) ? formulaRangesJson(markdown) : "";
 }
 
+function closingBacktickRun(text: string, afterOpen: number, ticks: number): number {
+  const delim = "`".repeat(ticks);
+  let searchFrom = afterOpen;
+  while (searchFrom < text.length) {
+    const candidate = text.indexOf(delim, searchFrom);
+    if (candidate < 0) return -1;
+    if (
+      (candidate === afterOpen || text[candidate - 1] !== "`") &&
+      text[candidate + ticks] !== "`"
+    ) {
+      return candidate;
+    }
+    searchFrom = candidate + 1;
+  }
+  return -1;
+}
+
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
@@ -194,20 +214,7 @@ function multilineFileLinks(
     }
     let ticks = 1;
     while (tickStart + ticks < markdown.length && markdown[tickStart + ticks] === "`") ticks += 1;
-    const delim = "`".repeat(ticks);
-    let searchFrom = tickStart + ticks;
-    let close = -1;
-    while (searchFrom < markdown.length) {
-      const candidate = markdown.indexOf(delim, searchFrom);
-      if (candidate < 0) break;
-      const beforeOk = candidate === tickStart + ticks || markdown[candidate - 1] !== "`";
-      const afterOk = markdown[candidate + ticks] !== "`";
-      if (beforeOk && afterOk) {
-        close = candidate;
-        break;
-      }
-      searchFrom = candidate + 1;
-    }
+    const close = closingBacktickRun(markdown, tickStart + ticks, ticks);
     if (close < 0) {
       closed = false;
       pos = tickStart + ticks;
@@ -370,6 +377,11 @@ const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
 const HTML_IMG_OPEN = /<img\b/iy;
+const HTML_TAG_OPEN = /<\/?[a-z][a-z0-9-]*(?=[\s/>])/iy;
+const HTML_SCRIPT_OPEN =
+  /^<(sup|sub)(?:[ \t\r\n]+[a-z_:][a-z0-9_.:-]*(?:[ \t\r\n]*=[ \t\r\n]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t\r\n]*>$/i;
+const HTML_SCRIPT_CLOSE = /<\/(sup|sub)[ \t]*>/iy;
+const HTML_SCRIPT_MAYBE = /<su[bp][\s/>]/i;
 const HTML_ATTR = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 
 /** `indent` is the content column of the list item a fence opened in. */
@@ -444,28 +456,153 @@ function decodeHtmlAttr(value: string): string {
   );
 }
 
+const SCRIPT_SIGN_ENTITIES: Readonly<Record<string, string>> = { minus: "\u2212", plus: "+" };
+
+// Single pass: `&amp;minus;` decodes to literal `&minus;`, which stays unconverted.
+function decodeScriptText(value: string): string {
+  return value.replace(
+    /&(?:(minus|plus)|#(\d+)|#x([0-9a-f]+)|amp|apos|gt|lt|nbsp|quot);/gi,
+    (entity, sign: string | undefined) =>
+      sign === undefined
+        ? decodeHtmlAttr(entity)
+        : Object.hasOwn(SCRIPT_SIGN_ENTITIES, sign)
+          ? SCRIPT_SIGN_ENTITIES[sign]!
+          : entity,
+  );
+}
+
 /**
- * The `<img>` tag starting at `start`, through the `>` that closes it. A quoted attribute value
+ * The HTML tag starting at `start`, through the `>` that closes it. A quoted attribute value
  * may hold `>`, and a quote only opens a value right after `=`: `alt=it's` is one bare value.
  */
-function htmlImgTagAt(text: string, start: number): string | null {
-  HTML_IMG_OPEN.lastIndex = start;
-  if (!HTML_IMG_OPEN.test(text)) return null;
+function htmlTagAt(
+  text: string,
+  start: number,
+  open: RegExp = HTML_TAG_OPEN,
+  inBlockquote = false,
+): string | null {
+  open.lastIndex = start;
+  if (!open.test(text)) return null;
   let quote: string | null = null;
   let afterEquals = false;
-  for (let index = HTML_IMG_OPEN.lastIndex; index < text.length; index += 1) {
+  for (let index = open.lastIndex; index < text.length; index += 1) {
     const ch = text[index]!;
+    if (ch === "\n") {
+      if (matchSticky(BLANK_LINE_AFTER_NL, text, index + 1) !== null) return null;
+      if (quote === null) {
+        if (inBlockquote) {
+          index += matchSticky(BLOCKQUOTE_PREFIX, text, index + 1)?.[0].length ?? 0;
+        }
+        continue;
+      }
+    }
     if (quote !== null) {
       if (ch === quote) quote = null;
     } else if (ch === ">") {
       return text.slice(start, index + 1);
+    } else if (ch === "<") {
+      return null;
     } else if ((ch === '"' || ch === "'") && afterEquals) {
       quote = ch;
-    } else if (ch !== " " && ch !== "\t") {
+    } else if (ch !== " " && ch !== "\t" && ch !== "\r") {
       afterEquals = ch === "=";
     }
   }
   return null;
+}
+
+const BLANK_LINE = /\n[ \t\r]*\n/;
+const BLANK_LINE_AFTER_NL = /[ \t\r]*\n/y;
+const BLOCKQUOTE_PREFIX = /(?: {0,3}>[ \t]?)+/y;
+const CONTAINER_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]+))*[ \t]*/;
+const LINK_LABEL = /\[((?:\\[\s\S]|[^[\]\\]){1,999})\]/y;
+const ANGLE_DEST = /<(?:\\[^\r\n]|[^<>\\\r\n])*>/y;
+const LINK_TITLE = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/y;
+const REF_GAP = /[ \t]*(?:(?:\r?\n|\r)(?: {0,3}>[ \t]?)*[ \t]*)?/y;
+const REF_NEXT_LINE = /[ \t]*(?:\r?\n|\r)(?: {0,3}>[ \t]?)*[ \t]*/y;
+const HORIZ_SPACE_ONE = /[ \t]+/y;
+const HORIZ_EOL = /[ \t]*(?=\r|\n|$)/y;
+
+function matchSticky(pattern: RegExp, text: string, index: number): RegExpExecArray | null {
+  pattern.lastIndex = index;
+  return pattern.exec(text);
+}
+
+function refLinkLabelAt(
+  text: string,
+  open: number,
+): { readonly label: string; readonly end: number } | null {
+  const match = matchSticky(LINK_LABEL, text, open);
+  if (match === null || !/\S/.test(match[1]!) || BLANK_LINE.test(match[1]!)) return null;
+  return { label: match[1]!, end: open + match[0].length };
+}
+
+function refLinkTitleEnd(text: string, start: number): number | null {
+  const title = matchSticky(LINK_TITLE, text, start);
+  if (title === null || BLANK_LINE.test(title[0])) return null;
+  const eol = matchSticky(HORIZ_EOL, text, start + title[0].length);
+  return eol === null ? null : start + title[0].length + eol[0].length;
+}
+
+function refLinkDefinitionAt(
+  text: string,
+  lineStart: number,
+  line: string,
+): { readonly label: string; readonly end: number } | null {
+  const open = lineStart + CONTAINER_PREFIX.exec(line)![0].length;
+  if (text[open] !== "[" || text[open + 1] === "^") return null;
+  const label = refLinkLabelAt(text, open);
+  if (label === null || text[label.end] !== ":") return null;
+  const pos = label.end + 1 + matchSticky(REF_GAP, text, label.end + 1)![0].length;
+  const angle = text[pos] === "<" ? matchSticky(ANGLE_DEST, text, pos) : null;
+  const destEnd =
+    angle !== null ? pos + angle[0].length : bareMarkdownLinkDestinationEnd(text, pos);
+  if (destEnd === null || destEnd === pos) return null;
+  const eol = matchSticky(HORIZ_EOL, text, destEnd);
+  if (eol === null) {
+    const space = matchSticky(HORIZ_SPACE_ONE, text, destEnd);
+    const titleEnd = space === null ? null : refLinkTitleEnd(text, destEnd + space[0].length);
+    return titleEnd === null ? null : { label: label.label, end: titleEnd };
+  }
+  const next = matchSticky(REF_NEXT_LINE, text, destEnd);
+  const titleEnd = next === null ? null : refLinkTitleEnd(text, destEnd + next[0].length);
+  return { label: label.label, end: titleEnd ?? destEnd + eol[0].length };
+}
+
+function collectDefinedRefLabels(scan: string): ReadonlySet<string> {
+  const labels = new Set<string>();
+  let skipUntil = 0;
+  let afterRefDef = false;
+  let inComment = false;
+  visitMarkdownLines(scan, (line, start, code, boundary, _containerLine, blockComment) => {
+    if (code || boundary !== undefined) inComment = false;
+    if (code) {
+      afterRefDef = false;
+      return false;
+    }
+    if (inComment || blockComment) {
+      afterRefDef = false;
+      inComment = line.indexOf("-->", inComment ? 0 : line.indexOf("<!--") + 2) < 0;
+      return inComment;
+    }
+    if (skipUntil >= start + line.length) return false;
+    if (skipUntil <= start && (boundary === "start" || afterRefDef)) {
+      const def = refLinkDefinitionAt(scan, start, line);
+      if (def !== null) {
+        labels.add(normalizeRefLabel(def.label));
+        skipUntil = def.end;
+        afterRefDef = true;
+        return false;
+      }
+    }
+    afterRefDef = false;
+    return false;
+  });
+  return labels;
+}
+
+function htmlImgTagAt(text: string, start: number): string | null {
+  return htmlTagAt(text, start, HTML_IMG_OPEN);
 }
 
 function parseHtmlImgTag(tag: string): MarkdownImage | null {
@@ -1064,6 +1201,245 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
 /** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
 export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
+function scriptPairAt(
+  text: string,
+  openEnd: number,
+  lineEnd: number,
+  tag: string,
+  inBlockquote = false,
+): { readonly text: string; readonly end: number } | null {
+  const normalizedTag =
+    inBlockquote && tag.includes("\n") ? tag.replace(/\n(?: {0,3}>[ \t]?)+/g, "\n") : tag;
+  const open = HTML_SCRIPT_OPEN.exec(normalizedTag);
+  if (open === null) return null;
+  const closeStart = text.indexOf("<", openEnd);
+  if (closeStart < openEnd || closeStart >= lineEnd) return null;
+  HTML_SCRIPT_CLOSE.lastIndex = closeStart;
+  const close = HTML_SCRIPT_CLOSE.exec(text);
+  if (
+    close === null ||
+    closeStart + close[0].length > lineEnd ||
+    close[1]!.toLowerCase() !== open[1]!.toLowerCase()
+  ) {
+    return null;
+  }
+  const textValue = scriptNumber(open[1]!, decodeScriptText(text.slice(openEnd, closeStart)));
+  return textValue === null ? null : { text: textValue, end: closeStart + close[0].length };
+}
+
+function htmlScriptNumbers(markdown: string): {
+  readonly markdown: string;
+  readonly closed: boolean;
+} {
+  if (!HTML_SCRIPT_MAYBE.test(markdown)) {
+    const hasComment = markdown.includes("<!--");
+    return {
+      markdown,
+      closed:
+        !hasComment ||
+        (!/<!--(?![\s\S]*-->)/.test(markdown) &&
+          !markdown.includes("```") &&
+          !markdown.includes("~~~")),
+    };
+  }
+  const scan = mediaScanSource(markdown);
+  const scanDestination = scan.includes("](") ? markdownLinkDestinationScanner(scan) : null;
+  const isInlineDestinationAt = (index: number) =>
+    scanDestination !== null && scan[index] === "(" && scanDestination(index) !== null;
+  const hasRefDef = scan.includes("]:");
+  let definedRefLabels: ReadonlySet<string> | null = null;
+  let out = "";
+  let cursor = 0;
+  let inComment = false;
+  let skipUntil = 0;
+  let openBrackets = 0;
+  let afterRefDef = false;
+  const openFence = visitMarkdownLines(scan, (line, start, code, boundary) => {
+    if (code) {
+      inComment = false;
+      openBrackets = 0;
+      afterRefDef = false;
+      return false;
+    }
+    if (boundary === "start" || boundary === "around") {
+      inComment = false;
+      openBrackets = 0;
+      if (boundary === "around") afterRefDef = false;
+    }
+    if (skipUntil >= start + line.length) return false;
+    let pos = skipUntil > start ? skipUntil - start : 0;
+    if (inComment) {
+      if (line.trim() === "") openBrackets = 0;
+      const commentEnd = line.indexOf("-->", pos);
+      if (commentEnd < 0) return true;
+      inComment = false;
+      pos = commentEnd + 3;
+      afterRefDef = false;
+    }
+    if (pos === 0 && hasRefDef && (boundary === "start" || afterRefDef)) {
+      const def = refLinkDefinitionAt(scan, start, line);
+      if (def !== null) {
+        skipUntil = def.end;
+        afterRefDef = true;
+        openBrackets = 0;
+        return false;
+      }
+      afterRefDef = false;
+    } else if (pos === 0) {
+      afterRefDef = false;
+    }
+    if (pos === 0 && !line.includes("<") && !line.includes("[") && !line.includes("]")) {
+      return false;
+    }
+    const inBlockquote = /^[ \t]*>/.test(line);
+    const source = scan === markdown ? line : markdown.slice(start, start + line.length);
+    const initialLineCursor = cursor > start ? cursor - start : 0;
+    let lineOut = "";
+    let lineCursor = initialLineCursor;
+    while (pos < line.length) {
+      const ch = line[pos]!;
+      if (ch === "`" && !isEscapedAt(line, pos)) {
+        let ticks = 1;
+        while (pos + ticks < line.length && line[pos + ticks] === "`") ticks += 1;
+        const close = closingBacktickRun(line, pos + ticks, ticks);
+        pos = close >= 0 ? close + ticks : pos + ticks;
+        continue;
+      }
+      if (ch === "[" && !isEscapedAt(line, pos)) {
+        if (hasRefDef) {
+          const ref = refLinkLabelAt(scan, start + pos);
+          if (ref !== null && HTML_SCRIPT_MAYBE.test(ref.label)) {
+            definedRefLabels ??= collectDefinedRefLabels(scan);
+            if (definedRefLabels.has(normalizeRefLabel(ref.label))) {
+              const after = ref.end;
+              const isInline = isInlineDestinationAt(after);
+              let isFullRef = false;
+              let collapsed = false;
+              if (!isInline && scan[after] === "[") {
+                if (scan[after + 1] === "]") {
+                  collapsed = true;
+                } else {
+                  const full = refLinkLabelAt(scan, after);
+                  if (
+                    full !== null &&
+                    !isInlineDestinationAt(full.end) &&
+                    definedRefLabels.has(normalizeRefLabel(full.label))
+                  ) {
+                    isFullRef = true;
+                  }
+                }
+              }
+              if (!isInline && !isFullRef) {
+                const skippedEnd = collapsed ? after + 2 : after;
+                if (skippedEnd <= start + line.length) {
+                  pos = skippedEnd - start;
+                  continue;
+                }
+                skipUntil = skippedEnd;
+                break;
+              }
+            }
+          }
+        }
+        openBrackets += 1;
+        pos += 1;
+        continue;
+      }
+      if (ch === "]" && !isEscapedAt(line, pos) && openBrackets > 0) {
+        openBrackets -= 1;
+        const after = start + pos + 1;
+        let skippedEnd = -1;
+        if (scanDestination !== null && scan[after] === "(") {
+          skippedEnd = scanDestination(after)?.end ?? -1;
+        } else if (hasRefDef && scan[after] === "[") {
+          const ref = refLinkLabelAt(scan, after);
+          if (
+            ref !== null &&
+            !isInlineDestinationAt(ref.end) &&
+            HTML_SCRIPT_MAYBE.test(ref.label)
+          ) {
+            definedRefLabels ??= collectDefinedRefLabels(scan);
+            if (definedRefLabels.has(normalizeRefLabel(ref.label))) skippedEnd = ref.end;
+          }
+        }
+        if (skippedEnd >= 0) {
+          if (skippedEnd <= start + line.length) {
+            pos = skippedEnd - start;
+            continue;
+          }
+          skipUntil = skippedEnd;
+          break;
+        }
+        pos += 1;
+        continue;
+      }
+      if (ch === "<" && !isEscapedAt(line, pos)) {
+        if (line.startsWith("<!--", pos)) {
+          const commentEnd = line.indexOf("-->", pos + 2);
+          if (commentEnd < 0) {
+            inComment = true;
+            break;
+          }
+          pos = commentEnd + 3;
+          continue;
+        }
+        const tag = htmlTagAt(scan, start + pos, HTML_TAG_OPEN, inBlockquote);
+        if (tag !== null) {
+          const tagEnd = start + pos + tag.length;
+          if (tagEnd <= start + line.length) {
+            const openEnd = pos + tag.length;
+            const pair = scriptPairAt(line, openEnd, line.length, tag);
+            if (pair !== null) {
+              lineOut += source.slice(lineCursor, pos) + pair.text;
+              lineCursor = pair.end;
+              pos = pair.end;
+              continue;
+            }
+            pos = openEnd;
+            continue;
+          }
+          const nextNl = scan.indexOf("\n", tagEnd);
+          const pair = scriptPairAt(
+            scan,
+            tagEnd,
+            nextNl < 0 ? scan.length : nextNl,
+            tag,
+            inBlockquote,
+          );
+          if (pair !== null) {
+            out +=
+              markdown.slice(cursor, start + initialLineCursor) +
+              lineOut +
+              source.slice(lineCursor, pos) +
+              pair.text;
+            cursor = pair.end;
+            skipUntil = pair.end;
+            lineCursor = initialLineCursor;
+            break;
+          }
+          skipUntil = tagEnd;
+          break;
+        }
+      }
+      pos += 1;
+    }
+    if (lineCursor > initialLineCursor) {
+      out += markdown.slice(cursor, start + initialLineCursor) + lineOut + source.slice(lineCursor);
+      cursor = start + line.length;
+    }
+    return inComment;
+  });
+  return {
+    markdown: cursor === 0 ? markdown : out + markdown.slice(cursor),
+    closed: !inComment && !openFence,
+  };
+}
+
+/** Numeric `<sup>`/`<sub>` pairs outside code as Unicode script digits, matching apps/mobile. */
+export const markdownWithHtmlScriptNumbers = cached(
+  (markdown: string): string => htmlScriptNumbers(markdown).markdown,
+);
+
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
@@ -1072,14 +1448,20 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 const HTML_IMAGE = /<img\b/i;
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
-  const markdown = markdownWithHtmlImages(text);
+  const markdown = markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text));
   return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const prepared = (block: string) =>
-    multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
+  const prepared = (block: string) => {
+    const scripted = htmlScriptNumbers(block);
+    const linked = multilineFileLinks(
+      nativeAutolinks ? wrapNativeAutolinks(scripted.markdown) : scripted.markdown,
+      fileLink,
+    );
+    return { markdown: linked.markdown, closed: scripted.closed && linked.closed };
+  };
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {
