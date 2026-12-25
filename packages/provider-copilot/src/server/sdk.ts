@@ -95,6 +95,26 @@ export interface CopilotSessionRules {
   readonly assistedApprovalInstructions?: string | undefined;
 }
 
+type SavedProviders = Awaited<ReturnType<SdkRpc["providers"]["config"]["read"]>>;
+type SavedModel = SavedProviders["models"][number];
+type SessionProviders = NonNullable<
+  Parameters<SdkSession["rpc"]["provider"]["add"]>[0]["providers"]
+>;
+
+const savedModelId = ({ provider, id }: SavedModel) => `${provider}/${id}`;
+
+/** A model from Copilot's `providers.json`, in the shape of the account's own. */
+const savedModel = (model: SavedModel): CopilotModel => {
+  const maxPromptTokens = model.maxPromptTokens ?? model.capabilities?.limits?.max_prompt_tokens;
+  return {
+    id: savedModelId(model),
+    name: model.name?.trim() || savedModelId(model),
+    capabilities: {
+      limits: maxPromptTokens === undefined ? {} : { max_prompt_tokens: maxPromptTokens },
+    },
+  };
+};
+
 type AutoCatalog = NonNullable<Awaited<ReturnType<SdkRpc["models"]["list"]>>["auto"]>;
 export type CopilotAutoTier = AutoCatalog["tiers"][number] & { readonly isDefault: boolean };
 
@@ -405,8 +425,35 @@ export const needsExperimentalMode = (autoTier: string | undefined) =>
 
 type EndProcessTree = (pid: number) => Promise<void>;
 
-function sessionHandle(
+interface OpenedSession {
+  readonly session: SdkSession;
+  /** Makes a model from `providers.json` selectable; the account's own always are. */
+  readonly registerModel: (model: string) => Promise<void>;
+}
+
+const switchModel = async (
   session: SdkSession,
+  model: string,
+  options: Parameters<CopilotSessionHandle["switchModel"]>[1],
+) => {
+  if (needsExperimentalMode(options.autoTier ?? undefined)) {
+    await session.rpc.options.update({ experiments: { enableExperimentalMode: true } });
+  }
+  const { status } = await session.rpc.model.switchTo({
+    modelId: model,
+    ...options,
+    // Left out, the previous model's effort would stay.
+    reasoningEffort: options.reasoningEffort ?? null,
+    // Without a decision, a conversation too large for the new model stays on the old one.
+    compactionDecision: "compact",
+  });
+  if (status !== "applied" && status !== "unchanged") {
+    throw new Error("GitHub Copilot did not switch to the chosen model.");
+  }
+};
+
+function sessionHandle(
+  { session, registerModel }: OpenedSession,
   endProcessTree: EndProcessTree | undefined,
 ): CopilotSessionHandle {
   // Copilot ends only the shell. What a Microsoft Store PowerShell started then keeps running, and
@@ -444,20 +491,8 @@ function sessionHandle(
       await session.rpc.interruptMainTurn({});
     },
     switchModel: async (model, options) => {
-      if (needsExperimentalMode(options.autoTier ?? undefined)) {
-        await session.rpc.options.update({ experiments: { enableExperimentalMode: true } });
-      }
-      const { status } = await session.rpc.model.switchTo({
-        modelId: model,
-        ...options,
-        // Left out, the previous model's effort would stay.
-        reasoningEffort: options.reasoningEffort ?? null,
-        // Without a decision, a conversation too large for the new model stays on the old one.
-        compactionDecision: "compact",
-      });
-      if (status !== "applied" && status !== "unchanged") {
-        throw new Error("GitHub Copilot did not switch to the chosen model.");
-      }
+      await registerModel(model);
+      await switchModel(session, model, options);
     },
     rename: async (name) => {
       await session.rpc.name.set({ name: Array.from(name).slice(0, MAX_NAME_LENGTH).join("") });
@@ -709,13 +744,85 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
             )
             .pipe(Effect.ignore({ log: true }), runPromise)
       : undefined;
+  const savedProviders = async (): Promise<SavedProviders> => {
+    try {
+      return await client.rpc.providers.config.read();
+    } catch {
+      // The cause is left out: it can quote the file, which holds API keys.
+      await runPromise(Effect.logWarning("copilot.saved-providers-failed"));
+      return { providers: [], models: [] };
+    }
+  };
+  const modelRegistrar = (session: SdkSession): OpenedSession["registerModel"] => {
+    const models = new Set<string>();
+    const providers = new Set<string>();
+    return async (selected) => {
+      if (!selected.includes("/") || models.has(selected)) return;
+      const saved = await savedProviders();
+      const model = saved.models.find((candidate) => savedModelId(candidate) === selected);
+      if (model === undefined) return;
+      // Copilot refuses a provider the session already has.
+      const added = providers.has(model.provider)
+        ? []
+        : saved.providers
+            .map(({ provider }) => provider)
+            .filter(({ name }) => name === model.provider);
+      await session.rpc.provider.add({
+        // The runtime takes every saved type; the SDK's types leave out `local_model`.
+        providers: added as SessionProviders,
+        models: [model],
+      });
+      models.add(selected);
+      providers.add(model.provider);
+    };
+  };
+  /**
+   * The runtime refuses to create a session on a model from `providers.json`, and takes the saved
+   * credentials only through `provider.add`. Such a session opens without the model, then switches.
+   */
+  const openOnModel = async (
+    { model, ...options }: CopilotSessionOptions,
+    open: (options: CopilotSessionOptions) => Promise<SdkSession>,
+    discard: (session: SdkSession) => Promise<void>,
+  ): Promise<OpenedSession> => {
+    const isSaved =
+      model?.includes("/") === true &&
+      (await savedProviders()).models.some((candidate) => savedModelId(candidate) === model);
+    if (!isSaved) {
+      const session = await open(
+        underCompanyPolicy({ ...options, ...(model === undefined ? {} : { model }) }),
+      );
+      return { session, registerModel: modelRegistrar(session) };
+    }
+    const { reasoningEffort, contextTier, ...inference } = options.inference ?? {};
+    const session = await open(underCompanyPolicy({ ...options, inference }));
+    const registerModel = modelRegistrar(session);
+    try {
+      await registerModel(model);
+      await switchModel(session, model, {
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+        ...(contextTier === undefined ? {} : { contextTier }),
+      });
+    } catch (cause) {
+      await discard(session).catch(() => undefined);
+      throw cause;
+    }
+    return { session, registerModel };
+  };
+  const deleteSession = async (session: SdkSession) => {
+    try {
+      await session.disconnect();
+    } finally {
+      await client.deleteSession(session.sessionId);
+    }
+  };
   /** The user's own MCP servers start in every session that does not name them as disabled. */
   const createIsolatedSession = async (options: CopilotSessionOptions) => {
     const { servers } = await client.rpc.mcp.discover(
       options.workingDirectory === undefined ? {} : { workingDirectory: options.workingDirectory },
     );
-    return client.createSession(
-      underCompanyPolicy({
+    const { session } = await openOnModel(
+      {
         ...options,
         mcp: {
           ...options.mcp,
@@ -724,8 +831,11 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
             ...servers.map(({ name }) => name),
           ],
         },
-      }),
+      },
+      (isolated) => client.createSession(isolated),
+      deleteSession,
     );
+    return session;
   };
   const handle: CopilotClientHandle = {
     ping: async () => {
@@ -755,8 +865,7 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       try {
         await session.rpc.account.setActive({ accountId });
       } finally {
-        await session.disconnect();
-        await client.deleteSession(session.sessionId);
+        await deleteSession(session);
       }
     },
     signOut: async () => {
@@ -774,7 +883,10 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       };
     },
     settings: async () => (await client.rpc.user.settings.get()).settings,
-    models: () => client.listModels(),
+    models: async () => {
+      const [account, saved] = await Promise.all([client.listModels(), savedProviders()]);
+      return [...account, ...saved.models.map(savedModel)];
+    },
     autoTiers: async () => {
       const { auto } = await client.rpc.models.list({});
       return (auto?.tiers ?? []).flatMap((tier) =>
@@ -788,11 +900,27 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     agents: async (cwd) => (await client.rpc.agents.discover({ projectPaths: [cwd] })).agents,
     projectAgentServers: async (cwd) =>
       projectAgentServers((await client.rpc.agents.discover({ projectPaths: [cwd] })).agents),
-    createSession: async (options) =>
-      sessionHandle(await client.createSession(underCompanyPolicy(options)), endProcessTree),
+    createSession: async ({ sessionId, ...options }) =>
+      sessionHandle(
+        await openOnModel(
+          options,
+          (opened) => client.createSession({ ...opened, sessionId }),
+          deleteSession,
+        ),
+        endProcessTree,
+      ),
     resumeSession: async (sessionId, options) =>
       sessionHandle(
-        await client.resumeSession(sessionId, underCompanyPolicy(options)),
+        await openOnModel(
+          options,
+          // Otherwise it resumes on its last model, which cannot be left while unregistered.
+          (opened) =>
+            client.resumeSession(sessionId, {
+              ...opened,
+              ...(options.model === undefined ? {} : { model: options.model }),
+            }),
+          (session) => session.disconnect(),
+        ),
         endProcessTree,
       ),
     isOpenElsewhere: async (sessionId) =>
@@ -809,8 +937,7 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       try {
         return (await session.sendAndWait(message, COMPLETE_TIMEOUT_MS))?.data.content ?? "";
       } finally {
-        await session.disconnect();
-        await client.deleteSession(session.sessionId);
+        await deleteSession(session);
       }
     },
   };
