@@ -77,6 +77,18 @@ function sameElements<T>(left: readonly T[], right: readonly T[]) {
 
 const EMPTY_THREAD_CONTEXT: readonly never[] = [];
 
+function activeGroupContext<T extends PartitionableThread>(
+  threads: readonly T[],
+  context: readonly T[],
+): readonly T[] {
+  for (let i = 0; i < threads.length; i += 1) {
+    if (threads[i]!.group != null) {
+      return context.filter((thread) => thread.group != null);
+    }
+  }
+  return EMPTY_THREAD_CONTEXT;
+}
+
 /** Reuses the last sorted array while the input (and context) hold the same objects in order. */
 function reuseLastSort<T, Extra = undefined>(
   sort: (threads: readonly T[], context: readonly T[], extra: Extra) => readonly T[],
@@ -115,15 +127,21 @@ export function createMemoizedSettledThreadSorter<
  * update; sharing these lets the second sort reuse the first while nothing in it changed.
  */
 export function createMemoizedSectionThreadSorters<T extends PartitionableThread>() {
+  const activeMemo = reuseLastSort<T>((threads, context) =>
+    sortActiveThreadsByOrderKey(threads, undefined, context),
+  );
+  const inboxActiveMemo = reuseLastSort<T, ((thread: T) => number | undefined) | undefined>(
+    (threads, context, inboxReturnAt) => sortInboxThreadsByReturn(threads, inboxReturnAt, context),
+  );
   return {
     pinned: reuseLastSort<T>((threads) => sortPinnedThreadsByOrderKey(threads)),
-    active: reuseLastSort<T>((threads, context) =>
-      sortActiveThreadsByOrderKey(threads, undefined, context),
-    ),
-    inboxActive: reuseLastSort<T, ((thread: T) => number | undefined) | undefined>(
-      (threads, context, inboxReturnAt) =>
-        sortInboxThreadsByReturn(threads, inboxReturnAt, context),
-    ),
+    active: (threads: readonly T[], context: readonly T[] = threads) =>
+      activeMemo(threads, activeGroupContext(threads, context)),
+    inboxActive: (
+      threads: readonly T[],
+      context: readonly T[] = threads,
+      inboxReturnAt?: (thread: T) => number | undefined,
+    ) => inboxActiveMemo(threads, activeGroupContext(threads, context), inboxReturnAt),
   };
 }
 
@@ -304,21 +322,23 @@ export function partitionThreadList<T extends PartitionableThread>(
   const pinnedThreads = adjacentGroupMembers(
     input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
   );
-  // Active sort keys only consult `context` for group members, so ungrouped working/settled
-  // updates should not bust the active sorter's cache.
-  const activeHasGroup = active.some((thread) => thread.group != null);
-  const activeSortContext = activeHasGroup
-    ? visibleThreads.filter((thread) => thread.group != null)
-    : EMPTY_THREAD_CONTEXT;
   // Project folders show flat rows, so hidden groups must not change send order.
   const activeThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)
     : adjacentGroupMembers(
         workingShelfEnabled
-          ? (input.sortSections?.inboxActive(active, activeSortContext, input.inboxReturnAt) ??
-              sortInboxThreadsByReturn(active, input.inboxReturnAt, activeSortContext))
-          : (input.sortSections?.active(active, activeSortContext) ??
-              sortActiveThreadsByOrderKey(active, undefined, activeSortContext)),
+          ? (input.sortSections?.inboxActive(active, visibleThreads, input.inboxReturnAt) ??
+              sortInboxThreadsByReturn(
+                active,
+                input.inboxReturnAt,
+                activeGroupContext(active, visibleThreads),
+              ))
+          : (input.sortSections?.active(active, visibleThreads) ??
+              sortActiveThreadsByOrderKey(
+                active,
+                undefined,
+                activeGroupContext(active, visibleThreads),
+              )),
         true,
       );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
