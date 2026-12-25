@@ -17,7 +17,10 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { togglePendingUserInputOptionSelection } from "./pendingUserInput.ts";
+import {
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+} from "./pendingUserInput.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   getProjectionArrayReplacementIndex,
@@ -145,32 +148,22 @@ describe("pruning resolved user input drafts", () => {
 });
 
 describe("returning unsent answers", () => {
-  it("takes only the typed answers of the unanswered requests on that thread", () => {
+  it("takes only the typed answers of the unanswered requests on that thread, under their questions", () => {
     const drafts = {
       [userInputDraftKey("env", "thread", "stopped")]: {
-        color: { customAnswer: "  Deep teal " },
+        color: setPendingUserInputCustomAnswer(
+          { id: "color", question: "Which color?", options: [] },
+          undefined,
+          "  Deep teal ",
+        ),
         size: { selectedOptionValues: ["Large"] },
       },
       [userInputDraftKey("env", "thread", "answered")]: { color: { customAnswer: "Red" } },
       [userInputDraftKey("env", "thread-2", "stopped")]: { color: { customAnswer: "Blue" } },
     };
-    expect(unsentCustomAnswers(drafts, "env", "thread", ["stopped"])).toEqual(["Deep teal"]);
-  });
-
-  it("puts each rescued answer under its question", () => {
-    const drafts = {
-      [userInputDraftKey("env", "thread", "timed-out")]: {
-        color: { customAnswer: "Deep teal", questionText: "Which color?" },
-        size: { customAnswer: "Large", questionText: "Which size?" },
-      },
-    };
-    expect(unsentCustomAnswers(drafts, "env", "thread", ["timed-out"])).toEqual([
+    expect(unsentCustomAnswers(drafts, "env", "thread", ["stopped"])).toEqual([
       "Which color?\nDeep teal",
-      "Which size?\nLarge",
     ]);
-    expect(
-      appendUnsentAnswers("", unsentCustomAnswers(drafts, "env", "thread", ["timed-out"])),
-    ).toBe("Which color?\nDeep teal\n\nWhich size?\nLarge");
   });
 
   it("puts them after the composer's own text", () => {

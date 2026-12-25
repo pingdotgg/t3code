@@ -13,8 +13,7 @@ export interface PendingUserInputQuestion {
 export interface PendingUserInputDraftAnswer {
   readonly selectedOptionValues?: ReadonlyArray<string>;
   readonly customAnswer?: string;
-  /** The question this draft answers, kept so an unsent answer rescued into the
-   * thread draft still says which question it belongs to. */
+  /** Kept with the draft because the request is gone by the time an unsent answer is rescued. */
   readonly questionText?: string;
   readonly attachmentCount?: number;
   readonly attachmentsBlocked?: boolean;
@@ -102,11 +101,7 @@ export function resolvePendingUserInputAnswer(
   return selectedOptionValues[0] ?? fallback;
 }
 
-/**
- * An unsent draft answer as rescued into the thread draft: under its question when
- * the question text was captured, so several answers keep their mapping. Null while
- * the draft holds no text.
- */
+/** An unsent typed answer under its question, as the thread draft takes it; null without text. */
 export function formatUnsentPendingUserInputAnswer(
   draft: PendingUserInputDraftAnswer | undefined,
 ): string | null {
@@ -129,10 +124,9 @@ export function setPendingUserInputCustomAnswer(
     question.initialAnswer !== undefined || customAnswer.trim().length > 0
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
-  const questionText = question.question ?? draft?.questionText;
   return {
     customAnswer,
-    ...(questionText !== undefined ? { questionText } : {}),
+    ...(question.question !== undefined ? { questionText: question.question } : {}),
     ...(selectedOptionValues && selectedOptionValues.length > 0 ? { selectedOptionValues } : {}),
   };
 }

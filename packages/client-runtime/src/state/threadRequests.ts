@@ -421,7 +421,7 @@ export function pruneResolvedUserInputDrafts<T>(
     : Object.fromEntries(retained);
 }
 
-/** Custom answers typed for `unansweredRequestIds`, each under its question, closed unsent. */
+/** Custom answers typed for `unansweredRequestIds`, which closed unsent, each under its question. */
 export function unsentCustomAnswers(
   draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
   environmentId: string,
@@ -430,7 +430,7 @@ export function unsentCustomAnswers(
 ): string[] {
   return unansweredRequestIds.flatMap((requestId) =>
     Object.values(draftsByRequestKey[userInputDraftKey(environmentId, threadId, requestId)] ?? {})
-      .map((draft) => formatUnsentPendingUserInputAnswer(draft))
+      .map(formatUnsentPendingUserInputAnswer)
       .filter((answer): answer is string => answer !== null),
   );
 }
