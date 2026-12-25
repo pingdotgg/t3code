@@ -491,12 +491,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? gt("Thinking")
         : gt("Thought")
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+  const payload = workEntry.structuredPayload;
   const answerPreview =
     workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
-      ? getQuestionAnswerPreview(workEntry.questionAnswer)
+      ? getQuestionAnswerPreview(workEntry.questionAnswer, userInputRequestQuestions(payload))
       : null;
   const viewedImagePath = workEntryViewedImagePath(workEntry);
-  const payload = workEntry.structuredPayload;
   const mcpSignIn =
     payload?.type === "system_notice" &&
     payload.mcpSignIn !== undefined &&

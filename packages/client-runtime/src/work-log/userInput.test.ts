@@ -51,5 +51,15 @@ describe("question answer display", () => {
     expect(getQuestionAnswerText(["1", "2"], numberedQuestion)).toBe(
       "Add focused tests, Refactor the module",
     );
+    expect(
+      getQuestionAnswerPreview(
+        {
+          requestId: "request-2",
+          answers: { q1: ["1", "2"] },
+          attachmentsByQuestionId: {},
+        },
+        [numberedQuestion],
+      ),
+    ).toBe("Add focused tests, Refactor the module");
   });
 });

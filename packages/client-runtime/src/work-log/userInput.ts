@@ -1,10 +1,11 @@
 import {
   type OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
   type UserInputAttachmentAnswerPayload,
 } from "@t3tools/contracts";
-import { getQuestionAnswerText } from "@t3tools/shared/questionAnswers";
+import { getQuestionAnswerText, questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 
-export { getQuestionAnswerText };
+export { getQuestionAnswerText, questionAnswerEntries };
 
 export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
   return item?.type === "user_input_request" ? item.questions : undefined;
@@ -17,9 +18,17 @@ export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload)
     .join(" · ");
 }
 
-export function getQuestionAnswerPreview(answer: UserInputAttachmentAnswerPayload): string {
-  const answers = Object.values(answer.answers)
-    .map((value) => getQuestionAnswerText(value))
+export function getQuestionAnswerPreview(
+  answer: UserInputAttachmentAnswerPayload,
+  questions?: ReadonlyArray<Pick<OrchestrationV2UserInputQuestion, "id" | "options">>,
+): string {
+  const answers = Object.entries(answer.answers)
+    .map(([questionId, value]) =>
+      getQuestionAnswerText(
+        value,
+        questions?.find((candidate) => candidate.id === questionId),
+      ),
+    )
     .filter(Boolean);
   const attachments = Object.values(answer.attachmentsByQuestionId)
     .flat()
