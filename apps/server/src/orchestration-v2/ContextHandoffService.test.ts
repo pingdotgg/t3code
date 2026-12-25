@@ -18,6 +18,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -358,10 +359,15 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         },
         { ...record("element"), ...element },
       ];
-      const message = (id: string, ordinal: number, kinds: ReadonlyArray<string>) => {
+      const message = (
+        id: string,
+        ordinal: number,
+        kinds: ReadonlyArray<string>,
+        attached: ReadonlyArray<object> = records,
+      ) => {
         const text = kinds.map((kind) => `[${kind}](t3-context://v1/${kind}/${kind})`).join(" ");
         const item = importedItem({ role: "user", id, text: `See ${text}`, ordinal });
-        return { ...item, context: { version: 1, records } } as OrchestrationV2TurnItem;
+        return { ...item, context: { version: 1, records: attached } } as OrchestrationV2TurnItem;
       };
       const items = [
         message("all", 1, [...records.map(({ kind }) => kind), "skill"]),
@@ -396,6 +402,37 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       assert.equal(all!.split("[truncated]").length - 1, 4);
       assert.isBelow(all!.length, 20_000);
       assert.deepEqual(imported.history?.messages, handoff.history?.messages);
+
+      const [, annotation, terminal] = records;
+      const elements = Array.from({ length: 50 }, () => element);
+      const crowd = Array.from({ length: 12 }, () => ({ ...annotation, elements }));
+      const blankLines = { lineEnd: 6_805, text: `A${"\n".repeat(6_800)}Z` };
+      const older = Array.from({ length: 20 }, (_, index) =>
+        importedItem({
+          role: "user",
+          id: `${"x".repeat(200)}${index}`,
+          text: "Hi",
+          ordinal: index,
+        }),
+      );
+      for (const [cap, attached] of [
+        ["16000", [{ ...terminal, ...blankLines }]],
+        ["1024", [...crowd, { ...terminal }]],
+      ] as const) {
+        const config = ConfigProvider.fromUnknown({ T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: cap });
+        const { history } = yield* ContextHandoffService.ContextHandoffServiceV2.use((capped) =>
+          capped.prepareLegacyImport({
+            ...target,
+            items: [...older, message(cap, 20, ["terminal"], attached)],
+          }),
+        ).pipe(
+          Effect.provide(layerTest.pipe(Layer.provide(ConfigProvider.layer(config))), {
+            local: true,
+          }),
+        );
+        assert.include(history?.messages.at(-1)?.text, "See [", `token cap ${cap}`);
+        assert.include(history?.messages.at(-1)?.text, "[truncated]");
+      }
     }),
   );
 });
