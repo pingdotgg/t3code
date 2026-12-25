@@ -300,6 +300,9 @@ catalogs:
     micromark-util-decode-string:
       specifier: 2.0.1
       version: 2.0.1
+    micromark-util-subtokenize:
+      specifier: 2.1.0
+      version: 2.1.0
     micromark-util-types:
       specifier: 2.0.2
       version: 2.0.2
@@ -2723,6 +2726,9 @@ importers:
       mdast-util-to-hast:
         specifier: 13.2.1
         version: 13.2.1(patch_hash=57ea46c73aea3c876ab8d351fe0482ddd081dcb4a0610576e399dbe5eb59d2b1)
+      micromark:
+        specifier: 4.0.2
+        version: 4.0.2(patch_hash=cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67)(supports-color@8.1.1)
       micromark-extension-directive:
         specifier: 'catalog:'
         version: 4.0.0
@@ -2732,6 +2738,9 @@ importers:
       micromark-util-decode-string:
         specifier: 'catalog:'
         version: 2.0.1
+      micromark-util-subtokenize:
+        specifier: 'catalog:'
+        version: 2.1.0
       property-information:
         specifier: ^7.2.0
         version: 7.2.0
