@@ -211,6 +211,8 @@ export default function SideThreadPane(props: {
   if (liveKind !== null && liveKind !== shownKind) setShownKind(liveKind);
   const kind = liveKind ?? shownKind ?? "subagent";
   const isSideChat = kind === "side-chat";
+  // A focused pane stays focusable when its chat comes back, or focus would drop to the page then.
+  const [paneFocused, setPaneFocused] = useState(false);
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
@@ -360,7 +362,15 @@ export default function SideThreadPane(props: {
     <div
       data-side-chat-pane={threadId}
       data-testid="side-thread-pane"
-      tabIndex={thread === null || renderState === "missing" ? -1 : undefined}
+      tabIndex={paneFocused || thread === null || renderState === "missing" ? -1 : undefined}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) setPaneFocused(true);
+      }}
+      onBlur={(event) => {
+        // Switching windows blurs the pane too, but it stays the active element.
+        if (event.currentTarget.ownerDocument.activeElement !== event.currentTarget)
+          setPaneFocused(false);
+      }}
       className="flex h-full min-h-0 flex-col outline-none"
     >
       {isSideChat ? (
