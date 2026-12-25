@@ -24,6 +24,7 @@ export function ProviderSubagentBar(props: {
   readonly provider: { readonly driver: string; readonly iconUrl?: string | undefined } | null;
   readonly modelLabel: string;
   readonly effortLabel: string | null;
+  readonly detailLive: boolean;
   readonly status: ProviderSubagentStatus | null;
   readonly onOpenParent: (() => void) | null;
   /** Set for providers whose children T3 reads on demand instead of streaming. */
@@ -33,9 +34,13 @@ export function ProviderSubagentBar(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { status } = props;
-  const live = status !== null && isOrchestrationV2WorkActive(status.status);
+  const active = status !== null && isOrchestrationV2WorkActive(status.status);
+  const live = props.detailLive && active;
   const nowMs = useSecondClock(live);
-  const visibleStatus = formatProviderSubagentStatus(status, nowMs, m);
+  const visibleStatus =
+    !props.detailLive && (active || status === null)
+      ? m(msg("Syncing messages…"))
+      : formatProviderSubagentStatus(status, nowMs, m);
   const statusLabel = live
     ? formatProviderSubagentStatus({ ...status, startedAt: null }, 0, m)
     : visibleStatus;

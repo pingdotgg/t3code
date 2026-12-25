@@ -62,7 +62,11 @@ import { markedTextEnglish } from "../errors/translatable.ts";
 import type { M } from "gt-i18n";
 
 const ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
-const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
+export const INTERRUPTIBLE_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "preparing",
+  "starting",
+  "running",
+]);
 // Preparing runs show their workspace setup instead.
 const PROVIDER_STARTING_RUN_STATUSES = new Set(["starting", "running"]);
 const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
@@ -271,7 +275,7 @@ function presentedUsageLimitRun(
   );
 }
 
-function presentedLatestRun(
+export function presentedLatestRun(
   projection: ThreadStructure,
 ): OrchestrationV2ThreadProjection["runs"][number] | null {
   return presentedUsageLimitRun(projection) ?? latestUnheldRun(projection.runs);

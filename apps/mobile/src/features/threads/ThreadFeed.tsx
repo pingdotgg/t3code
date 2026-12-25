@@ -168,6 +168,7 @@ import { useDeviceType } from "../../native/native-layout-metrics";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { isDuoDevice } from "../../lib/device-type";
 import {
+  createContext,
   memo,
   useCallback,
   useContext,
@@ -507,6 +508,7 @@ export interface ThreadFeedProps {
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
+  readonly detailLive?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -2070,15 +2072,20 @@ function compactionLabel(
   return text.replace(/ (→|tokens)/g, "\u00A0$1").replace(/→ /g, "→\u00A0");
 }
 
+// A recycled cell can still hold the previous working row after the feed drops it.
+const WorkingSinceContext = createContext<string | null>(null);
+
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
   startedAt: string;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
+  const current = useContext(WorkingSinceContext) === props.startedAt;
+  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(current));
   const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
+  if (!current) return null;
   return (
     <Text
       key={props.rowSizing.textSizeKey}
@@ -2338,6 +2345,7 @@ function renderFeedEntry(
   info: { item: GroupedThreadFeedRow; index: number },
   props: Pick<
     ThreadFeedProps,
+    | "detailLive"
     | "detailRef"
     | "environmentId"
     | "onOpenAgents"
@@ -2439,7 +2447,7 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
-    const active = !entry.expanded && entry.agents?.active;
+    const active = props.detailLive && !entry.expanded && entry.agents?.active;
     const count = !entry.expanded && (active || entry.agents?.total);
     const agentsLabel = entry.agentsOnly
       ? entry.label
@@ -2681,9 +2689,13 @@ function renderFeedEntry(
   }
 
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
-    const label = entry.activities[0]!.summary;
     const item = entry.activities[0]!.projectedItem.item;
+    const label =
+      !props.detailLive && isOrchestrationV2WorkActive(item.status)
+        ? m(msg("Context compaction"))
+        : entry.activities[0]!.summary;
     const active =
+      props.detailLive === true &&
       props.unsettledTurnId !== null &&
       entry.runId === props.unsettledTurnId &&
       item.status === "running";
@@ -2766,7 +2778,10 @@ function renderFeedEntry(
     }
     if (isCompactionCommandFeedEntry(entry)) {
       // Stands in for the compaction item until the provider reports it.
-      const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
+      const active =
+        props.detailLive === true &&
+        props.unsettledTurnId !== null &&
+        message.runId === props.unsettledTurnId;
       const reason = idleCompactionOf(message);
       return (
         <ThreadContextDivider
@@ -3214,6 +3229,7 @@ function renderFeedEntry(
   if (entry.activities[0]?.projectedItem.item.type === "subagent") {
     return (
       <ThreadSubagentGroup
+        detailLive={props.detailLive === true}
         entry={entry}
         environmentId={props.environmentId}
         onToggle={props.onToggleWorkGroup}
@@ -4570,6 +4586,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Rows hold translated text, so a language switch has to invalidate them.
     locale,
     syncing: props.syncing,
+    detailLive: props.detailLive,
     setupDetailsOpen,
     disclosureLayout,
     canCiteInThread: props.canCiteInThread,
@@ -5449,6 +5466,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {renderFeedEntry(info, {
             m,
             detailRef: props.detailRef,
+            detailLive: props.detailLive,
             formatMessageTime,
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,
@@ -5531,7 +5549,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
   }
 
-  return (
+  const content = (
     <PresentationSource identifier={fileShareSourceIdentifier} style={{ flex: 1 }}>
       <View ref={viewportRef} className="flex-1" onLayout={handleViewportLayout}>
         {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
@@ -5742,6 +5760,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       </View>
     </PresentationSource>
   );
+  return <WorkingSinceContext value={props.activeWorkStartedAt}>{content}</WorkingSinceContext>;
 });
 
 function ThreadFeedGapControl(props: { loading?: boolean; onLoad: () => Promise<unknown> }) {

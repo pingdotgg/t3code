@@ -19,6 +19,7 @@ import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/ch
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
   type OrchestrationV2Command,
@@ -246,6 +247,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
 }
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
+  readonly childRunId?: RunId;
   readonly runId?: RunId;
   readonly subagentId?: NodeId;
   readonly turnId?: string;
@@ -1045,6 +1047,8 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     });
     const subagent = projection.subagents.find((agent) => agent.id === input.subagentId);
     if (subagent?.origin === "app_owned" && subagent.childThreadId !== null) {
+      // A follow-up can reuse this child after the task in the confirmation ended.
+      if (!isOrchestrationV2WorkActive(subagent.status)) return { sequence: 0 };
       // The parent ends the task even when its child lost track of it. Older
       // servers reject this for app-owned tasks, so the child stop below still runs.
       if (subagent.runId !== null) {
@@ -1070,7 +1074,9 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
   }
   // A run named by the caller belongs to the parent, not the rerouted child.
   let runId =
-    threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
+    threadId === input.threadId
+      ? (input.runId ?? (input.turnId as RunId | undefined))
+      : input.childRunId;
   if (runId === undefined) {
     const config = yield* getInitialServerConfig();
     if (config.environment.capabilities.threadStop === true) {

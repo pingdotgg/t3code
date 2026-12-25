@@ -1,6 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ConversationMessage,
+  OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
@@ -23,6 +25,8 @@ import {
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
 import {
   deriveUsageLimitNoticeRows,
+  INTERRUPTIBLE_RUN_STATUSES,
+  presentedLatestRun,
   presentRunStop,
   withoutUsageLimitNoticeRows,
   type RunStopPresentation,
@@ -35,6 +39,7 @@ import {
 import type {
   EnvironmentThread,
   EnvironmentThreadOutline,
+  EnvironmentThreadShell,
   EnvironmentThreadStructure,
   ThreadStructure,
   ThreadStructureThread,
@@ -804,6 +809,69 @@ export function makePendingRequestsSelector() {
     }
     return value;
   };
+}
+
+/** Null while checking in, so the UI can distinguish an unconfirmed list from an empty one. */
+export function createConfirmedBackgroundTasksAtom(
+  snapshotAtom: (id: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  shellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>,
+  stateAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadState>,
+) {
+  const missing = Atom.make(null);
+  const family = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    // Sparse shell patches can reuse the same task array across runs or a rewatch.
+    // Keep the press target stable through unrelated shell and detail updates.
+    const pending = Atom.make((get) => get(shellAtom(ref))?.pendingBackgroundTasks);
+    const owner = Atom.make((get) => {
+      const shell = get(shellAtom(ref));
+      if (!shell?.pullRequests.length) return shell?.source.latestRunId;
+      return JSON.stringify([
+        shell.source.latestRunId,
+        ...shell.pullRequests.flatMap(({ url, watch }) => (watch ? [[url, watch.startedAt]] : [])),
+      ]);
+    });
+    const target = Atom.make((get) => {
+      get(owner);
+      return get(pending)?.slice() ?? null;
+    });
+    return Atom.make((get) => {
+      const snapshot = get(snapshotAtom(ref.environmentId));
+      const shell = get(shellAtom(ref));
+      if (!snapshot || !shell) return null;
+      if (shell.pendingBackgroundTasks.length === 0) return shell.pendingBackgroundTasks;
+      // A thread-wide Stop can hit a newer run before the shell drops the previous tasks.
+      const state = get(stateAtom(ref));
+      const detailAhead = state.sequence > snapshot.snapshotSequence;
+      if (
+        (detailAhead || (state.status === "live" && !state.resuming)) &&
+        Option.isSome(state.data)
+      ) {
+        const projection = state.data.value;
+        // A waiting turn can still own background work, but has no activeRunId.
+        for (const run of projection.runs) {
+          if (run.status === "waiting" && run.id !== shell.source.latestRunId) return null;
+          if (INTERRUPTIBLE_RUN_STATUSES.has(run.status) && run.id !== shell.source.activeRunId)
+            return null;
+        }
+        if (detailAhead) {
+          const latest = presentedLatestRun(projection);
+          if (latest && latest.id !== shell.source.latestRunId) return null;
+          // Replacing a watch does not start a run, but Stop cancels every current watch.
+          let remaining = shell.pullRequests.filter((pr) => pr.watch).length;
+          for (const { url, watch } of projection.thread.pullRequests ?? []) {
+            if (!watch) continue;
+            const current = shell.pullRequests.find((pr) => pr.url === url)?.watch;
+            if (current?.startedAt !== watch.startedAt) return null;
+            remaining--;
+          }
+          if (remaining !== 0) return null;
+        }
+      }
+      return get(target);
+    }).pipe(Atom.setIdleTTL(0));
+  });
+  return (ref: ScopedThreadRef | null) => (ref === null ? missing : family(threadKey(ref)));
 }
 
 export function createEnvironmentThreadDetailAtoms<E>(

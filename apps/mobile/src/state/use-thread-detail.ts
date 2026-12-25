@@ -39,9 +39,9 @@ const EMPTY_VALUE_ATOM = Atom.make(null).pipe(Atom.withLabel("mobile-thread-valu
 const EMPTY_QUIET_VISIBLE_TURN_ITEMS_ATOM = Atom.make(EMPTY_QUIET_VISIBLE_TURN_ITEMS).pipe(
   Atom.withLabel("mobile-thread-quiet-visible-turn-items:empty"),
 );
-const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadState["status"]>(
-  EMPTY_ENVIRONMENT_THREAD_STATE.status,
-).pipe(Atom.withLabel("mobile-thread-status:empty"));
+const EMPTY_THREAD_STATUS_ATOM = Atom.make(EMPTY_ENVIRONMENT_THREAD_STATE).pipe(
+  Atom.withLabel("mobile-thread-status:empty"),
+);
 const EMPTY_THREAD_ERROR_ATOM = Atom.make<Option.Option<ThreadSyncError>>(Option.none()).pipe(
   Atom.withLabel("mobile-thread-error:empty"),
 );
@@ -54,7 +54,8 @@ export function useSelectedThreadDetailStatus(): EnvironmentThreadState["status"
   return useAtomValue(
     selectedThreadDetailRef === null
       ? EMPTY_THREAD_STATUS_ATOM
-      : environmentThreadDetails.statusAtom(selectedThreadDetailRef),
+      : environmentThreadDetails.stateAtom(selectedThreadDetailRef),
+    (state) => (state.status === "live" && state.resuming ? "synchronizing" : state.status),
   );
 }
 

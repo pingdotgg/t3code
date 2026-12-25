@@ -291,6 +291,7 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
   return {
     ...value,
     data: Option.map(value.data, restoreCachedProjectionVisibility),
+    resuming: value.status === "live",
     status:
       value.status === "deleted" || (value.status === "live" && Option.isSome(value.data))
         ? value.status
@@ -1034,6 +1035,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             },
             {
               ...current,
+              resuming: false,
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
               sequence: committedSequence,
             },
@@ -1123,9 +1125,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* SubscriptionRef.updateSome(state, (current) =>
         Option.isSome(current.data) &&
         current.status !== "deleted" &&
-        current.status !== "live" &&
+        (current.status !== "live" || current.resuming) &&
         Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
+          ? Option.some({ ...current, status: "live" as const, resuming: false })
           : Option.none(),
       );
       return;

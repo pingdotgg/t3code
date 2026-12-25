@@ -13,6 +13,7 @@ import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/u
 import {
   backgroundWorkRefusedRunId,
   isBackgroundWorkRefusal,
+  threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
@@ -43,7 +44,7 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
 } from "@t3tools/contracts/auth";
-import { EnvironmentId, MessageId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -67,6 +68,7 @@ import { Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
@@ -133,7 +135,11 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
+import {
+  backgroundTasksAtom,
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+} from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
@@ -641,6 +647,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
       <InspectorHeaderShownContext value={props.inspectorPresentation !== undefined}>
         <ThreadRouteContent
           {...props}
+          shellSynced={routeEnvironmentShellState.synced && selectedThreadListed}
           detailStatus={detailStatus}
           detailError={Option.getOrNull(detailError)}
         />
@@ -738,6 +745,7 @@ function ThreadRouteHeader(
 
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
+    readonly shellSynced: boolean;
     readonly detailStatus: ReturnType<typeof useSelectedThreadDetailStatus>;
     readonly detailError: ThreadSyncError | null;
   },
@@ -1121,33 +1129,6 @@ function ThreadRouteContent(
   const handleOpenConnectionEditor = () => {
     void navigation.navigate("Connections");
   };
-  const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((threadKey: string, confirmedRunId: RunId | null) => {
-    if (
-      !selectedThread ||
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      composer.interruptibleRunId === null ||
-      (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
-    ) {
-      return;
-    }
-    confirmedStopTargetsRef.current.add(
-      JSON.stringify([
-        selectedThread.environmentId,
-        selectedThread.id,
-        composer.interruptibleRunId,
-      ]),
-    );
-    return interruptThreadTurn({
-      environmentId: selectedThread.environmentId,
-      input: {
-        threadId: selectedThread.id,
-        runId: composer.interruptibleRunId,
-      },
-    });
-  });
-
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
     const result = await resumeThread({
@@ -1378,25 +1359,65 @@ function ThreadRouteContent(
       input: { threadId: selectedThread.id },
     });
   };
+  const environmentUnconfirmed = useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
+  );
+  // A warm link can render before the active event starts the resume check.
+  const appActive = useAppActive();
+  const connectionConfirmed =
+    appActive && routeConnectionState === "connected" && !environmentUnconfirmed;
+  const detailLive = connectionConfirmed && props.detailStatus === "live";
+  const staleWork =
+    selectedThreadCreation === null &&
+    !detailLive &&
+    (composer.activeWorkStartedAt !== null ||
+      awaitingBootstrapTurn ||
+      worktreeSetup?.phase === "running");
+  const shellLive = connectionConfirmed && props.shellSynced;
+  const shellRunId =
+    shellLive && threadRuntimeHasInterruptibleRun(selectedThread?.runtime)
+      ? (selectedThread?.runtime?.activeRunId ?? null)
+      : null;
+  const stopRunId =
+    detailLive || selectedThreadCreation !== null ? composer.interruptibleRunId : shellRunId;
+  const questionChanged =
+    selectedThread?.source.pendingRuntimeRequest?.id !== requests.activePendingUserInput?.requestId;
+  const showSetup =
+    !staleWork ||
+    (shellRunId !== null &&
+      shellRunId === composer.interruptibleRunId &&
+      selectedThread?.runtime?.status === "preparing");
   const stopTarget =
-    selectedThread && (awaitingBootstrapTurn || composer.interruptibleRunId !== null)
+    selectedThread && ((awaitingBootstrapTurn && showSetup) || stopRunId !== null)
       ? JSON.stringify([
           selectedThread.environmentId,
           selectedThread.id,
-          composer.interruptibleRunId ?? worktreeSetup?.startedAt,
+          stopRunId ?? worktreeSetup?.startedAt,
         ])
       : null;
+  const confirmedStopTargetsRef = useRef(new Set<string>());
+  const interruptConfirmedRun = useStableCallback((target: string) => {
+    if (
+      !selectedThread ||
+      target !== stopTarget ||
+      stopRunId === null ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return;
+    }
+    return interruptThreadTurn({
+      environmentId: selectedThread.environmentId,
+      input: { threadId: selectedThread.id, runId: stopRunId },
+    });
+  });
   const stopConfirmedRun = useStableCallback(async (target: string) => {
     if (!selectedThread || target !== stopTarget) return;
     confirmedStopTargetsRef.current.add(target);
-    if (awaitingBootstrapTurn) {
+    if (awaitingBootstrapTurn && showSetup) {
       const result = await handleCancelWorktreeSetup();
       if (result?._tag !== "Success" || result.value.cancelled) return;
     }
-    void handleStopThread(
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-      composer.interruptibleRunId,
-    );
+    void interruptConfirmedRun(target);
   });
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
@@ -1467,7 +1488,7 @@ function ThreadRouteContent(
   };
   const creationState = ((): ThreadDetailScreenProps["creationState"] => {
     if (selectedThreadCreation === null) {
-      return awaitingBootstrapTurn
+      return awaitingBootstrapTurn && showSetup
         ? { kind: "preparing", preparingWorktree: true, serverOwned: true }
         : null;
     }
@@ -1514,19 +1535,16 @@ function ThreadRouteContent(
     },
     m,
   );
-  const environmentUnconfirmed = useAtomValue(
-    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
-  );
   const syncError = props.detailError !== null;
   // A thread this client is creating has nothing older to sync, and cached messages only sync on
   // a connected host. One that reads live can still be behind while its socket has not answered
   // since the app came back.
   const threadSyncLabel =
-    creationState === null &&
+    selectedThreadCreation === null &&
     connectionStatusLabel === null &&
     (routeConnectionState === "connected" || contentPresentation.kind !== "ready" || syncError)
       ? threadSyncStatusLabel(
-          environmentUnconfirmed && props.detailStatus === "live"
+          (environmentUnconfirmed || staleWork) && props.detailStatus === "live"
             ? "synchronizing"
             : props.detailStatus,
           contentPresentation.kind,
@@ -1539,19 +1557,23 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
   const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
-  const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
-  const syncingMessages =
-    delayedConnectionLabel === null &&
-    delayedSyncLabel !== null &&
-    contentPresentation.kind === "ready" &&
-    !syncError;
+  const threadStatusLabel = staleWork
+    ? (connectionStatusLabel ?? threadSyncLabel)
+    : (delayedConnectionLabel ?? delayedSyncLabel);
+  const dimMessages =
+    staleWork ||
+    (delayedConnectionLabel === null &&
+      delayedSyncLabel !== null &&
+      contentPresentation.kind === "ready" &&
+      !syncError);
   const sideChats = useSideChats(selectedThreadDetailRef);
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
-  const tasks = selectedThread?.pendingBackgroundTasks ?? [];
+  const confirmedTasks = useAtomValue(backgroundTasksAtom(selectedThreadDetailRef));
+  const tasks = shellLive ? confirmedTasks : null;
   const canShowActivity =
     contentPresentation.kind === "ready" && !threadHandoffClosesComposer(selectedThread?.handoff);
   // Work waiting on the user always shows its own line; the toggle is for the rest.
-  const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
+  const canShowBackground = canShowActivity && tasks?.some((task) => task.needsUserAction !== true);
   const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
   const [activity, setActivity] = useState<{
     thread: string | null;
@@ -1560,7 +1582,7 @@ function ThreadRouteContent(
   if (
     activity &&
     (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
+      (activity.kind === "side-chats" ? !canShowSideChats : tasks !== null && !canShowBackground))
   ) {
     setActivity(null);
   }
@@ -1572,7 +1594,8 @@ function ThreadRouteContent(
       ? composerError.messageId
       : backgroundWorkRefusedRunId(selectedThread);
   const [seenRefusal, setSeenRefusal] = useState<string | null>(null);
-  if (refusal !== seenRefusal) {
+  // Unconfirmed tasks say nothing about the refusal; a line closed before a reconnect stays closed.
+  if (tasks !== null && refusal !== seenRefusal) {
     setSeenRefusal(refusal);
     if (refusal !== null) setActivity({ thread: routeThreadIdentity, kind: "background" });
   }
@@ -1664,7 +1687,7 @@ function ThreadRouteContent(
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
-              statusAccent={syncingMessages}
+              statusAccent={dimMessages && !syncError}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}
@@ -1685,7 +1708,9 @@ function ThreadRouteContent(
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
-        syncing={syncingMessages}
+        syncing={dimMessages}
+        detailLive={detailLive}
+        backgroundTasks={tasks ?? undefined}
         screenTone={connectionTone(
           routeConnectionState,
           routeEnvironmentRuntime?.connectionAwaitingApproval === true,
@@ -1699,6 +1724,7 @@ function ThreadRouteContent(
         pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
+          staleWork ||
           creationState?.kind === "preparing" ||
           (worktreeSetup !== null && setupTurnStartedAt === null)
             ? null
@@ -1711,7 +1737,7 @@ function ThreadRouteContent(
         providerSubagentStatus={composer.providerSubagentStatus}
         creationState={creationState}
         worktreeSetup={
-          worktreeSetup
+          worktreeSetup && (showSetup || worktreeSetup.phase !== "running")
             ? {
                 snapshot: worktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
@@ -1723,7 +1749,13 @@ function ThreadRouteContent(
         activePendingApproval={requests.activePendingApproval}
         activePendingApprovals={requests.activePendingApprovals}
         respondingApprovalId={requests.respondingApprovalId}
-        activePendingUserInput={requests.activePendingUserInput}
+        activePendingUserInput={
+          !detailLive &&
+          shellLive &&
+          (questionChanged || (stopRunId !== null && stopRunId !== composer.interruptibleRunId))
+            ? null
+            : requests.activePendingUserInput
+        }
         activePendingUserInputDrafts={requests.activePendingUserInputDrafts}
         activePendingUserInputAnswers={requests.activePendingUserInputAnswers}
         respondingUserInputId={requests.respondingUserInputId}
