@@ -18,11 +18,8 @@ import {
   type RtfParagraph,
 } from "@t3tools/shared/rtf";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
-import {
-  notebookOutputGroups,
-  notebookPlainText,
-  notebookStreamText,
-} from "@t3tools/shared/notebookOutput";
+import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
 
@@ -813,7 +810,7 @@ function tracebackLines(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   const frames = value
     .filter((frame): frame is string => typeof frame === "string")
-    .map(notebookPlainText);
+    .map(terminalOutputPlainText);
   return frames.map((frame, index) =>
     index && !frames[index - 1]!.endsWith("\n") ? `\n${frame}` : frame,
   );
@@ -831,14 +828,14 @@ function svgFits(svg: string) {
 }
 function notebookOutputText(output: Record<string, unknown>, data: Record<string, unknown>) {
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-  const plain = notebookPlainText(notebookText(data["text/plain"]));
+  const plain = terminalOutputPlainText(notebookText(data["text/plain"]));
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
     if (trimmedPlain === "<IPython.core.display.Markdown object>") {
       // This Markdown is optional; when oversized, keep the label instead of failing the preview.
       const raw = notebookText(data["text/markdown"], Infinity);
-      const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
+      const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : terminalOutputPlainText(raw);
       if (markdown.trim()) return markdown;
     }
     return plain;
@@ -849,11 +846,11 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
       data["text/markdown"] ??
       tracebackLines(output.traceback),
   );
-  const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
+  const text = terminalOutputPlainText(raw);
   if (text.trim() || output.output_type !== "error") return text;
   const summary = [output.ename, output.evalue]
     .filter((part) => typeof part === "string")
-    .map((part) => notebookPlainText(notebookText(part)))
+    .map((part) => terminalOutputPlainText(notebookText(part)))
     .filter((part) => part.trim().length > 0)
     .join(": ");
   return summary;
@@ -890,7 +887,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: notebookStreamText(group.text),
+            text: terminalOutputPlainText(group.text),
           };
         }
         const output = record(group.output);
@@ -928,6 +925,17 @@ const RTF_UNDERLINE_WORD =
 // Text on either side of these belongs to different paragraphs, cells or pages.
 const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page)$/;
 
+// LibreOffice saves ruby text as EQ \\o\\ad(\\s\\up 9(reading),base) with an empty result.
+// Only formatting, escapes and plain \u characters may be in it: breaks, notes and nested fields
+// would change the text around the field. No two alternatives may match the same text, or a field
+// with many formatting words takes exponential time.
+const RTF_FORMAT = String.raw`\\(?:a?[bfi]|a?fs|f?cs|c[bf]|uc|ul[a-z]*|strike|up|dn|super|sub|nosupersub|plain|lang[a-z]*|kerning|expnd(?:tw)?|charscalex|highlight|noproof|rtlch|ltrch|loch|hich|dbch|(?:ins|char|del)?rsid)-?\d*(?![\w-])`;
+const RTF_EMPTY_EQ_FIELD = new RegExp(
+  String.raw`^(?:${RTF_FORMAT}|[\s{}])*EQ (?:${RTF_FORMAT}|\\(?:[\\{}~_-]|'(?!0)|u(?!(?:0*(?:9|1[03]|823[23]|6554[569])|-0*(?:5730[34]|6552[367]))\D)-?0*[1-9]\d{0,4}(?!\d))|[^\\])*\{\\fldrslt(?:${RTF_FORMAT}|\s|\{(?:${RTF_FORMAT}|\s)*\})*\}\s*\}`,
+);
+const RTF_RUBY =
+  /^ *EQ (?=.*\) *$)(?:[^\\]|\\(?!o))*\\o(?:\\a[lcrd])?\(\\s\\up ?\d+\((.+?)\),(.+)\) *$/;
+
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
@@ -949,6 +957,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     definedStyle: undefined as RtfCharacterStyle | undefined,
     paragraph: { inTable: false } as RtfParagraph,
     lineStart: 0,
+    // Where the html of an open EQ field's code starts.
+    equationStart: undefined as number | undefined,
     // A text box in a cell stays in that cell after its own \pard.
     storyInTable: false,
     pageBreakBefore: false,
@@ -1156,7 +1166,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       if (!parent) throw new PreviewError({ code: "rtf-damaged" });
       if (state.paragraph.textBox) resolveLines();
       closeRtfParagraph(state.paragraph, parent.paragraph);
+      const { equationStart } = state;
       state = parent;
+      if (equationStart !== undefined && state.equationStart === undefined) {
+        const ruby = RTF_RUBY.exec(html.slice(equationStart).replaceAll(/<[^>]*>/g, ""));
+        html = html.slice(0, equationStart);
+        if (ruby) run = `<ruby>${ruby[2]}<rt>${ruby[1]}</rt></ruby>`;
+      }
     } else if (char === "\\") {
       const next = source[i];
       if (next === "'") {
@@ -1254,6 +1270,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           shownEntry = dropDownChoice(i);
           const glyph = rtfSymbolField(source, i);
           if (glyph) emit(glyph, false);
+          else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
+            startParagraph();
+            state.equationStart = html.length;
+            state.skip = false;
+          }
         }
       } else if (word === "ffl" && i === shownEntry) {
         // A drop-down form field with no cached result shows the entry its instruction picks.
