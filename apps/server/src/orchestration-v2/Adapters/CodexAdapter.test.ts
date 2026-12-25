@@ -797,16 +797,25 @@ describe("CodexAdapter session lifecycle & initialize", () => {
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
       const workers = yield* Ref.make<ReadonlyArray<string>>([]);
-      const { thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness({
-        windowsShellThreads: Ref.get(workers),
-      });
+      const { harness, thread, nativeThreadId, hasPendingBackgroundWork } = yield* openCodexHarness(
+        {
+          windowsShellThreads: Ref.get(workers),
+        },
+      );
       yield* thread.turn("start a worker");
+      const threadPending = harness.session.hasPendingBackgroundWorkForThread!(
+        thread.currentProviderThread(),
+        { includeSubagents: true },
+      );
       yield* Ref.set(workers, ["another-runtime"]);
       assert.isFalse(yield* hasPendingBackgroundWork);
+      assert.isFalse(yield* threadPending);
       yield* Ref.set(workers, [nativeThreadId()]);
       assert.isTrue(yield* hasPendingBackgroundWork);
+      assert.isTrue(yield* threadPending);
       yield* Ref.set(workers, []);
       assert.isFalse(yield* hasPendingBackgroundWork);
+      assert.isFalse(yield* threadPending);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -6411,9 +6420,15 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.include(continuationRequests[0]?.detail, "NATIVE_CHILD_DONE");
         assert.equal(continuationRequests[0]?.delivery, "message_text");
         const pending = harness.session.hasPendingBackgroundWork!;
+        const threadPending = harness.session.hasPendingBackgroundWorkForThread!(
+          thread.currentProviderThread(),
+          { includeSubagents: true },
+        );
         assert.isTrue(yield* pending);
+        assert.isTrue(yield* threadPending);
         yield* Ref.set(workers, []);
         assert.isFalse(yield* pending);
+        assert.isFalse(yield* threadPending);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

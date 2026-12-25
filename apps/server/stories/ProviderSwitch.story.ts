@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as PortScanner from "../src/preview/PortScanner.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
@@ -1127,6 +1128,155 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           { provider: claude },
         ),
         Story.emit(Provider.turnCompleted(side)),
+      );
+    },
+  );
+
+  it.effect.each(["direct", "queued", "switch", "steer"] as const)(
+    "keeps the previous session running on a %s context handoff while a dev server listens",
+    (mode) => {
+      let listening = true;
+      const devServerStory = Story.make({
+        name: `handoff-dev-server-${mode}`,
+        defaultModel: claudeModel,
+        portDiscoveryLayer: PortScanner.layerTestWith({
+          hasAgentServerForThreads: () => Effect.sync(() => listening),
+        }),
+        providers: {
+          claude: {
+            driver: "claudeAgent",
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          },
+          codex: { driver: "codex" },
+        },
+      });
+      const { codex: targetCodex } = devServerStory.providers;
+      const t1 = Thread.ref(`handoff-dev-server-${mode}`);
+      const handoffSteps =
+        mode === "direct"
+          ? [
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.when(Thread.send(t1, "continue on codex", { modelSelection: codexModel })),
+            ]
+          : mode === "queued"
+            ? [
+                Story.when(Thread.queue(t1, "continue on codex", { modelSelection: codexModel })),
+                Story.emit(Provider.turnCompleted(t1)),
+              ]
+            : mode === "switch"
+              ? [
+                  Story.emit(Provider.turnCompleted(t1)),
+                  Story.when(Thread.switchProvider(t1, codexModel)),
+                  Story.when(Thread.send(t1, "continue on codex")),
+                ]
+              : [
+                  Story.when(
+                    Thread.restart(t1, "continue on codex", { modelSelection: codexModel }),
+                  ),
+                  Story.turnInterrupts(t1),
+                ];
+      return devServerStory(
+        Story.runningTurn(t1, "start dev server"),
+        ...handoffSteps,
+        Story.turnStarts(t1, /continue on codex/, { provider: targetCodex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          const claudeSession = p.providerSessions.find(
+            (session) => session.providerInstanceId === claudeModel.instanceId,
+          );
+          assert.equal(claudeSession?.status, "ready");
+          listening = false;
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "keeps the previous session running on direct and steered handoffs while a detached command runs",
+    () => {
+      const agyModel = { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini" };
+      let commandRunning = true;
+      const detachedStory = Story.make({
+        name: "handoff-detached-command",
+        defaultModel: agyModel,
+        providers: {
+          antigravity: {
+            driver: "antigravity",
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+            backgroundTasksEndWithProcess: true,
+            hasPendingBackgroundWork: Effect.succeed(false),
+            hasRunningDetachedCommand: Effect.sync(() => commandRunning),
+          },
+          claude: { driver: "claudeAgent" },
+        },
+      });
+      const { claude: targetClaude } = detachedStory.providers;
+      const tDirect = Thread.ref("handoff-detached-direct");
+      const tSteer = Thread.ref("handoff-detached-steer");
+      return detachedStory(
+        Story.runningTurn(tDirect, "start long command"),
+        Story.emit(Provider.turnCompleted(tDirect)),
+        Story.when(Thread.send(tDirect, "continue on claude", { modelSelection: claudeModel })),
+        Story.turnStarts(tDirect, /continue on claude/, { provider: targetClaude }),
+        Story.emit(Provider.turnCompleted(tDirect)),
+        Story.projection(tDirect, (p) => {
+          const agySession = p.providerSessions.find(
+            (session) => session.providerInstanceId === agyModel.instanceId,
+          );
+          assert.equal(agySession?.status, "ready");
+        }),
+
+        Story.runningTurn(tSteer, "start held command"),
+        Story.when(Thread.restart(tSteer, "steer to claude", { modelSelection: claudeModel })),
+        Story.turnInterrupts(tSteer),
+        Story.turnStarts(tSteer, /steer to claude/, { provider: targetClaude }),
+        Story.emit(Provider.turnCompleted(tSteer)),
+        Story.projection(tSteer, (p) => {
+          const agySession = p.providerSessions.find(
+            (session) => session.providerInstanceId === agyModel.instanceId,
+          );
+          assert.equal(agySession?.status, "ready");
+          commandRunning = false;
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["exclusive", "shared"] as const)(
+    "keeps a busy %s session running on a steered provider handoff",
+    (mode) => {
+      const shared = mode === "shared";
+      let busy = true;
+      const steerStory = Story.make({
+        name: `handoff-steer-busy-${mode}`,
+        defaultModel: codexModel,
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: shared } },
+            ...(shared
+              ? { hasPendingBackgroundWorkForThread: () => Effect.sync(() => busy) }
+              : { hasPendingBackgroundWork: Effect.sync(() => busy) }),
+          },
+          claude: { driver: "claudeAgent" },
+        },
+      });
+      const { claude: targetClaude } = steerStory.providers;
+      const t1 = Thread.ref(`handoff-steer-busy-${mode}`);
+      return steerStory(
+        Story.runningTurn(t1, "start background work"),
+        Story.when(Thread.restart(t1, "steer to claude", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t1),
+        // Neither exclusive release nor shared unloadThread runs while background work survives.
+        Story.turnStarts(t1, /steer to claude/, { provider: targetClaude }),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.projection(t1, (p) => {
+          const codexSession = p.providerSessions.find(
+            (session) => session.providerInstanceId === codexModel.instanceId,
+          );
+          assert.equal(codexSession?.status, "ready");
+          busy = false;
+        }),
       );
     },
   );

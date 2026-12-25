@@ -518,11 +518,21 @@ export const layerExecutor: Layer.Layer<
                   : {}),
               });
               if (transition?.type === "detach") {
-                yield* providerSessions.detach({
+                // Like direct and queued handoffs, a steered provider handoff starts its own
+                // session; keep the old one up while background work or a dev server survives.
+                const hasBackgroundWork = yield* providerSessions.hasBackgroundWork({
                   providerSessionId: request.providerSessionId,
                   threadId,
-                  detail: "Provider thread handoff replaced this session binding.",
+                  includeDetachedCommands: true,
+                  includeListeningServers: true,
                 });
+                if (!hasBackgroundWork) {
+                  yield* providerSessions.detach({
+                    providerSessionId: request.providerSessionId,
+                    threadId,
+                    detail: "Provider thread handoff replaced this session binding.",
+                  });
+                }
               } else if (transition?.type === "replace") {
                 const handoff = transition.handoffProviderThread;
                 const released = yield* Effect.result(

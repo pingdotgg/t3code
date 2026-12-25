@@ -375,6 +375,18 @@ export interface ProviderSessionManagerV2Shape {
     readonly threadId: ThreadId;
   }) => Effect.Effect<ReadonlyArray<ThreadId>>;
   /**
+   * Whether the live session is running background work for `threadId` that detaching it
+   * would end. Probes per-thread on shared sessions, plus optional detached commands and
+   * listening agent dev servers.
+   */
+  readonly hasBackgroundWork: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+    readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
+    readonly includeDetachedCommands?: boolean;
+    readonly includeListeningServers?: boolean;
+  }) => Effect.Effect<boolean>;
+  /**
    * Forgets that the thread has this provider thread loaded, so its next resume reaches the
    * adapter. Leaves the attachment, idle unload and MCP credential alone, unlike detach.
    */
@@ -2823,7 +2835,9 @@ export const layerWithOptions = (
                 entry.runtime.hasPendingBackgroundWorkForThread === undefined
                   ? false
                   : yield* entry.runtime
-                      .hasPendingBackgroundWorkForThread(pending.providerThread)
+                      .hasPendingBackgroundWorkForThread(pending.providerThread, {
+                        includeSubagents: true,
+                      })
                       .pipe(Effect.catchCause(() => Effect.succeed(false)));
               if (
                 hasPendingWork ||
@@ -4435,6 +4449,54 @@ export const layerWithOptions = (
             );
           },
         ),
+        hasBackgroundWork: Effect.fn("ProviderSessionManager.hasBackgroundWork")(function* (input) {
+          const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+          if (entry === undefined) return false;
+          const runtime = entry.runtime;
+          const probes: Array<Effect.Effect<boolean>> = [];
+          if (
+            !entry.supportsMultipleProviderThreads &&
+            runtime.hasPendingBackgroundWork !== undefined
+          ) {
+            probes.push(runtime.hasPendingBackgroundWork);
+          } else if (runtime.hasPendingBackgroundWorkForThread !== undefined) {
+            const loadedThreads =
+              input.providerThreads !== undefined
+                ? Option.some(input.providerThreads)
+                : yield* projectionStore
+                    .getThreadRecords(input.threadId, ["providerThreads"], {
+                      omitSettledSubagentRecords: true,
+                    })
+                    .pipe(
+                      Effect.map((records) => Option.some(records.providerThreads)),
+                      Effect.catchCause(() => Effect.succeedNone),
+                    );
+            if (Option.isNone(loadedThreads)) return true;
+            for (const providerThread of loadedThreads.value) {
+              if (providerThread.providerSessionId === input.providerSessionId) {
+                probes.push(
+                  runtime.hasPendingBackgroundWorkForThread(providerThread, {
+                    includeSubagents: true,
+                  }),
+                );
+              }
+            }
+          }
+          if (input.includeDetachedCommands && runtime.hasRunningDetachedCommand !== undefined) {
+            probes.push(runtime.hasRunningDetachedCommand);
+          }
+          for (const probe of probes) {
+            // A failed probe cannot confirm that the work ended.
+            if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
+          }
+          if (
+            input.includeListeningServers &&
+            (yield* hasListeningAgentServerFor(new Set([input.threadId])))
+          ) {
+            return true;
+          }
+          return false;
+        }),
         detach: Effect.fn("ProviderSessionManager.detach")(
           function* (input) {
             const key = sessionKey(input.providerSessionId);

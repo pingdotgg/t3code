@@ -2218,32 +2218,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // pendingBackgroundTasks. Sessions shared across threads probe per thread.
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
+    threadId: ThreadId,
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
-    options?: { readonly includeDetachedCommands?: boolean },
+    options?: {
+      readonly includeDetachedCommands?: boolean;
+      readonly includeListeningServers?: boolean;
+    },
   ) {
-    const session = yield* providerSessions
-      .get(detaching.id)
-      .pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isNone(session)) return false;
-    const runtime = session.value;
-    const probes =
-      !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
-      runtime.hasPendingBackgroundWork !== undefined
-        ? [runtime.hasPendingBackgroundWork]
-        : providerThreads.flatMap((providerThread) =>
-            providerThread.providerSessionId === detaching.id &&
-            runtime.hasPendingBackgroundWorkForThread !== undefined
-              ? [runtime.hasPendingBackgroundWorkForThread(providerThread)]
-              : [],
-          );
-    if (options?.includeDetachedCommands && runtime.hasRunningDetachedCommand !== undefined) {
-      probes.push(runtime.hasRunningDetachedCommand);
-    }
-    for (const probe of probes) {
-      // A failed probe cannot confirm that the work ended.
-      if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
-    }
-    return false;
+    return yield* providerSessions.hasBackgroundWork({
+      providerSessionId: detaching.id,
+      threadId,
+      providerThreads,
+      ...(options?.includeDetachedCommands === undefined
+        ? {}
+        : { includeDetachedCommands: options.includeDetachedCommands }),
+      ...(options?.includeListeningServers === undefined
+        ? {}
+        : { includeListeningServers: options.includeListeningServers }),
+    });
   });
 
   // A delegate can deliver its result while a silent command still runs in the provider.
@@ -3463,9 +3455,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A busy session left behind by a user's fresh run would wake on its background work and
       // take turns outside the new conversation, so it ends; its release reports that work.
       const endsBusySessions = freshContext && queuedMessage.scheduledTaskId === undefined;
+      const keepsBusySessions =
+        !endsBusySessions && (freshContext || switchPlan?.transition.type !== "restart_and_resume");
       const busySessionIds = new Set<ProviderSessionId>();
       for (const session of endsBusySessions ? [] : releasableSessions) {
-        if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
+        if (
+          yield* sessionHasBackgroundWork(session, threadId, projection.providerThreads, {
+            includeDetachedCommands: keepsBusySessions,
+            includeListeningServers: keepsBusySessions,
+          })
+        ) {
           busySessionIds.add(session.id);
         }
       }
@@ -6023,6 +6022,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         session.status !== "stopped" &&
         session.status !== "error",
     );
+    const keepsBusySessions =
+      (command.type === "thread.model-selection.set" || command.type === "provider.switch") &&
+      providerSwitchPlan?.transition.type === "create_with_handoff";
+    let sessionsToDetach = liveSessions;
     if (
       command.type !== "thread.archive" &&
       command.type !== "thread.settle" &&
@@ -6065,14 +6068,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           omitSettledSubagentRecords: true,
         })
         .pipe(mapDispatchError(command));
+      const busySessionIds = new Set<ProviderSessionId>();
       for (const session of liveSessions) {
-        if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+        if (
+          yield* sessionHasBackgroundWork(session, command.threadId, providerThreads, {
+            includeDetachedCommands: keepsBusySessions,
+            includeListeningServers: keepsBusySessions,
+          })
+        ) {
+          // A handoff starts its own session, so the busy one stays up, as on message dispatch.
+          if (keepsBusySessions) {
+            busySessionIds.add(session.id);
+            continue;
+          }
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
             cause: BACKGROUND_WORK_REFUSALS.sessionChange,
           });
         }
+      }
+      if (busySessionIds.size > 0) {
+        sessionsToDetach = liveSessions.filter((session) => !busySessionIds.has(session.id));
       }
     }
 
@@ -7160,9 +7177,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 
-    if (liveSessions.length > 0) {
+    if (sessionsToDetach.length > 0) {
       yield* Effect.forEach(
-        liveSessions,
+        sessionsToDetach,
         (session) =>
           Effect.gen(function* () {
             // Delegates auto-settle as soon as the parent receives their result. Keep the
@@ -10341,15 +10358,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
     ]);
+    const keepsBusySessions =
+      (freshContext && command.scheduledTaskId !== undefined) ||
+      (!freshContext && providerSwitchPlan?.transition.type !== "restart_and_resume");
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
     for (const detaching of releasableSessions) {
-      if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
-        // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
-        if (freshContext && command.scheduledTaskId !== undefined) continue;
-        // A handoff starts its own session, so the busy one stays up, as for a queued handoff.
-        if (!freshContext && providerSwitchPlan?.transition.type !== "restart_and_resume") {
-          continue;
-        }
+      if (
+        yield* sessionHasBackgroundWork(detaching, command.threadId, projection.providerThreads, {
+          includeDetachedCommands: keepsBusySessions,
+          includeListeningServers: keepsBusySessions,
+        })
+      ) {
+        // Schedules have nobody to wait or press Stop, and handoffs start their own session;
+        // leave busy sessions running in both cases.
+        if (keepsBusySessions) continue;
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -18170,7 +18192,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // A resumed Claude subagent or a command past its wait limit can still
             // report after leaving the roster. Leave those processes to idle release.
             if (
-              yield* sessionHasBackgroundWork(session, child.providerThreads, {
+              yield* sessionHasBackgroundWork(session, childThreadId, child.providerThreads, {
                 includeDetachedCommands: true,
               })
             )
