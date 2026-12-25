@@ -2249,17 +2249,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const delegateParentClosed = ({ lineage }: OrchestrationV2AppThread) =>
     lineage.parentThreadId === null
       ? Effect.succeed(false)
-      : projectionStore.getThread(lineage.parentThreadId).pipe(
-          Effect.map(
-            (parent) =>
-              parent.deletedAt !== null ||
-              parent.archivedAt !== null ||
-              parent.settledOverride === "settled",
-          ),
-          Effect.catchTags({
-            ProjectionStoreThreadNotFoundError: () => Effect.succeed(true),
-          }),
-        );
+      : projectionStore
+          .findThread(lineage.parentThreadId)
+          .pipe(
+            Effect.map(
+              (parent) =>
+                parent === null ||
+                parent.deletedAt !== null ||
+                parent.archivedAt !== null ||
+                parent.settledOverride === "settled",
+            ),
+          );
 
   // A delegate can deliver its result while a silent command still runs in the provider.
   // Allow one idle interval after the provider drops the wait. A command blocked on
@@ -20075,6 +20075,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) {
             return yield* cause;
           }
+          // Every sweep retries a held thread under a new command ID, so a receipt is never read
+          // back and one a minute would pile up while a background command runs.
+          if (command.type === "thread.auto-settle") return yield* cause;
           const rejectedAt = yield* DateTime.now;
           const receipt = yield* eventSink
             .commitRejectedCommand({
