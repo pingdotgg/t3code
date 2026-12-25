@@ -101,7 +101,12 @@ function describeRequest(request: PromptRequest | undefined): CopilotApproval {
     case "path": {
       const [first, ...others] = request.readOnlyDirectories ?? [];
       return {
-        requestKind: request.accessKind === "write" ? "file-change" : "file-read",
+        requestKind:
+          request.accessKind === "shell"
+            ? "command"
+            : request.accessKind === "write"
+              ? "file-change"
+              : "file-read",
         prompt: [request.fullCommandText, ...request.paths]
           .filter((line) => line !== undefined)
           .join("\n"),

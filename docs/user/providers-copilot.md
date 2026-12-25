@@ -35,6 +35,8 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 - **Auto**: Copilot reviews its own actions and asks about the ones it is unsure of.
 - **Full access**: Runs without approval prompts, except for the few actions Copilot still asks about.
 
+Declining an action does not end the turn. Copilot is told you declined and carries on without it. Use **Stop** to end the turn.
+
 ### Your Copilot settings
 
 T3 Code follows the Copilot CLI's own `settings.json` on the server machine: its sandbox, allowed and blocked URLs, disabled skills, extra skill folders, memory, image generation, and co-author line. Changes apply on the first message you send after the current turn and any background commands and agents finish. Use **Stop** to end that work sooner.
@@ -51,9 +53,11 @@ If your company manages Copilot, its [managed settings](https://docs.github.com/
 - **Steering**: A follow-up joins the running turn. If a command is running, Copilot moves it to the background and keeps it going.
 - **Background agents**: When an agent Copilot left running finishes, its result arrives as a new turn. **Stop** also ends those agents.
 - **Fork, rewind, and `/compact`** are supported.
+- **Background commands**: A command Copilot leaves running keeps updating its output in the thread after the turn ends.
 - **Stop and resume**: **Resume** continues a stopped turn where it left off. Interrupting with a new message leaves background commands and agents running.
 - **Skills and commands**: Copilot's own skills appear in the composer's `$` menu. `/review`, `/security-review`, `/research`, `/rubber-duck`, and `/init` work as they do in the Copilot CLI.
 - **MCP servers**: Copilot loads the servers from its own config. If one needs you to sign in, T3 Code shows a sign-in link.
+- **Copilot in the terminal**: If you continue the same conversation in the Copilot CLI, close it there before you send another message in T3 Code.
 - **Images**: Images Copilot generates appear in its reply.
 - **Text generation**: Copilot can write thread titles, commit messages, and PR descriptions. Each one counts against your Copilot plan.
 
