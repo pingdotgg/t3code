@@ -747,11 +747,24 @@ describe("useQueuedRunEdit", () => {
     expect(hydratedDraft?.prompt).not.toContain(legacyElementRecord.contextId);
     expect(hydratedDraft?.prompt).toContain(previewAnnotationContextId("legacy-1"));
 
-    // An older annotation with unrepresented targetSummary metadata refuses a lossy stash move.
+    // An older annotation with unrepresented targetSummary metadata refuses a lossy stash move,
+    // until that annotation is removed from the edit draft.
     expect(requireHook(hook).canMoveEditToStash).toBe(false);
     await act(() => requireHook(hook).removeEditingAttachment(screenshotAttachmentId));
     expect(requireHook(hook).canMoveEditToStash).toBe(false);
-    await act(() => requireHook(hook).restoreEditingAttachment(screenshotAttachment));
+    await act(() =>
+      useComposerDraftStore.getState().setPreviewAnnotations(
+        target,
+        hydratedDraft!.previewAnnotations.filter((entry) => entry.id !== "ann-1"),
+      ),
+    );
+    expect(requireHook(hook).canMoveEditToStash).toBe(true);
+    await act(() => {
+      useComposerDraftStore
+        .getState()
+        .setPreviewAnnotations(target, hydratedDraft!.previewAnnotations);
+      requireHook(hook).restoreEditingAttachment(screenshotAttachment);
+    });
     expect(requireHook(hook).canMoveEditToStash).toBe(false);
 
     // Drop terminal excerpt, dismiss replyTo, and update review comment body before saving.

@@ -56,6 +56,7 @@ import {
   asKnownContextRecord,
   buildMessageContext,
   isResponseContextRecord,
+  previewAnnotationContextId,
 } from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
@@ -335,16 +336,26 @@ export function useQueuedRunEdit(input: {
       : attachmentContextIdsForRecord(editing.context, attachment).filter((contextId) =>
           originalReferencedContextIds!.has(contextId),
         );
+  const hasUnrepresentablePreviewAnnotation = useComposerDraftStore((store) => {
+    if (editing === null || editing.originalPreviewAnnotations.size === 0) return false;
+    const editDraftId = queuedRunEditDraftId(routeThreadRef, editing.runId);
+    const annotations = store.draftsByThreadKey[editDraftId]?.previewAnnotations ?? [];
+    return annotations.some((annotation) => {
+      const original = editing.originalPreviewAnnotations.get(
+        previewAnnotationContextId(annotation.id),
+      );
+      return original !== undefined && !previewAnnotationRoundTripsLosslessly(original);
+    });
+  });
   // A stash entry holds only the draft, so it must hold everything a save would keep.
   const canMoveEditToStash =
     editing !== null &&
     editing.existingAttachments.length === 0 &&
-    (editing.context?.records ?? []).every((record) => {
-      if ("attachmentId" in record) return true;
-      if (!isOwnedByEditDraft(record, editing.originalReplyContextId)) return false;
-      const known = asKnownContextRecord(record);
-      return known?.kind !== "preview-annotation" || previewAnnotationRoundTripsLosslessly(known);
-    });
+    !hasUnrepresentablePreviewAnnotation &&
+    (editing.context?.records ?? []).every(
+      (record) =>
+        isOwnedByEditDraft(record, editing.originalReplyContextId) || "attachmentId" in record,
+    );
   const editingAttachments =
     editing === null
       ? null
