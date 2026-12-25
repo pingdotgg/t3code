@@ -13,6 +13,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getMessages, msg } from "gt-react";
 import { useContext } from "react";
 
+import { useClientSettings } from "./useSettings";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import {
   type EnvironmentPresentation,
@@ -39,6 +40,7 @@ type ScratchEnvironment = Pick<EnvironmentPresentation, "connection" | "serverCo
 
 export function createScratchProjectActions(input: {
   readonly environments: () => Iterable<ScratchEnvironment>;
+  readonly defaultEnvironmentId: () => EnvironmentId | null;
   readonly primaryEnvironmentId: () => EnvironmentId | null;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
@@ -51,8 +53,9 @@ export function createScratchProjectActions(input: {
     return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
   };
 
-  // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
   const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
+    const preferred = input.defaultEnvironmentId();
+    if (preferred !== null && scratchWorkspaceRootFor(preferred) !== null) return preferred;
     const primary = input.primaryEnvironmentId();
     if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
     if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
@@ -94,11 +97,13 @@ export function createScratchProjectActions(input: {
 
 export function useScratchProject() {
   const { environments } = useEnvironments();
+  const defaultEnvironmentId = useClientSettings((settings) => settings.defaultEnvironmentId);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const registry = useContext(RegistryContext);
   const handleNewThread = useNewThreadHandler();
   return createScratchProjectActions({
     environments: () => environments,
+    defaultEnvironmentId: () => defaultEnvironmentId,
     primaryEnvironmentId: () => primaryEnvironmentId,
     registry,
     handleNewThread,

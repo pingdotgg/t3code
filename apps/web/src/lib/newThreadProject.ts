@@ -19,10 +19,12 @@ import { readEnvironmentScope } from "../state/session";
 export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom);
+  const preferences = getClientSettings();
   return resolveNewThreadProject({
+    defaultEnvironmentId: preferences.defaultEnvironmentId,
     project,
     projects: readProjects(),
-    settings: selectProjectGroupingSettings(getClientSettings()),
+    settings: selectProjectGroupingSettings(preferences),
     hasReadyProvider: ({ environmentId, id }) =>
       projectHasReadyProvider(
         connectedIds.includes(environmentId) &&

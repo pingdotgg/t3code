@@ -60,6 +60,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
         ([environmentId, presentation]) => ({ ...presentation, environmentId }),
       ),
+    defaultEnvironmentId: () => getClientSettings().defaultEnvironmentId,
     primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),
     registry: appAtomRegistry,
     handleNewThread,

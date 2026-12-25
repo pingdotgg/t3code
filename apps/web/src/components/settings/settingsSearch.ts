@@ -1756,6 +1756,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
   },
   {
+    id: "default-environment",
+    title: msg("Default environment"),
+    to: "/settings/connections",
+    searchTerms: [msg("New threads")],
+  },
+  {
     id: "load-balancing",
     title: msg("Load balancing"),
     to: "/settings/connections",

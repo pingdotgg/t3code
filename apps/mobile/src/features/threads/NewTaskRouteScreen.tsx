@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { defaultEnvironmentIdAtom } from "../../state/preferences";
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
@@ -237,11 +239,13 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const openScratch = useAtomCommand(projectEnvironment.openScratch, {
     reportFailure: false,
   });
+  const defaultEnvironmentId = useAtomValue(defaultEnvironmentIdAtom);
   const scratchOption =
     reservedDestinationProject === null
       ? resolveNewTaskScratchOption({
           environments: connectedEnvironments,
           serverConfigs,
+          defaultEnvironmentId,
           selectedEnvironmentId,
         })
       : null;

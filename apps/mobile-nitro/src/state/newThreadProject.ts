@@ -24,11 +24,13 @@ export function readNewThreadProject(project: EnvironmentProject): EnvironmentPr
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
   const operateScopes = appAtomRegistry.get(environmentOperateScopesAtom);
+  const preferences = readPreferences();
   return resolveNewThreadProject({
+    defaultEnvironmentId: preferences.defaultEnvironmentId,
     project,
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
     settings: {
-      sidebarProjectGroupingMode: readPreferences().projectGroupingMode,
+      sidebarProjectGroupingMode: preferences.projectGroupingMode,
       sidebarProjectGroupingOverrides: {},
     },
     hasReadyProvider: ({ environmentId, id }) =>
@@ -69,8 +71,10 @@ interface NewChatSeed {
 export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
+  const preferred = readPreferences().defaultEnvironmentId;
   const environmentId =
     seed.environmentId ??
+    (preferred && connectedIds.includes(preferred) ? preferred : null) ??
     [...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys()].find((id) =>
       connectedIds.includes(id),
     ) ??

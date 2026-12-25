@@ -1,3 +1,4 @@
+import { settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
@@ -101,6 +102,7 @@ const GROUPING_OPTIONS: ReadonlyArray<{
 ];
 
 export function GeneralScreen() {
+  const targets = useAtomValue(settingsTargetsAtom);
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const preferences = useAtomValue(preferencesAtom);
@@ -147,6 +149,25 @@ export function GeneralScreen() {
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
       </GroupedSection>
+      {(targets.length > 1 || preferences.defaultEnvironmentId !== null) && (
+        <GroupedSection title={m(msg("Default environment"))}>
+          <ChoiceRow
+            title={m(msg("Automatic"))}
+            selected={
+              !targets.some((target) => target.environmentId === preferences.defaultEnvironmentId)
+            }
+            onPress={() => void savePreferences({ defaultEnvironmentId: null })}
+          />
+          {targets.map(({ environmentId, label }) => (
+            <ChoiceRow
+              key={environmentId}
+              title={label}
+              selected={preferences.defaultEnvironmentId === environmentId}
+              onPress={() => void savePreferences({ defaultEnvironmentId: environmentId })}
+            />
+          ))}
+        </GroupedSection>
+      )}
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow
           title={m(msg("Use last project"))}

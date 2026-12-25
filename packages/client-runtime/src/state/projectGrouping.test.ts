@@ -284,6 +284,27 @@ describe("buildProjectGroups", () => {
     expect(resolveGroupDefaultProject(archivedTool, all, settings("separate")).id).toBe("old-tool");
   });
 
+  it("prefers only ready, pickable checkouts of the same project", () => {
+    const local = makeProject("local", "/local", { repositoryIdentity });
+    const remote = makeProject("remote", "/remote", {
+      environmentId: EnvironmentId.make("remote"),
+      repositoryIdentity,
+    });
+    const resolveTarget = (candidate: typeof remote, ready: boolean | null) =>
+      resolveNewThreadProject({
+        project: local,
+        projects: [local, candidate],
+        settings: settings("repository"),
+        defaultEnvironmentId: remote.environmentId,
+        hasReadyProvider: (project) => (project === local ? true : ready),
+      });
+    expect(resolveTarget(remote, true)).toBe(remote);
+    expect(resolveTarget(remote, null)).toBe(local);
+    expect(resolveTarget(remote, false)).toBe(local);
+    expect(resolveTarget({ ...remote, archivedAt: "2026-01-01T00:00:00Z" }, true)).toBe(local);
+    expect(resolveTarget({ ...remote, repositoryIdentity: null }, true)).toBe(local);
+  });
+
   it("moves a new thread off a machine only once none of its providers can run it", () => {
     const local = makeProject("local", "/work/demo", { repositoryIdentity });
     const remote = makeProject("remote", "/srv/demo", {

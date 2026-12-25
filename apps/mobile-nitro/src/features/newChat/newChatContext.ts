@@ -87,6 +87,7 @@ function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
 /** Where a new-thread draft runs, resolved against what the environment reports. */
 export function useNewChatContext(draft: NewChatDraft) {
   const m = useMessages();
+  const preferred = useAtomValue(preferencesAtom, (p) => p.defaultEnvironmentId);
   const useLastProject = useAtomValue(preferencesAtom, (p) => p.useLastProjectForNewThreads);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
@@ -99,6 +100,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   });
   const target =
     (draft.environmentId !== null ? targetById.get(draft.environmentId) : undefined) ??
+    defaultTargets.find((entry) => entry.connected && entry.environmentId === preferred) ??
     defaultTargets.find((entry) => entry.connected) ??
     defaultTargets[0] ??
     null;

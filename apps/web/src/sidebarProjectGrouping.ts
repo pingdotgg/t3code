@@ -293,7 +293,7 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
-  /** Moves an entry off a machine that has no provider when another of its machines has one. */
+  defaultEnvironmentId?: EnvironmentId | null;
   hasReadyProvider?: (project: SidebarProjectGroupMember) => boolean | null;
 }) {
   const preferredProjectRef = input.preferredProjectRef;
@@ -324,7 +324,12 @@ export function buildSidebarProjectPickerEntries(input: {
       members[0];
     if (!defaultProject) return [];
     const targetProject = input.hasReadyProvider
-      ? selectProjectWithProvider(defaultProject, members, input.hasReadyProvider)
+      ? selectProjectWithProvider(
+          defaultProject,
+          members,
+          input.hasReadyProvider,
+          input.defaultEnvironmentId,
+        )
       : defaultProject;
 
     return [{ group, targetProject, isPreferred }];

@@ -19,6 +19,7 @@ function scratchEnvironment(environmentId: EnvironmentId, scratchWorkspaceRoot: 
 function actions(
   primary: EnvironmentId | null,
   localRoot: string | null,
+  defaultEnvironmentId: EnvironmentId | null = null,
   remoteRoot: string | null = "/remote/scratch",
 ) {
   const environments = [
@@ -27,6 +28,7 @@ function actions(
     scratchEnvironment(other, "/other/scratch"),
   ];
   return createScratchProjectActions({
+    defaultEnvironmentId: () => defaultEnvironmentId,
     environments: () => environments,
     primaryEnvironmentId: () => primary,
     registry: AtomRegistry.make(),
@@ -35,6 +37,11 @@ function actions(
 }
 
 describe("scratchEnvironmentId", () => {
+  it("uses the default only when it offers a scratch workspace", () => {
+    expect(actions(local, "/local", remote).scratchEnvironmentId(other)).toBe(remote);
+    expect(actions(local, "/local", remote, null).scratchEnvironmentId(other)).toBe(local);
+  });
+
   it("prefers the primary environment over the one on screen", () => {
     expect(actions(local, "/local/scratch").scratchEnvironmentId(remote)).toBe(local);
     expect(actions(local, "/local/scratch").scratchEnvironmentId(null)).toBe(local);
