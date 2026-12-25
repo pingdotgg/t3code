@@ -11,6 +11,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { useClosedViewStore } from "./closedViewStore";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
+import { lastViewedTabId, nextRecentTabIds } from "@t3tools/client-runtime/recent-tabs";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   decodeLinkedThreadSurface,
@@ -529,6 +530,9 @@ const upsertSurface = (
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
 });
 
+const openSurfaceIds = (surfaces: readonly RightPanelSurface[]): ReadonlySet<string> =>
+  new Set(surfaces.map((surface) => surface.id));
+
 const withRecentSurfaces = (
   current: ThreadRightPanelState,
   next: ThreadRightPanelState,
@@ -537,20 +541,19 @@ const withRecentSurfaces = (
     return next;
   }
   const { recentSurfaceIds = [], ...rest } = next;
-  const openIds = new Set<string>(next.surfaces.map((surface) => surface.id));
-  const recent = [
-    ...recentSurfaceIds.filter((id) => id !== current.activeSurfaceId),
-    ...(current.activeSurfaceId === null ? [] : [current.activeSurfaceId]),
-  ].filter((id) => id !== next.activeSurfaceId && openIds.has(id));
+  const recent = nextRecentTabIds(
+    recentSurfaceIds,
+    current.activeSurfaceId,
+    next.activeSurfaceId,
+    openSurfaceIds(next.surfaces),
+  );
   return recent.length > 0 ? { ...rest, recentSurfaceIds: recent } : rest;
 };
 
-/** The tab viewed last among those still open. */
 const lastViewedSurfaceId = (
   current: ThreadRightPanelState,
   surfaces: readonly RightPanelSurface[],
-): string | undefined =>
-  current.recentSurfaceIds?.findLast((id) => surfaces.some((surface) => surface.id === id));
+): string | undefined => lastViewedTabId(current.recentSurfaceIds ?? [], openSurfaceIds(surfaces));
 
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
