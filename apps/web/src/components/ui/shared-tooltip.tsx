@@ -26,6 +26,7 @@ import {
   Tooltip,
   TooltipPopup,
   TooltipTrigger,
+  setAriaDescribedBy,
   type TooltipVariant,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
@@ -90,17 +91,6 @@ function resolvePopupSide(popup: HTMLElement, fallback: SafePolygonSide): SafePo
     return side;
   }
   return fallback;
-}
-
-function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) {
-  const tokens = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
-  const next = present
-    ? tokens.includes(id)
-      ? tokens
-      : [...tokens, id]
-    : tokens.filter((token) => token !== id);
-  if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
-  else element.removeAttribute("aria-describedby");
 }
 
 // Sliding between unlike tooltips (a row's side card and its button's label) sweeps the popup across
