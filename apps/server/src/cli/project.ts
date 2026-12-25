@@ -406,6 +406,13 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
     resolved = matches[0];
   }
   if (!resolved) {
+    // An unreadable path may still belong to a project, so report why it could not be checked.
+    if (
+      normalizedWorkspaceRootResult._tag === "Failure" &&
+      normalizedWorkspaceRootResult.failure._tag === "WorkspaceRootStatFailedError"
+    ) {
+      return yield* normalizedWorkspaceRootResult.failure;
+    }
     return yield* new ProjectNotFoundError({
       operation: "resolveProjectTarget",
       identifier: input.identifier,
