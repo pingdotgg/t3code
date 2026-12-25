@@ -201,6 +201,25 @@ const writeAntigravityStep = async (conversations: string) => {
   }
 };
 
+// Copying the files mid-transaction leaves the journal an interrupted writer would.
+const writeHotJournalDatabase = async (conversations: string) => {
+  await NodeFSP.mkdir(conversations, { recursive: true });
+  const live = NodePath.join(conversations, "live.sqlite");
+  const db = new NodeSqlite.DatabaseSync(live);
+  try {
+    db.exec("PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA cache_size = 5");
+    db.exec("CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB)");
+    db.exec("BEGIN IMMEDIATE");
+    const insert = db.prepare("INSERT INTO steps VALUES (?, zeroblob(4096))");
+    for (let idx = 0; idx < 200; idx += 1) insert.run(idx);
+    const interrupted = NodePath.join(conversations, "interrupted.db");
+    await NodeFSP.copyFile(live, interrupted);
+    await NodeFSP.copyFile(`${live}-journal`, `${interrupted}-journal`);
+  } finally {
+    db.close();
+  }
+};
+
 const layerCursorUsageAccounts = <E, R>(
   reader: Layer.Layer<CursorAccountReader.CursorAccountReader, E, R>,
 ) => Layer.fresh(CursorUsageAccounts.layer).pipe(Layer.provide(reader));
@@ -1726,6 +1745,41 @@ describe("UsageService", () => {
           1,
         );
       }),
+  );
+
+  it.effect("tells an Antigravity database that needs rollback from an unreadable one", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const interrupted = NodePath.join(home, "interrupted", "conversations");
+      const corrupt = NodePath.join(home, "corrupt", "conversations");
+      yield* Effect.promise(async () => {
+        await writeHotJournalDatabase(interrupted);
+        await NodeFSP.mkdir(corrupt, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(corrupt, "corrupt.db"), "not a database");
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        const sourceAt = (directory: string) =>
+          summary.sources.find((source) => source.fingerprint.resolvedHomePath === directory);
+        const rollback = sourceAt(yield* Effect.promise(() => NodeFSP.realpath(interrupted)));
+        const unreadable = sourceAt(yield* Effect.promise(() => NodeFSP.realpath(corrupt)));
+        assert.strictEqual(rollback?.status, "partial");
+        assert.strictEqual(unreadable?.status, "partial");
+        assert.notStrictEqual(rollback?.message, unreadable?.message);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-antigravity-rollback-test",
+            home,
+            settings: withDefaultInstances(settings, "antigravity"),
+            environment: {
+              ANTIGRAVITY_DATA_DIR: [interrupted, corrupt].map(NodePath.dirname).join(","),
+            },
+          }),
+        ),
+      );
+    }),
   );
 
   it.effect("reads Antigravity history from the default instance's T3-managed profile", () =>
