@@ -1092,7 +1092,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
-    options?: { readonly includeArchived?: boolean },
+    options?: { readonly includeArchived?: boolean; readonly watchCandidatesOnly?: boolean },
   ) => Effect.Effect<ReadonlyArray<ProjectionThreadPullRequests>, ProjectionStoreV2Error>;
   /** Titles of the given threads that exist, archived ones included. */
   readonly getThreadLinkMetadata: (
@@ -13940,15 +13940,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getThreadsWithPullRequests: ProjectionStoreV2Shape["getThreadsWithPullRequests"] =
       Effect.fn("ProjectionStore.getThreadsWithPullRequests")(
         function* (threadId, options) {
+          const watchCandidatesOnly =
+            options?.watchCandidatesOnly === true &&
+            threadId === undefined &&
+            options?.includeArchived !== true;
           // Keep the pull request filter identical to migration 123's WHERE so sweeps walk that index.
-          const rows = yield* sql<PayloadRow & { readonly thread_id: string }>`
-          SELECT thread_id, json_remove(payload_json, ${unusedSweepPaths}) AS payload_json
-          FROM orchestration_v2_projection_threads
-          WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
-            ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
-            AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
-          ORDER BY updated_at ASC, thread_id ASC
-        `;
+          const rows = watchCandidatesOnly
+            ? yield* sql<PayloadRow & { readonly thread_id: string }>`
+                SELECT thread_id, json_remove(payload_json, ${unusedSweepPaths}) AS payload_json
+                FROM orchestration_v2_projection_threads
+                  INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
+                WHERE ${sql.literal(PULL_REQUEST_WATCH_CANDIDATE_CONDITION)}
+                  AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
+                ORDER BY updated_at ASC, thread_id ASC
+              `
+            : yield* sql<PayloadRow & { readonly thread_id: string }>`
+                SELECT thread_id, json_remove(payload_json, ${unusedSweepPaths}) AS payload_json
+                FROM orchestration_v2_projection_threads
+                WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
+                  ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
+                  AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
+                ORDER BY updated_at ASC, thread_id ASC
+              `;
           let cacheHits = 0;
           const threads = yield* Effect.forEach(rows, (row) =>
             Effect.gen(function* () {
@@ -13984,7 +13997,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             "orchestration_v2.decode_cache_hit_count": cacheHits,
             "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
           });
-          if (threadId === undefined) {
+          if (threadId === undefined && !watchCandidatesOnly) {
             pullRequestSweepIds[options?.includeArchived === true ? "includeArchived" : "active"] =
               new Set(rows.map((row) => row.thread_id));
             for (const id of decodedPullRequestThreads.keys()) {
