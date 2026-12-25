@@ -331,7 +331,9 @@ export function readHtmlRenderNativeSize(data: unknown) {
   if (height === undefined) return undefined;
   const { overflow } = (data as { params: { overflow?: { x?: unknown; y?: unknown } | null } })
     .params;
-  return { height, overflow: { x: overflow?.x === true, y: overflow?.y === true } };
+  // The page can post its own height, which says nothing about whether it needs to scroll.
+  if (!overflow) return undefined;
+  return { height, overflow: { x: overflow.x === true, y: overflow.y === true } };
 }
 
 export function readHtmlRenderContentHeight(data: unknown) {

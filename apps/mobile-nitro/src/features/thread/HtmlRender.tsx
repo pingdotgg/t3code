@@ -89,7 +89,7 @@ function HtmlRenderFrame(props: {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
-  const [followHeight] = useState(htmlRenderHeightFollower);
+  const [followHeight, setFollowHeight] = useState(htmlRenderHeightFollower);
   const crashes = useRef(0);
   const post = useRef<PostToPage | null>(null);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
@@ -108,6 +108,7 @@ function HtmlRenderFrame(props: {
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
+    setFollowHeight(htmlRenderHeightFollower);
     setGeneration((value) => value + 1);
   };
   return (

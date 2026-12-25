@@ -49,6 +49,8 @@ import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
 const FULL_SCREEN_GUTTER = 16;
+// Long enough for a tap to open a section, short enough to leave out later changes of the page.
+const TOUCH_RESIZE_MS = 1000;
 
 export function useHtmlRenderTheme() {
   const { themeId, themeAppearance, themeVariables, systemColorsActive } =
@@ -113,7 +115,7 @@ export function HtmlRenderWebView(props: {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
-  const [followHeight] = useState(htmlRenderHeightFollower);
+  const [followHeight, setFollowHeight] = useState(htmlRenderHeightFollower);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
@@ -135,6 +137,7 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
+    setFollowHeight(htmlRenderHeightFollower);
     setGeneration((value) => value + 1);
   };
   const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
@@ -284,10 +287,14 @@ export function ThreadHtmlRender(props: {
   const { attachmentId, title } = props.render;
   const [contentHeight, setContentHeight] = useState<number>();
   const height = htmlRenderFitHeight(props.render, props.frameWidth, contentHeight);
-  const touched = useRef(false);
+  const touchedAt = useRef(0);
   const handleContentHeight = (next: number) => {
-    if (touched.current && contentHeight !== undefined && next !== contentHeight) {
-      touched.current = false;
+    if (
+      Date.now() - touchedAt.current < TOUCH_RESIZE_MS &&
+      contentHeight !== undefined &&
+      next !== contentHeight
+    ) {
+      touchedAt.current = 0;
       props.onReaderResize();
     }
     setContentHeight(next);
@@ -361,7 +368,7 @@ export function ThreadHtmlRender(props: {
       <View
         style={{ height }}
         onTouchStart={() => {
-          touched.current = true;
+          touchedAt.current = Date.now();
         }}
       >
         {uri !== null && !failed ? (
