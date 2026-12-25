@@ -2130,6 +2130,7 @@ const make = Effect.gen(function* () {
       },
       providers: input.providers,
       cwd: input.cwd,
+      skipSavedOptions: true,
     });
     if (input.options === undefined) return target;
     // Asked options override the entry's as they override the parent's outside a profile.
@@ -2182,6 +2183,8 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    /** A profile's entry runs with its own options, never those saved with the default model. */
+    readonly skipSavedOptions?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2313,7 +2316,7 @@ const make = Effect.gen(function* () {
         withLegacyUltracodeEffort(descriptors, inheritedSelection.options),
         descriptors,
       );
-    } else if (input.skipProjectEnablementFilter !== true) {
+    } else if (input.skipProjectEnablementFilter !== true && input.skipSavedOptions !== true) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
@@ -3725,7 +3728,13 @@ const make = Effect.gen(function* () {
                   {
                     runs:
                       childProfile === null
-                        ? { modelSelection: target.modelSelection }
+                        ? {
+                            // Unset here stays unset there.
+                            modelSelection: {
+                              ...target.modelSelection,
+                              options: target.modelSelection.options ?? [],
+                            },
+                          }
                         : { placementProfile: childProfile },
                     runtimeMode,
                     interactionMode,

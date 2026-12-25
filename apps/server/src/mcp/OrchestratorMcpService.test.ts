@@ -2943,6 +2943,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   it.effect("Auto may place a review or research whose agent wrote out the default isolation", () =>
     Effect.gen(function* () {
       const offered: Array<string | undefined> = [];
+      const runs: Array<unknown> = [];
       const task = makeSubagent({
         id: taskId,
         threadId: parentThreadId,
@@ -2960,6 +2961,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             delegateToLeastBusy: (_scope, input, run) =>
               Effect.sync(() => {
                 offered.push(`${input.clientRequestId} ${run.copyOf?.cwd}`);
+                runs.push(run.runs);
                 return null;
               }),
           }),
@@ -2975,6 +2977,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         } as const;
         const free = yield* service.delegateTask(scope, { ...review, clientRequestId: "free" });
         assert.deepEqual(offered, ["free /work/parent"]);
+        // Omitted options would mean the ones saved on the other machine.
+        assert.deepEqual(runs, [
+          { modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4", options: [] } },
+        ]);
         assert.isUndefined(free.placement);
 
         const pinned = yield* service.delegateTask(scope, {
@@ -4615,6 +4621,32 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               options: [{ id: "thought_level", value: "high" }],
             },
           },
+          {
+            name: "a profile's entry without options leaves out the default model's",
+            settings: {
+              defaultModelSelection: {
+                instanceId: antigravityId,
+                model: "gemini-4-neon",
+                options: [{ id: "thought_level", value: "high" }],
+              },
+              providerInstances: {
+                [antigravityId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+              },
+              placementProfiles: {
+                review: {
+                  label: "Review",
+                  entries: [
+                    {
+                      selection: { instanceId: antigravityId, model: "gemini-4-neon" },
+                      enabled: true,
+                    },
+                  ],
+                },
+              },
+            },
+            placementProfile: "review",
+            expected: { instanceId: antigravityId, model: "gemini-4-neon" },
+          },
         ] as const;
         const providers: ReadonlyArray<ServerProvider> = [
           {
@@ -4713,7 +4745,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.deepEqual(capabilities.inheritedOptions, inherited.options);
             yield* service.delegateTask(scope, {
               task: "Review the change.",
-              target: yield* decodeTarget(testCase.target),
+              ...("placementProfile" in testCase
+                ? { placementProfile: testCase.placementProfile }
+                : { target: yield* decodeTarget(testCase.target) }),
               mode: "async",
               clientRequestId: testCase.name,
             });

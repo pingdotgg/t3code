@@ -1674,6 +1674,29 @@ describe("closing a settled thread's devices", () => {
     }),
   );
 
+  it.effect("shuts down a simulator it booted that the last listing still had on", () =>
+    Effect.gen(function* () {
+      const { service, requests, devices } = yield* fixture();
+      const simulator = {
+        id: DeviceId.make("iphone"),
+        name: "iPhone",
+        platform: "ios",
+        version: "iOS 26",
+        booted: true,
+        physical: false,
+      } as const;
+      devices.push(simulator);
+      yield* service.configure({ enabled: true });
+      yield* service.list;
+      devices[devices.length - 1] = { ...simulator, booted: false };
+      const threadId = ThreadId.make("later");
+      const opened = yield* service.open({ threadId, deviceId: simulator.id, platform: "ios" });
+      expect(opened.bootedByThread).toBe(true);
+      yield* service.close({ threadId, shutdown: "booted-by-thread" });
+      expect(shutdowns(requests)).toBe(1);
+    }),
+  );
+
   it.effect("keeps a simulator someone else started since the last listing", () =>
     Effect.gen(function* () {
       const { service, requests, devices } = yield* fixture();

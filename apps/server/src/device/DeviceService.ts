@@ -1080,26 +1080,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       yield* ensurePlatform(host, input.platform);
       const ready = yield* readiness(host.id);
       const fixedId = keepsId(ready, input.platform);
-      let { state } = yield* SynchronizedRef.get(stateRef);
-      // `boot: false` must not start a device that only the last listing says is on. One it says is
-      // off may run since: only a new listing shows whether this open boots it.
-      const listed =
-        fixedId && input.boot !== false ? findDevice(state, host.id, input.deviceId) : undefined;
-      const known = listed?.booted === true ? listed : undefined;
-      if (!known) state = yield* refresh(ready);
-      let device = known ?? findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform);
-      // A device that was not listed again may be gone; say so rather than how starting it failed.
-      const orMissing = (error: DeviceError): Effect.Effect<never, DeviceError> =>
-        known
-          ? refresh(ready).pipe(
-              Effect.mapError(() => error),
-              Effect.flatMap((latest) =>
-                findDevice(latest, host.id, known.id)
-                  ? Effect.fail(error)
-                  : missingAfterRefresh(latest, host.id, known.id, known.platform),
-              ),
-            )
-          : Effect.fail(error);
+      // The last listing may be out of date, and only a device that is off now is this open's to
+      // shut down later.
+      let state = yield* refresh(ready);
+      let device = findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform);
       if (!device) {
         return yield* missingAfterRefresh(state, host.id, input.deviceId, input.platform);
       }
@@ -1144,7 +1128,6 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           ],
         }));
         const bootedId = yield* ready.devices.boot(device, context).pipe(
-          Effect.catch(orMissing),
           Effect.ensuring(
             publish((current) => ({
               ...current,
@@ -1179,7 +1162,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         }
         booted = true;
       } else if (device.booted) {
-        yield* ready.devices.attach(device).pipe(Effect.catch(orMissing));
+        yield* ready.devices.attach(device);
       }
       if (hosts.get(host.id) !== host)
         return yield* new DeviceHostUnavailableError({
