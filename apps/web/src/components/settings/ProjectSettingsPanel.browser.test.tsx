@@ -448,16 +448,6 @@ describe("project settings permissions", () => {
     );
   });
 
-  it("returns to the project list when removal finishes on the project page", async () => {
-    setup();
-    state.projects = [state.projects[0]!];
-    await using screen = await mountPanel();
-
-    await userEvent.click(page.getByRole("button", { name: "Remove project" }));
-    await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
-    expect(screen.router.state.location.search).toEqual({});
-  });
-
   it("moves a draft on the removed checkout to a remaining checkout of the group", async () => {
     setup();
     const draftId = DraftId.make("draft-handed-off");

@@ -24,7 +24,6 @@ import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { useIsOnTop } from "../../lib/screenState.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
@@ -259,7 +258,6 @@ export function ProjectScreen() {
 
 function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProject> }) {
   const navigation = useNavigation<Navigation>();
-  const isOnTop = useIsOnTop();
   const m = useMessages();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const threads = useAtomValue(environmentThreadShells.threadShellsAtom);
@@ -323,7 +321,12 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       onConfirm: () => {
         const armed = armedRemovals.current.get(key) ?? removal;
         void runAll(targets, (member) => deleteMember(member, armed)).then((removed) => {
-          if (removed && targets.length === members.length && isOnTop()) navigation.goBack();
+          if (!removed || targets.length !== members.length) return;
+          // goBack() closes whichever page is on top, and the user may have left this one.
+          const top = navigation.getState().routes.at(-1);
+          if (top?.name !== "Project") return;
+          const { groupKey } = top.params as SettingsRoutes["Project"];
+          if (groupKey === props.group.key) navigation.goBack();
         });
       },
     };

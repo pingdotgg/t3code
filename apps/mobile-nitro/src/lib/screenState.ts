@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { useNavigation, useRoute } from "nitro-ui-navigation";
+import { useNavigation } from "nitro-ui-navigation";
 
 import { useOptionalSplitView, useSplitRole } from "../navigation/splitView.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
@@ -37,17 +37,6 @@ export function useIsFocused(): boolean {
     () =>
       navigation.isFocused() || (expandedSidebar && (parent === undefined || parent.isFocused())),
   );
-}
-
-/**
- * Reads whether this screen is still the top page of its own stack. Check it before going back
- * after a wait: goBack() closes whichever page is on top. Unlike isFocused(), it stays true while
- * another tab is shown.
- */
-export function useIsOnTop(): () => boolean {
-  const navigation = useNavigation();
-  const { key } = useRoute();
-  return () => navigation.getState()?.routes.at(-1)?.key === key;
 }
 
 /** Whether the app is in the foreground; a stream stops in the background. */
