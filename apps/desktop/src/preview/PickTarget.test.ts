@@ -46,6 +46,7 @@ class FakeScope {
     return element;
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- `retarget` calls it on another scope
   private encloses(scope: FakeScope): boolean {
     for (let current: FakeScope | null = scope; current; current = current.host?.scope ?? null) {
       if (current === this) return true;
