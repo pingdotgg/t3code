@@ -884,6 +884,33 @@ describe("v2 thread shell lists", () => {
       `${remoteEnvironmentId}/${helper.id}`,
     ]);
 
+    // The task's own later question, which its running parent answers, is not another request.
+    const flag = () => {
+      const row = registry.get(threads.threadShellAtom(parentRef));
+      return [row?.pendingSubagentRequest, row?.pendingSubagentRequestAt];
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...parent, status: "running" as const, activityRunStatus: "running" as const }],
+    });
+    expect(flag()).toEqual(["approval", DateTime.toEpochMillis(v2Now)]);
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...task,
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("question"),
+            kind: "user_input" as const,
+            createdAt: DateTime.add(v2Now, { minutes: 5 }),
+          },
+        },
+        { ...helper, pendingRuntimeRequest: approval },
+      ],
+    });
+    expect(flag()).toEqual(["approval", DateTime.toEpochMillis(v2Now)]);
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+
     registry.set(snapshotAtom(remoteEnvironmentId), {
       ...v2ShellSnapshot,
       threads: [

@@ -798,10 +798,13 @@ export function createEnvironmentThreadShellAtoms(input: {
       const next = new Map(flags);
       for (const [environmentId, tasks] of tasksByDelegator) {
         const delegated = tasks.flatMap(({ runsIn, thread, parentThreadId }) => {
+          // Each on its own: merged, a question the parent answers would lend its time to an
+          // approval below the task.
           const below = requestsOf(runsIn).get(thread.id);
           const own = rolledUpRequest(thread, subagentRequest(thread));
-          const request = own === null ? below : stronger(below, own);
-          return request === undefined ? [] : [{ parentThreadId, request }];
+          return [below, own].flatMap((request) =>
+            request == null ? [] : [{ parentThreadId, request }],
+          );
         });
         if (delegated.length === 0) continue;
         const requests = pendingSubagentRequestsByThread(
