@@ -454,11 +454,46 @@ describe("withMarkdownDefinitions", () => {
 
   it("keeps the first document definition ahead of later chunk definitions", () => {
     const text = "[id]: /first\n\n" + "x".repeat(4100) + "\n\n# Next\n[id]: /later\n\n[id]";
-    const { chunks, definitions } = splitMarkdown(text);
+    const { chunks } = splitMarkdown(text);
     expect(html(text)).toContain('href="/first"');
     expect(chunks).toHaveLength(2);
-    expect(html(withMarkdownDefinitions(chunks[1]!.text, definitions))).toContain('href="/first"');
+    expect(html(withMarkdownDefinitions(chunks[1]!.text, chunks[1]!.definitions))).toContain(
+      'href="/first"',
+    );
     expect(chunks.map((chunk) => chunk.text).join("\n")).toBe(text);
+  });
+
+  it("resolves every reference in a changelog with a long list of link definitions", () => {
+    const ids = Array.from({ length: 400 }, (_, i) => i + 1);
+    const text = [
+      "Thanks to everyone[^1]\n",
+      ...ids.map((id) => `## v${id}\n\n- Fix a crash on startup ([#${id}])\n`),
+      ...ids.map((id) => `[#${id}]: https://github.com/example/project/pull/${id}`),
+      "\n[^1]: Since [#399]",
+    ].join("\n");
+    const { chunks, definitions } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    const rendered = chunks
+      .map((chunk) => html(withMarkdownDefinitions(chunk.text, chunk.definitions)))
+      .join("");
+    expect(rendered.match(/href="[^"]*"/g)).toEqual(html(text).match(/href="[^"]*"/g));
+    // Past the shared limit, only the pieces that name a definition pay to parse it.
+    expect(definitions).toContain("[#399]: ");
+    expect(definitions).not.toContain("[#400]: ");
+  });
+
+  it("keeps a piece that names thousands of links within the size limit", () => {
+    const ids = Array.from({ length: 3000 }, (_, i) => i);
+    const text = [
+      `${ids.map((id) => `[${id}]`).join(" ")}\n\n# Links\n`,
+      ...ids.map((id) => `[${id}]: https://example.com/${"x".repeat(100)}/${id}`),
+    ].join("\n");
+    const [first] = splitMarkdown(text).chunks;
+    const shared = 16 * 1024;
+    expect(first!.definitions.length).toBeGreaterThan(shared);
+    expect(first!.text.length + first!.definitions.length).toBeLessThanOrEqual(
+      LARGE_MARKDOWN_CHUNK_MAX_CHARS + shared,
+    );
   });
 
   it("keeps frontmatter hidden and task offsets shifted by exactly the prefix", () => {
@@ -546,7 +581,7 @@ describe("chunked Markdown footnotes", () => {
     const preparedFirst = prepareMarkdownChunk(
       chunks[firstRefChunk]!.text,
       firstRefChunk,
-      definitions,
+      chunks[firstRefChunk]!.definitions,
       footnotes,
     );
     expect(preparedFirst.footnotesMode).toBe("omit");
@@ -554,7 +589,7 @@ describe("chunked Markdown footnotes", () => {
     const preparedSecond = prepareMarkdownChunk(
       chunks[secondRefChunk]!.text,
       secondRefChunk,
-      definitions,
+      chunks[secondRefChunk]!.definitions,
       footnotes,
     );
     expect(preparedSecond.footnotesMode).toBe("omit-seeded");
@@ -610,13 +645,13 @@ describe("chunked Markdown footnotes", () => {
       "",
       "[^1]: Footnote body.",
     ].join("\n");
-    const { chunks, definitions, footnotes } = splitMarkdown(text);
+    const { chunks, footnotes } = splitMarkdown(text);
     const taskChunkIndex = chunks.findIndex((chunk) => chunk.text.includes("- [ ] task"));
     expect(taskChunkIndex).toBeGreaterThan(0);
     const prepared = prepareMarkdownChunk(
       chunks[taskChunkIndex]!.text,
       taskChunkIndex,
-      definitions,
+      chunks[taskChunkIndex]!.definitions,
       footnotes,
     );
     const list = unified()

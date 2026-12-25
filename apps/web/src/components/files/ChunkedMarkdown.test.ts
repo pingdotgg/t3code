@@ -71,12 +71,12 @@ const fragmentHast = (markdown: string) =>
   });
 
 const chunkFragments = (markdown: string) => {
-  const { chunks, definitions, footnotes } = splitMarkdown(markdown, undefined, {
+  const { chunks, footnotes } = splitMarkdown(markdown, undefined, {
     math: false,
     mathHtmlBlocks: true,
   });
   return chunks.map((chunk, index) => {
-    const { text } = prepareMarkdownChunk(chunk.text, index, definitions, footnotes);
+    const { text } = prepareMarkdownChunk(chunk.text, index, chunk.definitions, footnotes);
     return { index, fragments: collectChunkFragments(fragmentHast(maskMarkdownFrontmatter(text))) };
   });
 };
