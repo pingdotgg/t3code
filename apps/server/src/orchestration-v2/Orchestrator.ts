@@ -4699,6 +4699,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: updatedTask,
     });
 
+    return yield* removeTaskFromDelivery(command, events, task, parentRun, now);
+  });
+
+  const removeTaskFromDelivery = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    task: OrchestrationV2Subagent,
+    parentRun: OrchestrationV2Run | undefined,
+    now: DateTime.Utc,
+  ) {
+    const emitEvent = emit(events, command);
+    const loadParent = <K extends ProjectionRecordField>(
+      fields: ReadonlyArray<K>,
+      filter: ProjectionRecordFilter,
+    ) =>
+      projectionStore
+        .getThreadRecords(task.threadId, fields, filter)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: task.threadId, cause }),
+          ),
+        );
     const cohort = parentRun?.delegatedCompletion;
     const delivery = cohort?.delivery;
     if (
@@ -4713,12 +4735,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+    const { messages } = yield* loadParent(["messages"], {
       messageRoles: ["user"],
       messageIds: [delivery.messageId],
     });
     const deliveryRunId = completionDeliveryMessage({ messages }, delivery)?.runId ?? null;
-    const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+    const { runs } = yield* loadParent(["runs"], {
       runIds: deliveryRunId === null ? [] : [deliveryRunId],
     });
     const deliveryProjection = { messages, runs };
@@ -4738,7 +4760,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
     yield* emitEvent({
       type: "run.updated",
-      threadId: command.parentThreadId,
+      threadId: task.threadId,
       runId: parentRun.id,
       ...(parentRun.rootNodeId === null ? {} : { nodeId: parentRun.rootNodeId }),
       providerInstanceId: parentRun.providerInstanceId,
@@ -4762,9 +4784,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             deliveryRun.activeAttemptId === null
               ? {
                   attempts: [],
-                  ...(yield* loadProjectionForCommand(command, ["nodes"], rootNodeFilter)),
+                  ...(yield* loadParent(["nodes"], rootNodeFilter)),
                 }
-              : yield* loadProjectionForCommand(command, ["nodes", "attempts"], rootNodeFilter),
+              : yield* loadParent(["nodes", "attempts"], rootNodeFilter),
           run: deliveryRun,
           now,
         });
@@ -4772,14 +4794,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const message = completionDeliveryMessage(deliveryProjection, delivery);
       if (message !== undefined) {
-        const { subagents: remainingTasks } = yield* loadProjectionForCommand(
-          command,
-          ["subagents"],
-          { subagentIds: remainingTaskIds },
-        );
+        const { subagents: remainingTasks } = yield* loadParent(["subagents"], {
+          subagentIds: remainingTaskIds,
+        });
         yield* emitEvent({
           type: "message.updated",
-          threadId: command.parentThreadId,
+          threadId: task.threadId,
           runId: deliveryRun.id,
           ...(deliveryRun.rootNodeId === null ? {} : { nodeId: deliveryRun.rootNodeId }),
           providerInstanceId: deliveryRun.providerInstanceId,
@@ -15487,6 +15507,112 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const reopenFailedDelegate = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.retry" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    child: OrchestrationV2AppThread,
+    now: DateTime.Utc,
+  ) {
+    const parentThreadId = child.lineage.parentThreadId;
+    if (
+      child.lineage.relationshipToParent !== "subagent" ||
+      parentThreadId === null ||
+      child.forkedFrom?.type !== "node"
+    )
+      return;
+    const id = child.forkedFrom.nodeId;
+    const { contextTransfers } = yield* loadProjectionForCommand(command, ["contextTransfers"]);
+    const spawn = contextTransfers.find(
+      (t) =>
+        t.type === "subagent_spawn" &&
+        t.sourceThreadId === parentThreadId &&
+        t.targetThreadId === child.id &&
+        t.targetRunId === command.runId,
+    );
+    if (spawn?.sourcePoint.runId === undefined) return;
+    const runId = spawn.sourcePoint.runId;
+    const failure = contextTransfers.find(
+      (t) =>
+        t.type === "subagent_result" &&
+        t.status === "consumed" &&
+        t.sourceThreadId === child.id &&
+        t.targetThreadId === parentThreadId &&
+        t.sourcePoint.runId === command.runId &&
+        t.targetRunId === runId,
+    );
+    if (failure === undefined) return;
+    const parent = yield* projectionStore
+      .getThreadRecords(parentThreadId, ["runs", "nodes", "subagents", "turnItems"], {
+        runIds: [runId],
+        nodeIds: [id],
+        subagentIds: [id],
+        turnItemNodeIds: [id],
+        turnItemTypes: ["subagent"],
+      })
+      .pipe(mapDispatchError(command));
+    const [task] = parent.subagents;
+    const [run] = parent.runs;
+    const [node] = parent.nodes;
+    const item = parent.turnItems.find((row) => row.type === "subagent" && row.subagentId === id);
+    if (
+      parent.thread.archivedAt !== null ||
+      parent.thread.deletedAt !== null ||
+      task?.origin !== "app_owned" ||
+      task.childThreadId !== child.id ||
+      task.runId !== runId ||
+      task.status !== "failed" ||
+      task.cancelledRunId !== undefined ||
+      task.completionDelivery?.state === "disposed" ||
+      run === undefined ||
+      (run.delegatedCompletion !== undefined && run.delegatedCompletion.disposition !== "open") ||
+      node?.runId !== runId ||
+      item?.type !== "subagent" ||
+      item.id !== spawn.sourcePoint.turnItemId
+    )
+      return;
+
+    // Retry reuses the child run. Retire its failure receipt and detach any outstanding
+    // wake before the same task can claim a new result.
+    yield* removeTaskFromDelivery(command, events, task, run, now);
+    const emitEvent = emit(events, command);
+    const scope = {
+      threadId: parentThreadId,
+      runId,
+      providerInstanceId: task.providerInstanceId,
+      occurredAt: now,
+    };
+    yield* emitEvent({
+      ...scope,
+      type: "context-transfer.updated",
+      payload: { ...failure, status: "superseded", updatedAt: now },
+    });
+    const active = { status: "running" as const, completedAt: null };
+    yield* emitEvent({
+      ...scope,
+      nodeId: id,
+      type: "node.updated",
+      payload: { ...node, ...active },
+    });
+    yield* emitEvent({
+      ...scope,
+      nodeId: id,
+      type: "turn-item.updated",
+      payload: { ...item, ...active, result: null, updatedAt: now },
+    });
+    yield* emitEvent({
+      ...scope,
+      nodeId: id,
+      type: "subagent.updated",
+      payload: {
+        ...task,
+        ...active,
+        result: null,
+        updatedAt: now,
+        completionDelivery: { state: "pending", observedByRunId: null },
+      },
+    });
+  });
+
   const dispatchPreparedRunRetry = Effect.fn("Orchestrator.dispatchPreparedRunRetry")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.retry" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -15603,6 +15729,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
+    if (
+      preparationOwnsQueue &&
+      state.run.status === "failed" &&
+      state.run.workspacePreparation.type === "worktree" &&
+      state.run.startedAt === null
+    ) {
+      yield* reopenFailedDelegate(command, events, projection.thread, now);
+    }
     for (const run of projection.runs) {
       if (!preparationOwnsQueue || run.status !== "queued" || run.queueHeld !== true) continue;
       yield* emitEvent({
@@ -18450,6 +18584,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const existingResultTransfer = childTransfers.contextTransfers.find(
         (transfer) =>
           transfer.type === "subagent_result" &&
+          transfer.status !== "superseded" &&
           transfer.sourceThreadId === childThreadId &&
           transfer.targetThreadId === parentThreadId &&
           (transfer.sourcePoint.runId === childRun.id ||
@@ -18624,6 +18759,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const resultSent = child.contextTransfers.some(
       (transfer) =>
         transfer.type === "subagent_result" &&
+        transfer.status !== "superseded" &&
         transfer.sourceThreadId === childThreadId &&
         transfer.targetThreadId === parentThreadId,
     );
@@ -20452,8 +20588,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
-    // Answering a message-mode question can also start a follow-up.
-    return yield* command.type === "runtime-request.respond"
+    // Both follow-up answers and setup retries can update the parent task.
+    return yield* command.type === "runtime-request.respond" ||
+    command.type === "prepared-run.retry"
       ? withSubagentParentLock(command.threadId, dispatch)
       : dispatch;
   });
