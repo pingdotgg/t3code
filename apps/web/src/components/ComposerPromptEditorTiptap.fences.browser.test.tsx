@@ -518,3 +518,56 @@ describe("third review findings", () => {
     expect(value(editor).startsWith("```\none\n  ```")).toBe(true);
   });
 });
+
+describe("fourth review findings", () => {
+  it.each([
+    {
+      name: "the editor was left and refocused",
+      act: async (editor: Editor) => {
+        await act(async () => editor.view.dom.blur());
+        await act(async () => editor.view.dom.focus());
+      },
+    },
+    {
+      name: "the caret was clicked where it already was",
+      act: async (editor: Editor) => {
+        await userEvent.click(editor.view.dom.querySelector("p:last-child")!);
+      },
+    },
+    { name: "an arrow key had nowhere to move", act: () => userEvent.keyboard("{ArrowDown}") },
+    { name: "Escape was pressed", act: () => userEvent.keyboard("{Escape}") },
+  ])("sends on Enter after a typed closer once $name", async ({ act: interrupt }) => {
+    await using screen = await mount();
+    await type("```\none\n```");
+    await interrupt(screen.editor);
+    await enter();
+    expect(screen.sent).toHaveLength(1);
+  });
+
+  it("keeps a typed closer's indentation that matches a pasted line", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("```\n");
+    await paste(editor, "  one\n");
+    await type("  ```");
+    expect(value(editor).startsWith("```\n  one\n  ```")).toBe(true);
+  });
+
+  it("keeps a closer's indentation that was deleted and typed again", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("```\n  one\n");
+    await userEvent.keyboard("{Backspace}{Backspace}");
+    await type("  ```");
+    expect(value(editor).startsWith("```\n  one\n  ```")).toBe(true);
+  });
+
+  it("reads a typed four-space closer as code, though the line above is as deep", async () => {
+    await using screen = await mount();
+    const { editor } = screen;
+    await type("```\n");
+    await paste(editor, "    one\n");
+    await type("    ```");
+    expect(blocks(editor)[0]).toBe("code():    one\n    ```");
+  });
+});

@@ -125,6 +125,7 @@ import {
   type SkillMeta,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
+  autoIndentTracking,
   convertCodeFenceOnEnter,
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
@@ -1240,6 +1241,11 @@ const ComposerUndoGroupingExtension = Extension.create<
   },
 });
 
+const ComposerAutoIndentExtension = Extension.create({
+  name: "composer-auto-indent",
+  addProseMirrorPlugins: () => [autoIndentTracking()],
+});
+
 // Module scope keeps extension identity stable; Tiptap hooks read config through this.
 function createComposerExtensions(richText: boolean) {
   return [
@@ -1267,6 +1273,7 @@ function createComposerExtensions(richText: boolean) {
     // Ctrl/Cmd+click would node-select and outline the whole line (Wispr Flow holds Ctrl to dictate).
     Paragraph.extend({ selectable: false }),
     ComposerUndoGroupingExtension,
+    ComposerAutoIndentExtension,
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
     ComposerSecretExtension,
@@ -1757,7 +1764,19 @@ function ComposerPromptEditorTiptapInner(
           },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
+          // Leaving, clicking or pressing another key ends the pause on the Enter after a fence.
+          blur: () => {
+            typedFence.current = null;
+            return false;
+          },
+          pointerdown: () => {
+            typedFence.current = null;
+            return false;
+          },
           keydown: (view, event) => {
+            if (!["Enter", "Shift", "Control", "Alt", "AltGraph", "Meta"].includes(event.key)) {
+              typedFence.current = null;
+            }
             lastKeydownRef.current = {
               code: event.code,
               shiftKey: event.key === "Enter" && event.shiftKey,

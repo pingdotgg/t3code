@@ -1,11 +1,43 @@
 import type { ContentMatch, NodeType } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
-import { Selection, TextSelection } from "@tiptap/pm/state";
+import { Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 import { isClosingFence, parseOpeningFence, serializeSelection } from "./richTextDoc.ts";
 
 const CODE_BLOCK_INDENT = "  ";
+
+interface Range {
+  readonly from: number;
+  readonly to: number;
+}
+
+const autoIndentKey = new PluginKey<readonly Range[]>("composerAutoIndent");
+
+/**
+ * Remembers the indentation auto-indent inserted, so a closing fence drops that and keeps what was
+ * typed. A range is forgotten once an edit changes it.
+ */
+export function autoIndentTracking(): Plugin<readonly Range[]> {
+  return new Plugin({
+    key: autoIndentKey,
+    state: {
+      init: (): readonly Range[] => [],
+      apply(transaction, ranges) {
+        const inserted: Range | undefined = transaction.getMeta(autoIndentKey);
+        // Text typed at either end falls outside the range.
+        const kept = ranges.flatMap(({ from, to }) => {
+          const next = {
+            from: transaction.mapping.map(from, 1),
+            to: transaction.mapping.map(to, -1),
+          };
+          return next.to - next.from === to - from ? [next] : [];
+        });
+        return inserted ? [...kept, inserted] : kept;
+      },
+    },
+  });
+}
 
 function leadingWhitespace(line: string): string {
   return /^[ \t]*/.exec(line)?.[0] ?? "";
@@ -60,6 +92,7 @@ export function indentedNewlineInCodeBlock(
     const inserted = `\n${indent}`;
     const transaction = state.tr.insertText(inserted, from, to);
     const caret = from + inserted.length;
+    transaction.setMeta(autoIndentKey, { from: from + 1, to: caret } satisfies Range);
     transaction.setSelection(TextSelection.create(transaction.doc, caret));
     dispatch(transaction.scrollIntoView());
   }
@@ -114,14 +147,12 @@ export function exitCodeBlockOnClosingFence(
   const node = state.selection.$from.parent;
   const closer = line.trimStart();
   if (caret !== lineEnd || !isClosingFence(closer, String(node.attrs.fence))) return false;
-  // Past three spaces a fence line is code, unless auto-indent carried the line above onto it.
+  // Past three spaces a fence line is code, unless auto-indent put them there.
   const indent = leadingWhitespace(line);
-  const above =
-    block.text
-      .slice(0, Math.max(0, lineStart - 1))
-      .split("\n")
-      .at(-1) ?? "";
-  const carried = indent === leadingWhitespace(above);
+  const indentFrom = block.from + lineStart;
+  const carried = autoIndentKey
+    .getState(state)
+    ?.some(({ from, to }) => from === indentFrom && to - from === indent.length);
   if (!carried && !/^ {0,3}$/.test(indent)) return false;
 
   if (dispatch) {
@@ -130,7 +161,7 @@ export function exitCodeBlockOnClosingFence(
       schema.nodes.paragraph!.create(null, text ? schema.text(text) : null);
     const code = block.text.slice(0, Math.max(0, lineStart - 1));
     const rest = newlineAfter === -1 ? [] : block.text.slice(newlineAfter + 1).split("\n");
-    // Indentation auto-indent carried over was not typed; any other is kept as written.
+    // Indentation auto-indent inserted was not typed; any other is kept as written.
     const stored = carried ? closer : line;
     const closed = node.type.create(
       // `code` is also empty when its one line is, which the closer has to keep.
