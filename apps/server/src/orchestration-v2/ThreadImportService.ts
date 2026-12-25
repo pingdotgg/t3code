@@ -24,6 +24,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -154,7 +155,14 @@ const make = Effect.gen(function* () {
             ...(issues && {
               issues: issues.map((issue) => ({ ...issue, projectId: input.projectId })),
             }),
-            ...(toolOverrides && !fenced ? { toolOverrides } : {}),
+            ...(toolOverrides && {
+              toolOverrides: fenced
+                ? {
+                    mcpServers: Record.filter(toolOverrides.mcpServers ?? {}, (on) => !on),
+                    skills: Record.filter(toolOverrides.skills ?? {}, (on) => !on),
+                  }
+                : toolOverrides,
+            }),
             createdBy: "agent",
             creationSource: "mcp",
             id: threadId,

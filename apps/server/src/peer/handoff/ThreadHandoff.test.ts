@@ -903,7 +903,7 @@ it.live("moves only this No project folder and resumes once after a lost reply",
         type: "thread.tool-overrides.set",
         commandId: CommandId.make("command:tools:limited-link"),
         threadId,
-        toolOverrides: { mcpServers: { github: true } },
+        toolOverrides: { mcpServers: { github: true, linear: false }, skills: { review: false } },
       });
       // Link and move needs the transfer kind before the first machine is linked.
       expect(yield* a.handoff.options(threadId)).toEqual({ scratch: true, options: [] });
@@ -936,7 +936,10 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       if (moved?.state !== "departed") return;
       const there = yield* idle(b.orchestrator, moved.threadId);
       expect(there.thread.runtimeMode).toBe("auto");
-      expect(there.thread.toolOverrides).toBeUndefined();
+      expect(there.thread.toolOverrides).toEqual({
+        mcpServers: { linear: false },
+        skills: { review: false },
+      });
       expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
       const cwd = there.thread.worktreePath!;
       const destination = path.join(boxState, "scratch");
