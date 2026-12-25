@@ -4,7 +4,7 @@ import {
   type IssueComment,
   type IssueEvent,
   type IssueState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
   type IssueScopeTarget,

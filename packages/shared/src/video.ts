@@ -14,10 +14,14 @@ const VIDEO_MIME_TYPE_BY_EXTENSION = new Map([
 
 export const VIDEO_FILE_EXTENSIONS = Object.freeze([...VIDEO_MIME_TYPE_BY_EXTENSION.keys()]);
 
+// ASX playlists are XML text; Windows labels them video/x-ms-asf, video/x-ms-wvx, video/x-ms-wmx or audio/x-ms-wax.
+export const isAsxPlaylistName = (name: string) => /\.(?:asx|wax|wvx|wmx)$/i.test(name);
+
 export function videoMimeType(attachment: {
   readonly name: string;
   readonly mimeType: string;
 }): string | null {
+  if (isAsxPlaylistName(attachment.name)) return null;
   const mimeType = attachment.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (mimeType.startsWith("video/") && !GENERIC_MIME_TYPES.has(mimeType)) return mimeType;
   if (mimeType !== "" && !GENERIC_MIME_TYPES.has(mimeType)) return null;

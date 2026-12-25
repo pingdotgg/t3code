@@ -1,0 +1,46 @@
+import {
+  createHourlyCheck,
+  fetchAppStoreUpdate,
+  storePageUrl,
+} from "@t3tools/client-runtime/app-store";
+import * as Atom from "effect/reactivity/Atom";
+import { Platform } from "nitro-ui-core";
+
+import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { openUrl, t3Platform } from "../../platform/native.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+
+export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
+
+/** The newer store release this device can install, or null. */
+export const storeUpdateAtom = Atom.make<string | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:store-update"),
+);
+
+async function readStoreUpdate(): Promise<string | null> {
+  if (Platform.OS === "android") {
+    const versionCode = await t3Platform().readPlayStoreUpdate();
+    return versionCode === undefined ? null : String(versionCode);
+  }
+  const build = t3Platform().getAppBuild();
+  return fetchAppStoreUpdate({
+    bundleId: build.bundleId,
+    appVersion: build.version,
+    osVersion: build.systemVersion,
+  });
+}
+
+export function installStoreUpdateChecks(): () => void {
+  const check = createHourlyCheck(async () => {
+    appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
+  });
+  check();
+  return onAppStateChange((state) => {
+    if (state === "active") check();
+  });
+}
+
+export function openStorePage(): void {
+  openUrl(storePageUrl(storePlatform));
+}

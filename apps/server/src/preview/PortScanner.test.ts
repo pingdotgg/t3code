@@ -1,7 +1,8 @@
 import * as NodeNet from "node:net";
 
 import { it as effectIt } from "@effect/vitest";
-import { ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -14,9 +15,11 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as FfiRs from "ffi-rs";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
@@ -974,6 +977,9 @@ effectIt.effect.each(
       [4600, { parent: 4500, group: 4600, command: "node vite", marked: true }],
       // Default spawn options leave a dev server in the MCP server's group.
       [4700, { parent: 4500, group: 4500, command: "node server.js", marked: true }],
+      // T3 Code starts an MCP server itself where it relays the agent's calls.
+      [4800, { parent: process.pid, group: 4800, command: "node relayed mcp", marked: true }],
+      [4900, { parent: 4800, group: 4800, command: "node server.js", marked: true }],
     ]);
     const environment = (pid: number) =>
       processes.get(pid)?.marked
@@ -1089,6 +1095,11 @@ effectIt.effect.each(
       if (platform !== "win32") {
         expect(yield* scanner.scan()).toMatchObject([{ pid: 4700, agent: { threadId: thread } }]);
       }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      listeners = [4800];
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      listeners = [4800, 4900];
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
 
       // The MCP server exits. Unix reparents its dev server, here to a user service manager.
@@ -1390,6 +1401,108 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     );
   },
 );
+
+// https://github.com/pingdotgg/t3code/issues/63190
+effectIt.effect("finds an agent's macOS server whose process.title hides its environment", () => {
+  const thread = ThreadId.make("thread-agent");
+  const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+  // `nohup next dev &`: the tool shell has exited, and Node's process.title leaves `ps -E` only
+  // the title of the process that listens.
+  const processes = [
+    { pid: 4300, parent: process.pid, group: 4300, command: "claude", environment: marker },
+    { pid: 4500, parent: 1, group: 4400, command: "node next dev", environment: marker },
+    { pid: 4600, parent: 4500, group: 4400, command: "next-server (v16.4.6)", environment: "" },
+  ];
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) => {
+            if (isLsofProbe(input)) {
+              return Effect.succeed(processOutput("p4600\ncnode\nn127.0.0.1:47101\n"));
+            }
+            const pidsAt = input.args.indexOf("-p");
+            const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);
+            const columns = input.args[input.args.indexOf("-o") + 1]!.split(",");
+            return Effect.succeed(
+              processOutput(
+                processes
+                  .filter(({ pid }) => pids === null || pids.includes(pid))
+                  .map((row) =>
+                    columns
+                      .map((column) => {
+                        if (column === "pid=") return row.pid;
+                        if (column === "ppid=") return row.parent;
+                        if (column === "pgid=") return row.group;
+                        return input.args.includes("-E")
+                          ? `${row.command} ${row.environment}`
+                          : row.command;
+                      })
+                      .join(" "),
+                  )
+                  .join("\n"),
+              ),
+            );
+          },
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        Layer.succeed(HostProcess.Environment, {}),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    // Without this the idle release closes the session and kills the server with it.
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+  }).pipe(Effect.provide(layer), Effect.provideService(MacProcessEnvironment.NativeBinding, null));
+});
+
+effectIt.effect("finds a renamed macOS server that was reparented to launchd", () => {
+  const thread = ThreadId.make("thread-agent");
+  // What the kernel returns once `process.title` has padded the arguments with NULs.
+  const kernelArguments = Buffer.from(
+    `\x03\0\0\0/usr/local/bin/node\0\0next-server\0\0\0\0\0PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=${thread}\0`,
+  );
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.succeed(
+              processOutput(
+                isLsofProbe(input)
+                  ? "p4600\ncnode\nn127.0.0.1:47101\n"
+                  : "4600 1 4400 next-server  \n",
+              ),
+            ),
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        Layer.succeed(HostProcess.Environment, {}),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(MacProcessEnvironment.NativeBinding, {
+      DataType: FfiRs.DataType,
+      load: ((call: { paramsValue: [Buffer, number, Buffer, Buffer] }) => {
+        const [mib, , output, size] = call.paramsValue;
+        if (mib.readInt32LE(8) !== 4600) return -1;
+        size.writeBigUInt64LE(BigInt(kernelArguments.copy(output)));
+        return 0;
+      }) as unknown as typeof FfiRs.load,
+    }),
+  );
+});
 
 effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
   // macOS `U` state: the killed child never reports exit, so the spawner's release never ends.
