@@ -5751,6 +5751,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     });
 
+    // The full projection retains every decoded item. Page the JSON inside its read
+    // transaction so the entire encoded history need not stay live alongside it.
+    const readFullTurnItems = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
+        SELECT rowid, octet_length(payload_json) AS bytes
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId}
+        ORDER BY ordinal ASC, turn_item_id ASC
+      `;
+      const items: OrchestrationV2TurnItem[] = [];
+      yield* visitPayloadPages(keys, (_key, payload) =>
+        decodeTurnItemPayload(payload).pipe(
+          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+          Effect.map((item) => {
+            items.push(item);
+          }),
+        ),
+      );
+      return items;
+    });
+
     const readCanonicalProjection = Effect.fn("ProjectionStore.readCanonicalProjection")(
       function* (
         threadId: ThreadId,
@@ -5855,7 +5876,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           promptRuns !== null
             ? undefined
             : yield* retainedWindowRows(threadId, window);
+        const fullProjection = window === undefined && fields === undefined && filter === undefined;
         const boundedTurnItemRows: ReadonlyArray<WindowPayloadRow> =
+          fullProjection ||
           (fields !== undefined && !fields.includes("turnItems")) ||
           // A command read loads its items once its runs are known.
           promptRuns !== null ||
@@ -5925,7 +5948,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           decodeTurnItemPayload,
           threadId,
         )(boundedTurnItemRows);
-        const storedTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = decodedTurnItems.map(
+        const selectedTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = decodedTurnItems.map(
           (item, index) => {
             const turnDeferredWork = windowPlan?.turnDeferredWorkByAnchorId.get(String(item.id));
             if (turnDeferredWork !== undefined) {
@@ -5952,6 +5975,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 };
           },
         );
+        const storedTurnItems = fullProjection
+          ? yield* readFullTurnItems(threadId)
+          : selectedTurnItems;
         const cohortJson = (field: string) => {
           if (window === undefined) return "[]";
           const ids = new Set<string>();

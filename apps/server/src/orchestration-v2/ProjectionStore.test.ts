@@ -278,6 +278,54 @@ const addSideChatCommands = Effect.fn("addSideChatCommands")(function* (
   return source;
 });
 
+it.effect("full snapshots page large turn payloads in ordinal and item ID order", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("full-pages");
+    // Together the two commands exceed one payload page. Insert them in reverse ID order.
+    const input = "x".repeat(2 * 1024 * 1024);
+    const source = yield* addSideChatCommands(
+      threadId,
+      ["b", "a"].map((id) => ({ id, runId: null, ordinal: 2, input: id + input })),
+    );
+    const { statements, tracer } = traceSqlStatements();
+    const { projection } = yield* store.getThreadSnapshot(threadId).pipe(Effect.withTracer(tracer));
+    assert.deepEqual(
+      projection.turnItems.map((item) => item.id),
+      [source.turnItems[0]!.id, "a", "b"],
+    );
+    assert.deepEqual(
+      projection.visibleTurnItems.map(
+        ({ item }) => item.type === "command_execution" && item.input,
+      ),
+      ["a" + input, "b" + input],
+    );
+    const reads = statements.filter((query) =>
+      /SELECT (?:rowid, )?payload_json\s+FROM orchestration_v2_projection_turn_items/i.test(query),
+    );
+    assert.isAtLeast(reads.length, 2);
+
+    // A malformed item on the second page still fails the whole snapshot.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_turn_items
+      SET payload_json = json_remove(payload_json, '$.type')
+      WHERE thread_id = ${threadId} AND turn_item_id = 'b'`;
+    const failed = traceSqlStatements();
+    const failure = yield* store
+      .getThreadSnapshot(threadId)
+      .pipe(Effect.withTracer(failed.tracer), Effect.flip);
+    assert.isAtLeast(
+      failed.statements.filter((query) =>
+        /SELECT (?:rowid, )?payload_json\s+FROM orchestration_v2_projection_turn_items/i.test(
+          query,
+        ),
+      ).length,
+      2,
+    );
+    assert.strictEqual(failure._tag, "ProjectionStoreReadError");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("reads the side chat digest without loading parent history past the cap", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
