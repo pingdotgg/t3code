@@ -1477,22 +1477,18 @@ type TextLink = Pick<ReferenceAutolink, "index" | "text" | "label" | "url"> & {
 };
 
 /**
- * apps/web's remarkLinkAbsoluteFilePaths: a bare absolute file path in prose links to itself; a
+ * apps/web's remarkLinkAbsoluteFilePaths: a bare absolute file path or `file:///` URL in prose links to itself; a
  * drive path (`C:\x`) as a Markdown link to it does, unless the host can't open drive paths.
  */
 const absoluteFilePathLinks =
   (windowsDrivePaths: boolean | undefined) =>
   (text: string): ReadonlyArray<TextLink> =>
-    absoluteFilePathMatches(text, windowsDrivePaths).map(({ index, path }) => {
-      // A path in prose holds no escapes: `%20` in it is part of the file's name.
-      const href = path.replaceAll("%", "%25");
-      return {
-        index,
-        text: path,
-        label: path,
-        url: isWindowsDrivePath(path) ? `file:///${href.replaceAll("\\", "/")}` : href,
-      };
-    });
+    absoluteFilePathMatches(text, windowsDrivePaths).map(({ index, path, href }) => ({
+      index,
+      text: path,
+      label: path,
+      url: isWindowsDrivePath(path) ? `file:///${href.replaceAll("\\", "/")}` : href,
+    }));
 
 function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<TextLink>) {
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {

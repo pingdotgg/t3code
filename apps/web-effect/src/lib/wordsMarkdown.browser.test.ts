@@ -104,6 +104,24 @@ it.live("a plain Windows file path in chat becomes a file link, as apps/web (#56
   }),
 );
 
+it.live("a bare file URL in chat links to the file its escapes name, as apps/web (#65121)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("See file:///home/me/a%20b.md and /home/me/c%20d.md");
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(() =>
+          [...container.querySelectorAll<HTMLElement>("[data-markdown-copy]")].map(
+            (link) => link.dataset.markdownCopy,
+          ),
+        )
+        .toEqual([
+          "[file:///home/me/a%20b.md](file:///home/me/a%20b.md)",
+          "[/home/me/c%20d.md](/home/me/c%2520d.md)",
+        ]),
+    );
+  }),
+);
+
 it.live.each([
   { windowsDrivePaths: false, chips: ["app.ts"] },
   { windowsDrivePaths: true, chips: ["app.ts · ci/src", "app.ts · C:/prose", "app.ts · me/src"] },
