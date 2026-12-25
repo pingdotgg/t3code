@@ -84,7 +84,9 @@ function fakeJira(
         requests.push(seen);
         const answer =
           answers[`${seen.method} ${seen.url}${seen.path}`] ??
-          answers[`${seen.method} ${seen.path}`];
+          answers[`${seen.method} ${seen.path}`] ??
+          // A site that takes the token always answers this.
+          (seen.path === "/rest/api/3/myself" ? () => JULIUS : undefined);
         const answered = answer?.(seen);
         const response =
           answered instanceof Response
@@ -616,25 +618,27 @@ describe("JiraIssueTracker", () => {
         "unauthenticated",
       );
 
-      // A lookup that fails once does not leave the token on the site.
+      // A lookup that fails once is reported as a failure, not an empty list or a rejected token,
+      // and the next request asks again.
       for (const lookup of [
         `GET ${site}/_edge/tenant_info`,
         `GET ${site}/rest/api/3/myself`,
+        `GET ${gateway}/rest/api/3/myself`,
       ] as const) {
-        let failed = false;
+        let asked = 0;
         const flaky = yield* fakeJira(
           {
             ...answers,
-            [lookup]: () => {
-              if (failed) return answers[lookup]();
-              failed = true;
-              return new Response(null, { status: 503 });
-            },
+            [lookup]: () =>
+              ++asked === 1 ? new Response(null, { status: 503 }) : answers[lookup](),
           },
           scoped,
         ).tracker;
-        yield* flaky.listIssues(listInput).pipe(Effect.ignore);
+        expect((yield* flaky.listIssues(listInput).pipe(Effect.flip)).reason, lookup).toBe(
+          "failed",
+        );
         expect((yield* flaky.listIssues(listInput)).items).toHaveLength(1);
+        expect(asked).toBe(2);
       }
     }),
   );

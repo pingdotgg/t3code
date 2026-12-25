@@ -255,28 +255,6 @@ export const make = Effect.gen(function* () {
   /** Gateway base per site and credential that has answered through it. */
   const gatewayRoutes = new Map<string, string>();
 
-  /**
-   * Scoped API tokens are refused on the site origin and only work through
-   * api.atlassian.com/ex/jira/<cloudId>. The site's tenant info is public, so no credential goes
-   * with the lookup.
-   */
-  const gatewayBase = Effect.fn("JiraApi.gatewayBase")(function* (origin: string) {
-    const tenant = yield* httpClient
-      .execute(
-        HttpClientRequest.get(`${origin}/_edge/tenant_info`).pipe(HttpClientRequest.acceptJson),
-      )
-      .pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(TenantInfo)),
-        Effect.option,
-      );
-    return tenant.pipe(
-      Option.map(({ cloudId }) => cloudId.trim()),
-      Option.filter((cloudId) => /^[a-z0-9-]+$/i.test(cloudId)),
-      Option.map((cloudId) => `${ATLASSIAN_API_ORIGIN}/ex/jira/${cloudId}`),
-    );
-  });
-
   const storedSite = (operation: string) =>
     host.credentials.get(KIND).pipe(
       Effect.flatMap(
@@ -318,6 +296,39 @@ export const make = Effect.gen(function* () {
         (response.status === 403
           ? "This Jira account is not allowed to do that."
           : `Jira returned HTTP ${response.status}.`),
+    );
+  });
+
+  /**
+   * Scoped API tokens are refused on the site origin and only work through
+   * api.atlassian.com/ex/jira/<cloudId>. The site's tenant info is public, so no credential goes
+   * with the lookup. None when the site names no usable tenant.
+   */
+  const gatewayBase = Effect.fn("JiraApi.gatewayBase")(function* (
+    operation: string,
+    origin: string,
+  ) {
+    const response = yield* httpClient
+      .execute(
+        HttpClientRequest.get(`${origin}/_edge/tenant_info`).pipe(HttpClientRequest.acceptJson),
+      )
+      .pipe(
+        Effect.mapError((cause) =>
+          fail(operation, "failed", "Jira could not be reached.", { cause }),
+        ),
+      );
+    // An outage says nothing about the token, so it must not read as a rejected one.
+    if (response.status === 429 || response.status >= 500) {
+      return yield* refusal(operation, response);
+    }
+    const tenant = yield* HttpClientResponse.filterStatusOk(response).pipe(
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(TenantInfo)),
+      Effect.option,
+    );
+    return tenant.pipe(
+      Option.map(({ cloudId }) => cloudId.trim()),
+      Option.filter((cloudId) => /^[a-z0-9-]+$/i.test(cloudId)),
+      Option.map((cloudId) => `${ATLASSIAN_API_ORIGIN}/ex/jira/${cloudId}`),
     );
   });
 
@@ -372,18 +383,21 @@ export const make = Effect.gen(function* () {
         base = site.origin;
         const onSite = yield* whoami(site.origin);
         if (onSite.status === 401) {
-          const gateway = yield* gatewayBase(site.origin);
+          const gateway = yield* gatewayBase(operation, site.origin);
           // With no route that takes the token, the site could still answer with an empty list.
-          if (Option.isNone(gateway) || (yield* whoami(gateway.value)).status === 401) {
-            return yield* refusal(operation, onSite);
+          if (Option.isNone(gateway)) return yield* refusal(operation, onSite);
+          const onGateway = yield* whoami(gateway.value);
+          // 403 is a known token without the scope for `myself`; its other scopes may still do.
+          if (onGateway.status !== 200 && onGateway.status !== 403) {
+            return yield* refusal(operation, onGateway);
           }
           base = gateway.value;
+        } else if (onSite.status !== 200) {
+          // The route is still unknown, so nothing is sent and the next request asks again.
+          return yield* refusal(operation, onSite);
         }
-        // Any other failure says nothing about the route, so the next request asks again.
-        if (onSite.status === 200 || onSite.status === 401) {
-          if (gatewayRoutes.size >= MAX_GATEWAY_ROUTES) gatewayRoutes.clear();
-          gatewayRoutes.set(routeKey, base);
-        }
+        if (gatewayRoutes.size >= MAX_GATEWAY_ROUTES) gatewayRoutes.clear();
+        gatewayRoutes.set(routeKey, base);
       }
       const response = yield* executeRequest(base);
       if (response.status === 401) gatewayRoutes.delete(routeKey);
