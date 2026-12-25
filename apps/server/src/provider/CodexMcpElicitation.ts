@@ -151,7 +151,9 @@ export function describeMcpElicitation(
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     for (const option of mcpElicitationFieldOptions(field)) {
       const decision = mcpElicitationPersistenceDecision(option.value);
-      if (decision) persistenceOptions.set(decision, option.label ?? "");
+      if (decision && !isRefusingChoice(option.value)) {
+        persistenceOptions.set(decision, option.label ?? "");
+      }
     }
     if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
       persistenceOptions.set("acceptAlways", field.title ?? "");
@@ -294,14 +296,21 @@ function choiceWords(value: string): ReadonlyArray<string> {
     .filter((word) => word.length > 0);
 }
 
+// "Always allow, don't ask again" grants: its negation is about asking, not about the action.
 function isRefusingChoice(value: string): boolean {
-  return choiceWords(value).some((word) => NEGATED_CHOICE_WORDS.has(word));
+  return choiceWords(value)
+    .join(" ")
+    .replace(/\b(?:dont|do not|never|no|not|stop) (?:ask|asking|prompt|prompting)\b/g, "")
+    .split(" ")
+    .some((word) => NEGATED_CHOICE_WORDS.has(word));
 }
 
 function isApprovingSessionChoice(value: string): boolean {
   if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
   const words = choiceWords(value);
-  if (words.length === 0 || isRefusingChoice(value)) return false;
+  if (words.length === 0 || words.some((word) => NEGATED_CHOICE_WORDS.has(word))) {
+    return false;
+  }
   return (
     words.every((word) => SESSION_SCOPE_WORDS.has(word)) ||
     words.some((word) => APPROVING_CHOICE_WORDS.has(word))
@@ -336,30 +345,29 @@ export function toMcpElicitationResponse(
         : undefined;
   const form = mcpElicitationFormFields(payload);
   const content: Record<string, Schema.Json> = {};
-  let persistenceChoices = 0;
 
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     const options = mcpElicitationFieldOptions(field);
     const matchingOptions = options.filter((option) =>
       persist
-        ? mcpElicitationPersistenceDecision(option.value) === decision
+        ? mcpElicitationPersistenceDecision(option.value) === decision &&
+          !isRefusingChoice(option.value)
         : /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
             option.value.trim(),
           ) && mcpElicitationPersistenceDecision(option.value) === null,
     );
+    // One card decision cannot identify which of a field's persistence scopes was chosen.
+    if (persist && matchingOptions.length > 1) return { action: "cancel" };
     if (matchingOptions[0]) {
-      if (persist) persistenceChoices += matchingOptions.length;
       content[key] = matchingOptions[0].value;
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
-      if (decision === "acceptAlways") persistenceChoices++;
       content[key] = decision === "acceptAlways";
     } else if (field.default !== undefined && field.default !== null) {
       content[key] = field.default;
     }
   }
 
-  // One card decision cannot identify which of several persistence scopes was chosen.
-  if (persistenceChoices > 1 || form?.required?.some((key) => !Object.hasOwn(content, key))) {
+  if (form?.required?.some((key) => !Object.hasOwn(content, key))) {
     return { action: "cancel" };
   }
 
