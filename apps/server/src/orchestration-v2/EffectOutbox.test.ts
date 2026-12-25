@@ -990,6 +990,70 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
   );
 
   it.effect(
+    "runs provider-thread.rollback on the control lane while housekeeping is saturated",
+    () =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const key = "outbox-rollback-control-lane";
+        const captureThreadId = ThreadId.make(`thread:${key}:capture`);
+        const rollbackThreadId = ThreadId.make(`thread:${key}:rollback`);
+        const captureStarted = yield* Deferred.make<void>();
+        const releaseCapture = yield* Deferred.make<void>();
+        const rollbackRan = yield* Deferred.make<void>();
+
+        const layerWorker = makeWorkerLayer("rollback-control-lane-worker", outbox, (effect) =>
+          effect.request.type === "checkpoint.capture"
+            ? Deferred.succeed(captureStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseCapture)),
+              )
+            : Deferred.succeed(rollbackRan, undefined).pipe(Effect.asVoid),
+        );
+
+        yield* Effect.gen(function* () {
+          yield* EffectWorker.runDaemonWithOptions({
+            livenessPollIntervalMs: 10_000_000,
+            lanes: { housekeeping: { concurrency: 1, hardCap: 1 } },
+          }).pipe(Effect.forkScoped);
+
+          const captureEffectId = `effect:${key}:capture`;
+          const rollbackEffectId = `effect:${key}:rollback`;
+          yield* outbox.enqueue([
+            {
+              id: captureEffectId,
+              commandId: CommandId.make(`command:${key}:capture`),
+              threadId: captureThreadId,
+              request: {
+                type: "checkpoint.capture",
+                runId: RunId.make(`run:${key}:capture`),
+                scopeId: CheckpointScopeId.make(`scope:${key}:capture`),
+              },
+            },
+            {
+              id: rollbackEffectId,
+              commandId: CommandId.make(`command:${key}:rollback`),
+              threadId: rollbackThreadId,
+              request: {
+                type: "provider-thread.rollback",
+                providerThreadId: ProviderThreadId.make(`provider-thread:${key}`),
+                checkpointId: CheckpointId.make(`checkpoint:${key}`),
+                scopeId: CheckpointScopeId.make(`scope:${key}:rollback`),
+              },
+            },
+          ]);
+          yield* outbox.notifyAvailable(["housekeeping", "control"]);
+
+          yield* Deferred.await(captureStarted);
+          yield* Deferred.await(rollbackRan);
+          yield* outbox.awaitSettled(rollbackEffectId);
+          assert.equal(Option.getOrThrow(yield* outbox.get(rollbackEffectId)).status, "succeeded");
+
+          yield* Deferred.succeed(releaseCapture, undefined);
+          yield* outbox.awaitSettled(captureEffectId);
+        }).pipe(Effect.provide(layerWorker), Effect.scoped);
+      }),
+  );
+
+  it.effect(
     "bounds abandoned fibers at the lane hard cap and recovers as soon as a wedged turn is cancelled",
     () =>
       Effect.gen(function* () {

@@ -443,28 +443,51 @@ export const layer: Layer.Layer<
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
 
+      // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
+      const rolledBackAttemptIds = new Set(context.rolledBackAttemptIds);
+      const providerThreadTurns = context.providerTurns.filter(
+        (turn) =>
+          turn.providerThreadId === providerThread.id &&
+          (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
+      );
+
+      // A first prompt stopped before the provider started left no native conversation to rewind.
+      const providerNeverStarted =
+        providerThread.nativeThreadRef?.nativeId == null && providerThreadTurns.length === 0;
+
       const modelSelection = context.thread.modelSelection;
-      const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
-        thread: context.thread,
-        modelSelection,
-      });
       const existingSession = context.providerSession;
-      const session = yield* sessions.open({
-        threadId: input.threadId,
-        providerSessionId: providerThread.providerSessionId,
-        modelSelection,
-        runtimePolicy: resolvedRuntimePolicy,
-        expectedDriver,
-        ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
-        ...(providerThread.nativeThreadRef?.nativeId == null
-          ? {}
-          : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
-        ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-          ? {}
-          : {
-              initialProviderItemIdentityVersion: providerThread.nativeMetadata.itemIdentityVersion,
-            }),
-      });
+      // Non-truncating providers (ACP) discard the native session instead of rewriting it, so
+      // rollback never needs to cold-spawn or reload the outgoing process.
+      const nonTruncatingProvider =
+        existingSession?.capabilities.checkpointing.providerCanRollbackConversation === false;
+      let session: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
+      if (nonTruncatingProvider) {
+        yield* ensureProviderCanOpen;
+        session = Option.getOrUndefined(yield* sessions.get(providerThread.providerSessionId));
+      } else {
+        const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
+          thread: context.thread,
+          modelSelection,
+        });
+        session = yield* sessions.open({
+          threadId: input.threadId,
+          providerSessionId: providerThread.providerSessionId,
+          modelSelection,
+          runtimePolicy: resolvedRuntimePolicy,
+          expectedDriver,
+          ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
+          ...(providerThread.nativeThreadRef?.nativeId == null
+            ? {}
+            : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+          ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+            ? {}
+            : {
+                initialProviderItemIdentityVersion:
+                  providerThread.nativeMetadata.itemIdentityVersion,
+              }),
+        });
+      }
       if (setAside !== undefined) {
         const { aside } = setAside;
         const recreated = setAside.worktreePath;
@@ -483,25 +506,29 @@ export const layer: Layer.Layer<
         );
       }
 
-      // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
-      const rolledBackAttemptIds = new Set(context.rolledBackAttemptIds);
-      const providerThreadTurns = context.providerTurns.filter(
-        (turn) =>
-          turn.providerThreadId === providerThread.id &&
-          (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
-      );
-
-      // A first prompt stopped before the provider started left no native conversation to rewind.
-      const providerNeverStarted =
-        providerThread.nativeThreadRef?.nativeId == null && providerThreadTurns.length === 0;
+      const clearedNonTruncatingThread = () => {
+        const { deliveredInstructions: _discarded, ...nativeMetadata } =
+          providerThread.nativeMetadata ?? {};
+        return {
+          providerThread: {
+            ...providerThread,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            ...(providerThread.nativeMetadata === null ? {} : { nativeMetadata }),
+            status: "not_loaded" as const,
+          },
+        };
+      };
       const snapshot =
         runsToRollback.length === 0 || providerNeverStarted
           ? { providerThread }
-          : yield* session.rollbackThread({
-              providerThread,
-              target: rollbackTarget,
-              providerThreadTurns,
-            });
+          : session === undefined
+            ? clearedNonTruncatingThread()
+            : yield* session.rollbackThread({
+                providerThread,
+                target: rollbackTarget,
+                providerThreadTurns,
+              });
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }

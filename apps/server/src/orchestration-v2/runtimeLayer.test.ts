@@ -1549,6 +1549,260 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerTest), NodeServices.layer))),
   );
 
+  it.effect(
+    "skips cold session open on non-truncating rollback and replays kept turns on the next send",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-lazy-acp-rewind-" });
+        const threadId = ThreadId.make("runtime-lazy-acp-rewind");
+        const now = yield* DateTime.now;
+
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("lazy-acp-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId: ProjectId.make("lazy-acp-project"),
+          title: "Lazy ACP rewind",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
+
+        const completeTurn = (name: string) =>
+          Effect.gen(function* () {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(name),
+              createdBy: "user",
+              creationSource: "web",
+              threadId,
+              messageId: MessageId.make(name),
+              text: name,
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+            });
+            const projection = yield* orchestrator.getThreadProjection(threadId);
+            const run = projection.runs.find((candidate) => candidate.userMessageId === name)!;
+            const node = projection.nodes.find((candidate) => candidate.id === run.rootNodeId)!;
+            const providerThread = projection.providerThreads.find(
+              (candidate) => candidate.id === run.providerThreadId,
+            )!;
+            const attempt = projection.attempts.find(
+              (candidate) => candidate.id === run.activeAttemptId,
+            )!;
+            const commandId = CommandId.make(`${name}-complete`);
+            yield* outbox.cancelUnsettled({
+              threadId,
+              effectTypes: ["provider-turn.start"],
+              reason: "provider completion supplied by fixture",
+            });
+            yield* eventSink.writeWithEffects({
+              commandId,
+              events: [
+                {
+                  id: EventId.make(`${name}-provider-thread`),
+                  type: "provider-thread.updated",
+                  threadId,
+                  driver,
+                  providerInstanceId: modelSelection.instanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...providerThread,
+                    nativeThreadRef: {
+                      driver,
+                      nativeId: "native-before-rewind",
+                      strength: "strong",
+                    },
+                    status: "idle",
+                    updatedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(`${name}-attempt`),
+                  type: "run-attempt.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: {
+                    ...attempt,
+                    nativeThreadId: "native-before-rewind",
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+                {
+                  id: EventId.make(`${name}-run`),
+                  type: "run.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: { ...run, status: "waiting", startedAt: now },
+                },
+                {
+                  id: EventId.make(`${name}-node`),
+                  type: "node.updated",
+                  threadId,
+                  runId: run.id,
+                  nodeId: node.id,
+                  occurredAt: now,
+                  payload: { ...node, status: "completed", completedAt: now },
+                },
+                {
+                  id: EventId.make(`${name}-turn`),
+                  type: "provider-turn.updated",
+                  threadId,
+                  runId: run.id,
+                  occurredAt: now,
+                  payload: {
+                    id: ProviderTurnId.make(`${name}-turn`),
+                    providerThreadId: providerThread.id,
+                    nodeId: node.id,
+                    runAttemptId: run.activeAttemptId,
+                    nativeThreadRef: {
+                      driver,
+                      nativeId: "native-before-rewind",
+                      strength: "strong",
+                    },
+                    nativeTurnRef: { driver, nativeId: `${name}-native-turn`, strength: "strong" },
+                    ordinal: run.ordinal,
+                    status: "completed",
+                    startedAt: now,
+                    completedAt: now,
+                  },
+                },
+              ],
+              effects: [
+                {
+                  id: `${name}-capture`,
+                  commandId,
+                  threadId,
+                  request: {
+                    type: "checkpoint.capture",
+                    runId: run.id,
+                    scopeId: node.checkpointScopeId!,
+                  },
+                },
+              ],
+            });
+            yield* worker.drain();
+            const captured = yield* orchestrator.getThreadProjection(threadId);
+            return captured.checkpoints.find((checkpoint) => checkpoint.runId === run.id)!;
+          });
+
+        const firstCheckpoint = yield* completeTurn("lazy-acp-turn-1");
+        yield* completeTurn("lazy-acp-turn-2");
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const providerThread = before.providerThreads[0]!;
+        const nonTruncatingCapabilities = {
+          ...CodexProviderCapabilities,
+          checkpointing: {
+            ...CodexProviderCapabilities.checkpointing,
+            providerCanRollbackConversation: false,
+          },
+        };
+        const providerSession = {
+          id: providerThread.providerSessionId!,
+          driver,
+          providerInstanceId: modelSelection.instanceId,
+          status: "ready" as const,
+          cwd,
+          model: modelSelection.model,
+          capabilities: nonTruncatingCapabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        };
+        yield* eventSink.write({
+          commandId: CommandId.make("lazy-acp-session-seed"),
+          events: [
+            {
+              id: EventId.make("lazy-acp-session-attached"),
+              type: "provider-session.attached",
+              threadId,
+              driver,
+              occurredAt: now,
+              payload: providerSession,
+            },
+          ],
+        });
+
+        const openCalls: Array<Parameters<typeof sessions.open>[0]> = [];
+        const turnStarted = yield* Deferred.make<ProviderAdapter.ProviderAdapterTurnInput>();
+        const sessionSpy = vi.spyOn(sessions, "open").mockImplementation((openInput) => {
+          openCalls.push(openInput);
+          return Effect.succeed({
+            driver,
+            instanceId: modelSelection.instanceId,
+            providerSessionId: openInput.providerSessionId,
+            providerSession,
+            events: Stream.never,
+            ensureThread: (ensureInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) =>
+              Effect.succeed({
+                ...ensureInput.existingProviderThread!,
+                nativeThreadRef: { driver, nativeId: "native-after-rewind", strength: "strong" },
+                status: "idle" as const,
+                updatedAt: now,
+              }),
+            startTurn: (turnInput: ProviderAdapter.ProviderAdapterTurnInput) =>
+              Deferred.succeed(turnStarted, turnInput).pipe(Effect.asVoid),
+          } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+
+        const rollbackCommandId = CommandId.make("lazy-acp-rollback");
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: rollbackCommandId,
+          threadId,
+          checkpointId: firstCheckpoint.id,
+          scopeId: firstCheckpoint.scopeId,
+          restoreFiles: false,
+        });
+        yield* worker.drain();
+
+        assert.equal(openCalls.length, 0);
+        const rewound = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNull(rewound.providerThreads[0]?.nativeThreadRef);
+        assert.equal(rewound.providerThreads[0]?.status, "not_loaded");
+
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("lazy-acp-turn-2-retry"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          messageId: MessageId.make("lazy-acp-turn-2-retry"),
+          text: "follow up after rewind",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+
+        assert.equal(openCalls.length, 1);
+        assert.isUndefined(openCalls[0]?.initialNativeThreadId);
+        const started = yield* Deferred.await(turnStarted);
+        assert.equal(started.providerThread.nativeThreadRef?.nativeId, "native-after-rewind");
+        const afterSend = yield* orchestrator.getThreadProjection(threadId);
+        assert.isTrue(
+          afterSend.contextHandoffs.some(
+            (handoff) =>
+              handoff.strategy === "full_thread_summary" && handoff.coveredRunOrdinals.to === 1,
+          ),
+        );
+      }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerTest), NodeServices.layer))),
+  );
+
   it.effect("rejects non-ready rollback targets before persisting events or effects", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
