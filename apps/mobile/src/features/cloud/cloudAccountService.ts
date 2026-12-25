@@ -8,6 +8,7 @@ import {
   reportAtomCommandResult,
   runAtomCommand,
   settleAsyncResult,
+  settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
@@ -106,3 +107,41 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },
 });
+
+/**
+ * Clerk uses the sign-in saved on this device when it cannot reach its servers. Failing its launch
+ * requests makes it do so at once, and leaves a slow link to the first connection.
+ */
+export function attachCloudAccount(clerk: ClerkInstance): void {
+  // The published type leaves these out.
+  const internals = clerk as unknown as {
+    __internal_getCachedResources?(): Promise<{
+      client?: { last_active_session_id?: string | null };
+    }>;
+    __internal_onBeforeRequest(hook: (request: RequestInit & { path?: string }) => unknown): void;
+    __internal_reloadInitialResources(): Promise<void>;
+  };
+  const readSavedSignIn = async () => {
+    // Clerk reloads after 3 s when asked for a copy it does not have, so ask only with an account.
+    if ((await getComposerCloudAccountId()) === null) return false;
+    // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
+    const { client } = (await internals.__internal_getCachedResources?.()) ?? {};
+    return Boolean(client?.last_active_session_id);
+  };
+  const hasSavedSignIn = readSavedSignIn().catch(() => false);
+  // Clerk sends each of these once at launch. The next one belongs to a new sign-in.
+  const launchRequests = new Set(["/environment", "/client"]);
+  internals.__internal_onBeforeRequest(async ({ method, path = "" }) => {
+    if (method === "GET" && launchRequests.delete(path) && (await hasSavedSignIn)) {
+      throw new Error("Starting from the saved sign-in.");
+    }
+  });
+  void hasSavedSignIn.then((saved) => {
+    if (!saved) return;
+    setTimeout(
+      () => void settlePromise(() => internals.__internal_reloadInitialResources()),
+      30_000,
+    );
+  });
+  cloudAccountService.attach(clerk);
+}
