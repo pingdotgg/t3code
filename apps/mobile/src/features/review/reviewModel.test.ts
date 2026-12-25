@@ -34,12 +34,13 @@ describe("resolveReviewSelectedSectionId", () => {
   it("opens on the kind picked last, falling back to Changes while it is missing", () => {
     const olderTurn = makeSection("turn:1");
     const sections = [turn, olderTurn, changes];
-    expect(reviewDefaultSectionFor(sections, "turn:2")).toBe("latest-turn");
-    expect(reviewDefaultSectionFor(sections, "turn:1")).toBeNull();
+    expect(reviewDefaultSectionFor(sections, "latest-turn")).toBe("latest-turn");
+    expect(reviewDefaultSectionFor(sections, "turn:2")).toBeNull();
     expect(reviewDefaultSectionFor(sections, "git:branch-range")).toBe("branch-range");
     expect(resolveReviewSelectedSectionId(sections, null, "latest-turn")).toBe("turn:2");
     expect(resolveReviewSelectedSectionId([changes], null, "latest-turn")).toBe("git:branch-range");
     expect(resolveReviewSelectedSectionId(sections, "turn:1", "latest-turn")).toBe("turn:1");
+    expect(resolveReviewSelectedSectionId(sections, "latest-turn", "working-tree")).toBe("turn:2");
   });
 });
 

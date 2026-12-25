@@ -462,16 +462,22 @@ export default function DiffPanel({
   const rememberedBaseRef = useDiffPanelStore((state) =>
     selectThreadBranchBaseRef(state, panelThreadRef),
   );
-  const diffSelection: DiffPanelSelection =
-    latestTurn !== undefined &&
-    (storedDiffSelection.kind === "latest-turn" ||
-      (turnDiffsOnly &&
-        storedDiffSelection.kind !== "turn" &&
-        storedDiffSelection.kind !== "tool-call"))
-      ? { kind: "turn", turnId: latestTurn.runId, filePath: null, revealRequestId: 0 }
-      : storedDiffSelection.kind === "latest-turn"
+  const followsLatestTurn =
+    storedDiffSelection.kind === "latest-turn" ||
+    (turnDiffsOnly &&
+      storedDiffSelection.kind !== "turn" &&
+      storedDiffSelection.kind !== "tool-call");
+  // What an open line comment was started on: moving to a newer turn would discard its text.
+  const [heldSelection, setHeldSelection] = useState<DiffPanelSelection | null>(null);
+  const diffSelection: DiffPanelSelection = !followsLatestTurn
+    ? storedDiffSelection
+    : (heldSelection ??
+      (latestTurn === undefined
         ? { kind: "branch", baseRef: rememberedBaseRef }
-        : storedDiffSelection;
+        : { kind: "turn", turnId: latestTurn.runId, filePath: null, revealRequestId: 0 }));
+  const holdSelection = useStableCallback((hold: boolean) =>
+    setHeldSelection(hold ? diffSelection : null),
+  );
   const toolCallSelection = diffSelection.kind === "tool-call" ? diffSelection : null;
   // Turn and git diffs name files from the repository root; a tool call's diff names them as
   // its provider recorded them, absolute or relative to the workspace.
@@ -558,6 +564,7 @@ export default function DiffPanel({
       ? undefined
       : (orderedTurnDiffSummaries.find((summary) => summary.runId === selectedRunId) ??
         orderedTurnDiffSummaries[0]);
+  const showsLatestTurn = followsLatestTurn && selectedTurn?.runId === latestTurn?.runId;
   const selectedCheckpointTurnCount = selectedTurn?.checkpointTurnCount;
   const reviewSectionId = toolCallSelection
     ? `tool-call:${toolCallSelection.threadId}:${toolCallSelection.itemId}`
@@ -729,7 +736,7 @@ export default function DiffPanel({
       ? selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
         : selectedGitScopeLabel
-      : selectedTurn?.runId === latestTurn?.runId
+      : showsLatestTurn
         ? gt`Latest turn`
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
@@ -779,7 +786,9 @@ export default function DiffPanel({
     ? turnSections
     : NO_TURN_DIFF_SECTIONS;
   const repositoryFilter =
-    diffSelection.kind === "turn" ? (diffSelection.repository ?? null) : null;
+    storedDiffSelection.kind === "turn" || storedDiffSelection.kind === "latest-turn"
+      ? (storedDiffSelection.repository ?? null)
+      : null;
   const selectedSection =
     repositorySections.find((section) => section.key === repositoryFilter) ?? null;
   const shownSections = selectedSection ? [selectedSection] : repositorySections;
@@ -1306,14 +1315,18 @@ export default function DiffPanel({
     ? ""
     : selectedRunId === null
       ? selectedCommitValue || selectedGitScope
-      : selectedTurn?.runId === latestTurn?.runId
+      : showsLatestTurn
         ? "latest"
         : selectedTurnValue;
   const selectRepository = (key: string) => {
     if (!threadRef || !selectedTurn) return;
     useDiffPanelStore
       .getState()
-      .selectTurnRepository(threadRef, selectedTurn.runId, key === ALL_REPOSITORIES ? null : key);
+      .selectTurnRepository(
+        threadRef,
+        followsLatestTurn ? null : selectedTurn.runId,
+        key === ALL_REPOSITORIES ? null : key,
+      );
   };
   const selectScopeValue = (value: string) => {
     if (value === "unstaged" || value === "branch") {
@@ -1332,7 +1345,10 @@ export default function DiffPanel({
           );
       }
     } else if (value === "latest") {
-      if (latestTurn) selectTurn(latestTurn.runId);
+      setHeldSelection(null);
+      if (threadRef) {
+        useDiffPanelStore.getState().selectTurnRepository(threadRef, null, repositoryFilter);
+      }
       useDiffPanelStore.getState().setDefaultScope("latest-turn");
     } else {
       const turn = orderedTurnDiffSummaries.find((summary) => `turn:${summary.runId}` === value);
@@ -2101,6 +2117,7 @@ export default function DiffPanel({
                     sectionId={reviewSectionId}
                     sectionTitle={reviewSectionTitle}
                     composerDraftTarget={composerDraftTarget}
+                    onDraftOpenChange={holdSelection}
                     renderHeaderFilenameSuffix={(fileDiff) => {
                       const path = resolveFileDiffPath(fileDiff);
                       const state = fileStates.get(path);

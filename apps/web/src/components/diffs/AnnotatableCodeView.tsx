@@ -173,6 +173,7 @@ interface AnnotatableCodeViewProps {
   sectionId: string;
   sectionTitle: string;
   composerDraftTarget: ScopedThreadRef | DraftId;
+  onDraftOpenChange?: (open: boolean) => void;
   options: StyledDiffCodeViewOptions<DiffCommentAnnotationGroup>;
   viewerRef?: Ref<AnnotatableCodeViewHandle>;
   onScroll?: CodeViewProps<DiffCommentAnnotationGroup, undefined>["onScroll"];
@@ -205,6 +206,7 @@ export function AnnotatableCodeView({
   sectionId,
   sectionTitle,
   composerDraftTarget,
+  onDraftOpenChange,
   options,
   viewerRef,
   onScroll,
@@ -236,6 +238,13 @@ export function AnnotatableCodeView({
     comment: ReviewCommentContext;
   } | null>(null);
   const [draftTextStore] = useState(createDraftTextStore);
+  const draftOpen = draft !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel must also learn that a comment closed when this view unmounts
+  useEffect(() => {
+    if (!draftOpen) return;
+    onDraftOpenChange?.(true);
+    return () => onDraftOpenChange?.(false);
+  }, [draftOpen, onDraftOpenChange]);
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
   const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;

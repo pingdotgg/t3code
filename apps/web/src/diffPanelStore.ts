@@ -25,7 +25,7 @@ export type DiffPanelSelection =
   | { kind: "branch"; baseRef: string | null }
   | { kind: "unstaged" }
   /** Follows the thread's newest turn, falling back to the branch while it has none. */
-  | { kind: "latest-turn" }
+  | { kind: "latest-turn"; repository?: string }
   | { kind: "commit"; sha: string; baseRef: string | null }
   | {
       kind: "turn";
@@ -58,7 +58,12 @@ interface DiffPanelStoreState {
   selectBranchBaseRef: (ref: ScopedThreadRef, baseRef: string | null) => void;
   selectToolCall: (ref: ScopedThreadRef, target: ToolCallDiffTarget) => void;
   selectTurn: (ref: ScopedThreadRef, turnId: RunId, filePath?: string) => void;
-  selectTurnRepository: (ref: ScopedThreadRef, turnId: RunId, repository: string | null) => void;
+  /** A null turn follows the latest one. */
+  selectTurnRepository: (
+    ref: ScopedThreadRef,
+    turnId: RunId | null,
+    repository: string | null,
+  ) => void;
   /** Records the checkout the commit came from; null is the thread's folder. */
   selectCommit: (ref: ScopedThreadRef, sha: string, repositoryPath: string | null) => void;
   selectGitRepository: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
@@ -160,7 +165,7 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
                 revealRequestId: previous?.kind === "turn" ? previous.revealRequestId + 1 : 1,
                 // A requested file may sit outside the repository the view was narrowed to.
                 ...(requestedPath === null &&
-                previous?.kind === "turn" &&
+                (previous?.kind === "turn" || previous?.kind === "latest-turn") &&
                 previous.repository !== undefined
                   ? { repository: previous.repository }
                   : {}),
@@ -172,16 +177,20 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
         set((state) => {
           const threadKey = scopedThreadKey(ref);
           const previous = state.byThreadKey[threadKey];
+          const narrowed = repository === null ? {} : { repository };
           return {
             byThreadKey: {
               ...state.byThreadKey,
-              [threadKey]: {
-                kind: "turn",
-                turnId,
-                filePath: null,
-                revealRequestId: previous?.kind === "turn" ? previous.revealRequestId : 0,
-                ...(repository === null ? {} : { repository }),
-              },
+              [threadKey]:
+                turnId === null
+                  ? { kind: "latest-turn", ...narrowed }
+                  : {
+                      kind: "turn",
+                      turnId,
+                      filePath: null,
+                      revealRequestId: previous?.kind === "turn" ? previous.revealRequestId : 0,
+                      ...narrowed,
+                    },
             },
           };
         }),

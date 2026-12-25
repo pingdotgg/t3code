@@ -75,6 +75,7 @@ import type { useHideTestFilesPreference } from "../pull-requests/usePullRequest
 function ReviewHeader(
   props: Parameters<typeof useReviewHeaderPresentation>[0] & {
     readonly sectionMenu: ReturnType<typeof buildReviewSectionMenu>;
+    readonly followsLatestTurn: boolean;
     readonly showSectionToolbar: boolean;
     readonly showChangedFilesToggle: boolean;
     readonly selectedRepositoryKey: string | null;
@@ -88,11 +89,15 @@ function ReviewHeader(
   const { panes } = useWorkspacePaneState();
   const presentation = useReviewHeaderPresentation(props);
   const gt = useGT();
-  const sectionAction = (section: ReviewSectionItem | null, title: string): AppBarMenuItem => ({
+  const sectionAction = (
+    section: ReviewSectionItem | null,
+    title: string,
+    selected = section !== null && section.id === props.selectedSection?.id,
+  ): AppBarMenuItem => ({
     id: section ? `section:${section.id}` : `unavailable:${title}`,
     title,
     disabled: section === null,
-    selected: section !== null && section.id === props.selectedSection?.id,
+    selected,
     onPress: () => {
       if (section) props.onSelectSection(section.id);
     },
@@ -138,7 +143,11 @@ function ReviewHeader(
                         props.sectionMenu.workingTree,
                         gt({ context: "diff section: working tree" })`Uncommitted`,
                       ),
-                      sectionAction(props.sectionMenu.latestTurn, gt`Latest turn`),
+                      sectionAction(
+                        props.sectionMenu.latestTurn,
+                        gt`Latest turn`,
+                        props.followsLatestTurn,
+                      ),
                     ],
                   },
                   {
@@ -847,6 +856,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
         androidSubtitle={androidHeaderSubtitle}
         selectedThreadCwd={selectedThreadCwd}
         sectionMenu={sectionMenu}
+        followsLatestTurn={
+          selectedSection?.kind === "turn" && selectedSection.id !== reviewCache.selectedSectionId
+        }
         selectedSection={selectedSection}
         showSectionToolbar={showSectionToolbar}
         showChangedFilesToggle={showChangedFilesToggle}
