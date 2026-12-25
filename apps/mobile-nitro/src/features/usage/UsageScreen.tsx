@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import {
+  hiddenUsageEnvironments,
+  toggleUsageProvider,
+  usageEnvironmentSelection,
+} from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -40,6 +44,8 @@ import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-r
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { environmentIdsAtom } from "../../state/threadList.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -120,8 +126,15 @@ export function UsageScreen() {
   const windowDays = resolvedWindowSelection?.days ?? 30;
   const window = resolvedWindowSelection?.window ?? null;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const environmentIds = useAtomValue(environmentIdsAtom);
+  const hiddenEnvironments = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.usageHiddenEnvironments,
+  );
+  const selectedEnvironmentIds = useMemo(
+    () => usageEnvironmentSelection(environmentIds, hiddenEnvironments),
+    [environmentIds, hiddenEnvironments],
+  );
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
@@ -210,9 +223,13 @@ export function UsageScreen() {
 
   const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
   const selectEnvironment = (id: EnvironmentId | null) =>
-    setSelectedEnvironmentIds((selected) =>
-      id === null ? null : toggleUsageEnvironment(selected, environments, id),
-    );
+    void savePreferences({
+      usageHiddenEnvironments: hiddenUsageEnvironments(
+        environmentIds,
+        hiddenEnvironments,
+        id === null ? null : toggleUsageEnvironment(selectedEnvironmentIds, environments, id),
+      ),
+    });
 
   const symbolOf = useEnvironmentSymbol();
   const environmentFilter = {

@@ -16,7 +16,12 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import {
+  environmentIdsKey,
+  hiddenUsageEnvironments,
+  refreshUsageLimits,
+  usageEnvironmentSelection,
+} from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -41,7 +46,7 @@ import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentPresentations } from "../../state/presentation";
+import { environmentPresentations, environmentSummaries } from "../../state/presentation";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
@@ -219,8 +224,11 @@ export function UsagePage() {
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const environmentIds = useAtomValue(environmentSummaries.environmentIdsAtom);
+  const selectedEnvironmentIds = usageEnvironmentSelection(
+    environmentIds,
+    preferences.hiddenEnvironments,
+  );
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
@@ -410,7 +418,15 @@ export function UsagePage() {
             environments={environments}
             selectedEnvironments={selectedEnvironments}
             selectedEnvironmentIds={selectedEnvironmentIds}
-            onSelectionChange={setSelectedEnvironmentIds}
+            onSelectionChange={(selection) =>
+              updatePreferences({
+                hiddenEnvironments: hiddenUsageEnvironments(
+                  environmentIds,
+                  preferences.hiddenEnvironments,
+                  selection,
+                ),
+              })
+            }
             showUsageStatus={!showingLimits}
             refreshing={refreshingUsage}
             isPartial={isPartial}

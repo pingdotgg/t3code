@@ -5,7 +5,13 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
-import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import {
+  hiddenUsageEnvironments,
+  toggleUsageProvider,
+  usageEnvironmentSelection,
+} from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -59,6 +65,9 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { environmentIdsAtom } from "../../state/presentation";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
@@ -164,8 +173,22 @@ function UsageScreen(props: {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const environmentIds = useAtomValue(environmentIdsAtom);
+  const hiddenEnvironments = useAtomValue(mobilePreferencesAtom, (preferences) =>
+    AsyncResult.isSuccess(preferences) ? preferences.value.usageHiddenEnvironments : undefined,
+  );
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const selectedEnvironmentIds = usageEnvironmentSelection(environmentIds, hiddenEnvironments);
+  const setSelectedEnvironmentIds = (selection: ReadonlySet<EnvironmentId> | null) =>
+    void savePreferences({
+      transform: (current) => ({
+        usageHiddenEnvironments: hiddenUsageEnvironments(
+          environmentIds,
+          current.usageHiddenEnvironments,
+          selection,
+        ),
+      }),
+    });
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
@@ -290,8 +313,8 @@ function UsageScreen(props: {
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
         onPress: () =>
-          setSelectedEnvironmentIds((selected) =>
-            toggleUsageEnvironment(selected, environments, environment.environmentId),
+          setSelectedEnvironmentIds(
+            toggleUsageEnvironment(selectedEnvironmentIds, environments, environment.environmentId),
           ),
       })),
       ...(showingLimits ? [] : [providerGroup]),
