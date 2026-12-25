@@ -70,11 +70,14 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   readonly describeFailure?: (error: ProviderSetupError) => string;
   readonly timeoutMs?: number;
 }) {
-  const failureMessage = (cause: Cause.Cause<ProviderSetupError>) => {
+  const failureMessage = (
+    cause: Cause.Cause<ProviderSetupError>,
+    fallback = "Sign-in failed. Start again.",
+  ) => {
     const error = Cause.findErrorOption(cause);
     return Option.isSome(error) && isSetupError(error.value)
       ? (options.describeFailure?.(error.value) ?? error.value.detail)
-      : "Sign-in failed. Start again.";
+      : fallback;
   };
   const scope = yield* Scope.Scope;
   const random = yield* SecureRandom.SecureRandom;
@@ -524,7 +527,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
         phase: Exit.isSuccess(result) ? "idle" : "failed",
         message: Exit.isSuccess(result)
           ? (result.value ?? "Signed out.")
-          : "Could not sign out. Try again.",
+          : failureMessage(result.cause, "Could not sign out. Try again."),
       };
       yield* lock.withPermit(
         Effect.gen(function* () {
@@ -547,7 +550,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 authorizationUrl: null,
                 interaction: null,
                 expiresAt: null,
-                message: active
+                message: ["starting", "waiting", "verifying"].includes(current.state.phase)
                   ? "Sign-in is in progress in another client."
                   : current.state.message,
               },

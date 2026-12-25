@@ -13,6 +13,11 @@ import {
   providerSignOutNote,
 } from "@t3tools/client-runtime/provider-sign-in";
 import {
+  isProviderAuthActive,
+  type ProviderAuthError,
+  providerAuthErrorApplies,
+} from "@t3tools/client-runtime/state/provider-auth";
+import {
   canProviderAuthenticate,
   isProviderCheckPending,
 } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -34,6 +39,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { MenuAction } from "@react-native-menu/menu";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -104,23 +110,29 @@ export function ProviderAccount({
   );
   // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
   const stacked = useWindowDimensions().fontScale >= 1.5;
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"cancel" | "other" | null>(null);
   const pendingRef = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const [attemptError, setAttemptError] = useState<ProviderAuthError | null>(null);
+  const [linkError, setLinkError] = useState<{ id: string; action: "copy" | "open" } | null>(null);
   // The account chosen here, so the status can name it while OpenAI waits for it.
   const [requestedMethod, setRequestedMethod] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
-  const interaction = state?.interaction;
+  // Success can win the race against a cancel.
+  const stopping = pending === "cancel" && state?.phase !== "succeeded";
+  const interaction = stopping ? null : state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
-  const active =
-    state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
+  const active = isProviderAuthActive(state);
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
+  const error =
+    attemptError !== null && providerAuthErrorApplies(attemptError, state, signedIn)
+      ? attemptError.message
+      : null;
   const isDiscovering =
     provider.driver === "acpRegistry" &&
     !active &&
@@ -135,16 +147,29 @@ export function ProviderAccount({
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
-      : state?.authorizationUrl;
-  const disabled = pending || auth.error !== null || isDiscovering;
-  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
+      : stopping
+        ? null
+        : state?.authorizationUrl;
+  const disabled = pending !== null || auth.error !== null || isDiscovering;
+  function setError(message: string | null) {
+    setAttemptError(message === null ? null : { message, signedIn, from: state });
+  }
+  function settleLinkAction(action: "copy" | "open", succeeded: boolean) {
+    setLinkError((current) =>
+      succeeded ? (current?.action === action ? null : current) : { id: draftId, action },
+    );
+  }
+  async function run(
+    command: () => Promise<AtomCommandResult<unknown, unknown>>,
+    action: NonNullable<typeof pending> = "other",
+  ) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
-    setPending(true);
+    setPending(action);
     setError(null);
     const result = await command();
     pendingRef.current = false;
-    setPending(false);
+    setPending(null);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
@@ -199,14 +224,22 @@ export function ProviderAccount({
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
   const signInHint = chatGptSignInHint(state, requestedMethod);
   const signInFailure = state?.phase === "failed" ? state.message : null;
+  const shownLinkError =
+    linkError?.id === draftId && state?.phase === "waiting"
+      ? linkError.action === "copy"
+        ? gt`Could not copy`
+        : gt`Could not open the sign-in page.`
+      : null;
   const failure =
     error ??
+    shownLinkError ??
     auth.error ??
     installation.error ??
     (install?.kind === "offer" ? install.problem : null) ??
     signInFailure;
-  const status =
-    active || state?.phase === "cancelled"
+  const status = stopping
+    ? gt`Stopping…`
+    : active || state?.phase === "cancelled"
       ? signInHint === null
         ? state.message
         : m(signInHint)
@@ -348,7 +381,7 @@ export function ProviderAccount({
             image: "rectangle.portrait.and.arrow.right",
             attributes: {
               destructive: true,
-              disabled: signOutOfAgent ? pending : disabled || state === null,
+              disabled: signOutOfAgent ? pending !== null : disabled || state === null,
             },
           },
         ]
@@ -389,7 +422,10 @@ export function ProviderAccount({
       accessibilityLabel={gt`Cancel ${{ provider: name }} sign-in`}
       disabled={disabled}
       onPress={() => {
-        void run(() => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }));
+        void run(
+          () => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }),
+          "cancel",
+        );
       }}
     />
   ) : (signedIn || signOutOfAgent) && !active && accountActions.length > 0 ? (
@@ -504,7 +540,10 @@ export function ProviderAccount({
           title={
             install?.kind === "offer"
               ? gt`Installation failed`
-              : signInFailure === null || error !== null
+              : signInFailure === null ||
+                  error !== null ||
+                  // A refused sign-out: a failed sign-in keeps its flow id.
+                  (signedIn && state?.flowId === null)
                 ? gt`Something went wrong`
                 : gt`Sign-in failed`
           }
@@ -522,7 +561,7 @@ export function ProviderAccount({
         <SettingsActionRow
           icon="globe"
           label={gt`Continue authentication`}
-          disabled={pending}
+          disabled={pending !== null}
           onPress={() => continueAuthentication(agentAction)}
         />
       ) : null}
@@ -539,19 +578,31 @@ export function ProviderAccount({
                 !(await send({ type: "browser", action: "accept" }))
               )
                 return;
-              if (!(await tryOpenExternalUrl(url, "provider-auth")))
-                setError(gt`Could not open the sign-in page.`);
-            })().catch(() => setError(gt`Could not open the sign-in page.`));
+              settleLinkAction("open", await tryOpenExternalUrl(url, "provider-auth"));
+            })().catch(() => settleLinkAction("open", false));
           }}
         />
       ) : null}
-      {interaction?.type === "deviceCode" ? (
-        <Text selectable className="px-4 py-3 text-foreground">
-          <T>
-            Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
-          </T>
-        </Text>
-      ) : null}
+      {interaction?.type === "deviceCode"
+        ? [
+            <Text key="device-code" selectable className="px-4 py-3 text-foreground">
+              <T>
+                Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
+              </T>
+            </Text>,
+            <SettingsActionRow
+              key="copy-code"
+              icon="doc.on.doc"
+              label={gt`Copy code`}
+              disabled={disabled}
+              onPress={() => {
+                void tryCopyTextWithHaptic(interaction.userCode, { target: "sign-in code" }).then(
+                  (copied) => settleLinkAction("copy", copied),
+                );
+              }}
+            />,
+          ]
+        : null}
       {interaction?.type === "terminal"
         ? [
             <ScrollView key="output" className="max-h-64 px-4 py-3" nestedScrollEnabled>

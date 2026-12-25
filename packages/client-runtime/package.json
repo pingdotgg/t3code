@@ -169,6 +169,7 @@
     "./state/peerPairingCode": "./src/state/peerPairingCode.ts",
     "./state/preview": "./src/state/preview.ts",
     "./state/projects": "./src/state/projects.ts",
+    "./state/provider-auth": "./src/state/providerAuth.ts",
     "./state/provider-instance-display": "./src/state/providerInstanceDisplay.ts",
     "./state/issues": "./src/state/issues.ts",
     "./state/pull-requests": "./src/state/pullRequests.ts",

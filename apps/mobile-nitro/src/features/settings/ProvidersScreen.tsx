@@ -14,6 +14,11 @@ import {
   providerSignOutNote,
 } from "@t3tools/client-runtime/provider-sign-in";
 import {
+  isProviderAuthActive,
+  type ProviderAuthError,
+  providerAuthErrorApplies,
+} from "@t3tools/client-runtime/state/provider-auth";
+import {
   canProviderAuthenticate,
   isProviderCheckPending,
 } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -46,12 +51,12 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { openUrl, t3Platform } from "../../platform/native.ts";
+import { copyText, openUrl, t3Platform } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -239,7 +244,10 @@ export function ProviderAccount(props: {
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const pendingRef = useRef(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [attemptError, setAttemptError] = useState<ProviderAuthError | null>(null);
+  const [linkErrorId, setLinkErrorId] = useState<string | null>(null);
   // The environment can't tell whether such an agent is signed in, so only this says it worked.
   const [signedOutOfAgent, setSignedOutOfAgent] = useState(false);
   const [values, setValues] = useState<{
@@ -253,17 +261,22 @@ export function ProviderAccount(props: {
     setValues({ id: "", fields: {} });
     setAnswers((count) => count + 1);
   };
-  const interaction = state?.interaction;
+  // Success can win the race against a cancel.
+  const stopping = cancelling && state?.phase !== "succeeded";
+  const interaction = stopping ? null : state?.interaction;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const fields = values.id === draftId ? values.fields : {};
   const setField = (name: string, value: string) =>
     setValues({ id: draftId, fields: { ...fields, [name]: value } });
 
-  const active =
-    state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
+  const active = isProviderAuthActive(state);
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
+  const error =
+    attemptError !== null && providerAuthErrorApplies(attemptError, state, signedIn)
+      ? attemptError.message
+      : null;
   const discovering =
     provider.driver === "acpRegistry" &&
     !active &&
@@ -289,17 +302,23 @@ export function ProviderAccount(props: {
   const url: string | null =
     (interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
-      : state?.authorizationUrl) ?? null;
+      : stopping
+        ? null
+        : state?.authorizationUrl) ?? null;
   const showCallback =
     url !== null &&
     (interaction?.type === "browser" ? interaction.acceptsCallback === true : !interaction);
   const callbackIsCode = interaction?.type === "browser" && interaction.callbackKind === "code";
 
+  const setError = (message: string | null) =>
+    setAttemptError(message === null ? null : { message, signedIn, from: state });
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
-    if (pending) return false;
+    if (pendingRef.current) return false;
+    pendingRef.current = true;
     setPending(true);
     setError(null);
     const result = await command();
+    pendingRef.current = false;
     setPending(false);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
@@ -332,15 +351,10 @@ export function ProviderAccount(props: {
       }),
     ).then(clearFields);
   };
-  const openPage = async (page: string) => {
-    if (!(await t3Platform().openURL(page))) {
-      setError(m(msg("Could not open the sign-in page.")));
-    }
-  };
   const openSignInPage = async (page: string) => {
     const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
     if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
-    await openPage(page);
+    setLinkErrorId((await t3Platform().openURL(page)) ? null : draftId);
   };
   const start = (methodId?: string) => {
     setRequestedMethod(methodId ?? null);
@@ -360,12 +374,16 @@ export function ProviderAccount(props: {
   const signInFailure = state?.phase === "failed" ? state.message : null;
   const failure =
     error ??
+    (linkErrorId === draftId && state?.phase === "waiting"
+      ? m(msg("Could not open the sign-in page."))
+      : null) ??
     authError ??
     installError ??
     (install?.kind === "offer" ? install.problem : null) ??
     signInFailure;
-  const status =
-    active || state?.phase === "cancelled"
+  const status = stopping
+    ? m(msg("Stopping…"))
+    : active || state?.phase === "cancelled"
       ? signInHint === null
         ? state.message
         : m(signInHint)
@@ -459,8 +477,10 @@ export function ProviderAccount(props: {
       return result;
     });
     if (!sent) return;
-    if (accepted) await openPage(page);
-    else setError(m(msg("The authentication request expired.")));
+    if (!accepted) setError(m(msg("The authentication request expired.")));
+    else if (!(await t3Platform().openURL(page))) {
+      setError(m(msg("Could not open the sign-in page.")));
+    }
   };
   const removableMethods = canRemoveMethod ? methods.filter(({ canRemove }) => canRemove) : [];
   const methodItems = (group: string): EllipsisMenuItem[] =>
@@ -553,13 +573,15 @@ export function ProviderAccount(props: {
       label={m(msg("Cancel"))}
       disabled={disabled}
       onPress={() => {
+        if (pendingRef.current) return;
         const flowId = state.flowId!;
+        setCancelling(true);
         void run(() =>
           runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderAuth, {
             environmentId,
             input: { instanceId, flowId },
           }),
-        );
+        ).finally(() => setCancelling(false));
       }}
     />
   ) : (signedIn || signOutOfAgent) && !active && accountItems.length > 0 ? (
@@ -642,7 +664,10 @@ export function ProviderAccount(props: {
           title={
             install?.kind === "offer"
               ? m(msg("Installation failed"))
-              : signInFailure === null || error !== null
+              : signInFailure === null ||
+                  error !== null ||
+                  // A refused sign-out: a failed sign-in keeps its flow id.
+                  (signedIn && state?.flowId === null)
                 ? m(msg("Something went wrong"))
                 : m(msg("Sign-in failed"))
           }
@@ -670,12 +695,21 @@ export function ProviderAccount(props: {
           onPress={() => void openSignInPage(url)}
         />
       )}
-      {interaction?.type === "deviceCode" ? (
-        <TextBlock
-          key="device-code"
-          lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
-        />
-      ) : null}
+      {interaction?.type === "deviceCode"
+        ? [
+            <TextBlock
+              key="device-code"
+              lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
+            />,
+            <ActionRow
+              key="copy-code"
+              icon="doc.on.doc"
+              title={m(msg("Copy code"))}
+              disabled={disabled}
+              onPress={() => copyText(interaction.userCode)}
+            />,
+          ]
+        : null}
       {interaction?.type === "terminal"
         ? [
             <TextBlock
