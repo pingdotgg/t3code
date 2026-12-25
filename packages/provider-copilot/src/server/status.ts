@@ -214,6 +214,8 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
 
   if (Result.isFailure(result)) {
     const error = result.failure;
+    // Without a version there is no update to offer, and an update is what an old CLI needs.
+    version ??= error.version ?? null;
     yield* Effect.logWarning("GitHub Copilot status check failed.", {
       operation: error.operation,
       reason: error.reason,
