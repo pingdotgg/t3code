@@ -85,7 +85,7 @@ const toolOk = (callId: string, type: string, args: Record<string, unknown>, val
     result: { status: "success", value },
   } as ToolCallPayload);
 
-const toolErr = (callId: string, type: string, args: Record<string, unknown>, error: string) =>
+const toolErr = (callId: string, type: string, args: Record<string, unknown>, error: unknown) =>
   toolDelta("tool-call-completed", callId, {
     type,
     args,
@@ -1113,7 +1113,25 @@ describe("CursorAdapter", () => {
                 fileDiagnostics: [{ path: "src/clean.ts", diagnosticsCount: 0, diagnostics: [] }],
               },
             ),
-            toolErr("lints-failed", "readLints", { paths: ["src/a.ts"] }, "lint failed"),
+            toolErr(
+              "lints-failed",
+              "readLints",
+              { paths: ["src/a.ts"] },
+              { errorMessage: "lint failed" },
+            ),
+            toolErr("lints-odd", "readLints", { paths: ["b.ts"] }, { message: "failed", code: 7 }),
+            toolErr(
+              "shell-denied",
+              "shell",
+              { command: "git log" },
+              { command: "git log", error: "Not allowed in readonly mode.", isReadonly: true },
+            ),
+            toolErr(
+              "shell-timeout",
+              "shell",
+              { command: "sleep 9" },
+              { message: "Command timed out", command: "sleep 9", workingDirectory: "/repo" },
+            ),
             toolDelta("tool-call-started", "slow-shell", {
               type: "shell",
               args: { command: "slow-shell" },
@@ -1250,7 +1268,25 @@ describe("CursorAdapter", () => {
             status: "failed",
             results: [{ fileName: "src/a.ts", preview: "lint failed" }],
           },
+          {
+            pattern: "b.ts",
+            status: "failed",
+            results: [
+              {
+                fileName: "b.ts",
+                preview: JSON.stringify({ message: "failed", code: 7 }, null, 2),
+              },
+            ],
+          },
         ],
+      );
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "command_execution" && item.status === "failed" ? [item.output] : [],
+          ),
+        ["Not allowed in readonly mode.", "Command timed out"],
       );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
@@ -1555,7 +1591,7 @@ describe("CursorAdapter", () => {
               type: "edit",
               args: {},
             } as ToolCallPayload),
-            toolErr("edit-failed", "edit", {}, "path: Invalid input"),
+            toolErr("edit-failed", "edit", {}, { message: "path: Invalid input", path: "" }),
             toolErr("read-failed", "read", {}, "path: Invalid input"),
             toolOk("image-blank", "generateImage", { filePath: " " }, {}),
             toolOk("edit-none", "edit", {}, edited),
@@ -1601,6 +1637,10 @@ describe("CursorAdapter", () => {
           ["edit-real", "src/a.ts", "completed"],
         ],
       );
+      const failedEdit = harness
+        .turnItems()
+        .find((item) => item.type === "file_change" && item.status === "failed");
+      assert.propertyVal(failedEdit, "diffStr", "path: Invalid input");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
