@@ -11,8 +11,9 @@ async function readComposerPaste(): Promise<DataTransfer | null> {
     data.items.add(new File([await item.getType(type)], "image.png", { type }));
   } else if (type === "text/plain") {
     const text = await (await item.getType(type)).text();
-    // The async API exposes copied files as file URLs instead of File objects.
-    if (text.startsWith("file://")) return null;
+    // Chromium can hide text/uri-list and expose only a file URL or an absolute path.
+    // Let native paste distinguish a copied file from a path copied as text.
+    if (text.startsWith("file://") || text.startsWith("/")) return null;
     data.setData(type, text);
   } else {
     return null;
@@ -50,25 +51,47 @@ export function installWaylandComposerPaste(pasteNative: () => Promise<void>) {
     editor.addEventListener("keydown", cancel, { signal });
     editor.addEventListener("beforeinput", cancel, { signal });
     document.addEventListener("selectionchange", cancel, { signal });
+    const isCurrent = () =>
+      !signal.aborted &&
+      document.activeElement === editor &&
+      editor.isContentEditable &&
+      document.hasFocus();
     void readComposerPaste()
       .catch(() => null)
-      .then((clipboardData) => {
-        if (
-          signal.aborted ||
-          document.activeElement !== editor ||
-          !editor.isContentEditable ||
-          !document.hasFocus()
-        )
-          return;
-        cancel();
-        if (!clipboardData) {
-          // The window may have closed by the time the native paste is requested.
-          void pasteNative().catch(() => {});
+      .then(async (clipboardData) => {
+        if (!isCurrent()) return;
+        if (clipboardData) {
+          cancel();
+          editor.dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+          );
           return;
         }
-        editor.dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-        );
+
+        // Electron targets the focused field when the IPC reaches it. Check again at
+        // delivery, before either the page or Chromium can insert a stale paste.
+        const guard = (paste: ClipboardEvent) => {
+          if (!paste.isTrusted) return;
+          // Chromium can target the paragraph containing the caret.
+          if (!isCurrent() || !paste.composedPath().includes(editor)) {
+            paste.preventDefault();
+            paste.stopImmediatePropagation();
+          }
+          finish();
+        };
+        const finish = () => {
+          window.removeEventListener("paste", guard, true);
+          cancel();
+        };
+        window.addEventListener("paste", guard, true);
+        try {
+          await pasteNative();
+          // The IPC reply can precede the paste event. Bound the wait if Electron
+          // skipped the paste (for example, the window lost focus).
+          window.setTimeout(finish, 1_000);
+        } catch {
+          finish();
+        }
       });
   });
 }
