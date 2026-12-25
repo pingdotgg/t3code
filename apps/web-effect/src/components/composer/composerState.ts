@@ -525,6 +525,8 @@ export const QuestionAttachment = Schema.Struct({
   dedupKey: Schema.optional(Schema.String),
   /** An uploaded image's bytes as a data URL, kept as the draft keeps its own images'. */
   dataUrl: Schema.optional(Schema.String),
+  /** The saved marker of a file whose upload never finished, to attach again (apps/web's). */
+  reattach: Schema.optional(StoredDraftFile),
 });
 export type QuestionAttachment = typeof QuestionAttachment.Type;
 
@@ -1189,6 +1191,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   SavedDraft: { unsaved: Schema.Array(Schema.String) },
   RemovedPendingAttachment: { id: Schema.String },
   RemovedQuestionAttachment: { id: Schema.String },
+  /** Question files saved unfinished whose uploads the page's queue still holds. */
+  TookBackQuestionUploads: {
+    files: Schema.Array(Schema.Struct({ id: Schema.String, file: Schema.instanceOf(File) })),
+  },
   /** The files not uploaded yet that the server's known file limit doesn't take. */
   ChangedUploadLimit: { oversized: Schema.Array(Schema.String) },
   PressedRetryQuestionAttachment: { id: Schema.String },

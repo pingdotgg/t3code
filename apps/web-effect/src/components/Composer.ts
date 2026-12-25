@@ -935,6 +935,38 @@ class ReleaseUpload extends Command.Service<ReleaseUpload>()("t3/ComposerRelease
   );
 }
 
+/** Question files saved unfinished come back from the page's queue while it still uploads them. */
+class TakeBackQuestionUploads extends Command.Service<TakeBackQuestionUploads>()(
+  "t3/ComposerTakeBackQuestionUploads",
+  { args: { ids: Schema.Array(Schema.String) }, success: ComposerMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const uploads = yield* AttachmentUploads.AttachmentUploads;
+      return ({ ids }) =>
+        Effect.forEach(ids, (id) =>
+          Effect.map(
+            uploads.job(id),
+            Option.match({
+              onNone: () => [],
+              onSome: (job) => [
+                {
+                  id,
+                  file:
+                    job.file instanceof File
+                      ? job.file
+                      : new File([job.file], job.name, { type: job.mimeType }),
+                },
+              ],
+            }),
+          ),
+        ).pipe(
+          Effect.map((lists) => ComposerMessage.TookBackQuestionUploads({ files: lists.flat() })),
+        );
+    }),
+  );
+}
+
 export class LoadComposerState extends Command.Service<LoadComposerState>()(
   "t3/ComposerLoadState",
   {
@@ -4464,7 +4496,9 @@ function QuestionAttachmentRow(
     const status =
       entry.status === "uploading"
         ? Spinner(h, { size: 10, resolve: m }).key("uploading")
-        : entry.status === "failed" && !model.limitHeld.includes(entry.id)
+        : entry.status === "failed" &&
+            entry.reattach === undefined &&
+            !model.limitHeld.includes(entry.id)
           ? WithTooltip(h, {
               id: `retry-${entry.id}`,
               label: entry.error ?? m(msg("Upload failed")),
@@ -6242,8 +6276,24 @@ const attachToQuestion = (
     });
     reserved += 1;
   }
+  // apps/web: a file picked again in place of a marker with its name and size takes its row.
+  const replaced = new Set(
+    $.model.questionAttachments.flatMap((entry) =>
+      entry.reattach !== undefined &&
+      entry.questionId === target.questionId &&
+      accepted.some(
+        (added) =>
+          added.file.name === entry.reattach?.name && added.file.size === entry.reattach.sizeBytes,
+      )
+        ? [entry.id]
+        : [],
+    ),
+  );
   return $.evolve({
-    questionAttachments: (list) => [...list, ...accepted],
+    questionAttachments: (list) => [
+      ...list.filter((entry) => !replaced.has(entry.id)),
+      ...accepted,
+    ],
     questionImports: (list) => list.filter((entry) => entry !== landed),
     uploadError: error,
     dragActive: false,
@@ -6268,22 +6318,52 @@ const savedQuestionFiles = (
   model: Pick<ComposerModel, "questionAttachments">,
   requestId: string,
 ): ReadonlyArray<SavedQuestionFile> =>
-  model.questionAttachments.flatMap((entry) =>
-    entry.requestId !== requestId || entry.status !== "ready" || entry.uploaded === null
-      ? []
-      : [
-          {
-            questionId: entry.questionId,
-            uploaded: entry.uploaded,
-            ...(entry.dataUrl === undefined ? {} : { dataUrl: entry.dataUrl }),
-          },
-        ],
-  );
+  model.questionAttachments.flatMap((entry): ReadonlyArray<SavedQuestionFile> => {
+    if (entry.requestId !== requestId) return [];
+    if (entry.status === "ready" && entry.uploaded !== null) {
+      return [
+        {
+          questionId: entry.questionId,
+          uploaded: entry.uploaded,
+          ...(entry.dataUrl === undefined ? {} : { dataUrl: entry.dataUrl }),
+        },
+      ];
+    }
+    // apps/web saves a file still uploading as a marker, which a reload asks to attach again.
+    const marker = entry.reattach ?? {
+      id: entry.id,
+      name: entry.file.name,
+      mimeType: entry.file.type || "application/octet-stream",
+      sizeBytes: entry.file.size,
+      replaces: [],
+      ...(entry.dataUrl === undefined ? {} : { dataUrl: entry.dataUrl }),
+    };
+    return [{ questionId: entry.questionId, marker }];
+  });
+
+/** apps/web's needs-reattach row for a question file saved before its upload finished. */
+const reattachQuestionFile = (
+  requestId: RuntimeRequestId,
+  questionId: string,
+  marker: StoredDraftFile,
+  m: Messages,
+): QuestionAttachment => ({
+  id: marker.id,
+  requestId,
+  questionId,
+  file: new File([], marker.name, { type: marker.mimeType }),
+  type: marker.mimeType.startsWith("image/") ? "image" : "file",
+  status: "failed",
+  error: m(reattachBlockReason(1) ?? msg("Upload failed")),
+  uploaded: null,
+  previewUrl: marker.dataUrl ?? null,
+  reattach: marker,
+});
 
 /** A saved file of the question's, uploaded, back on its answer; its bytes stay on the server. */
 const restoredQuestionFile = (
   requestId: RuntimeRequestId,
-  { questionId, uploaded, dataUrl }: SavedQuestionFile,
+  { questionId, uploaded, dataUrl }: Extract<SavedQuestionFile, { readonly uploaded: unknown }>,
 ): QuestionAttachment => ({
   id: `question-saved-${uploaded.id}`,
   requestId,
@@ -7498,6 +7578,7 @@ const advanceQuestion = ($: ComposerStep, progress: QuestionProgress) => {
       return $.evolve({
         uploadError:
           limitHeldError($.model, files) ??
+          files.find((file) => file.reattach !== undefined)?.error ??
           messagesFor($.reads.i18n.locale)(
             msg("Wait for attachments to finish uploading, or remove failed uploads."),
           ),
@@ -10146,6 +10227,22 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     ChangedUploadLimit: ($, { oversized }) => changeUploadLimit($, oversized),
+    // A file still uploading when the composer left uploads on, and its tile waits for it again.
+    TookBackQuestionUploads: ($, { files }) => {
+      const live = files.filter(({ id }) =>
+        $.model.questionAttachments.some((entry) => entry.id === id && entry.reattach),
+      );
+      if (live.length === 0) return $.model;
+      return $.evolve({
+        questionAttachments: (list) =>
+          list.map((entry) => {
+            const taken = live.find(({ id }) => id === entry.id);
+            if (taken === undefined) return entry;
+            const { reattach: _marker, ...rest } = entry;
+            return { ...rest, file: taken.file, status: "uploading" as const, error: null };
+          }),
+      }).run(...live.map(({ id, file }) => uploadFile($, file, { pendingId: id })));
+    },
     // apps/web leaves an answer's files alone while the answer is sent.
     RemovedQuestionAttachment: ($, { id }) => {
       const entry = questionAttachment($, id);
@@ -10160,6 +10257,7 @@ export const ComposerNoDeps = ComposerDef.make({
       const entry = questionAttachment($, id);
       return entry === undefined ||
         entry.status !== "failed" ||
+        entry.reattach !== undefined ||
         $.model.limitHeld.includes(id) ||
         $.props.answeringQuestion === true
         ? $.model
@@ -10754,7 +10852,12 @@ export const ComposerNoDeps = ComposerDef.make({
           entry.uploaded === null ? [] : [entry.uploaded.id],
         ),
       );
-      const restored = (files ?? []).filter((file) => !held.has(file.uploaded.id));
+      const present = new Set($.model.questionAttachments.map((entry) => entry.id));
+      const restored = (files ?? []).filter((file) =>
+        "marker" in file ? !present.has(file.marker.id) : !held.has(file.uploaded.id),
+      );
+      const m = messagesFor($.reads.i18n.locale);
+      const markers = restored.flatMap((file) => ("marker" in file ? [file.marker.id] : []));
       const seeded =
         stored !== undefined && $.model.questionDraft?.requestId !== requestId
           ? $.evolve({ questionDraft: stored })
@@ -10776,10 +10879,17 @@ export const ComposerNoDeps = ComposerDef.make({
               .evolve({
                 questionAttachments: (list) => [
                   ...list.filter((entry) => entry.requestId === requestId),
-                  ...restored.map((file) => restoredQuestionFile(requestId, file)),
+                  ...restored.map((file) =>
+                    "marker" in file
+                      ? reattachQuestionFile(requestId, file.questionId, file.marker, m)
+                      : restoredQuestionFile(requestId, file),
+                  ),
                 ],
               })
-              .run(...revokeQuestionPreviews(resolved));
+              .run(
+                ...revokeQuestionPreviews(resolved),
+                ...(markers.length === 0 ? [] : [TakeBackQuestionUploads.make({ ids: markers })]),
+              );
       return $.model.typingEdits > 0
         ? step.evolve({ heldQuestion: requestId })
         : step.evolve({ shownQuestion: requestId, heldQuestion: null });
@@ -12939,6 +13049,7 @@ export const Composer = ComposerNoDeps.pipe(
       ListMentionablePullRequests.layer,
       UploadFile.layer,
       ReleaseUpload.layer,
+      TakeBackQuestionUploads.layer,
       RestoreHeldUploads.layer,
       ReadMovedUploads.layer,
       ForgetUploads.layer,

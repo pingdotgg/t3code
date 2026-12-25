@@ -17,6 +17,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as UiAtom from "effect/ui/UiAtom";
 
+import { StoredDraftFile } from "../../domain/composer/composerSchemas.ts";
 import {
   QuestionDraft,
   storedAnswerText,
@@ -68,12 +69,18 @@ const saveReturnedAnswers = (draftKey: string, returned: ReadonlyArray<ReturnedQ
   writeDraft(draftKey, { ...saved, text: appendUnsentAnswers(saved.text, answers) });
 };
 
-/** An uploaded file given to one of an open question's answers, with an image's bytes. */
-export const SavedQuestionFile = Schema.Struct({
-  questionId: Schema.String,
-  uploaded: UploadedAttachment,
-  dataUrl: Schema.optional(Schema.String),
-});
+/**
+ * A file given to one of an open question's answers: uploaded, with an image's bytes, or not yet,
+ * as apps/web's needs-reattach marker.
+ */
+export const SavedQuestionFile = Schema.Union([
+  Schema.Struct({
+    questionId: Schema.String,
+    uploaded: UploadedAttachment,
+    dataUrl: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({ questionId: Schema.String, marker: StoredDraftFile }),
+]);
 export type SavedQuestionFile = typeof SavedQuestionFile.Type;
 
 /**
@@ -89,10 +96,15 @@ export const readQuestionFiles = (
     const saved = readDraft(
       questionAttachmentDraftKey(environmentId, threadId, pending.requestId, question.id),
     );
-    return (saved?.attachments ?? []).map((uploaded) => {
+    const uploaded = (saved?.attachments ?? []).map((uploaded): SavedQuestionFile => {
       const dataUrl = saved?.imageBytes?.[uploaded.id];
       return { questionId: question.id, uploaded, ...(dataUrl === undefined ? {} : { dataUrl }) };
     });
+    const markers = (saved?.files ?? []).map((marker): SavedQuestionFile => ({
+      questionId: question.id,
+      marker,
+    }));
+    return [...uploaded, ...markers];
   });
 
 /** Saves the files given to `pending`'s answers, each question's under its own key. */
@@ -111,13 +123,15 @@ export const saveQuestionFiles = (
     }
     const imageBytes = Object.fromEntries(
       mine.flatMap((file) =>
-        file.dataUrl === undefined ? [] : [[file.uploaded.id, file.dataUrl]],
+        "marker" in file || file.dataUrl === undefined ? [] : [[file.uploaded.id, file.dataUrl]],
       ),
     );
+    const markers = mine.flatMap((file) => ("marker" in file ? [file.marker] : []));
     writeDraft(key, {
       text: "",
-      attachments: mine.map((file) => file.uploaded),
+      attachments: mine.flatMap((file) => ("marker" in file ? [] : [file.uploaded])),
       ...(Object.keys(imageBytes).length === 0 ? {} : { imageBytes }),
+      ...(markers.length === 0 ? {} : { files: markers }),
     });
   }
 };
@@ -146,9 +160,10 @@ const returnQuestionFiles = (
   if (returning.length === 0) return;
   const saved = readDraft(draftKey) ?? { text: "", attachments: [] };
   const attachments = [...saved.attachments];
+  const files = [...(saved.files ?? [])];
   const imageBytes = { ...saved.imageBytes };
-  const held = new Set(attachments.map((attachment) => attachment.id));
-  let room = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - attachments.length - (saved.files?.length ?? 0);
+  const held = new Set([...attachments, ...files].map((attachment) => attachment.id));
+  let room = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - attachments.length - files.length;
   for (const draft of returning) {
     for (const attachment of draft.attachments) {
       if (room <= 0 || held.has(attachment.id)) continue;
@@ -158,11 +173,19 @@ const returnQuestionFiles = (
       const bytes = draft.imageBytes?.[attachment.id];
       if (bytes !== undefined) imageBytes[attachment.id] = bytes;
     }
+    // Files still uploading go as apps/web's markers, to attach again.
+    for (const marker of draft.files ?? []) {
+      if (room <= 0 || held.has(marker.id)) continue;
+      room -= 1;
+      held.add(marker.id);
+      files.push(marker);
+    }
   }
   writeDraft(draftKey, {
     ...saved,
     attachments,
     ...(Object.keys(imageBytes).length === 0 ? {} : { imageBytes }),
+    ...(files.length === 0 ? {} : { files }),
   });
 };
 

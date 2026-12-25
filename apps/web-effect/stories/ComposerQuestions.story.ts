@@ -1147,6 +1147,106 @@ it.effect(
     }),
 );
 
+const appAskingUploadsHang = threadApp({
+  url: "/local/thread-1",
+  primary: {
+    shell: {
+      threads: [
+        thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" }),
+        thread({ id: "thread-2", projectId: "proj-1", title: "Other thread" }),
+      ],
+    },
+    threads: {
+      timelines: {
+        "thread-1": appAskingTimeline,
+        "thread-2": { projection: {} },
+      },
+    },
+    attachments: { upload: () => Effect.never },
+  },
+});
+
+/** Answers the open question with "MySQL" and presses Submit. */
+const submitAnswer = Effect.fnUntraced(function* (
+  play: Pick<HtmlPlay.HtmlPlay<unknown, unknown, unknown>, "mounted" | "click">,
+) {
+  yield* play.mounted(MountPromptEditor, edited("MySQL"));
+  yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+});
+
+it.effect(
+  "a question's file still uploading at a reload comes back to attach again and holds the answer, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const saved = yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+        yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+        yield* TestClock.adjust("1 second");
+        return yield* storedLocally;
+      }).pipe(Effect.provide(appAskingUploadsHang));
+
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+        yield* play
+          .expect(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }))
+          .toBeAbsent();
+        yield* submitAnswer(play);
+        yield* play
+          .expect(Locator.text("Attach the interrupted file again or remove it"))
+          .toExist();
+        // Picked again, the file takes its marker's row and uploads.
+        yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+        yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toHaveCount(1);
+        assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 1);
+      }).pipe(
+        Effect.provide(
+          threadApp({
+            url: "/local/thread-1",
+            storage: { local: saved.local ?? {} },
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Asking thread" })],
+              },
+              threads: { timelines: { "thread-1": appAskingTimeline } },
+              attachments: { upload: () => Effect.never },
+            },
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "a question's file still uploading when its thread is left keeps uploading when it comes back, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+      const router = yield* Router.Router;
+      yield* router.push(
+        threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") }),
+      );
+      yield* TestClock.adjust(THREAD_SNAPSHOT_IDLE_TTL_MS + 1_000);
+      yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+      yield* router.push(
+        threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      );
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+      yield* submitAnswer(play);
+      yield* play
+        .expect(Locator.text("Wait for attachments to finish uploading, or remove failed uploads."))
+        .toExist();
+      assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 1);
+    }).pipe(Effect.provide(appAskingUploadsHang)),
+);
+
 it.effect("a question the provider lets expire gives its typed answer to the thread's draft", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
