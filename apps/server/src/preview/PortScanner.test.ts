@@ -66,9 +66,11 @@ const isMacNetstat = (input: ProcessRunner.ProcessRunInput): boolean =>
 const isListenerProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
   (input.command === "/bin/sh" && input.args[2] === "lsof") || isMacNetstat(input);
 
-const MAC_NETSTAT_HEADER =
-  "Active Internet connections (including servers)\n" +
-  "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options           gencnt    flags   flags1 usecnt rtncnt fltrs\n";
+const MAC_LISTEN_QUEUES_HEADER =
+  "Current listen queue sizes (qlen/incqlen/maxqlen)\nListen         Local Address\n";
+
+const macListenQueueRow = (local: string, owner: string, byteCounters = "0  0  ") =>
+  `0/0/128        ${local}  ${byteCounters}131072  131072 ${owner}  00100 00000106 000000000000ec81 00000001 00000800      1      0 000000\n`;
 
 const macNetstatRow = (local: string, owner: string, state = "LISTEN", byteCounters = "0  0  ") =>
   `${local.includes(":") ? "tcp6" : "tcp4"}       0      0  ${local}  *.*                    ${state}  ${byteCounters}131072  131072 ${owner}  00100 00000106 000000000000ec81 00000001 00000800      1      0 000000\n`;
@@ -83,10 +85,10 @@ const listenerProbeOutput = (input: ProcessRunner.ProcessRunInput, lsof: string)
     else if (line.startsWith("c")) owner = `${line.slice(1)}${owner}`;
     else if (line.startsWith("n")) {
       const [, host, port] = /^n\[?(.*?)\]?:(\d+)$/.exec(line)!;
-      rows += macNetstatRow(`${host}.${port}`, owner);
+      rows += macListenQueueRow(`${host}.${port}`, owner);
     }
   }
-  return MAC_NETSTAT_HEADER + rows;
+  return MAC_LISTEN_QUEUES_HEADER + rows;
 };
 
 const lsofNotInstalled = Effect.succeed<ProcessRunner.ProcessRunOutput>({
@@ -623,46 +625,53 @@ effectIt.effect.each([
 
 // https://github.com/pingdotgg/t3code/issues/56309
 effectIt.effect.each([
-  {
-    column: "process:pid",
-    header: MAC_NETSTAT_HEADER,
-    row: (local: string, name: string, pid: number, state?: string) =>
-      macNetstatRow(local, `${name}:${pid}`, state),
-  },
-  {
-    // Older releases: no byte counters, and a pid without a name.
-    column: "pid",
-    header:
-      "Active Internet connections (including servers)\n" +
-      "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)      rhiwat  shiwat    pid   epid state  options           gencnt    flags   flags1 usecnt rtncnt fltrs\n",
-    row: (local: string, _name: string, pid: number, state?: string) =>
-      macNetstatRow(local, `${pid}      0`, state, ""),
-  },
-])(
-  "lists macOS servers from netstat's $column column, named natively, and never runs lsof",
-  (netstat) => {
+  { owners: "named", flags: ["-Lanv", "-Lanv", "-Lanv"] },
+  // Older releases print a pid without a name, which the listen queues cannot be read by.
+  { owners: "pid-only", flags: ["-Lanv", "-anv", "-anv", "-anv"] },
+] as const)(
+  "lists macOS servers from netstat with $owners owners, named natively, and never runs lsof",
+  ({ owners, flags }) => {
     const commands: string[] = [];
     let netstatFails = false;
+    const rows = (row: (local: string, name: string, pid: number) => string) =>
+      // Another machine's address, and another process on an owned port.
+      row("192.168.1.20.43140", "node", 1234) +
+      row("127.0.0.1.43142", "a very long serv", 1234) +
+      row("::1.43143", "node", 1234) +
+      row("*.43144", "node", 1234) +
+      row("::1.43144", "postgres", 5000);
+    const output = (flag: string | undefined) => {
+      if (flag === "-Lanv") {
+        return (
+          MAC_LISTEN_QUEUES_HEADER +
+          rows((local, name, pid) =>
+            owners === "named"
+              ? macListenQueueRow(local, `${name}:${pid}`)
+              : macListenQueueRow(local, `${pid}      0`, ""),
+          )
+        );
+      }
+      return (
+        "Active Internet connections (including servers)\n" +
+        "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)      rhiwat  shiwat    pid   epid state  options           gencnt    flags   flags1 usecnt rtncnt fltrs\n" +
+        macNetstatRow("127.0.0.1.43141", "1234      0", "ESTABLISHED", "") +
+        rows((local, _name, pid) => macNetstatRow(local, `${pid}      0`, "LISTEN", ""))
+      );
+    };
     const layer = layerScanner.pipe(
       Layer.provide(
         Layer.mergeAll(
           layerNoProc,
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              commands.push(input.args.find((argument) => argument === "lsof") ?? input.command);
-              if (!isMacNetstat(input) || netstatFails) return processProbeFailure(input);
-              return Effect.succeed(
-                processOutput(
-                  netstat.header +
-                    // Another machine's address, a connection, and another process on an owned port.
-                    netstat.row("192.168.1.20.43140", "node", 1234) +
-                    netstat.row("127.0.0.1.43141", "node", 1234, "ESTABLISHED") +
-                    netstat.row("127.0.0.1.43142", "a very long serv", 1234) +
-                    netstat.row("::1.43143", "node", 1234) +
-                    netstat.row("*.43144", "node", 1234) +
-                    netstat.row("::1.43144", "postgres", 5000),
-                ),
-              );
+              if (!isMacNetstat(input)) {
+                commands.push(input.args.find((argument) => argument === "lsof") ?? input.command);
+                return processProbeFailure(input);
+              }
+              commands.push(input.args[0]!);
+              return netstatFails
+                ? processProbeFailure(input)
+                : Effect.succeed(processOutput(output(input.args[0])));
             },
           }),
           Layer.succeed(HostProcess.Platform, "darwin"),
@@ -674,14 +683,15 @@ effectIt.effect.each([
     return Effect.gen(function* () {
       const scanner = yield* ownedScanner();
       const owned = { threadId: "scanner-thread", terminalId: "scanner-terminal" };
-      expect(yield* scanner.scan()).toMatchObject([
+      const listed = [
         { port: 43142, pid: 1234, processName: "a very long server name here, l", terminal: owned },
         { port: 43143, pid: 1234, processName: "a very long server name here, l", terminal: owned },
-      ]);
+      ];
+      expect(yield* scanner.scan()).toMatchObject(listed);
+      expect(yield* scanner.scan()).toMatchObject(listed);
       netstatFails = true;
       expect(yield* scanner.scan()).toEqual([]);
-      expect(commands).toContain("/usr/sbin/netstat");
-      expect(commands).not.toContain("lsof");
+      expect(commands.filter((command) => command !== "ps")).toEqual(flags);
     }).pipe(
       Effect.provide(layer),
       Effect.provideService(MacProcessEnvironment.NativeBinding, {
@@ -693,6 +703,76 @@ effectIt.effect.each([
             : 0;
         }) as unknown as typeof FfiRs.load,
       }),
+    );
+  },
+);
+
+// https://github.com/pingdotgg/t3code/issues/50037
+effectIt.effect(
+  "keeps a macOS session whose server's listening socket outlived its creator",
+  () => {
+    const thread = ThreadId.make("thread-agent");
+    // A daemon listens, forks and lets the parent exit: netstat still names the parent, 4600, and
+    // the process serving the port is an orphan that kept the agent's environment.
+    const orphan = `4601 1 4601 lighttpd -f site.conf ${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+    let creator = 4600;
+    let orphanReads = 0;
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerNoProc,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (isMacNetstat(input)) {
+                return Effect.succeed(
+                  processOutput(
+                    MAC_LISTEN_QUEUES_HEADER + macListenQueueRow("127.0.0.1.47101", `:${creator}`),
+                  ),
+                );
+              }
+              const pidsAt = input.args.indexOf("-p");
+              const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",");
+              if (pids === null) orphanReads += 1;
+              const postgres = "5000 1 5000 postgres -D /data PATH=/usr/bin";
+              const columns = input.args[input.args.indexOf("-o") + 1]!.split(",").length;
+              return Effect.succeed(
+                processOutput(
+                  [orphan, postgres]
+                    .filter((row) => pids === null || pids.includes(row.split(" ")[0]!))
+                    .map((row) =>
+                      columns === 4 ? row : row.split(" ").slice(0, columns).join(" "),
+                    )
+                    .join("\n"),
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, "darwin"),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      // Which orphan serves the port is not known, so the server is not listed.
+      expect(yield* scanner.scan()).toEqual([]);
+      expect(orphanReads).toBe(0);
+      // Without this the idle release closes the session and kills the server with it.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+      expect(yield* scanner.hasAgentServerForThreads(new Set([ThreadId.make("other")]))).toBe(
+        false,
+      );
+      expect(orphanReads).toBe(2);
+
+      // An orphan holds no session while every listener's creator is alive.
+      creator = 5000;
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      expect(orphanReads).toBe(2);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(MacProcessEnvironment.NativeBinding, null),
     );
   },
 );

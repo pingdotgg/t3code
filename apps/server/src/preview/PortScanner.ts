@@ -725,6 +725,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const lsofMissingRef = yield* Ref.make(false);
   // Each listed macOS server's name by pid, read once while the server stays listed.
   const macProcessNamesRef = yield* Ref.make<ReadonlyMap<number, string | null>>(new Map());
+  const macListenQueuesUnownedRef = yield* Ref.make(false);
+  // The listener pids the last macOS scan found exited. netstat names a listener's creator, also
+  // after it exits and a process it forked serves the port.
+  const macExitedCreatorsRef = yield* Ref.make<ReadonlySet<number>>(new Set());
   const windowsProcessNamesRef = yield* Ref.make<
     ReadonlyMap<number, { readonly name: string | null; readonly expiresAtMillis: number }>
   >(new Map());
@@ -798,6 +802,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       const rows = new Map(yield* readRows(unread));
       // netstat keeps naming a listener's creator after it exits; it is not read again.
       const exited = unread.filter((pid) => !rows.has(pid));
+      yield* Ref.update(macExitedCreatorsRef, (known) => new Set([...known, ...exited]));
       const unmarked = [...rows].filter(([, row]) => row.threadId === null && !row.isDevTools);
       const processArguments = yield* MacProcessEnvironment.readMacProcessArguments(
         unmarked.map(([pid]) => pid),
@@ -1364,6 +1369,23 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     return terminalOwners;
   };
 
+  /** Live processes reparented to launchd that carry an agent thread. */
+  const readMacAgentOrphans = Effect.suspend(() =>
+    processRunner.run({
+      command: "ps",
+      args: ["-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,command="],
+      timeout: Duration.millis(PS_TIMEOUT_MS),
+      maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+    }),
+  ).pipe(
+    Effect.map((result) =>
+      [...parsePsEnvironmentRows(result.stdout)].flatMap(([pid, row]) =>
+        row.parent === 1 && row.threadId !== null ? [pid] : [],
+      ),
+    ),
+    Effect.orElseSucceed((): ReadonlyArray<number> => []),
+  );
+
   const emptyUnixScanResult = (): {
     readonly listeners: ReadonlyArray<DiscoveredLocalServer>;
     readonly owners: ReadonlyMap<number, ServerOwner>;
@@ -1371,18 +1393,29 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
 
   const scanUnixListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
+    agentOrphansHoldInherited = false,
   ) {
     if (hostPlatform === "darwin") {
       // Never lsof, even when netstat fails: see `queryMacTcpListeners`.
       const listeners = yield* MacTcpListeners.queryMacTcpListeners(
         processRunner,
         listenerProbeSemaphore,
+        macListenQueuesUnownedRef,
       ).pipe(Effect.catch(recoverProcessProbeFailure("netstat")));
       if (listeners === null) return emptyUnixScanResult();
-      const owners = yield* resolveOwners([
-        ...new Set(listeners.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
-      ]);
-      return { listeners: discoveredTcpListeners(listeners, owners), owners };
+      const pids = [...new Set(listeners.flatMap(({ pid }) => (pid === null ? [] : [pid])))];
+      yield* Ref.set(macExitedCreatorsRef, new Set());
+      const owners = yield* resolveOwners(pids);
+      const inherited =
+        agentOrphansHoldInherited && (yield* Ref.get(macExitedCreatorsRef)).size > 0
+          ? yield* readMacAgentOrphans
+          : [];
+      return {
+        listeners: discoveredTcpListeners(listeners, owners),
+        // Finding who holds an inherited listener means reading descriptors, so every orphan an
+        // agent started counts as holding one: ending its session would kill a live server.
+        owners: inherited.length === 0 ? owners : yield* resolveOwners([...pids, ...inherited]),
+      };
     }
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return fromProc;
@@ -1509,7 +1542,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                       ]),
                 ),
               )
-            : (yield* scanUnixListeners(resolveOwners)).owners;
+            : (yield* scanUnixListeners(resolveOwners, true)).owners;
         return [...owners.values()].some(
           (owner) =>
             owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
