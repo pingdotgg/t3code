@@ -68,6 +68,7 @@ import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
+import { resolvePullRequestDetailChecks } from "../pullRequestChecks.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -1893,6 +1894,23 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       );
     }
   });
+  // Detail readers show a state the checks read found first, so tabs and badges must learn it too.
+  const announceChecksState: QueryAnswerHandler<PullRequestRef, PullRequestChecks | null> =
+    Effect.fnUntraced(function* (target, value, registry) {
+      if (value === null || onAnswer.detail === undefined) return;
+      for (const reader of loadedDetails(registry, target)) {
+        const held = Option.getOrNull(
+          loadedValue<PullRequestDetail>(registry, pullRequestHostAnswer(reader)),
+        );
+        const resolved = resolvePullRequestDetailChecks(held, value, true);
+        if (resolved === null || resolved.state === held?.state) continue;
+        yield* onAnswer.detail(
+          target,
+          value.observedAt === undefined ? resolved : { ...resolved, observedAt: value.observedAt },
+          registry,
+        );
+      }
+    });
   const checksLabel = "environment-data:pull-requests:checks";
   const checksPersistence = persistQuery(Schema.NullOr(PullRequestChecks));
   // Panels take the state from the newest of detail and checks, so checks show writes too.
@@ -1905,7 +1923,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         execute: (input) => routedRequest(WS_METHODS.pullRequestsChecks, input),
         staleTimeMs: 45_000,
         refreshTrigger: refRefreshTrigger,
-        ...(onAnswer.checks === undefined ? {} : { onAnswer: onAnswer.checks }),
+        onAnswer: (target, value, registry) =>
+          Effect.andThen(onAnswer.checks?.(target, value, registry) ?? Effect.void, () =>
+            announceChecksState(target, value, registry),
+          ),
       }),
       {
         label: checksLabel,
