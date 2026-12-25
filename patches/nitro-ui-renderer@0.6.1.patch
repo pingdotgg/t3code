@@ -1628,10 +1628,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..5cb755b2063670fc3fa5acd1815505d8
  }
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift b/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..b03f677ae7c9b8d88c6f87a2374bd384752db765
+index 0000000000000000000000000000000000000000..37929c1078a73e2e46f08cfaf5f8ab77d2bf1802
 --- /dev/null
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListLayout.swift
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,174 @@
 +internal import UIKit
 +
 +/// Stacks rows vertically at the heights the list last measured, or its estimate for new rows.
@@ -1642,6 +1642,9 @@ index 0000000000000000000000000000000000000000..b03f677ae7c9b8d88c6f87a2374bd384
 +  /// `heights[i]` is row i's height and `starts[i]` its top edge. `starts` has one more entry, the content's end.
 +  private var heights: [CGFloat] = []
 +  private var starts: [CGFloat] = [0]
++  /// Row i's attributes, made when first asked for. UIKit asks for the visible rows on every scroll
++  /// frame, so they are kept until the row moves or resizes.
++  private var attributes: [UICollectionViewLayoutAttributes?] = []
 +  private var needsReload = true
 +
 +  var insets = UIEdgeInsets.zero {
@@ -1667,11 +1670,13 @@ index 0000000000000000000000000000000000000000..b03f677ae7c9b8d88c6f87a2374bd384
 +    heights = list.rowHeights()
 +    starts = [insets.top]
 +    starts.reserveCapacity(heights.count + 1)
++    attributes = Array(repeating: nil, count: heights.count)
 +    updateStarts(from: 0)
 +  }
 +
 +  private func updateStarts(from row: Int) {
 +    starts.removeSubrange((row + 1)...)
++    for index in row..<attributes.count { attributes[index] = nil }
 +    var end = starts[row]
 +    for height in heights[row...] {
 +      end += height
@@ -1694,10 +1699,12 @@ index 0000000000000000000000000000000000000000..b03f677ae7c9b8d88c6f87a2374bd384
 +  override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
 +    reloadIfNeeded()
 +    let row = indexPath.item
-+    guard heights.indices.contains(row) else { return nil }
-+    let attributes = UICollectionViewLayoutAttributes(forCellWith: indexPath)
-+    attributes.frame = CGRect(x: insets.left, y: starts[row], width: list?.crossAxisSize ?? 0, height: heights[row])
-+    return attributes
++    guard heights.indices.contains(row), attributes.indices.contains(row) else { return nil }
++    if let kept = attributes[row] { return kept }
++    let made = UICollectionViewLayoutAttributes(forCellWith: indexPath)
++    made.frame = CGRect(x: insets.left, y: starts[row], width: list?.crossAxisSize ?? 0, height: heights[row])
++    attributes[row] = made
++    return made
 +  }
 +
 +  override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
