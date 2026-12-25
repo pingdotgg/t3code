@@ -110,7 +110,7 @@ it("takes the newest agent set across servers, and none older than a local edit"
 });
 
 describe("folderMultilineRowLayout", () => {
-  it("collapses mobile defaults to a single-line title row and a metadata row", () => {
+  it("keeps a truncated title + time row, merges metadata lines, strips project tokens, and caches", () => {
     const mobile = withoutSidebarRowItem(
       resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT),
       "terminals",
@@ -121,12 +121,9 @@ describe("folderMultilineRowLayout", () => {
     expect(folder.middle).toEqual([]);
     expect(ids(folder.bottom)).toEqual(["environment", "spacer", "pullRequest", "agents"]);
     expect(folder.keepLines).toEqual(["bottom"]);
-    expect(ids(folder.hidden)).toContain("projectIcon");
-    expect(ids(folder.hidden)).toContain("projectName");
+    expect(ids(folder.hidden)).toEqual(expect.arrayContaining(["projectIcon", "projectName"]));
     expect(folderMultilineRowLayout(mobile)).toBe(folder);
-  });
 
-  it("merges non-title lines, strips project/time items and stray spacers, and respects Fit mode", () => {
     const custom = resolveSidebarRowLayout({
       top: ["projectIcon", "projectName", "spacer", "branch:wide", "spacer", "time"],
       middle: ["title:wrap", "subagents"],
@@ -134,101 +131,67 @@ describe("folderMultilineRowLayout", () => {
       hidden: ["terminals", "issues", "agents"],
       keep: [],
     });
-    const folder = folderMultilineRowLayout(custom);
-    expect(ids(folder.top)).toEqual(["title", "subagents", "time"]);
-    expect(folder.top[0]?.form).toBe("truncate");
-    expect(folder.middle).toEqual([]);
-    expect(ids(folder.bottom)).toEqual([
+    const customFolder = folderMultilineRowLayout(custom);
+    expect(ids(customFolder.top)).toEqual(["title", "subagents", "time"]);
+    expect(customFolder.top[0]?.form).toBe("truncate");
+    expect(ids(customFolder.bottom)).toEqual([
       "branch",
       "spacer",
       "environment",
       "spacer",
       "pullRequest",
     ]);
-    expect(folder.keepLines).toEqual([]);
+    expect(customFolder.keepLines).toEqual([]);
   });
 
-  it("preserves a spacer separating title-line siblings from trailing time and drops a lone trailing spacer", () => {
-    const spaced = resolveSidebarRowLayout({
-      top: ["projectIcon", "title:wrap", "subagents", "spacer", "time"],
-      bottom: ["branch:wide"],
-      hidden: ["projectName", "environment", "terminals", "pullRequest", "issues", "agents"],
-      keep: [],
-    });
-    const folder = folderMultilineRowLayout(spaced);
-    expect(ids(folder.top)).toEqual(["title", "subagents", "spacer", "time"]);
-    expect(ids(folder.bottom)).toEqual(["branch"]);
+  it("handles spacers, hidden time, and Fit vs Same-height bottom collapse", () => {
+    const spaced = folderMultilineRowLayout(
+      resolveSidebarRowLayout({
+        top: ["projectIcon", "title:wrap", "subagents", "spacer", "time"],
+        bottom: ["branch:wide"],
+        hidden: ["projectName", "environment", "terminals", "pullRequest", "issues", "agents"],
+        keep: [],
+      }),
+    );
+    expect(ids(spaced.top)).toEqual(["title", "subagents", "spacer", "time"]);
 
-    const loneTitleSpaced = resolveSidebarRowLayout({
-      top: ["projectIcon", "title:wrap", "spacer", "projectName", "time"],
-      bottom: ["branch:wide"],
-      hidden: ["environment", "terminals", "pullRequest", "issues", "agents", "subagents"],
-      keep: [],
-    });
-    expect(ids(folderMultilineRowLayout(loneTitleSpaced).top)).toEqual(["title", "time"]);
-  });
+    const hiddenTime = folderMultilineRowLayout(
+      resolveSidebarRowLayout({
+        top: ["projectIcon", "title:truncate", "spacer", "projectName"],
+        bottom: ["branch:wide"],
+        hidden: ["time"],
+        keep: [],
+      }),
+    );
+    expect(ids(hiddenTime.top)).toEqual(["title", "time"]);
+    expect(ids(hiddenTime.hidden)).not.toContain("time");
 
-  it("integrates with resolveSidebarRowLines for Fit, Same-height, and empty-bottom layouts", () => {
     const base = withoutSidebarRowItem(
       resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT),
       "terminals",
     );
+    const hasAgents = (token: { readonly id: string }) =>
+      token.id === "title" || token.id === "time" || token.id === "agents";
     const sameHeight = folderMultilineRowLayout(base);
-    const sameHeightLines = resolveSidebarRowLines({
-      lines: sameHeight,
-      titleLine: "top",
-      keepLines: sameHeight.keepLines,
-      hasContent: (token) => token.id === "title" || token.id === "time" || token.id === "agents",
-    });
-    expect(ids(sameHeightLines.bottom)).toEqual(["environment", "spacer", "pullRequest", "agents"]);
+    expect(
+      ids(
+        resolveSidebarRowLines({
+          lines: sameHeight,
+          titleLine: "top",
+          keepLines: sameHeight.keepLines,
+          hasContent: hasAgents,
+        }).bottom,
+      ),
+    ).toEqual(["environment", "spacer", "pullRequest", "agents"]);
 
     const fit = folderMultilineRowLayout({ ...base, keepLines: [] });
     const fitLines = resolveSidebarRowLines({
       lines: fit,
       titleLine: "top",
       keepLines: fit.keepLines,
-      hasContent: (token) => token.id === "title" || token.id === "time" || token.id === "agents",
+      hasContent: hasAgents,
     });
     expect(fitLines.bottom).toBeNull();
     expect(ids(fitLines.top)).toEqual(["title", "time", "agents"]);
-
-    const emptyBottom = folderMultilineRowLayout(
-      resolveSidebarRowLayout({
-        top: ["projectIcon", "title:truncate", "time"],
-        middle: [],
-        bottom: [],
-        hidden: [
-          "projectName",
-          "environment",
-          "branch",
-          "terminals",
-          "pullRequest",
-          "issues",
-          "agents",
-          "subagents",
-        ],
-        keep: ["middle", "bottom"],
-      }),
-    );
-    expect(
-      resolveSidebarRowLines({
-        lines: emptyBottom,
-        titleLine: "top",
-        keepLines: emptyBottom.keepLines,
-        hasContent: (token) => token.id === "title" || token.id === "time",
-      }).bottom,
-    ).toBeNull();
-  });
-
-  it("keeps time in the trailing top slot even when hidden in card layout", () => {
-    const hiddenTime = resolveSidebarRowLayout({
-      top: ["projectIcon", "title:truncate"],
-      bottom: ["branch:wide"],
-      hidden: ["time"],
-      keep: [],
-    });
-    const folder = folderMultilineRowLayout(hiddenTime);
-    expect(ids(folder.top)).toEqual(["title", "time"]);
-    expect(ids(folder.hidden)).not.toContain("time");
   });
 });

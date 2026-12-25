@@ -235,24 +235,6 @@ const SIDEBAR_FOLDER_MULTILINE_ROW_LAYOUT = {
 } as const;
 const VISIBLE_ROW_LINES = ["top", "middle", "bottom"] as const;
 
-function resolveCardLayout(
-  grouped: boolean,
-  isFolderMultiline: boolean,
-  variant: ThreadListVariant,
-  sidebarPane: boolean,
-) {
-  if (grouped) {
-    return sidebarPane ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT : GROUP_CARD_CONTAINER_LAYOUT;
-  }
-  if (isFolderMultiline) {
-    return sidebarPane ? SIDEBAR_FOLDER_MULTILINE_ROW_LAYOUT : FOLDER_MULTILINE_ROW_LAYOUT;
-  }
-  if (variant === "card") {
-    return sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT;
-  }
-  return null;
-}
-
 const TOP_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
@@ -1802,7 +1784,19 @@ function ThreadListRowView(props: ThreadRowData) {
         )
       : !inFolder);
   const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
-  const cardLayout = resolveCardLayout(grouped, isFolderMultiline, variant, sidebarPane);
+  const cardLayout = grouped
+    ? sidebarPane
+      ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
+      : GROUP_CARD_CONTAINER_LAYOUT
+    : isFolderMultiline
+      ? sidebarPane
+        ? SIDEBAR_FOLDER_MULTILINE_ROW_LAYOUT
+        : FOLDER_MULTILINE_ROW_LAYOUT
+      : variant === "card"
+        ? sidebarPane
+          ? SIDEBAR_CARD_CONTAINER_LAYOUT
+          : CARD_CONTAINER_LAYOUT
+        : null;
   const body =
     cardLayout !== null ? (
       grouped ? (

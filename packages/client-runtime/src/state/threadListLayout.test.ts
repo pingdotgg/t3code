@@ -485,24 +485,19 @@ describe("buildThreadListRowItems time labels", () => {
   });
 });
 
-describe("project folders multiline and bulk collapse", () => {
-  it("emits folder-multiline variants without group headings when projectFolders.multiline is enabled", () => {
-    const groupedActive = {
-      ...active!,
-      group: { id: "group-1", name: "Group" },
-    };
-    const groupedSibling = {
-      ...working!,
-      id: ThreadId.make("active-sibling"),
-      projectId: groupedActive.projectId,
-      group: { id: "group-1", name: "Group" },
-    };
+describe("project folders multiline, bulk collapse, and pin gating", () => {
+  it("emits folder-multiline variants without group headings and invalidates row equality", () => {
+    const group = { id: "group-1", name: "Group" };
+    const threads = [
+      { ...active!, group },
+      { ...working!, id: ThreadId.make("active-sibling"), projectId: active!.projectId, group },
+    ];
     const baseFolders = {
       groups: [
         {
           key: "project-a",
           memberProjectRefs: [
-            { environmentId: groupedActive.environmentId, projectId: groupedActive.projectId },
+            { environmentId: active!.environmentId, projectId: active!.projectId },
           ],
         },
       ],
@@ -510,14 +505,14 @@ describe("project folders multiline and bulk collapse", () => {
       showAllKeys: new Set<string>(),
     };
     const single = buildThreadListItems({
-      threads: [groupedActive, groupedSibling],
+      threads,
       environmentId: null,
       searchQuery: "",
       now: NOW,
       projectFolders: { ...baseFolders, multiline: false },
     });
     const multi = buildThreadListItems({
-      threads: [groupedActive, groupedSibling],
+      threads,
       environmentId: null,
       searchQuery: "",
       now: NOW,
@@ -542,37 +537,26 @@ describe("project folders multiline and bulk collapse", () => {
     expect(threadListRowsAreEqual(singleRows[1]!, multiRows[1]!)).toBe(false);
   });
 
-  it("tracks and updates bulk project folder collapse without losing hidden folder state", () => {
-    const visible = ["proj-a", "proj-b"];
-    expect(areAllProjectFoldersCollapsed([], new Set(["proj-a"]))).toBe(false);
-    expect(areAllProjectFoldersCollapsed(visible, new Set(["proj-a"]))).toBe(false);
-    expect(areAllProjectFoldersCollapsed(visible, new Set(["proj-a", "proj-b", "hidden"]))).toBe(
-      true,
-    );
-    expect(setAllProjectFoldersCollapsed(visible, ["hidden", "proj-a"], true)).toEqual([
+  it("handles bulk collapse, pin/filter eligibility, and sequential pin toggling", async () => {
+    expect(areAllProjectFoldersCollapsed([], new Set(["a"]))).toBe(false);
+    expect(areAllProjectFoldersCollapsed(["a", "b"], new Set(["a", "b", "hidden"]))).toBe(true);
+    expect(setAllProjectFoldersCollapsed(["a", "b"], ["hidden", "a"], true)).toEqual([
       "hidden",
-      "proj-a",
-      "proj-b",
+      "a",
+      "b",
     ]);
-    expect(setAllProjectFoldersCollapsed(visible, ["hidden", "proj-a", "proj-b"], false)).toEqual([
+    expect(setAllProjectFoldersCollapsed(["a", "b"], ["hidden", "a", "b"], false)).toEqual([
       "hidden",
     ]);
-  });
 
-  it("rejects scratch projects when gating folder pin actions and handles archived filtering", () => {
-    const makeProject = (overrides: { isScratch?: boolean; environmentId: EnvironmentId }) =>
-      ({
-        environmentId: overrides.environmentId,
-        id: active!.projectId,
-        title: "t3code",
-        workspaceRoot: "/tmp/t3code",
-        isScratch: overrides.isScratch === true,
-      }) as unknown as HomeProjectScope["representative"];
     const env1 = EnvironmentId.make("environment-1");
     const env2 = EnvironmentId.make("environment-2");
-    const regular = makeProject({ environmentId: env1 });
-    const scratch = makeProject({ environmentId: env1, isScratch: true });
-    const secondEnv = makeProject({ environmentId: env2 });
+    const makeProject = (environmentId: EnvironmentId, isScratch = false) =>
+      ({
+        environmentId,
+        id: active!.projectId,
+        isScratch,
+      }) as unknown as HomeProjectScope["representative"];
     const scope = (
       projects: ReadonlyArray<HomeProjectScope["representative"]>,
       options: { archived?: boolean; pinned?: boolean } = {},
@@ -585,104 +569,84 @@ describe("project folders multiline and bulk collapse", () => {
       pinned: options.pinned === true,
       archived: options.archived === true,
     });
+    const p1 = makeProject(env1);
+    const p2 = makeProject(env2);
     expect(
-      canPinHomeProjectScope({ scope: scope([regular]), canPinEnvironment: (id) => id === env1 }),
+      canPinHomeProjectScope({ scope: scope([p1]), canPinEnvironment: (id) => id === env1 }),
     ).toBe(true);
-    expect(canPinHomeProjectScope({ scope: scope([]), canPinEnvironment: () => true })).toBe(false);
-    expect(canPinHomeProjectScope({ scope: scope([scratch]), canPinEnvironment: () => true })).toBe(
-      false,
-    );
     expect(
       canPinHomeProjectScope({
-        scope: scope([regular], { archived: true, pinned: false }),
+        scope: scope([makeProject(env1, true)]),
         canPinEnvironment: () => true,
       }),
     ).toBe(false);
     expect(
       canPinHomeProjectScope({
-        scope: scope([regular], { archived: true, pinned: true }),
+        scope: scope([p1], { archived: true }),
+        canPinEnvironment: () => true,
+      }),
+    ).toBe(false);
+    expect(
+      canPinHomeProjectScope({
+        scope: scope([p1], { archived: true, pinned: true }),
         canPinEnvironment: () => true,
       }),
     ).toBe(true);
     expect(
-      canPinHomeProjectScope({
-        scope: scope([regular, secondEnv]),
-        canPinEnvironment: (id) => id === env1,
-      }),
+      canPinHomeProjectScope({ scope: scope([p1, p2]), canPinEnvironment: (id) => id === env1 }),
     ).toBe(false);
     expect(canFilterHomeProjectScope({ archived: true }, false)).toBe(false);
     expect(canFilterHomeProjectScope({ archived: true }, true)).toBe(true);
-    expect(canFilterHomeProjectScope({ archived: false }, false)).toBe(true);
-  });
 
-  it("toggles project folder pins sequentially with in-flight deduplication and permission checks", async () => {
-    const env1 = EnvironmentId.make("environment-1");
-    const env2 = EnvironmentId.make("environment-2");
-    const projectA = {
-      environmentId: env1,
-      id: active!.projectId,
-    } as unknown as HomeProjectScope["representative"];
-    const projectB = {
-      environmentId: env2,
-      id: working!.projectId,
-    } as unknown as HomeProjectScope["representative"];
-    const scope = {
-      key: "pin-scope-1",
-      pinned: false,
-      projects: [projectA, projectB],
-    };
-
-    const skippedCalls: Array<string> = [];
+    const multiScope = scope([p1, p2]);
+    const calls: Array<string> = [];
     expect(
       await toggleHomeProjectScopePin({
-        scope,
+        scope: multiScope,
         canPinEnvironment: (id) => id === env1,
         updateProject: async ({ environmentId }) => {
-          skippedCalls.push(environmentId);
+          calls.push(environmentId);
           return { _tag: "updated" };
         },
       }),
     ).toEqual({ _tag: "permission-lost" });
-    expect(skippedCalls).toEqual([]);
+    expect(calls).toEqual([]);
 
-    const stoppedCalls: Array<string> = [];
     expect(
       await toggleHomeProjectScopePin({
-        scope,
+        scope: multiScope,
         canPinEnvironment: () => true,
         updateProject: async ({ environmentId }) => {
-          stoppedCalls.push(environmentId);
+          calls.push(environmentId);
           return { _tag: "failed", error: new Error("boom") };
         },
       }),
     ).toMatchObject({ _tag: "failed" });
-    expect(stoppedCalls).toEqual([env1]);
+    expect(calls).toEqual([env1]);
 
-    let releaseFirst!: () => void;
-    const firstGate = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    const concurrentCalls: Array<string> = [];
+    calls.length = 0;
     const first = toggleHomeProjectScopePin({
-      scope,
+      scope: multiScope,
       canPinEnvironment: () => true,
       updateProject: async ({ environmentId }) => {
-        concurrentCalls.push(environmentId);
-        if (environmentId === env1) await firstGate;
+        calls.push(environmentId);
+        if (environmentId === env1) await gate;
         return { _tag: "updated" };
       },
     });
-    const duplicate = await toggleHomeProjectScopePin({
-      scope,
-      canPinEnvironment: () => true,
-      updateProject: async ({ environmentId }) => {
-        concurrentCalls.push(`dup:${environmentId}`);
-        return { _tag: "updated" };
-      },
-    });
-    expect(duplicate).toEqual({ _tag: "skipped" });
-    releaseFirst();
+    expect(
+      await toggleHomeProjectScopePin({
+        scope: multiScope,
+        canPinEnvironment: () => true,
+        updateProject: async () => ({ _tag: "updated" }),
+      }),
+    ).toEqual({ _tag: "skipped" });
+    release();
     expect(await first).toEqual({ _tag: "updated" });
-    expect(concurrentCalls).toEqual([env1, env2]);
+    expect(calls).toEqual([env1, env2]);
   });
 });

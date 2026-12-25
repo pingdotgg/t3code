@@ -243,11 +243,7 @@ const SKETCH_LINE_WIDTHS = [40, 80, 60] as const;
 function HeightSketch(props: { readonly sameHeight: boolean }) {
   // Fit each thread drops a thread's empty lines; Same height keeps them as blank space.
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="gap-1 rounded-xl bg-screen p-2"
-    >
+    <View className="gap-1 rounded-xl bg-screen p-2">
       {SKETCH_ROWS.map(({ key, lines }) => (
         <View key={key} className="gap-1 rounded-md bg-subtle px-2 py-[7px]">
           {SKETCH_LINES.map((name, line) =>
@@ -723,11 +719,7 @@ function ItemFormSheet(props: {
               key={form}
               label={formLabel(form)}
               picture={
-                <View
-                  accessibilityElementsHidden
-                  importantForAccessibility="no-hide-descendants"
-                  className="min-h-16 items-center justify-center overflow-hidden rounded-xl bg-screen px-3 py-2"
-                >
+                <View className="h-16 items-center justify-center overflow-hidden rounded-xl bg-screen px-3">
                   <View
                     className={cn(
                       "max-w-full flex-row items-center",

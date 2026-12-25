@@ -51,8 +51,8 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
-import { type Theme, useTheme } from "../../ui/theme.ts";
-import { folderDotStyles } from "../home/ThreadListParts.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { FOLDER_DOT_COLOR } from "../home/ThreadListParts.tsx";
 import { SingleLineFolderPreviewRow, threadCardLines } from "../home/ThreadListRow.tsx";
 import { SettingsPage, ToggleRow } from "./controls.tsx";
 
@@ -183,63 +183,6 @@ function HeightChoiceCard(props: {
   );
 }
 
-const PREVIEW_PILL_ROW_LAYOUT = { flexDirection: "row" as const, gap: 8 } as const;
-const PREVIEW_PILL_LAYOUT = {
-  flex: 1,
-  alignItems: "center" as const,
-  justifyContent: "center" as const,
-  minHeight: Platform.OS === "android" ? 48 : 44,
-  paddingLeft: 12,
-  paddingRight: 12,
-  paddingTop: 6,
-  paddingBottom: 6,
-  borderWidth: 1,
-} as const;
-
-const FOLDER_MULTILINE_PREVIEW_LAYOUT = {
-  minHeight: Platform.OS === "android" ? 48 : 44,
-  justifyContent: "center" as const,
-  paddingLeft: 48,
-  paddingRight: 20,
-  paddingTop: 6,
-  paddingBottom: 6,
-} as const;
-const CARD_PREVIEW_LAYOUT = {
-  paddingLeft: 18,
-  paddingRight: 18,
-  paddingTop: 10,
-  paddingBottom: 10,
-} as const;
-const PREVIEW_FOLDER_DOT_LAYOUT = { width: 6, height: 6 } as const;
-
-function buildPreviewStyles(theme: Theme) {
-  return {
-    pillActive: {
-      background: theme.groupedCard,
-      cornerRadius: 16,
-      borderColor: theme.primary,
-    },
-    pillInactive: {
-      background: theme.groupedCard,
-      cornerRadius: 16,
-      borderColor: theme.screenClear,
-    },
-    rowSelected: { background: theme.splitSelection },
-    rowDefault: { background: theme.groupedCard },
-  };
-}
-
-const previewStylesCache = new WeakMap<Theme, ReturnType<typeof buildPreviewStyles>>();
-
-function previewStyles(theme: Theme) {
-  let styles = previewStylesCache.get(theme);
-  if (styles === undefined) {
-    styles = buildPreviewStyles(theme);
-    previewStylesCache.set(theme, styles);
-  }
-  return styles;
-}
-
 function PreviewTogglePills<Value extends string | boolean>(props: {
   readonly options: ReadonlyArray<{ readonly value: Value; readonly label: string }>;
   readonly value: Value;
@@ -247,10 +190,9 @@ function PreviewTogglePills<Value extends string | boolean>(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const styles = previewStyles(theme);
   const selectedWord = m(msg("Selected"));
   return (
-    <View layout={PREVIEW_PILL_ROW_LAYOUT}>
+    <View layout={{ flexDirection: "row", gap: 8 }}>
       {props.options.map((option) => {
         const active = props.value === option.value;
         return (
@@ -258,8 +200,22 @@ function PreviewTogglePills<Value extends string | boolean>(props: {
             key={String(option.value)}
             onPress={() => props.onChange(option.value)}
             accessibilityTitle={active ? `${option.label}, ${selectedWord}` : option.label}
-            layout={PREVIEW_PILL_LAYOUT}
-            style={active ? styles.pillActive : styles.pillInactive}
+            layout={{
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              minHeight: Platform.OS === "android" ? 48 : 44,
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingTop: 6,
+              paddingBottom: 6,
+              borderWidth: 1,
+            }}
+            style={{
+              background: theme.groupedCard,
+              cornerRadius: 16,
+              borderColor: active ? theme.primary : theme.screenClear,
+            }}
           >
             <Text
               fontSize={13}
@@ -387,43 +343,21 @@ export function ThreadRowsScreen() {
     [previewProviderInstanceId, m, previewNow, seed],
   );
   const sampleFolderProject = samples[0]?.project;
-  const folderSamples = useMemo(() => {
-    if (sampleFolderProject === undefined) return samples;
-    const projectSamples = samples.filter(
-      (sample) => sample.project.title === sampleFolderProject.title,
-    );
-    return projectSamples.length > 0 ? projectSamples : samples;
-  }, [sampleFolderProject, samples]);
-  const sampleTimeLabels = useMemo(() => {
-    const labels = new Map<string, string>();
-    for (const sample of samples) {
-      labels.set(
-        sample.thread.id,
-        formatCompactRelativeTime(
-          resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-          m,
-          previewNow,
-        ),
-      );
-    }
-    return labels;
-  }, [samples, m, previewNow]);
-  const folderProject = folderSamples[0]?.project ?? sampleFolderProject;
+  const folderSamples =
+    sampleFolderProject === undefined
+      ? samples
+      : samples.filter((sample) => sample.project.title === sampleFolderProject.title);
+  const previewFolderSamples = folderSamples.length > 0 ? folderSamples : samples;
+  const folderProject = previewFolderSamples[0]?.project ?? sampleFolderProject;
   const previewingFolders = previewMode === "folders" && folderProject !== undefined;
-  const folderDot = useMemo(
-    () => resolveProjectFolderDot(folderSamples.map((sample) => sample.thread)),
-    [folderSamples],
-  );
-  const styles = previewStyles(theme);
+  const folderDot = resolveProjectFolderDot(previewFolderSamples.map((sample) => sample.thread));
   const randomizeLabel = m(msg({ context: "make a new random set of sample threads" })`Randomize`);
-  const previewModeOptions = [
-    { value: "folders" as const, label: m(msg("Project folders")) },
-    { value: "cards" as const, label: m(msg("Thread cards")) },
-  ];
-  const environmentOptions = [
-    { value: false, label: m(msg("One environment")) },
-    { value: true, label: m(msg("Multiple environments")) },
-  ];
+  const sampleTimeLabel = (sample: PreviewThread) =>
+    formatCompactRelativeTime(
+      resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
+      m,
+      previewNow,
+    );
 
   const renderPreviewCard = (sample: PreviewThread, kind: "folder" | "card") => {
     const selected = sample.thread.id === selectedId;
@@ -431,8 +365,19 @@ export function ThreadRowsScreen() {
       <Pressable
         key={sample.thread.id}
         onPress={() => setSelectedId(selected ? null : sample.thread.id)}
-        layout={kind === "folder" ? FOLDER_MULTILINE_PREVIEW_LAYOUT : CARD_PREVIEW_LAYOUT}
-        style={selected ? styles.rowSelected : styles.rowDefault}
+        layout={
+          kind === "folder"
+            ? {
+                minHeight: Platform.OS === "android" ? 48 : 44,
+                justifyContent: "center",
+                paddingLeft: 48,
+                paddingRight: 20,
+                paddingTop: 6,
+                paddingBottom: 6,
+              }
+            : { paddingLeft: 18, paddingRight: 18, paddingTop: 10, paddingBottom: 10 }
+        }
+        style={{ background: selected ? theme.splitSelection : theme.groupedCard }}
       >
         {threadCardLines(
           {
@@ -440,7 +385,7 @@ export function ThreadRowsScreen() {
             wokeAt: sample.wokeAt,
             pinned: sample.pinned,
             hasQueuedMessages: false,
-            timeLabel: sampleTimeLabels.get(sample.thread.id) ?? "",
+            timeLabel: sampleTimeLabel(sample),
             context: {
               project: sample.project,
               projectDisplayName: sample.project.title,
@@ -578,14 +523,20 @@ export function ThreadRowsScreen() {
           </View>
           {boringSidebarEnabled ? (
             <PreviewTogglePills
-              options={previewModeOptions}
+              options={[
+                { value: "folders" as const, label: m(msg("Project folders")) },
+                { value: "cards" as const, label: m(msg("Thread cards")) },
+              ]}
               value={previewMode}
               onChange={setPreviewModeChoice}
             />
           ) : null}
           {!previewingFolders || boringSidebarMultilineRows ? (
             <PreviewTogglePills
-              options={environmentOptions}
+              options={[
+                { value: false, label: m(msg("One environment")) },
+                { value: true, label: m(msg("Multiple environments")) },
+              ]}
               value={showsEnvironments}
               onChange={setSeveral}
             />
@@ -632,13 +583,13 @@ export function ThreadRowsScreen() {
                   </Text>
                   {folderCollapsed && folderDot !== null ? (
                     <View
-                      layout={PREVIEW_FOLDER_DOT_LAYOUT}
-                      style={folderDotStyles(theme)[folderDot]}
+                      layout={{ width: 6, height: 6 }}
+                      style={{ background: FOLDER_DOT_COLOR[folderDot](theme), cornerRadius: 3 }}
                     />
                   ) : null}
                   {folderCollapsed ? (
                     <Text fontSize={12} color={theme.muted}>
-                      {String(folderSamples.length)}
+                      {String(previewFolderSamples.length)}
                     </Text>
                   ) : null}
                   <Icon
@@ -649,7 +600,7 @@ export function ThreadRowsScreen() {
                 </Pressable>
                 {folderCollapsed
                   ? null
-                  : folderSamples.map((sample) => {
+                  : previewFolderSamples.map((sample) => {
                       if (!boringSidebarMultilineRows) {
                         const selected = sample.thread.id === selectedId;
                         return (
@@ -657,7 +608,7 @@ export function ThreadRowsScreen() {
                             key={sample.thread.id}
                             thread={sample.thread}
                             wokeAt={sample.wokeAt}
-                            timeLabel={sampleTimeLabels.get(sample.thread.id) ?? ""}
+                            timeLabel={sampleTimeLabel(sample)}
                             rowLayout={rowLayout}
                             selected={selected}
                             onPress={() => setSelectedId(selected ? null : sample.thread.id)}

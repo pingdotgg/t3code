@@ -7,7 +7,7 @@ import {
 } from "@t3tools/shared/mobileTheme";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
 import { msg, type Msg } from "gt-i18n";
-import { memo, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -357,220 +357,16 @@ function ThemeCard(props: {
   );
 }
 
-const FLAT_LIST_SKETCH_ROWS = [
-  {
-    key: "first",
-    active: true,
-    titleLayout: { height: 4, width: "82%" as const },
-    detailLayout: { height: 3, width: "54%" as const },
-  },
-  {
-    key: "second",
-    active: false,
-    titleLayout: { height: 4, width: "64%" as const },
-    detailLayout: { height: 3, width: "44%" as const },
-  },
-  {
-    key: "third",
-    active: false,
-    titleLayout: { height: 4, width: "74%" as const },
-    detailLayout: { height: 3, width: "50%" as const },
-  },
-] as const;
+const FLAT_SKETCH_ROWS = [
+  { active: true, title: "82%" as const, detail: "54%" as const },
+  { active: false, title: "64%" as const, detail: "44%" as const },
+  { active: false, title: "74%" as const, detail: "50%" as const },
+];
 
 const FOLDER_SKETCH_GROUPS = [
-  {
-    key: "primary",
-    active: true,
-    headerLayout: { height: 4, width: "48%" as const },
-    rows: [
-      { key: "primary:78", layout: { height: 3.5, width: "78%" as const } },
-      { key: "primary:58", layout: { height: 3.5, width: "58%" as const } },
-    ],
-  },
-  {
-    key: "secondary",
-    active: false,
-    headerLayout: { height: 4, width: "40%" as const },
-    rows: [{ key: "secondary:66", layout: { height: 3.5, width: "66%" as const } }],
-  },
-] as const;
-
-const FLAT_SKETCH_LAYOUT = {
-  flex: 1,
-  justifyContent: "center" as const,
-  gap: 5,
-  padding: 8,
-} as const;
-const FLAT_SKETCH_ROW_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 6,
-  paddingLeft: 6,
-  paddingRight: 6,
-  paddingTop: 5,
-  paddingBottom: 5,
-} as const;
-const FLAT_SKETCH_DOT_LAYOUT = { width: 8, height: 8 } as const;
-const FLAT_SKETCH_LINES_LAYOUT = { flex: 1, gap: 3 } as const;
-
-const FOLDER_SKETCH_LAYOUT = {
-  flex: 1,
-  justifyContent: "center" as const,
-  gap: 6,
-  padding: 8,
-} as const;
-const FOLDER_SKETCH_GROUP_LAYOUT = { gap: 4 } as const;
-const FOLDER_SKETCH_HEADER_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 4,
-} as const;
-const FOLDER_SKETCH_DOT_LAYOUT = { width: 7, height: 7 } as const;
-const FOLDER_SKETCH_SPACER_LAYOUT = { flex: 1 } as const;
-const FOLDER_SKETCH_ROWS_LAYOUT = { paddingLeft: 12, gap: 3 } as const;
-const FOLDER_SKETCH_ROW_LAYOUT = {
-  paddingLeft: 5,
-  paddingRight: 5,
-  paddingTop: 4,
-  paddingBottom: 4,
-} as const;
-
-const LIST_STYLE_CARD_LAYOUT = {
-  flex: 1,
-  justifyContent: "space-between" as const,
-  gap: 10,
-  padding: 12,
-  borderWidth: 1,
-} as const;
-const LIST_STYLE_CARD_SELECTED_LAYOUT = {
-  flex: 1,
-  justifyContent: "space-between" as const,
-  gap: 10,
-  padding: 12,
-  borderWidth: 2,
-} as const;
-const LIST_STYLE_FOOTER_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 8,
-} as const;
-const LIST_STYLE_RADIO_LAYOUT = {
-  width: 20,
-  height: 20,
-  justifyContent: "center" as const,
-  alignItems: "center" as const,
-  borderWidth: 1.5,
-} as const;
-const LIST_STYLE_RADIO_SELECTED_LAYOUT = {
-  width: 20,
-  height: 20,
-  justifyContent: "center" as const,
-  alignItems: "center" as const,
-  borderWidth: 0,
-} as const;
-const LIST_STYLE_LABEL_LAYOUT = { flexShrink: 1 } as const;
-
-function buildListStyleStyles(theme: Theme) {
-  return {
-    sketchBg: {
-      background: theme.screen,
-      cornerRadius: 12,
-      cornerCurve: "continuous" as const,
-    },
-    flatRowBg: { background: theme.subtle, cornerRadius: 6 },
-    flatDotActive: { background: theme.primary, cornerRadius: 4 },
-    flatDotMuted: { background: theme.tertiary, cornerRadius: 4 },
-    flatTitleBar: { background: theme.secondary, cornerRadius: 2 },
-    flatDetailBar: { background: theme.tertiary, cornerRadius: 1.5 },
-    folderDotActive: { background: theme.primary, cornerRadius: 2 },
-    folderDotMuted: { background: theme.secondary, cornerRadius: 2 },
-    folderRowBg: { background: theme.subtle, cornerRadius: 4 },
-    folderRowBar: { background: theme.secondary, cornerRadius: 1.75 },
-    cardSelected: {
-      background: theme.subtle,
-      borderColor: theme.primary,
-      cornerRadius: 24,
-      cornerCurve: "continuous" as const,
-    },
-    cardUnselected: {
-      background: theme.groupedCard,
-      borderColor: theme.border,
-      cornerRadius: 24,
-      cornerCurve: "continuous" as const,
-    },
-    radioSelected: {
-      background: theme.primary,
-      borderColor: theme.tertiary,
-      cornerRadius: 10,
-    },
-    radioUnselected: {
-      background: theme.screenClear,
-      borderColor: theme.tertiary,
-      cornerRadius: 10,
-    },
-  };
-}
-
-const listStyleStylesCache = new WeakMap<Theme, ReturnType<typeof buildListStyleStyles>>();
-
-function listStyleStyles(theme: Theme) {
-  let styles = listStyleStylesCache.get(theme);
-  if (styles === undefined) {
-    styles = buildListStyleStyles(theme);
-    listStyleStylesCache.set(theme, styles);
-  }
-  return styles;
-}
-
-const FlatListSketch = memo(function FlatListSketch() {
-  const styles = listStyleStyles(useTheme());
-  return (
-    <View layout={FLAT_SKETCH_LAYOUT} style={styles.sketchBg}>
-      {FLAT_LIST_SKETCH_ROWS.map((row) => (
-        <View key={row.key} layout={FLAT_SKETCH_ROW_LAYOUT} style={styles.flatRowBg}>
-          <View
-            layout={FLAT_SKETCH_DOT_LAYOUT}
-            style={row.active ? styles.flatDotActive : styles.flatDotMuted}
-          />
-          <View layout={FLAT_SKETCH_LINES_LAYOUT}>
-            <View layout={row.titleLayout} style={styles.flatTitleBar} />
-            <View layout={row.detailLayout} style={styles.flatDetailBar} />
-          </View>
-        </View>
-      ))}
-    </View>
-  );
-});
-
-const ProjectFoldersSketch = memo(function ProjectFoldersSketch() {
-  const theme = useTheme();
-  const styles = listStyleStyles(theme);
-  return (
-    <View layout={FOLDER_SKETCH_LAYOUT} style={styles.sketchBg}>
-      {FOLDER_SKETCH_GROUPS.map((group) => (
-        <View key={group.key} layout={FOLDER_SKETCH_GROUP_LAYOUT}>
-          <View layout={FOLDER_SKETCH_HEADER_LAYOUT}>
-            <View
-              layout={FOLDER_SKETCH_DOT_LAYOUT}
-              style={group.active ? styles.folderDotActive : styles.folderDotMuted}
-            />
-            <View layout={group.headerLayout} style={styles.flatTitleBar} />
-            <View layout={FOLDER_SKETCH_SPACER_LAYOUT} />
-            <Icon name="chevron.down" size={8} color={theme.tertiary} />
-          </View>
-          <View layout={FOLDER_SKETCH_ROWS_LAYOUT}>
-            {group.rows.map((row) => (
-              <View key={row.key} layout={FOLDER_SKETCH_ROW_LAYOUT} style={styles.folderRowBg}>
-                <View layout={row.layout} style={styles.folderRowBar} />
-              </View>
-            ))}
-          </View>
-        </View>
-      ))}
-    </View>
-  );
-});
+  { active: true, header: "48%" as const, rows: ["78%" as const, "58%" as const] },
+  { active: false, header: "40%" as const, rows: ["66%" as const] },
+];
 
 function ListStyleCard(props: {
   readonly mode: "flat" | "folders";
@@ -580,19 +376,115 @@ function ListStyleCard(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const styles = listStyleStyles(theme);
   return (
     <Pressable
       onPress={props.onPress}
       disabled={props.disabled}
-      layout={props.selected ? LIST_STYLE_CARD_SELECTED_LAYOUT : LIST_STYLE_CARD_LAYOUT}
-      style={props.selected ? styles.cardSelected : styles.cardUnselected}
+      layout={{
+        flex: 1,
+        justifyContent: "space-between",
+        gap: 10,
+        padding: 12,
+        borderWidth: props.selected ? 2 : 1,
+      }}
+      style={{
+        background: props.selected ? theme.subtle : theme.groupedCard,
+        borderColor: props.selected ? theme.primary : theme.border,
+        cornerRadius: 24,
+        cornerCurve: "continuous",
+      }}
     >
-      {props.mode === "flat" ? <FlatListSketch /> : <ProjectFoldersSketch />}
-      <View layout={LIST_STYLE_FOOTER_LAYOUT}>
+      <View
+        layout={{
+          flex: 1,
+          justifyContent: "center",
+          gap: props.mode === "flat" ? 5 : 6,
+          padding: 8,
+        }}
+        style={{ background: theme.screen, cornerRadius: 12, cornerCurve: "continuous" }}
+      >
+        {props.mode === "flat"
+          ? FLAT_SKETCH_ROWS.map((row) => (
+              <View
+                key={row.title}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  paddingLeft: 6,
+                  paddingRight: 6,
+                  paddingTop: 5,
+                  paddingBottom: 5,
+                }}
+                style={{ background: theme.subtle, cornerRadius: 6 }}
+              >
+                <View
+                  layout={{ width: 8, height: 8 }}
+                  style={{
+                    background: row.active ? theme.primary : theme.tertiary,
+                    cornerRadius: 4,
+                  }}
+                />
+                <View layout={{ flex: 1, gap: 3 }}>
+                  <View
+                    layout={{ height: 4, width: row.title }}
+                    style={{ background: theme.secondary, cornerRadius: 2 }}
+                  />
+                  <View
+                    layout={{ height: 3, width: row.detail }}
+                    style={{ background: theme.tertiary, cornerRadius: 1.5 }}
+                  />
+                </View>
+              </View>
+            ))
+          : FOLDER_SKETCH_GROUPS.map((group) => (
+              <View key={group.header} layout={{ gap: 4 }}>
+                <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <View
+                    layout={{ width: 7, height: 7 }}
+                    style={{
+                      background: group.active ? theme.primary : theme.secondary,
+                      cornerRadius: 2,
+                    }}
+                  />
+                  <View
+                    layout={{ height: 4, width: group.header }}
+                    style={{ background: theme.secondary, cornerRadius: 2 }}
+                  />
+                  <View layout={{ flex: 1 }} />
+                  <Icon name="chevron.down" size={8} color={theme.tertiary} />
+                </View>
+                <View layout={{ paddingLeft: 12, gap: 3 }}>
+                  {group.rows.map((width) => (
+                    <View
+                      key={width}
+                      layout={{ paddingLeft: 5, paddingRight: 5, paddingTop: 4, paddingBottom: 4 }}
+                      style={{ background: theme.subtle, cornerRadius: 4 }}
+                    >
+                      <View
+                        layout={{ height: 3.5, width }}
+                        style={{ background: theme.secondary, cornerRadius: 1.75 }}
+                      />
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ))}
+      </View>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View
-          layout={props.selected ? LIST_STYLE_RADIO_SELECTED_LAYOUT : LIST_STYLE_RADIO_LAYOUT}
-          style={props.selected ? styles.radioSelected : styles.radioUnselected}
+          layout={{
+            width: 20,
+            height: 20,
+            justifyContent: "center",
+            alignItems: "center",
+            borderWidth: props.selected ? 0 : 1.5,
+          }}
+          style={{
+            background: props.selected ? theme.primary : theme.screenClear,
+            borderColor: theme.tertiary,
+            cornerRadius: 10,
+          }}
         >
           {props.selected ? (
             <Icon name="checkmark" size={11} color={theme.primaryForeground} />
@@ -603,7 +495,7 @@ function ListStyleCard(props: {
           fontWeight={props.selected ? "semibold" : "medium"}
           color={props.selected ? theme.foreground : theme.secondary}
           numberOfLines={2}
-          layout={LIST_STYLE_LABEL_LAYOUT}
+          layout={{ flexShrink: 1 }}
         >
           {props.label}
         </Text>

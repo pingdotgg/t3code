@@ -84,33 +84,12 @@ export function ShelfHeader(props: {
   );
 }
 
-const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
+export const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
   attention: (theme) => theme.warningForeground,
   failed: (theme) => theme.danger,
   unread: (theme) => theme.online,
   working: (theme) => theme.working,
 };
-
-type FolderDotStyles = Record<
-  ProjectFolderDot,
-  { readonly background: string; readonly cornerRadius: 3 }
->;
-
-const folderDotStylesCache = new WeakMap<Theme, FolderDotStyles>();
-
-export function folderDotStyles(theme: Theme): FolderDotStyles {
-  let styles = folderDotStylesCache.get(theme);
-  if (styles === undefined) {
-    styles = {
-      attention: { background: FOLDER_DOT_COLOR.attention(theme), cornerRadius: 3 },
-      failed: { background: FOLDER_DOT_COLOR.failed(theme), cornerRadius: 3 },
-      unread: { background: FOLDER_DOT_COLOR.unread(theme), cornerRadius: 3 },
-      working: { background: FOLDER_DOT_COLOR.working(theme), cornerRadius: 3 },
-    };
-    folderDotStylesCache.set(theme, styles);
-  }
-  return styles;
-}
 
 const GROUP_MENU_ACTION_IDS = {
   edit: "group:edit",
@@ -346,7 +325,10 @@ export function ThreadGroupHeader(props: {
             {heading.group.name}
           </Text>
           {heading.dot !== null ? (
-            <View layout={GROUP_DOT_LAYOUT} style={folderDotStyles(theme)[heading.dot]} />
+            <View
+              layout={GROUP_DOT_LAYOUT}
+              style={{ background: FOLDER_DOT_COLOR[heading.dot](theme), cornerRadius: 3 }}
+            />
           ) : null}
           {props.sharedWakeLabelText !== undefined ? (
             <View layout={GROUP_WAKE_LAYOUT}>
@@ -395,46 +377,6 @@ const FOLDER_MENU_ACTION_IDS = {
   toggleAll: "folder:toggle-all",
   pin: "folder:pin",
 } as const;
-const FOLDER_HEADER_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  marginTop: 8,
-  paddingLeft: 20,
-  paddingRight: 12,
-};
-const SIDEBAR_FOLDER_HEADER_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  marginTop: 8,
-  paddingLeft: SIDEBAR_EDGE_INSET,
-  paddingRight: 10,
-};
-const FOLDER_PRESSABLE_LAYOUT = {
-  minHeight: GROUP_HEADER_MIN_HEIGHT,
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 8,
-  paddingRight: 8,
-};
-const FOLDER_NEW_THREAD_LAYOUT = {
-  width: GROUP_HEADER_MIN_HEIGHT,
-  height: GROUP_HEADER_MIN_HEIGHT,
-  alignItems: "center" as const,
-  justifyContent: "center" as const,
-};
-const FOLDER_CHEVRON_LAYOUT = {
-  width: 36,
-  height: GROUP_HEADER_MIN_HEIGHT,
-  alignItems: "center" as const,
-  justifyContent: "center" as const,
-};
-const FOLDER_TITLE_WRAP_LAYOUT = {
-  flex: 1,
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 6,
-};
-const FOLDER_TITLE_TEXT_LAYOUT = { flexShrink: 1 } as const;
 
 export function ProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
@@ -526,12 +468,26 @@ export function ProjectFolderHeader(props: {
     }
   };
   return (
-    <View layout={sidebarPane ? SIDEBAR_FOLDER_HEADER_LAYOUT : FOLDER_HEADER_LAYOUT}>
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        marginTop: 8,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+        paddingRight: sidebarPane ? 10 : 12,
+      }}
+    >
       <ContextMenu items={contextMenuItems} onSelect={handleMenuAction} layout={GROUP_TITLE_LAYOUT}>
         <Pressable
           onPress={props.onToggle}
           disabled={props.disabled === true}
-          layout={FOLDER_PRESSABLE_LAYOUT}
+          layout={{
+            minHeight: GROUP_HEADER_MIN_HEIGHT,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingRight: 8,
+          }}
         >
           <ProjectFavicon
             environmentId={project.environmentId}
@@ -542,21 +498,24 @@ export function ProjectFolderHeader(props: {
             size={20}
             fallbackProjects={fallbackProjects}
           />
-          <View layout={FOLDER_TITLE_WRAP_LAYOUT}>
+          <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Text
               fontSize={16}
               fontWeight="medium"
               color={titleColor}
               numberOfLines={1}
               iosRenderer="label"
-              layout={FOLDER_TITLE_TEXT_LAYOUT}
+              layout={{ flexShrink: 1 }}
             >
               {props.scope.title}
             </Text>
             {props.scope.pinned ? <Icon name="pin" size={11} color={mutedColor} /> : null}
           </View>
           {props.dot !== null ? (
-            <View layout={GROUP_DOT_LAYOUT} style={folderDotStyles(theme)[props.dot]} />
+            <View
+              layout={GROUP_DOT_LAYOUT}
+              style={{ background: FOLDER_DOT_COLOR[props.dot](theme), cornerRadius: 3 }}
+            />
           ) : null}
           {props.collapsed && props.hiddenCount > 0 ? (
             <Text fontSize={12} color={mutedColor}>
@@ -569,7 +528,12 @@ export function ProjectFolderHeader(props: {
         <Pressable
           onPress={props.onNewThread}
           accessibilityTitle={m(msg`New thread in ${{ project: props.scope.title }}`)}
-          layout={FOLDER_NEW_THREAD_LAYOUT}
+          layout={{
+            width: GROUP_HEADER_MIN_HEIGHT,
+            height: GROUP_HEADER_MIN_HEIGHT,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
         >
           <Icon name="plus" size={14} color={mutedColor} />
         </Pressable>
@@ -582,7 +546,12 @@ export function ProjectFolderHeader(props: {
             ? m(msg`Open ${{ title: props.scope.title }}`)
             : m(msg`Close ${{ title: props.scope.title }}`)
         }
-        layout={FOLDER_CHEVRON_LAYOUT}
+        layout={{
+          width: 36,
+          height: GROUP_HEADER_MIN_HEIGHT,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
       >
         <Icon
           name={props.collapsed ? "chevron.right" : "chevron.down"}
