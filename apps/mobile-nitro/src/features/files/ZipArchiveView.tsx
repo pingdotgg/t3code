@@ -25,7 +25,7 @@ import {
   hostPreviewMimeTypeFromExtension,
 } from "@t3tools/shared/filePreview";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
@@ -50,18 +50,23 @@ import { zipDownloadTimeLeft } from "./zipFile.ts";
 
 function bytesToBase64(bytes: Uint8Array): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
+  const length = bytes.length;
+  const groups = new Array<string>(Math.ceil(length / 3));
+  let outIndex = 0;
+  for (let i = 0; i < length; i += 3) {
     const a = bytes[i]!;
-    const b = i + 1 < bytes.length ? bytes[i + 1]! : 0;
-    const c = i + 2 < bytes.length ? bytes[i + 2]! : 0;
+    const hasB = i + 1 < length;
+    const hasC = i + 2 < length;
+    const b = hasB ? bytes[i + 1]! : 0;
+    const c = hasC ? bytes[i + 2]! : 0;
     const triple = (a << 16) | (b << 8) | c;
-    out += alphabet[(triple >> 18) & 63];
-    out += alphabet[(triple >> 12) & 63];
-    out += i + 1 < bytes.length ? alphabet[(triple >> 6) & 63] : "=";
-    out += i + 2 < bytes.length ? alphabet[triple & 63] : "=";
+    groups[outIndex++] =
+      alphabet[(triple >> 18) & 63]! +
+      alphabet[(triple >> 12) & 63]! +
+      (hasB ? alphabet[(triple >> 6) & 63]! : "=") +
+      (hasC ? alphabet[triple & 63]! : "=");
   }
-  return out;
+  return groups.join("");
 }
 
 interface ZipArchive {
@@ -288,6 +293,12 @@ function ZipArchiveSession(props: {
     );
   }
 
+  const archiveEntries = state.status === "ready" ? state.archive.entries : null;
+  const zipTree = useMemo(
+    () => (archiveEntries === null ? null : buildZipTree(archiveEntries)),
+    [archiveEntries],
+  );
+
   if (state.status === "loading") {
     const fraction = sizeBytes > 0 ? Math.min(1, state.receivedBytes / sizeBytes) : 0;
     return (
@@ -399,7 +410,7 @@ function ZipArchiveSession(props: {
   }
 
   const { archive } = state;
-  const rows = flattenZipTree(buildZipTree(archive.entries), collapsed, query);
+  const rows = flattenZipTree(zipTree!, collapsed, query);
   const toggleFolder = (path: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
@@ -538,19 +549,29 @@ function ZipEntryPreview(props: {
   const isSvg = /\.svg$/i.test(entry.name) || entry.mimeType === "image/svg+xml";
   const isText = kind === "text" || kind === "markdown" || kind === "html" || isSvg;
   const tooBig = entry.sizeBytes > ARCHIVE_ENTRY_MAX_BYTES;
-  const decoded = (() => {
+  const decoded = useMemo(() => {
     if (tooBig || !isText) return null;
     try {
       return decodeFilePreviewText(entry.bytes);
     } catch {
       return null;
     }
-  })();
+  }, [tooBig, isText, entry.bytes]);
   const delimiter = filePreviewDelimiter({ name: entry.name, mimeType: entry.mimeType });
-  const table =
-    decoded && delimiter
-      ? parseDelimitedPreview(decoded.text, delimiter, { inputComplete: !decoded.truncated })
-      : null;
+  const table = useMemo(
+    () =>
+      decoded && delimiter
+        ? parseDelimitedPreview(decoded.text, delimiter, { inputComplete: !decoded.truncated })
+        : null,
+    [decoded, delimiter],
+  );
+  const imageUrls = useMemo(
+    () =>
+      !tooBig && kind === "image" && !isSvg
+        ? [`data:${entry.mimeType};base64,${bytesToBase64(entry.bytes)}`]
+        : null,
+    [tooBig, kind, isSvg, entry.mimeType, entry.bytes],
+  );
   const hasRenderedMode = kind === "markdown" || table !== null || isSvg;
 
   return (
@@ -611,11 +632,8 @@ function ZipEntryPreview(props: {
             msg`Previews stop at ${{ size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, m, locale) }}. Save the file to open it in another app.`,
           )}
         />
-      ) : kind === "image" && !isSvg ? (
-        <ImageGalleryView
-          urls={[`data:${entry.mimeType};base64,${bytesToBase64(entry.bytes)}`]}
-          layout={{ flex: 1 }}
-        />
+      ) : imageUrls !== null ? (
+        <ImageGalleryView urls={imageUrls} layout={{ flex: 1 }} />
       ) : decoded !== null ? (
         isSvg && rendered ? (
           <SvgFilePreview svg={decoded.text} />
