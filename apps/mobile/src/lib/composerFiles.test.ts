@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { recordRoundTrip } from "@t3tools/client-runtime/clock";
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { ImagePickerAsset } from "expo-image-picker";
 
@@ -232,6 +233,20 @@ describe("composer file attachments", () => {
         });
       },
     );
+
+    it("sends a photo as WebP over a slow link, unless resizing is off", async () => {
+      native.saved = { uri: "file:///cache/photo.webp", base64: "UklGRg==" };
+      mocks.pickMedia.mockResolvedValue({
+        canceled: false,
+        assets: [{ ...photo, fileName: "photo.jpg", mimeType: "image/jpeg" }],
+      });
+      recordRoundTrip(700);
+      const shrunk = await pickComposerImages({ existingCount: 0 });
+      const kept = await pickComposerImages({ existingCount: 0, resizeImages: false });
+      recordRoundTrip(0);
+      expect(shrunk.images).toMatchObject([{ name: "photo.webp", mimeType: "image/webp" }]);
+      expect(kept.images).toMatchObject([{ name: "photo.jpg", mimeType: "image/jpeg" }]);
+    });
 
     it.each([{ extension: "png", mimeType: "image/png", base64: ONE_PIXEL_PNG }])(
       "keeps original $extension bytes from the picker file",
