@@ -155,7 +155,7 @@ const authorize = (provider: CloudSpeechProvider, key: string) =>
     ? HttpClientRequest.setHeader("xi-api-key", key)
     : HttpClientRequest.bearerToken(Redacted.make(key));
 const OPENROUTER_CATALOG_URL =
-  "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
+  "https://openrouter.ai/api/v1/models?output_modalities=transcription";
 const isApiKey = Schema.is(CloudSpeechApiKey);
 const isModelId = Schema.is(CloudSpeechModelId);
 const sameCredential = Schema.toEquivalence(SettingsSecretValue);
@@ -275,7 +275,6 @@ function openRouterBody(model: string, audio: Uint8Array, language: string, form
       format,
     },
     ...(language !== "auto" ? { language } : {}),
-    provider: { zdr: true },
   });
 }
 
@@ -371,7 +370,7 @@ export const layer = Layer.effect(
         openrouter: Boolean(openrouter),
         elevenlabs: Boolean(elevenlabs),
       };
-      // Warm the public ZDR catalog while the user records so stopping does not wait on a cold fetch.
+      // Warm the public catalog while the user records so stopping does not wait on a cold fetch.
       if (warm === "openrouter" && keys.openrouter) {
         yield* models.pipe(Effect.ignore, Effect.forkIn(scope));
       }

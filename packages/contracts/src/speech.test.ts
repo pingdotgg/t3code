@@ -1,9 +1,28 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { EnvironmentSpeechModel } from "./speech.ts";
+import { CloudSpeechModelId, EnvironmentSpeechModel } from "./speech.ts";
 const decodeModel = Schema.decodeUnknownSync(EnvironmentSpeechModel);
 const encodeModel = Schema.encodeSync(EnvironmentSpeechModel);
+
+it.each([
+  "fish-audio/transcribe-2-pro:free",
+  "google/gemini-3.5-transcribe",
+  "openai/whisper:batch",
+])("accepts the exact cloud speech model %s", (model) => {
+  expect(Schema.is(CloudSpeechModelId)(model)).toBe(true);
+});
+
+it.each([
+  "openrouter/auto",
+  "openai/whisper:nitro",
+  "openai/whisper:floor",
+  "openai/whisper:",
+  "openai/whisper:free:batch",
+  "whisper",
+])("rejects the cloud speech model shortcut or malformed ID %s", (model) => {
+  expect(Schema.is(CloudSpeechModelId)(model)).toBe(false);
+});
 
 it.each([
   { wire: { secondsPer30s: 2.1, cpuSecondsPer30s: 5 }, expected: { cpu: 5, accelerated: 2.1 } },
