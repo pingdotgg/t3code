@@ -105,8 +105,9 @@ const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
-const TRANSCRIPT_READ_CONCURRENCY = 4;
-const TRANSCRIPT_DIR_CONCURRENCY = 4;
+// Other file operations of the server queue behind these reads for libuv's four threads.
+const TRANSCRIPT_READ_CONCURRENCY = 2;
+const TRANSCRIPT_DIR_CONCURRENCY = 1;
 const PERSIST_DEBOUNCE_MS = 2_000;
 const SUMMARY_CACHE_CAPACITY = 16;
 const PERSISTED_SUMMARY_LIMIT = 6;
@@ -379,6 +380,9 @@ export const make = Effect.gen(function* () {
   let dedupeCollisionVersion = 0;
   const dedupeKeyCounts = new Map<string, number>();
   const fileRollupCache = new WeakMap<CachedFile, Map<string, PreAggregatedFileRollup>>();
+  // Each window, time zone and filter has its own scan, and every one of them would reopen the
+  // transcripts that agents are still writing. Scans take turns reading a directory instead.
+  const scanLock = yield* Semaphore.make(1);
   // Uncached reads that other windows' scans can join until their owner publishes.
   const coldReads = new Map<
     string,
@@ -1402,7 +1406,12 @@ export const make = Effect.gen(function* () {
     mtimeMs: number,
     provider: UsageProviderKind,
     format: TranscriptUsageFormat<unknown>,
-    coldReadOwner: { readonly token: object; readonly paths: string[] },
+    coldReadOwner: {
+      readonly token: object;
+      readonly paths: string[];
+      readonly reads: Set<Promise<unknown>>;
+      readonly signal: AbortSignal;
+    },
   ): Effect.fn.Return<{
     readonly records: readonly UsageRecord[];
     readonly malformedRecords: readonly number[];
@@ -1437,6 +1446,14 @@ export const make = Effect.gen(function* () {
         ? cached.position
         : undefined;
 
+    const read = () => {
+      const { reads, signal } = coldReadOwner;
+      const reading = readTranscriptRecords(filePath, format, resumeFrom, { signal });
+      const forget = () => reads.delete(reading);
+      reads.add(reading);
+      void reading.then(forget, forget);
+      return reading;
+    };
     let joined = false;
     let parsed: Awaited<ReturnType<typeof readTranscriptRecords>>;
     if (cached === undefined) {
@@ -1453,11 +1470,11 @@ export const make = Effect.gen(function* () {
           parsed = shared;
           joined = true;
         } else {
-          // A failed shared read is retried as this scan's own read.
-          parsed = yield* Effect.promise(() => readTranscriptRecords(filePath, format));
+          // A failed or aborted shared read is retried as this scan's own read.
+          parsed = yield* Effect.promise(read);
         }
       } else {
-        const promise = readTranscriptRecords(filePath, format);
+        const promise = read();
         if (staged === undefined) {
           const evict = () => {
             if (coldReads.get(filePath)?.parsed === promise) coldReads.delete(filePath);
@@ -1478,7 +1495,7 @@ export const make = Effect.gen(function* () {
         parsed = yield* Effect.promise(() => promise);
       }
     } else {
-      parsed = yield* Effect.promise(() => readTranscriptRecords(filePath, format, resumeFrom));
+      parsed = yield* Effect.promise(read);
     }
     // A read failure is not an empty transcript: caching it under this
     // (size, mtime) would silently drop the file's usage until it changes.
@@ -1615,6 +1632,14 @@ export const make = Effect.gen(function* () {
     }
     // scanSummary aggregates the saved files, as it does for a deleted directory.
     if (fromMemory) return { ...identity, files: [] } satisfies ScannedDir;
+    yield* scanLock.takeScoped(1);
+    // Interrupting a fiber leaves its promise running, so an interrupted scan aborts its reads and
+    // waits for their files to close before the next scan's turn.
+    const reads = new Set<Promise<unknown>>();
+    yield* Effect.addFinalizer(() =>
+      Effect.forEach(reads, (read) => Effect.promise(() => read), { discard: true }),
+    );
+    const signal = yield* Effect.abortSignal;
     const { files, walked, failedPaths } = yield* Effect.promise(() =>
       listTranscriptFiles(
         presentRoots.map(({ root }) => root),
@@ -1622,7 +1647,7 @@ export const make = Effect.gen(function* () {
         fileName === undefined ? undefined : { fileName },
       ),
     );
-    const coldReadOwner = { token: {}, paths: [] as string[] };
+    const coldReadOwner = { token: {}, paths: [] as string[], reads, signal };
     const releaseColdReads = () => {
       for (const filePath of coldReadOwner.paths) {
         if (coldReads.get(filePath)?.owner === coldReadOwner.token) coldReads.delete(filePath);
@@ -1719,7 +1744,7 @@ export const make = Effect.gen(function* () {
             }
           : {}),
     } satisfies ScannedDir;
-  });
+  }, Effect.scoped);
 
   const collectDirs = Effect.fn("UsageService.collectDirs")(function* (
     { dirs, pending }: Effect.Success<ReturnType<typeof resolveTranscriptDirs>>,
@@ -1784,7 +1809,7 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
 
-    // Scan independent transcript directories concurrently with bounded concurrency; Effect.forEach preserves order.
+    // Transcript directories share scanLock, so they are scanned one by one beside the other readers.
     const [transcripts, scanDirs] = yield* Effect.all(
       [
         Effect.forEach(
