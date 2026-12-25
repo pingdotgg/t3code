@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
@@ -20,6 +21,7 @@ const state = vi.hoisted(() => ({
   settings: null as unknown as UnifiedSettings,
   canManageProviders: true,
   canWriteSettings: true,
+  policy: undefined as ManagedPolicySummary | undefined,
   searchTargetId: null as string | null,
   readEnvironmentIds: [] as string[],
   updateEnvironmentIds: [] as string[],
@@ -125,6 +127,10 @@ vi.mock(import("../../state/session"), async (original) => {
     readEnvironmentScope: scope as never,
   };
 });
+vi.mock(import("../../state/managedPolicy"), async (original) => ({
+  ...(await original()),
+  useManagedPolicy: () => state.policy,
+}));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => []) as never,
@@ -228,6 +234,7 @@ async function setup() {
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.canManageProviders = true;
   state.canWriteSettings = true;
+  state.policy = undefined;
   state.searchTargetId = null;
   state.providerAuth = null;
   state.readEnvironmentIds = [];
@@ -316,6 +323,24 @@ describe("EnvironmentProviderSettings routing", () => {
       environmentId,
       input: { instanceId, elicitationId: action.elicitationId },
     });
+  });
+
+  it("locks only the model lists the organization manages", async () => {
+    await setup();
+    state.policy = {
+      organization: "Example Corp",
+      lockedSettings: ["providerModelPreferences"],
+    } as ManagedPolicySummary;
+    await setProviders([provider()]);
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+
+    await expect.element(screen.getByText("Managed by Example Corp.")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Disable all" })).toBeDisabled();
+    await expect
+      .element(screen.getByRole("switch", { name: "Show Chosen in the model picker" }))
+      .toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Add Chosen to favorites" }));
+    expect(state.toggleFavorite).toHaveBeenCalledWith(codexId, "chosen");
   });
 
   it("lists an ACP instance once when its id is a built-in driver's default id", async () => {

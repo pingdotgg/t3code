@@ -46,7 +46,9 @@ interface ProviderModelsSectionProps {
   readonly models: ReadonlyArray<ServerProviderModel>;
   readonly customModels: ReadonlyArray<CustomModelDefinition>;
   readonly canManageCustomModels: boolean;
+  /** Whether models can be hidden and ordered. */
   readonly canWritePreferences?: boolean;
+  readonly canWriteFavorites?: boolean;
   readonly hiddenModels: ReadonlyArray<string>;
   readonly favoriteModels: ReadonlyArray<string>;
   readonly modelOrder: ReadonlyArray<string>;
@@ -68,6 +70,7 @@ export function ProviderModelsSection({
   customModels,
   canManageCustomModels,
   canWritePreferences = true,
+  canWriteFavorites = true,
   hiddenModels,
   favoriteModels,
   modelOrder,
@@ -159,16 +162,27 @@ export function ProviderModelsSection({
     setIsAdding(false);
   };
 
-  const handleRemove = (slug: string) => {
+  /** An order sent while a removal is being saved, which `modelOrder` may not show yet. */
+  const sentOrder = useRef<ReadonlyArray<string> | null>(null);
+  // Runs after the removal is saved, so it reads the lists as they are by then.
+  const forgetModel = useStableCallback((slug: string) => {
+    const order = sentOrder.current ?? modelOrder;
+    if (canWritePreferences && order.includes(slug)) {
+      onModelOrderChange(order.filter((model) => model !== slug));
+    }
+    if (canWriteFavorites && favoriteModels.includes(slug)) {
+      onFavoriteModelsChange(favoriteModels.filter((model) => model !== slug));
+    }
+  });
+  const handleRemove = async (slug: string) => {
     if (!canManageCustomModels) return;
     if (editingSlug === slug) {
       editAttemptRef.current += 1;
       setEditingSlug(null);
     }
-    void onChange(customModels.filter((entry) => entry.slug !== slug));
-    onModelOrderChange(modelOrder.filter((model) => model !== slug));
-    onFavoriteModelsChange(favoriteModels.filter((model) => model !== slug));
     setError(null);
+    sentOrder.current = null;
+    if (await onChange(customModels.filter((entry) => entry.slug !== slug))) forgetModel(slug);
   };
 
   const handleSaveEdit = async (next: CustomModelDefinition) => {
@@ -193,14 +207,16 @@ export function ProviderModelsSection({
   };
 
   const handleToggleFavorite = (slug: string) => {
-    if (!canWritePreferences) return;
+    if (!canWriteFavorites) return;
     onToggleFavorite(slug);
   };
 
   const handleMove = (slug: string, direction: -1 | 1) => {
     if (!canWritePreferences) return;
     const next = moveProviderModel(rows, slug, direction === -1 ? "up" : "down");
-    if (next !== null) onModelOrderChange(next);
+    if (next === null) return;
+    sentOrder.current = next;
+    onModelOrderChange(next);
   };
 
   const handleToggleEdit = useStableCallback((slug: string) => {
@@ -230,6 +246,7 @@ export function ProviderModelsSection({
         isFiltering={isFiltering}
         flagMissingReasoning={flagMissingReasoning}
         canWritePreferences={canWritePreferences}
+        canWriteFavorites={canWriteFavorites}
         canManageCustomModels={canManageCustomModels}
         {...rowHandlers}
       />
@@ -269,6 +286,7 @@ export function ProviderModelsSection({
               type="button"
               size="xs"
               variant="ghost-muted"
+              disabled={!canWritePreferences}
               onClick={() => {
                 setHeldPlacements(new Map());
                 onHiddenModelsChange(
@@ -284,7 +302,7 @@ export function ProviderModelsSection({
             {providerModelCounts(models, listing, m)}
           </span>
         </div>
-        {supportsCustomModels(driverKind) && !isAdding ? (
+        {supportsCustomModels(driverKind) && canManageCustomModels && !isAdding ? (
           <Button
             type="button"
             size="xs-multiline"
@@ -407,6 +425,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   isFiltering,
   flagMissingReasoning,
   canWritePreferences,
+  canWriteFavorites,
   canManageCustomModels,
   onToggleFavorite,
   onMove,
@@ -422,6 +441,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   readonly isFiltering: boolean;
   readonly flagMissingReasoning: boolean;
   readonly canWritePreferences: boolean;
+  readonly canWriteFavorites: boolean;
   readonly canManageCustomModels: boolean;
   readonly onToggleFavorite: (slug: string) => void;
   readonly onMove: (slug: string, direction: -1 | 1) => void;
@@ -452,7 +472,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           <Button
             size="icon-micro"
             variant="ghost-muted"
-            disabled={!canWritePreferences}
+            disabled={!canWriteFavorites}
             onClick={() => onToggleFavorite(model.slug)}
             aria-label={
               isFavorite

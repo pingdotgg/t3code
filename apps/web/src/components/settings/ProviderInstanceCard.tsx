@@ -62,6 +62,7 @@ import {
   type ProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 
@@ -698,6 +699,13 @@ export function ProviderInstanceCard({
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
   const managedDriverReason = managedProviderEnableDenial(managedPolicy, instance.driver);
+  const modelLocks = {
+    preferences: isManagedSettingPath(managedPolicy, `providerModelPreferences.${instanceId}`),
+    favorites: isManagedSettingPath(managedPolicy, "favorites"),
+    customModels:
+      instanceLocks?.configKeys.has("customModels") === true ||
+      isManagedSettingPath(managedPolicy, `providerInstances.${instanceId}`),
+  };
   const { copyToClipboard } = useCopyToClipboard<{ providerName: string }>({
     onCopy: ({ providerName }) => {
       toastManager.add({
@@ -1292,9 +1300,17 @@ export function ProviderInstanceCard({
                 across connected devices.
               </T>
             </p>
+            {managedPolicy && Object.values(modelLocks).some(Boolean) ? (
+              <div className="mb-3">
+                <ManagedNotice>
+                  {gt`Managed by ${{ organization: managedPolicy.organization }}.`}
+                </ManagedNotice>
+              </div>
+            ) : null}
             <ProviderModelsSection
-              canManageCustomModels={!readOnly}
-              canWritePreferences={canWriteSettings}
+              canManageCustomModels={!readOnly && !modelLocks.customModels}
+              canWritePreferences={canWriteSettings && !modelLocks.preferences}
+              canWriteFavorites={canWriteSettings && !modelLocks.favorites}
               instanceId={instanceId}
               driverKind={driverKind}
               models={modelsForDisplay}
