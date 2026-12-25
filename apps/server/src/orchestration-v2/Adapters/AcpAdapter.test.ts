@@ -3094,9 +3094,41 @@ describe("AcpAdapter", () => {
         { length: totalBytes / 64 },
         (_, i) => `${String(i + 1).padStart(8, "0")} ${"x".repeat(54)}\n`,
       ).join("");
-      assert.isAtLeast(outputs.length, 2);
-      assert.isAtMost(Math.max(...outputs.map((o) => o.length)), 320 * 1024);
+      // Chunks stream to viewers; storing each one would write the whole output again.
+      assert.lengthOf(outputs, 2);
       assert.equal(outputs.at(-1), full.slice(-320 * 1024));
+      const deltas = acp.harness.eventsOf("command_output.delta");
+      assert.deepEqual(
+        deltas.map((delta) => delta.replace === true),
+        deltas.map((_, index) => index === 0),
+      );
+      assert.equal(deltas.map((delta) => delta.chunk).join(""), full);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("stores streamed ACP command output when the turn fails", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("failedTerm.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.term("unfinished", { command: "make" }),
+              u.termChunk("unfinished", "one\n"),
+              u.termChunk("unfinished", "two\n"),
+            );
+            return yield* new EffectAcpErrors.AcpRequestError({
+              code: -32603,
+              errorMessage: "provider failed",
+            });
+          }),
+        },
+      });
+      yield* acp.thread.turn("run").pipe(Effect.exit);
+      const outputs = acp
+        .items()
+        .flatMap((i) => (i.type === "command_execution" ? [i.output ?? ""] : []));
+      assert.equal(outputs.at(-1), "one\ntwo\n");
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -109,6 +109,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
   applyAcpAgentTerminalUpdate,
+  decodeAcpAgentTerminalChunk,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
   boundedContentText,
@@ -2100,6 +2101,8 @@ interface ActiveAcpTurn {
   readonly stoppedToolCallIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  /** Running command rows. `streaming` ones hold output the stored row does not have yet. */
+  readonly liveCommandRows: Map<string, "stored" | "streaming">;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
@@ -6275,6 +6278,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return setToolOutputText(toolCall, `${toolOutputText(toolCall)}${appendOutput}`);
         };
 
+        /** A streamed terminal keeps more than a row stores; see `streamCommandOutput`. */
+        const boundStreamedOutput = (
+          context: ActiveAcpTurn,
+          toolCall: AcpToolCallState,
+        ): AcpToolCallState => {
+          if (context.liveCommandRows.get(toolCall.toolCallId) !== "streaming") return toolCall;
+          const output = unknownRecord(toolCall.data.rawOutput);
+          return output?.type === "Text" &&
+            typeof output.text === "string" &&
+            output.text.length > MAX_AGENT_TERMINAL_OUTPUT_CHARS
+            ? setToolOutputText(toolCall, output.text.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS))
+            : toolCall;
+        };
+
         const hasDeferredBackgroundWork = (
           context: ActiveAcpTurn,
           ignoreTool?: (tool: AcpToolCallState) => boolean,
@@ -6695,7 +6712,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           rawPayload?: unknown,
         ) {
           const previous = context.tools.get(incoming.toolCallId);
-          const merged = mergeToolCallState(previous, incoming);
+          const merged = boundStreamedOutput(context, mergeToolCallState(previous, incoming));
           const toolCall = flavor.normalizeToolCall?.(merged) ?? merged;
           context.tools.set(toolCall.toolCallId, toolCall);
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
@@ -7032,6 +7049,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
+            turnItem.type === "command_execution" &&
+            (turnItem.status === "running" || turnItem.status === "pending")
+          ) {
+            context.liveCommandRows.set(toolCall.toolCallId, "stored");
+          } else {
+            context.liveCommandRows.delete(toolCall.toolCallId);
+          }
+          if (
             projectedStatus === undefined &&
             flavor.subagentsOutlivingPrompt !== undefined &&
             flavor.toolMayChangeOutlivingSubagents?.(toolCall) === true &&
@@ -7041,6 +7066,41 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* reconcileOutlivingSubagents(context);
           }
           yield* rearmDeferredFinalize(context);
+        });
+
+        /**
+         * Sends a chunk to viewers of a running command row without storing the row again. Every
+         * stored update repeats the whole output, so storing each chunk grows with its square.
+         * `toolCall` holds the output so far; the row's next full update stores it.
+         */
+        const streamCommandOutput = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          toolCall: AcpToolCallState,
+          chunk: string,
+        ) {
+          const row = context.liveCommandRows.get(toolCall.toolCallId);
+          if (row === undefined) return false;
+          context.tools.set(toolCall.toolCallId, toolCall);
+          context.liveCommandRows.set(toolCall.toolCallId, "streaming");
+          yield* emitProviderEvent({
+            type: "command_output.delta",
+            driver,
+            threadId: context.input.threadId,
+            itemId: providerTurnItemId(`${context.nativeThreadId}:tool:${toolCall.toolCallId}`),
+            // The first chunk after a stored update carries what the row already showed.
+            ...(row === "streaming"
+              ? { chunk }
+              : {
+                  chunk: (
+                    textFromUnknown(toolCall.data.rawOutput) ||
+                    textFromUnknown(toolCall.data.content) ||
+                    ""
+                  ).slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                  replace: true,
+                }),
+          });
+          yield* rearmDeferredFinalize(context);
+          return true;
         });
 
         /**
@@ -7610,6 +7670,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           notification: EffectAcpSchema.SessionNotification,
         ) => Effect.Effect<boolean> = () => Effect.succeed(false);
 
+        // Later readers need only the command and exit status of an ended terminal.
+        const releaseAgentTerminalOutput = (terminalKey: string) => {
+          const terminal = agentTerminalsById.get(terminalKey);
+          if (terminal === undefined || terminal.outputBytes === 0) return;
+          agentTerminalsById.set(terminalKey, { ...terminal, output: "", outputBytes: 0 });
+        };
+
         const projectAgentTerminalUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
           context: ActiveAcpTurn | null,
@@ -7622,12 +7689,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return false;
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
+          const before = agentTerminalsById.get(terminalKey);
+          const next = applyAcpAgentTerminalUpdate(before, update);
           agentTerminalsById.set(terminalKey, next);
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
-          if (context === null || notification.sessionId !== context.nativeThreadId) return true;
+          if (context === null || notification.sessionId !== context.nativeThreadId) {
+            if (next.exitStatus !== undefined) releaseAgentTerminalOutput(terminalKey);
+            return true;
+          }
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)
@@ -7639,9 +7710,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const projectedToolCallIds = linked
             ? [...embeddedToolCallIds]
             : [`acp-agent-terminal:${update.terminalId}`];
-          const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+          const chunk =
+            update.sessionUpdate === "terminal_output_chunk" && next.exitStatus === undefined
+              ? decodeAcpAgentTerminalChunk(before, update)
+              : undefined;
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
+            // It ended in an earlier turn, which has its row; its output is no longer held.
+            if (existing === undefined && before?.exitStatus !== undefined) continue;
+            if (
+              chunk !== undefined &&
+              existing !== undefined &&
+              (yield* streamCommandOutput(context, setToolOutputText(existing, next.output), chunk))
+            ) {
+              continue;
+            }
             const seeded: AcpToolCallState =
               existing ??
               ({
@@ -7661,7 +7744,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: (linked ? existing?.status : undefined) ?? status,
                   ...(next.command === undefined ? {} : { command: next.command }),
                 },
-                output,
+                next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
               ),
             );
           }
@@ -8241,8 +8324,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     }
                   : stored;
                 // Text chunks extend the content list so a later content replacement still shows.
-                yield* emitTool(
-                  context,
+                const next =
                   text === undefined
                     ? previous
                     : update.content.type === "content" && previous.data.rawOutput === undefined
@@ -8258,8 +8340,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             previous,
                             `${textFromUnknown(previous.data.content) ?? ""}${text}`,
                           )
-                        : appendToolOutputText(previous, text),
-                );
+                        : appendToolOutputText(previous, text);
+                if (
+                  text === undefined ||
+                  namesPaths ||
+                  !(yield* streamCommandOutput(context, next, text))
+                ) {
+                  yield* emitTool(context, next);
+                }
               }
               break;
             }
@@ -10714,6 +10802,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               discard: true,
             });
           }
+          // A failed turn's commands, and ones that outlive the turn, get no later update here.
+          for (const [toolCallId, row] of context.liveCommandRows) {
+            const tool = context.tools.get(toolCallId);
+            if (row !== "streaming" || tool === undefined) continue;
+            context.toolUpdatesSkipped.set(toolCallId, TOOL_UPDATE_PERSIST_EVERY);
+            yield* emitTool(context, tool);
+          }
+          // Until now, a late chunk or repeated update could still rewrite the turn's row.
+          for (const [terminalKey, terminal] of agentTerminalsById) {
+            if (terminal.exitStatus !== undefined) releaseAgentTerminalOutput(terminalKey);
+          }
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
           yield* closeTextStreams(context);
@@ -12296,6 +12395,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stoppedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
+              liveCommandRows: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
               pendingSubagentNotifications: new Map(),
