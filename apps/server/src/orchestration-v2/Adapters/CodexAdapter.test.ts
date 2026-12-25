@@ -703,6 +703,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
+    readonly refreshUsage?: CodexAdapter.CodexAdapterOptions["refreshUsage"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
     readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
@@ -738,6 +739,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
+    ...(options.refreshUsage === undefined ? {} : { refreshUsage: options.refreshUsage }),
     ...(options.models === undefined ? {} : { models: options.models }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
@@ -4464,6 +4466,23 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       resetAt: allowanceResetAt,
     },
     {
+      name: "credits-cover-account",
+      account: {
+        ...exhaustedAllowance,
+        credits: { hasCredits: true, unlimited: false },
+        spendControlReached: false,
+      },
+      notifiesCredits: true,
+      expectedClass: "provider_error" as const,
+    },
+    {
+      name: "account-read-omits-credits",
+      account: { ...exhaustedAllowance, spendControlReached: false },
+      notifiesCredits: true,
+      expectedClass: "usage_limit" as const,
+      resetAt: allowanceResetAt,
+    },
+    {
       name: "quota-message",
       details: "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.",
       expectedClass: "usage_limit" as const,
@@ -4481,11 +4500,29 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           ? testCase.details
           : "exceeded retry limit, last status: 429 Too Many Requests";
       const readsAccount = "account" in testCase;
+      const usageRefreshed = yield* Deferred.make<void>();
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: `retry-stall-${testCase.name}`,
+        refreshUsage: () => Deferred.succeed(usageRefreshed, undefined).pipe(Effect.asVoid),
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
+              if ("notifiesCredits" in testCase) {
+                yield* controller.emitNotification("account/rateLimits/updated", {
+                  rateLimits: {
+                    ...exhaustedAllowance,
+                    credits: { hasCredits: true, unlimited: false },
+                    spendControlReached: null,
+                    rateLimitReachedType: "workspace_member_credits_depleted",
+                    individualLimit: {
+                      limit: "10",
+                      used: "10",
+                      remainingPercent: 0,
+                      resetsAt: 2_000_100_000,
+                    },
+                  },
+                });
+              }
               yield* controller.emitError({
                 threadId,
                 turnId,
@@ -4537,6 +4574,27 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         controller.requests().some((r) => r.method === "account/rateLimits/read"),
         readsAccount,
       );
+      if (testCase.expectedClass === "provider_error") yield* Deferred.await(usageRefreshed);
+      else assert.isFalse(yield* Deferred.isDone(usageRefreshed));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("checks the account once when credits run out past a used-up plan window", () =>
+    Effect.gen(function* () {
+      let refreshes = 0;
+      const { controller } = yield* openCodexHarness({
+        scenario: "credits-run-out",
+        refreshUsage: () => Effect.sync(() => void refreshes++),
+      });
+      const report = (hasCredits: boolean) =>
+        controller.emitNotification("account/rateLimits/updated", {
+          rateLimits: { ...exhaustedAllowance, credits: { hasCredits, unlimited: false } },
+        });
+      yield* report(true);
+      assert.equal(refreshes, 0);
+      yield* report(false);
+      yield* report(false);
+      assert.equal(refreshes, 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

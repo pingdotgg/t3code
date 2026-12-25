@@ -219,6 +219,7 @@ function reconcileQuota(
   const { model } = hold;
   let next: QuotaHold | undefined = hold;
   let confirmedAt = hold.at;
+  let onCredits = false;
   for (const provider of reports) {
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
@@ -235,7 +236,14 @@ function reconcileQuota(
       typeof model !== "string" &&
       provider.driver === "opencode" &&
       usageLimits.credentialFingerprint?.startsWith("workspace:");
-    if (!workspace && !usageLimits.windows.length) continue;
+    if (!workspace && !usageLimits.windows.length && !usageLimits.continuesOnCredits) {
+      // A newer full probe without cover cancels an older one's.
+      if (onCredits && !provider.partial && !usageLimits.unavailable) {
+        next = hold;
+        onCredits = false;
+      }
+      continue;
+    }
     const confirmed =
       !provider.partial &&
       (!usageLimits.unavailable || (workspace && usageLimits.unavailable.reason === "unsupported"));
@@ -247,6 +255,9 @@ function reconcileQuota(
               ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
               : candidate.id === model.id,
           );
+    if (!provider.partial) onCredits = usageLimits.continuesOnCredits === true;
+    // A tick carries no credit answer, so the last full probe's stands.
+    else if (onCredits) continue;
     // A workspace lists its Go plan and all budgets. A gateway needs an explicit refill.
     if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
@@ -546,7 +557,10 @@ const make = Effect.gen(function* () {
           (a.usageLimits?.checkedAt ?? "").localeCompare(b.usageLimits?.checkedAt ?? ""),
         );
       const full = current.findLastIndex(
-        (p) => p.usageLimits?.windows.length && !p.partial && !p.usageLimits.unavailable,
+        (p) =>
+          (p.usageLimits?.windows.length || p.usageLimits?.continuesOnCredits) &&
+          !p.partial &&
+          !p.usageLimits.unavailable,
       );
       latest.set(key, full > 0 ? current.slice(full) : current);
     }

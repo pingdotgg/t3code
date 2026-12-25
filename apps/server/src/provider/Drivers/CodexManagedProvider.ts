@@ -358,6 +358,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     create: ({ createCodexAdapter }) =>
       createCodexAdapter(input, {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        refreshUsage: () => snapshot.refreshUsage?.() ?? Effect.void,
         models,
         resolveRuntime: runtime.resolve,
         skillNamesByCwd,

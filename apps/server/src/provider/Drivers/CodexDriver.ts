@@ -321,6 +321,7 @@ export const CodexDriver: ProviderDriver<
           },
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            refreshUsage: () => snapshot.refreshUsage?.() ?? Effect.void,
             usageLogin: () => login,
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),

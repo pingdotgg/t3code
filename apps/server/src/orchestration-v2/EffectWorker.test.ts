@@ -12,8 +12,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -24,12 +26,16 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
+import { makeProviderRegistryMock } from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -195,6 +201,111 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect("a held Codex launch starts once a limits check shows spendable credits", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("codex");
+    const now = yield* DateTime.now;
+    const reset = DateTime.add(now, { hours: 2 });
+    const probed = (minutes: number, hasCredits: boolean): ServerProvider => {
+      const checkedAt = DateTime.formatIso(DateTime.add(now, { minutes }));
+      return {
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt,
+        models: [],
+        slashCommands: [],
+        skills: [],
+        usageLimits: codexRateLimitsToLimits({
+          checkedAt,
+          snapshot: {
+            limitId: "codex",
+            primary: {
+              usedPercent: 100,
+              resetsAt: DateTime.toEpochMillis(reset) / 1000,
+              windowDurationMins: 300,
+            },
+            credits: { hasCredits, unlimited: false },
+            spendControlReached: false,
+            rateLimitReachedType: "rate_limit_reached",
+          },
+        }),
+      };
+    };
+    const providers = yield* SubscriptionRef.make<ReadonlyArray<ServerProvider>>([
+      probed(0, false),
+    ]);
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      yield* launches.observe(instanceId, {
+        id: TurnItemId.make("limited"),
+        providerThreadId,
+        startedAt: now,
+        updatedAt: now,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: "usageLimitExceeded",
+          message: "Usage limit reached",
+          retryable: false,
+          resetAt: DateTime.formatIso(reset),
+        },
+      });
+      const held = yield* launches
+        .acquire(instanceId, threadId, RunAttemptId.make("held"), {
+          capacity: 1,
+          release: Effect.void,
+        })
+        .pipe(
+          Effect.flatMap(({ valid }) => valid),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+      yield* TestClock.adjust("1 minute");
+      yield* SubscriptionRef.set(providers, [probed(1, false)]);
+      yield* TestClock.adjust("1 minute");
+      assert.isUndefined(held.pollUnsafe());
+
+      // A tick after the check still shows the used-up window, but says nothing about credits.
+      const covered = probed(2, true);
+      yield* SubscriptionRef.set(providers, [
+        {
+          ...covered,
+          usageLimits: applyUsageLimitsUpdate({
+            previous: covered.usageLimits,
+            checkedAt: DateTime.formatIso(DateTime.add(now, { minutes: 3 })),
+            update: {
+              windows: covered.usageLimits!.windows.map((window) => ({
+                ...window,
+                resetsAt: DateTime.formatIso(DateTime.add(reset, { minutes: 1 })),
+              })),
+            },
+          }),
+        },
+      ]);
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(held.pollUnsafe(), Exit.succeed(true));
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provide(ProviderInstanceRegistry.layerEmpty),
+          Layer.provide(
+            Layer.succeed(ProviderRegistry.ProviderRegistry, {
+              ...makeProviderRegistryMock([]),
+              getProviders: SubscriptionRef.get(providers),
+              streamChanges: SubscriptionRef.changes(providers),
+            }),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped),
 );
 
 const lockedIndexMessage =

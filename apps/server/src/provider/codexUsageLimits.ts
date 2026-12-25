@@ -27,6 +27,12 @@ export interface CodexRateLimitSnapshot {
     readonly remainingPercent: number;
     readonly resetsAt: number;
   } | null;
+  readonly credits?: {
+    readonly hasCredits: boolean;
+    readonly unlimited: boolean;
+    readonly balance?: string | null;
+  } | null;
+  readonly spendControlReached?: boolean | null;
 }
 
 export interface CodexResetCreditsSummary {
@@ -55,6 +61,20 @@ function kindForDuration(mins: number): ServerProviderUsageWindow["kind"] {
 
 function labelForKind(kind: ServerProviderUsageWindow["kind"]): string {
   return kind === "session" ? "Session" : kind === "weekly" ? "Weekly" : "Monthly";
+}
+
+/** Codex must say that spending is open: ticks report spend control as null, meaning unknown. */
+function codexContinuesOnCredits(snapshot: CodexRateLimitSnapshot): boolean {
+  const { credits, individualLimit } = snapshot;
+  return (
+    // A model-specific snapshot says nothing about the main allowance.
+    (!snapshot.limitId || snapshot.limitId === "codex") &&
+    credits != null &&
+    (credits.unlimited || (credits.hasCredits && !(Number(credits.balance ?? NaN) <= 0))) &&
+    snapshot.spendControlReached === false &&
+    !snapshot.rateLimitReachedType?.startsWith("workspace_") &&
+    !(individualLimit && individualLimit.remainingPercent <= 0)
+  );
 }
 
 /** primary/secondary are positions; without windowDurationMins, paid plans use 5-hour/weekly windows and Free/Go use monthly. */
@@ -124,12 +144,14 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const snapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
+  const windows = codexRateLimitsToWindows(snapshot);
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
       windows,
     }),
+    ...(codexContinuesOnCredits(snapshot) ? { continuesOnCredits: true } : {}),
     ...(resetCredits ? { resetCredits } : {}),
   };
 }
@@ -184,13 +206,14 @@ export function mergeCodexRateLimits(
     ...(update.primary !== undefined ? { primary: update.primary } : {}),
     ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
     ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
+    ...(update.credits !== undefined ? { credits: update.credits } : {}),
+    ...(update.spendControlReached !== undefined
+      ? { spendControlReached: update.spendControlReached }
+      : {}),
   };
 }
 
-export function activeCodexUsageLimit(
-  snapshot: CodexRateLimitSnapshot | undefined,
-  now?: DateTime.Utc,
-) {
+function exhaustedPlanLimit(snapshot: CodexRateLimitSnapshot | undefined, now?: DateTime.Utc) {
   if (!snapshot) return undefined;
   const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
   let resetAt: string | undefined;
@@ -206,10 +229,33 @@ export function activeCodexUsageLimit(
   return resetAt === undefined ? undefined : { resetAt };
 }
 
+/** The account has no credits left to pay past a used-up plan window. */
+export function codexCreditsRanOut(snapshot: CodexRateLimitSnapshot | undefined): boolean {
+  const credits = snapshot?.credits;
+  return (
+    credits != null &&
+    !credits.unlimited &&
+    (!credits.hasCredits || Number(credits.balance ?? NaN) <= 0) &&
+    exhaustedPlanLimit(snapshot) !== undefined
+  );
+}
+
+/** The limit that blocks the account now; none while credits pay past its plan windows. */
+export function activeCodexUsageLimit(
+  snapshot: CodexRateLimitSnapshot | undefined,
+  now: DateTime.Utc,
+) {
+  return snapshot && codexContinuesOnCredits(snapshot)
+    ? undefined
+    : exhaustedPlanLimit(snapshot, now);
+}
+
+/** When the plan windows reopen after a confirmed usage-limit failure, whatever credits remain. */
 export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
+  now?: DateTime.Utc,
 ): string | null {
-  return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
+  return exhaustedPlanLimit(snapshot, now)?.resetAt ?? null;
 }
 
 const CODEX_RESET_TEXT =
