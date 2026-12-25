@@ -233,14 +233,14 @@ export async function addProjectToMachine(
           },
           { label: "Copy file to machine", reportFailure: false },
         );
-      // A nested project opens at its subdirectory, the only folder a write may use, unless the
-      // target lacks that directory and the project opened at the repository root instead.
+      const { cwd } = started.value;
       let written = await write(
-        input.subdirectory ? `${started.value.cwd}/${input.subdirectory}` : started.value.cwd,
+        input.subdirectory ? `${cwd}/${input.subdirectory}` : cwd,
         read.relativePath,
       );
+      // The project stays at the repository root when the clone lacks the subdirectory.
       if (written._tag === "Failure" && input.subdirectory) {
-        const atRoot = await write(started.value.cwd, `${input.subdirectory}/${read.relativePath}`);
+        const atRoot = await write(cwd, `${input.subdirectory}/${read.relativePath}`);
         if (atRoot._tag === "Success") written = atRoot;
       }
       if (written._tag === "Failure")
