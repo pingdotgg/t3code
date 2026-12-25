@@ -63,6 +63,7 @@ import {
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import { runOutcome } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -960,7 +961,7 @@ it.effect(
   "waitForThread answers for a finished run while a restart reruns an earlier run's command",
   () =>
     Effect.gen(function* () {
-      const { threads, sink, recovery, now, thread, providerThreadId, later } =
+      const { threads, sink, recovery, now, thread, providerThreadId, awaiting, later } =
         yield* awaitedCommandBeforeLaterRun;
       yield* recovery.reconcile("startup");
       yield* sink.commitCommand({
@@ -1003,6 +1004,50 @@ it.effect(
         timedOut: false,
         resultRun: later.id,
       });
+      expect(runOutcome(waited.resultRun!)).toBe("completed");
+
+      // The rerun command finishes and wakes the agent, which reports for the earlier run.
+      const wake = makeRun(thread.id, RunId.make("wake"), now, { ordinal: 4, providerThreadId });
+      yield* sink.write({
+        events: [
+          runEvent(
+            "run:continuation:done",
+            "run.updated",
+            makeRun(thread.id, RunId.make("continuation"), now, {
+              ordinal: 3,
+              providerThreadId,
+              restartContinuationOfRunId: later.id,
+            }),
+          ),
+          runEvent("run:wake", "run.created", wake),
+          messageUpdatedEvent(
+            "message:wake",
+            makeMessage(thread.id, wake.userMessageId, now, {
+              role: "user",
+              runId: wake.id,
+              notification: {
+                source: { kind: "background_task" },
+                outcome: "completed",
+                summary: "Build finished",
+              },
+            }),
+          ),
+        ],
+      });
+      const resultFor = (runId: RunId) =>
+        threads
+          .waitForThread({
+            threadId: thread.id,
+            projectId: thread.projectId,
+            runId,
+            untilDelegatedWorkSettled: true,
+            timeoutMs: 1000,
+          })
+          .pipe(Effect.map(({ resultRun }) => resultRun?.id));
+      expect([yield* resultFor(later.id), yield* resultFor(awaiting.id)]).toEqual([
+        later.id,
+        wake.id,
+      ]);
     }).pipe(Effect.provide(makeLayer())),
 );
 

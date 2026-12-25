@@ -387,6 +387,19 @@ export function carriesAwaitedWorkOf(
   );
 }
 
+/**
+ * The runs whose work the continuation of `source` carries on. Lost work is recorded on the
+ * thread's latest run, so a completed source can be linked only to restart an earlier run's work.
+ */
+export function restartContinuedRunIds(
+  source: Pick<OrchestrationV2Run, "id" | "status" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  const owners = (source.restartCancelledBackgroundWork ?? [])
+    .filter(isAwaitedWork)
+    .map((work) => work.runId ?? source.id);
+  return source.status === "completed" && owners.length > 0 ? owners : [source.id, ...owners];
+}
+
 export function runOutcome(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
 ): OrchestrationV2Run["status"] {
