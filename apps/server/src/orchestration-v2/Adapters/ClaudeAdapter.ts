@@ -5109,129 +5109,96 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
         );
 }
 
-// Same bound as stored file-change diffs: the prompt is persisted and sent on every snapshot.
-const MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH = 32_768;
-// The prompt is built synchronously before approval, so bound the diff instead of blocking the server.
-const MAX_FILE_CHANGE_APPROVAL_DIFF_EDIT_LENGTH = 2_000;
-const MAX_FILE_CHANGE_APPROVAL_DIFF_TIME_MS = 100;
+// The prompt is persisted and sent on every snapshot while the card waits.
+const MAX_PROPOSED_FILE_CHANGE_LENGTH = 32_768;
+// The diff runs synchronously, so bound it instead of blocking the server.
+const MAX_PROPOSED_DIFF_EDIT_LENGTH = 2_000;
+const MAX_PROPOSED_DIFF_TIME_MS = 100;
 
-const ClaudeFileEditApprovalInput = Schema.Struct({
-  file_path: Schema.String,
-  old_string: Schema.String,
-  new_string: Schema.String,
-  replace_all: Schema.optional(Schema.Boolean),
-});
-const ClaudeFileWriteApprovalInput = Schema.Struct({
-  file_path: Schema.String,
-  content: Schema.String,
-});
-const decodeClaudeFileEditApprovalInput = Schema.decodeUnknownOption(ClaudeFileEditApprovalInput);
-const decodeClaudeFileWriteApprovalInput = Schema.decodeUnknownOption(ClaudeFileWriteApprovalInput);
+const decodeClaudeEditInput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    file_path: Schema.String,
+    old_string: Schema.String,
+    new_string: Schema.String,
+    replace_all: Schema.optional(Schema.Boolean),
+  }),
+);
+const decodeClaudeWriteInput = Schema.decodeUnknownOption(
+  Schema.Struct({ file_path: Schema.String, content: Schema.String }),
+);
 
-// The approval card is shown before the tool result, so the diff has to come from the tool input.
-function claudeFileChangeApprovalPrompt(
-  toolName: string,
-  input: ClaudeNativeToolInput,
-): string | undefined {
-  const normalizedName = classifyClaudeNativeTool(toolName).normalizedName;
-  if (normalizedName !== "edit" && normalizedName !== "write") return undefined;
-  const value = input.type === "record" ? input.value : undefined;
-  if (value === undefined) return undefined;
+function boundProposedFileChange(text: string): string {
+  if (text.length <= MAX_PROPOSED_FILE_CHANGE_LENGTH) return text;
   const notice = (omitted: number) =>
     `\n… ${omitted.toLocaleString("en-US")} more characters are not shown`;
-  const bound = (text: string) => {
-    if (text.length <= MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH) return text;
-    // The notice counts toward the cap: reserve room for it at the largest count it can show.
-    const kept = withoutTrailingHighSurrogate(
-      text.slice(0, MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH - notice(text.length).length),
-    );
-    return `${kept}${notice(text.length - kept.length)}`;
-  };
-  if (normalizedName === "write") {
-    const decoded = decodeClaudeFileWriteApprovalInput(value);
-    // Write can replace an existing file: its new body is the preview, not a diff from an empty file.
-    return Option.isSome(decoded)
-      ? bound(
-          `Write replaces ${decoded.value.file_path} with:\n${
-            decoded.value.content.length > 0 ? decoded.value.content : "(empty file)"
-          }`,
-        )
-      : undefined;
-  }
-  const decoded = decodeClaudeFileEditApprovalInput(value);
-  if (Option.isNone(decoded)) return undefined;
-  const { file_path, replace_all } = decoded.value;
-  const scope = replace_all === true ? "Every occurrence of the removed text is replaced.\n" : "";
-  const patch = claudeEditPatch(decoded.value);
-  if (patch === undefined) {
-    return bound(
-      `${scope}Edit changes ${file_path}:\n… preview unavailable because the change is too large to show`,
-    );
-  }
-  if (patch.hunks.length === 0) return undefined;
-  return bound(`${scope}${formatPatch(patch, FILE_HEADERS_ONLY)}`);
+  // The notice counts toward the cap: reserve room for it at the largest count it can show.
+  const kept = withoutTrailingHighSurrogate(
+    text.slice(0, MAX_PROPOSED_FILE_CHANGE_LENGTH - notice(text.length).length),
+  );
+  return `${kept}${notice(text.length - kept.length)}`;
 }
 
-// Edit's old_string and new_string are fragments, not whole files. Diff them as if a line break
-// followed each, as it usually does in the file: an unchanged last line stays context, and a
-// line break the edit adds or removes still shows.
-function claudeEditPatch(edit: {
-  readonly file_path: string;
-  readonly old_string: string;
-  readonly new_string: string;
-}) {
+// Every line of a Write's body is added, so the patch needs no diff.
+function claudeWritePatch(filePath: string, content: string): string | undefined {
+  if (content.length === 0 || content.length > MAX_PROPOSED_FILE_CHANGE_LENGTH) return undefined;
+  const lines = content.split("\n");
+  const endsWithNewline = lines.at(-1) === "";
+  if (endsWithNewline) lines.pop();
+  const body = lines.map((line) => `+${line}\n`).join("");
+  return `--- ${filePath}\n+++ ${filePath}\n@@ -0,0 +1,${lines.length} @@\n${body}${
+    endsWithNewline ? "" : "\\ No newline at end of file\n"
+  }`;
+}
+
+/** The change an Edit or Write asks to make, for the approval card (`prompt`) and the Diff panel. */
+function claudeProposedFileChange(
+  toolName: string,
+  input: ClaudeNativeToolInput,
+): { readonly prompt: string; readonly diffStr: string | undefined } | undefined {
+  if (input.type !== "record") return undefined;
+  const { normalizedName } = classifyClaudeNativeTool(toolName);
+  if (normalizedName === "write") {
+    const write = Option.getOrUndefined(decodeClaudeWriteInput(input.value));
+    if (write === undefined) return undefined;
+    // Write can replace an existing file, which is not read here, so the card shows the new body.
+    return {
+      prompt: boundProposedFileChange(
+        `Write replaces ${write.file_path} with:\n${write.content || "(empty file)"}`,
+      ),
+      diffStr: claudeWritePatch(write.file_path, write.content),
+    };
+  }
+  if (normalizedName !== "edit") return undefined;
+  const edit = Option.getOrUndefined(decodeClaudeEditInput(input.value));
+  if (edit === undefined) return undefined;
+  // old_string and new_string are fragments, not whole files. Diff them as if a line break
+  // followed each, as it usually does in the file: an unchanged last line stays context, and a
+  // line break the edit adds or removes still shows.
   const eol = `${edit.old_string}${edit.new_string}`.includes("\r\n") ? "\r\n" : "\n";
   const lines = (text: string) => (text.length === 0 ? text : `${text}${eol}`);
-  return structuredPatch(
+  const patch = structuredPatch(
     edit.file_path,
     edit.file_path,
     lines(edit.old_string),
     lines(edit.new_string),
     undefined,
     undefined,
-    {
-      maxEditLength: MAX_FILE_CHANGE_APPROVAL_DIFF_EDIT_LENGTH,
-      timeout: MAX_FILE_CHANGE_APPROVAL_DIFF_TIME_MS,
-    },
+    { maxEditLength: MAX_PROPOSED_DIFF_EDIT_LENGTH, timeout: MAX_PROPOSED_DIFF_TIME_MS },
   );
-}
-
-// Every line of a Write's body is added, so the patch needs no diff.
-function claudeWritePatch(filePath: string, content: string): string | undefined {
-  if (content.length === 0 || content.length > MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH) {
-    return undefined;
+  const scope =
+    edit.replace_all === true ? "Every occurrence of the removed text is replaced.\n" : "";
+  if (patch === undefined) {
+    return {
+      prompt: `${scope}Edit changes ${edit.file_path}:\n… preview unavailable because the change is too large to show`,
+      diffStr: undefined,
+    };
   }
-  const lines = content.split("\n");
-  const endsWithNewline = lines.at(-1) === "";
-  if (endsWithNewline) lines.pop();
-  const body = lines.map((line) => `+${line}\n`).join("");
-  const text = `--- ${filePath}\n+++ ${filePath}\n@@ -0,0 +1,${lines.length} @@\n${body}${
-    endsWithNewline ? "" : "\\ No newline at end of file\n"
-  }`;
-  return text.length <= MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH ? text : undefined;
-}
-
-// Before the tool runs, Open diff has only the tool input: give the Diff panel the proposed change.
-function claudePendingFileChangeDiff(
-  toolName: string,
-  input: ClaudeNativeToolInput,
-): string | undefined {
-  const normalizedName = classifyClaudeNativeTool(toolName).normalizedName;
-  if (input.type !== "record") return undefined;
-  if (normalizedName === "write") {
-    const write = decodeClaudeFileWriteApprovalInput(input.value);
-    // The current file is not read here, so a Write shows its new body as added lines.
-    return Option.isSome(write)
-      ? claudeWritePatch(write.value.file_path, write.value.content)
-      : undefined;
-  }
-  if (normalizedName !== "edit") return undefined;
-  const edit = decodeClaudeFileEditApprovalInput(input.value);
-  if (Option.isNone(edit)) return undefined;
-  const patch = claudeEditPatch(edit.value);
-  if (patch === undefined || patch.hunks.length === 0) return undefined;
-  const text = formatPatch(patch, FILE_HEADERS_ONLY);
-  return text.length <= MAX_FILE_CHANGE_APPROVAL_PROMPT_LENGTH ? text : undefined;
+  if (patch.hunks.length === 0) return undefined;
+  const diffStr = formatPatch(patch, FILE_HEADERS_ONLY);
+  return {
+    prompt: boundProposedFileChange(`${scope}${diffStr}`),
+    diffStr: diffStr.length <= MAX_PROPOSED_FILE_CHANGE_LENGTH ? diffStr : undefined,
+  };
 }
 
 const isClaudeCommandResult = Schema.is(
@@ -9268,6 +9235,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             : { model: input.context.executedModel }),
         });
 
+        // Set only while an approval card waits, so an edit that never asks costs no diff.
+        const proposedDiffsByToolUseId = new Map<string, string>();
+
         const buildToolCallArtifacts = (input: {
           readonly context: ActiveClaudeTurnContext | null;
           readonly nativeItemId: string;
@@ -9402,12 +9372,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             itemType === "command_execution" && input.status === "failed"
               ? claudeCommandExitCode(outputText)
               : undefined;
-          const pendingFileChangeDiff =
-            itemType === "file_change" &&
-            outputText.length === 0 &&
-            ["pending", "running", "waiting"].includes(input.status)
-              ? claudePendingFileChangeDiff(input.toolName, input.toolInput)
-              : undefined;
+          const fileChangeDiff =
+            outputText.length > 0
+              ? outputText
+              : input.status === "running"
+                ? proposedDiffsByToolUseId.get(input.nativeItemId)
+                : undefined;
           const turnItem: OrchestrationV2TurnItem =
             itemType === "command_execution"
               ? {
@@ -9428,11 +9398,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       input.classification.normalizedName,
                       input.output,
                     ),
-                    ...(outputText.length > 0
-                      ? { diffStr: outputText }
-                      : pendingFileChangeDiff === undefined
-                        ? {}
-                        : { diffStr: pendingFileChangeDiff }),
+                    ...(fileChangeDiff === undefined ? {} : { diffStr: fileChangeDiff }),
                   }
                 : itemType === "web_search"
                   ? {
@@ -10888,10 +10854,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               streamed: input.streamed === true && existing.streamed === true,
             };
             toolCallsFor(input.context, presented).set(input.nativeItemId, presented);
-            // The complete input still updates the row: it carries the pending diff for the Diff panel.
             if (
               !addsPresentation &&
-              presented.streamed === true &&
               presented.classification.itemType === "file_change" &&
               fileNameFromClaudeTool(existing.toolName, existing.input, "running") ===
                 fileNameFromClaudeTool(presented.toolName, presented.input, "running")
@@ -11004,6 +10968,36 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           childRootNodeId: subagent.childRootNodeId,
           nextOrdinal: () => ++subagent.nextChildItemOrdinal,
           toolCalls: subagentToolCalls,
+        });
+
+        /** Gives a running file change row the proposed patch; a row not there yet starts with it. */
+        const showProposedDiff = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          nativeItemId: string,
+          diffStr: string,
+        ) {
+          proposedDiffsByToolUseId.set(nativeItemId, diffStr);
+          const toolCall = findToolCall(context, nativeItemId);
+          if (toolCall === undefined) return;
+          yield* emitToolCallArtifacts(
+            buildToolCallArtifacts({
+              context,
+              nativeItemId,
+              toolName: toolCall.toolName,
+              classification: toolCall.classification,
+              toolInput: toolCall.input,
+              threadId: toolCall.threadId,
+              runId: toolCall.runId,
+              rootNodeId: toolCall.rootNodeId,
+              parentNodeId: toolCall.parentNodeId,
+              ordinal: toolCall.ordinal,
+              output: NO_CLAUDE_NATIVE_TOOL_OUTPUT,
+              status: "running",
+              startedAt: toolCall.startedAt,
+              updatedAt: yield* DateTime.now,
+              presentation: toolCall.presentation,
+            }),
+          );
         });
 
         const startSubagentToolCall = (
@@ -16058,10 +16052,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           const requestKind = providerRequestKindFromClaudeTool(toolName);
-          const fileChangePrompt =
-            requestKind === "file-change"
-              ? claudeFileChangeApprovalPrompt(toolName, nativeToolInput)
-              : undefined;
+          const proposedChange = claudeProposedFileChange(toolName, nativeToolInput);
           // The user approves the change itself; Claude's title and description only summarize it.
           const command = inputRecordValue(nativeToolInput, "command");
           const summaryPrompt =
@@ -16071,7 +16062,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             summarizeClaudeToolRequest(toolName, nativeToolInput);
           const prompt =
             (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
-            fileChangePrompt ??
+            proposedChange?.prompt ??
             summaryPrompt;
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
@@ -16097,6 +16088,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
             return updated;
           });
+          if (proposedChange?.diffStr !== undefined) {
+            yield* showProposedDiff(context, nativeRequestId, proposedChange.diffStr);
+          }
           yield* Effect.all(
             [
               emitProviderEvent({
@@ -16125,12 +16119,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return updated;
               }),
             ),
+            Effect.ensuring(Effect.sync(() => proposedDiffsByToolUseId.delete(nativeRequestId))),
           );
           // An answered card keeps only the summary: the change itself stays on the file change row.
           // Cards the server closes without the adapter (restart recovery, session release, turn
           // end, archive) keep the full preview until it moves out of `prompt` into its own field.
           const answered =
-            prompt === fileChangePrompt && artifacts.turnItem.type === "approval_request"
+            proposedChange !== undefined && artifacts.turnItem.type === "approval_request"
               ? { ...artifacts, turnItem: { ...artifacts.turnItem, prompt: summaryPrompt } }
               : undefined;
           if (!(yield* Deferred.isDone(decision))) {

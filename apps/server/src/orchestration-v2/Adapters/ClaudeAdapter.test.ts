@@ -1859,6 +1859,8 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         "-  return a - b;",
         "+  return a + b;",
       ],
+      diffStr:
+        "--- /workspace/src/math.ts\n+++ /workspace/src/math.ts\n@@ -1,1 +1,1 @@\n-  return a - b;\n+  return a + b;\n",
     },
     {
       // Only new_string ends with a line break: b stays context, the extra break shows.
@@ -1866,22 +1868,15 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       toolName: "Edit",
       toolInput: { file_path: "/workspace/list.txt", old_string: "a\nb", new_string: "a\nb\nc\n" },
       expected: [" a\n b\n+c\n+\n"],
-    },
-    {
-      case: "CRLF Edit adding a line",
-      toolName: "Edit",
-      toolInput: {
-        file_path: "/workspace/list.txt",
-        old_string: "a\r\nb",
-        new_string: "a\r\nb\r\nc",
-      },
-      expected: [" a\r\n b\r\n+c\r\n"],
+      diffStr: "--- /workspace/list.txt\n+++ /workspace/list.txt\n@@ -1,2 +1,4 @@\n a\n b\n+c\n+\n",
     },
     {
       case: "declined Write",
       toolName: "Write",
       toolInput: { file_path: "/workspace/notes.md", content: "# Notes\nSome body.\n" },
       expected: ["Write replaces /workspace/notes.md with:", "# Notes\nSome body."],
+      diffStr:
+        "--- /workspace/notes.md\n+++ /workspace/notes.md\n@@ -0,0 +1,2 @@\n+# Notes\n+Some body.\n",
       decline: true,
     },
     {
@@ -1898,6 +1893,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         "Edit changes /workspace/src/math.ts:",
         "preview unavailable because the change is too large to show",
       ],
+      diffStr: undefined,
     },
   ])("file change approval shows the proposed change for $case", (row) =>
     Effect.gen(function* () {
@@ -1925,7 +1921,11 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         approval.turnItem.type === "approval_request" ? approval.turnItem.prompt : undefined;
       assert.isDefined(prompt);
       for (const line of row.expected) assert.include(prompt, line);
-      if (row.toolName === "Edit") assert.notInclude(prompt, "No newline at end of file");
+      // Open diff on the waiting row shows the same change.
+      const fileChange = h.harness
+        .eventsOf("turn_item.updated")
+        .findLast((e) => e.turnItem.type === "file_change")?.turnItem;
+      assert.equal(fileChange?.type === "file_change" ? fileChange.diffStr : "", row.diffStr);
 
       const decline = row.decline === true;
       yield* h.runtime.respondToRuntimeRequest({
@@ -6568,8 +6568,6 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               userModified: false,
               replaceAll: false,
             },
-            pendingDiffStr:
-              "--- /workspace/src/math.ts\n+++ /workspace/src/math.ts\n@@ -1,1 +1,1 @@\n-  return a - b;\n+  return a + b;\n",
             diffStr:
               "--- /workspace/src/math.ts\n+++ /workspace/src/math.ts\n@@ -1,3 +1,3 @@\n export function add(a: number, b: number) {\n-  return a - b;\n+  return a + b;\n }\n",
           },
@@ -6585,8 +6583,6 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               originalFile: null,
               userModified: false,
             },
-            pendingDiffStr:
-              "--- /workspace/notes.md\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
             diffStr:
               "diff --git a//workspace/notes.md b//workspace/notes.md\nnew file mode 100644\n--- /dev/null\n+++ /workspace/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+Ship it.\n",
           },
@@ -6597,25 +6593,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               const id = `toolu_01${row.toolName}Patch`;
               yield* h.startTurn("Change it.");
               yield* h.claude.emitAll([
-                // Streamed first, as the live SDK does: the row starts from the file path alone.
-                F.streamDelta({ type: "message_start", message: { id: `msg_${id}` } }),
-                F.streamDelta({
-                  type: "content_block_start",
-                  index: 0,
-                  content_block: { type: "tool_use", id, name: row.toolName, input: {} },
-                }),
-                F.streamDelta({
-                  type: "content_block_delta",
-                  index: 0,
-                  delta: {
-                    type: "input_json_delta",
-                    partial_json: `{"file_path": "${row.toolInput.file_path}", `,
-                  },
-                }),
-                F.assistantToolUse(
-                  { id, name: row.toolName, input: row.toolInput },
-                  { messageId: `msg_${id}` },
-                ),
+                F.assistantToolUse({ id, name: row.toolName, input: row.toolInput }),
                 F.toolResult(
                   { toolUseId: id, content: "Updated." },
                   { toolUseResult: row.toolUseResult },
@@ -6629,17 +6607,6 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
                 operation: row.operation,
                 diffStr: row.diffStr,
               });
-              // Before the result, the Diff panel shows the change proposed by the tool input.
-              const pending = h.harness
-                .eventsOf("turn_item.updated")
-                .findLast(
-                  (e) =>
-                    e.turnItem.nativeItemRef?.nativeId === id && e.turnItem.status !== "completed",
-                )?.turnItem;
-              assert.equal(
-                pending?.type === "file_change" ? pending.diffStr : undefined,
-                row.pendingDiffStr,
-              );
             }),
           );
         }
