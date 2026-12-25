@@ -2687,7 +2687,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           path: `${WORK}/.opencode/skills/greet/SKILL.md`,
           content: "Say hello.",
         };
-        const { thread, session } = yield* openResumed(
+        const { harness, thread, session } = yield* openResumed(
           [
             ...commandSeq("quick"),
             ...activeSeq(),
@@ -2706,6 +2706,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           { onPrompt: (i) => prompts.push(i) },
         ).pipe(offerLayer((r) => Effect.sync(() => void offers.push(r))));
         assert.equal((yield* thread.turn("/quick")).terminal.status, "failed");
+        assert.isTrue(
+          harness
+            .eventsOf("provider_turn.updated")
+            .some(
+              ({ providerTurn }) =>
+                providerTurn.status === "running" &&
+                providerTurn.nativeTurnRef?.nativeId === "command-cursor:",
+            ),
+        );
         assert.lengthOf(offers, 0);
         assert.isFalse(
           yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
@@ -4338,9 +4347,23 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const inbox = (data: ReadonlyArray<unknown>) =>
         reqData("session.inbox.list", { sessionID: SESSION }, data);
       const { harness, thread } = yield* openResumed([
+        ...inbox([]),
         ...messageGet(turnNativeId(1), "missing"),
         ...inbox([]),
         ...messageGet(turnNativeId(2)),
+        ...inbox([
+          {
+            id: turnNativeId(3),
+            sessionID: SESSION,
+            time: { created: 1 },
+            type: "user",
+            payload: { text: "prompt" },
+            delivery: "steer",
+          },
+        ]),
+        ...promptSeq(),
+        execStart(),
+        execOk(),
       ]);
       const kept = (nativeTurnId: string) =>
         harness.session.nativeTurnKept!({
@@ -4349,6 +4372,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         });
       assert.isFalse(yield* kept(turnNativeId(1)));
       assert.isTrue(yield* kept(turnNativeId(2)));
+      assert.isTrue(yield* kept(turnNativeId(3)));
+      assert.isTrue(yield* kept("command-cursor:c1"));
+      // A turn that ended in this process is known without asking OpenCode.
+      yield* thread.turn("hi");
+      assert.isTrue(yield* kept(harness.providerTurns().at(-1)!.nativeTurnRef!.nativeId!));
     }),
   );
 

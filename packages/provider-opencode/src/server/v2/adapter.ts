@@ -291,6 +291,8 @@ interface ThreadState {
   goalFresh: boolean;
   goalRefreshing: boolean;
   active: ActiveTurn | undefined;
+  /** Native ID of the last turn that ended here after its request was sent. */
+  sentTurnId?: string | undefined;
   model: ModelRef | undefined;
   /** Locally ended but possibly live; consume its next execution end without settling a new turn. */
   unsettled: boolean;
@@ -2736,6 +2738,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
       }
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
+      if (!promptDropped) state.sentTurnId = turn.providerTurn.nativeTurnRef?.nativeId ?? undefined;
       // Background subagents have their own sessions, so only losing OpenCode's session ends them.
       const endsBackground = terminal.status === "failed" && threadDisposition === "broken";
       state.active = undefined;
@@ -5812,6 +5815,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ...turn.providerTurn,
               nativeTurnRef: ref(COMMAND_CURSOR + (newest.cursor.previous ?? ""), "weak"),
             };
+            // Stored before the send: after a restart, the prompt ID would read as a lost request.
+            yield* emitProviderTurn(turn, turn.providerTurn);
           }
           if (goalCommand?.type === "pause" || goalCommand?.type === "clear") {
             // OpenCode rejects pausing or clearing a missing goal; Codex treats that as a no-op.
@@ -6080,6 +6085,39 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     driver,
                     providerSessionId: input.providerSessionId,
                     providerThreadId: threadInput.providerThread.id,
+                    cause,
+                  }),
+            ),
+          ),
+      ),
+      nativeTurnKept: Effect.fn("OpenCode2Adapter.nativeTurnKept")(
+        function* ({ providerThread, nativeTurnId }) {
+          // Only prompts and compactions carry an ID OpenCode can look up.
+          if (!nativeTurnId.startsWith("msg_")) return true;
+          const sessionId = yield* sessionIdOf(providerThread);
+          if (threads.get(sessionId)?.sentTurnId === nativeTurnId) return true;
+          const sessionID = Session.ID.make(sessionId);
+          // Inbox first: a request delivered between the two reads is then still found as a message.
+          const inbox = yield* client.session.inbox
+            .list({ sessionID })
+            .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT));
+          if (inbox.some((item) => item.id === nativeTurnId)) return true;
+          return yield* client.session.message
+            .get({ sessionID, messageID: SessionMessage.ID.make(nativeTurnId) })
+            .pipe(
+              Effect.as(true),
+              Effect.catchTags({ MessageNotFoundError: () => Effect.succeed(false) }),
+              Effect.timeout(REQUEST_REPLY_TIMEOUT),
+            );
+        },
+        (effect, { providerThread }) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isProviderAdapterError(cause)
+                ? cause
+                : new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({
+                    driver,
+                    providerThreadId: providerThread.id,
                     cause,
                   }),
             ),
