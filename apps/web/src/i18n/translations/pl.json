@@ -259,7 +259,7 @@
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i zachowane w prywatności",
   "383ec0d25615ca90": ["Użyj odwołania 1Password, na przykład ", ["example"], "."],
-  "07f9f5fa898596bb": [["count", "plural", { "few": [["count"], " wątki przekroczyły limit importu."], "many": [["count"], " wątków przekroczyło limit importu."], "one": [["count"], " wątek przekroczył limit importu."], "other": [["count"], " wątku przekroczyło limit importu."] }]],
+  "395b62044afba83d": [["count", "plural", { "few": [["count"], " wątki pominięto z powodu limitu importu."], "many": [["count"], " wątków pominięto z powodu limitu importu."], "one": [["count"], " wątek pominięto z powodu limitu importu."], "other": [["count"], " wątku pominięto z powodu limitu importu."] }]],
   "57f822610f4712ca": [
     [
       "count",
@@ -273,8 +273,17 @@
     ]
   ],
   "3513452df853e325": [["count", "plural", { "few": [["count"], " wątki należą do innego folderu projektu."], "many": [["count"], " wątków należy do innego folderu projektu."], "one": [["count"], " wątek należy do innego folderu projektu."], "other": [["count"], " wątku należy do innego folderu projektu."] }]],
-  "c882ef8b7182259d": [
-    ["count", "plural", { "few": [["count"], " wątki nie zawierały rozmowy do zaimportowania."], "many": [["count"], " wątków nie zawierało rozmowy do zaimportowania."], "one": [["count"], " wątek nie zawierał rozmowy do zaimportowania."], "other": [["count"], " wątku nie zawierało rozmowy do zaimportowania."] }]
+  "c57c0116de5932d3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wątki nie zawierają rozmowy, którą można zaimportować."],
+        "many": [["count"], " wątków nie zawiera rozmowy, którą można zaimportować."],
+        "one": [["count"], " wątek nie zawiera rozmowy, którą można zaimportować."],
+        "other": [["count"], " wątku nie zawiera rozmowy, którą można zaimportować."]
+      }
+    ]
   ],
   "96bbe60594038bd9": [
     [

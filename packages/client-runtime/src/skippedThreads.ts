@@ -3,7 +3,7 @@ import type {
   AgentSessionSkipCounts,
 } from "@t3tools/contracts/agentSessions";
 import * as Struct from "effect/Struct";
-import { type M, msg, type Msg, mSource, part, plural } from "gt-i18n";
+import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 const REASON_MESSAGES: Record<
   Exclude<keyof AgentSessionSkipCounts, "failed">,
@@ -13,8 +13,8 @@ const REASON_MESSAGES: Record<
     msg`${plural(
       { count },
       {
-        one: part`${{ count }} thread was over an import limit.`,
-        other: part`${{ count }} threads were over an import limit.`,
+        one: part`${{ count }} thread was skipped because of an import limit.`,
+        other: part`${{ count }} threads were skipped because of an import limit.`,
       },
     )}`,
   unreadable: (count) =>
@@ -37,8 +37,8 @@ const REASON_MESSAGES: Record<
     msg`${plural(
       { count },
       {
-        one: part`${{ count }} thread had no conversation to import.`,
-        other: part`${{ count }} threads had no conversation to import.`,
+        one: part`${{ count }} thread has no conversation that can be imported.`,
+        other: part`${{ count }} threads have no conversation that can be imported.`,
       },
     )}`,
   "thread-diverged": (count) =>
@@ -62,7 +62,7 @@ const REASON_MESSAGES: Record<
 /** Why imports skipped threads, one sentence per reason, or "" when none were skipped. */
 export function skippedThreadsMessage(
   results: ReadonlyArray<Pick<AgentSessionImportResult, "skippedCount" | "skippedByReason">>,
-  resolve: M = mSource,
+  resolve: M,
 ): string {
   // Holds failures, reasons this client does not know, and totals from servers that send no reasons.
   let count = results.reduce((total, result) => total + result.skippedCount, 0);

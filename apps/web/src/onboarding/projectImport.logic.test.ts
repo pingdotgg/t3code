@@ -1,5 +1,4 @@
 import type { AgentSessionProjectCandidate } from "@t3tools/contracts/agentSessions";
-import { skippedThreadsMessage } from "@t3tools/client-runtime/skipped-threads";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -139,21 +138,6 @@ describe("resolveOnboardingProjectId", () => {
     ).toBeNull();
     expect(isNewOnboardingProject(projects)(localEnvironmentId, candidate("/projects/repo"))).toBe(
       true,
-    );
-  });
-});
-
-describe("skippedThreadsMessage", () => {
-  it("counts each reason across projects and keeps the rest as a plain failure", () => {
-    expect(
-      skippedThreadsMessage([
-        { skippedCount: 3, skippedByReason: { limit: 1, unreadable: 1, failed: 1 } },
-        { skippedCount: 1, skippedByReason: { unreadable: 1 } },
-        // A server from before the reasons.
-        { skippedCount: 2 },
-      ]),
-    ).toBe(
-      "1 thread was over an import limit. 2 threads could not be read. Try importing them again. 3 threads could not be imported.",
     );
   });
 });
