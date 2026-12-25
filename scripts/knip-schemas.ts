@@ -102,15 +102,25 @@ const isNamedExport = (statement: ts.VariableStatement | ts.ClassDeclaration) =>
   );
 };
 
-// Other top-level statements can narrow the type a name has after them.
-const hasOnlyDeclarations = (source: ts.SourceFile) =>
+// Code that runs as the module loads can narrow the type a name has after it:
+// top-level statements, and inside a declaration a function called in place, a
+// comma expression or a static block.
+const runsInline = (node: ts.Node): boolean => {
+  if (ts.isClassStaticBlockDeclaration(node)) return true;
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+    return true;
+  }
+  if (ts.isCallExpression(node)) {
+    let callee: ts.Expression = node.expression;
+    while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
+    if (ts.isFunctionExpression(callee) || ts.isArrowFunction(callee)) return true;
+  }
+  return ts.forEachChild(node, runsInline) ?? false;
+};
+const onlyDeclares = (source: ts.SourceFile) =>
   source.statements.every(
-    (statement) =>
-      ts.isImportDeclaration(statement) ||
-      ts.isExportDeclaration(statement) ||
-      ts.isVariableStatement(statement) ||
-      ts.isDeclarationStatement(statement),
-  );
+    (statement) => ts.isVariableStatement(statement) || ts.isDeclarationStatement(statement),
+  ) && !runsInline(source);
 
 // A class can override or merge the methods it inherits, so calls on one are the
 // type checker's to read.
@@ -129,22 +139,37 @@ const makeSchemaReader = (options: ts.CompilerOptions) => {
     return result;
   };
 
-  const resolveModule = (specifier: ts.Expression, { fileName }: ts.SourceFile) =>
-    ts.isStringLiteral(specifier)
-      ? ts.resolveModuleName(
-          specifier.text,
-          fileName,
-          options,
-          ts.sys,
-          undefined,
-          undefined,
-          ts.getImpliedNodeFormatForFile(fileName, undefined, ts.sys, options),
-        ).resolvedModule?.resolvedFileName
-      : undefined;
+  const cache = ts.createModuleResolutionCache(
+    ts.sys.getCurrentDirectory(),
+    (name) => name,
+    options,
+  );
+  const resolve = (specifier: string, { fileName }: ts.SourceFile) =>
+    ts.resolveModuleName(
+      specifier,
+      fileName,
+      options,
+      ts.sys,
+      cache,
+      undefined,
+      ts.getImpliedNodeFormatForFile(fileName, undefined, ts.sys, options),
+    ).resolvedModule?.resolvedFileName;
+  const resolveModule = (specifier: ts.Expression, source: ts.SourceFile) =>
+    ts.isStringLiteral(specifier) ? resolve(specifier.text, source) : undefined;
+  // `paths` can point effect/Schema at another module.
+  const usesEffect = (source: ts.SourceFile) =>
+    resolve("effect/Schema", source)?.includes("/node_modules/effect/") ?? false;
+
+  const declares = new Map<ts.SourceFile, boolean>();
+  const declaresOnly = (source: ts.SourceFile) => {
+    const result = declares.get(source) ?? onlyDeclares(source);
+    declares.set(source, result);
+    return result;
+  };
 
   const readExpression = (source: ts.SourceFile, node: ts.Expression): SchemaKind => {
     if (ts.isIdentifier(node)) {
-      return hasOnlyDeclarations(source) ? readBinding(source, node.text) : undefined;
+      return declaresOnly(source) ? readBinding(source, node.text) : undefined;
     }
     const value = schemaMember(source, node);
     if (value !== undefined) return SCHEMA_VALUES.has(value) ? "value" : undefined;
@@ -207,7 +232,7 @@ const makeSchemaReader = (options: ts.CompilerOptions) => {
   // A module's export, following named re-exports.
   const readExport = (file: string | undefined, name: string): SchemaKind => {
     const source = file === undefined ? undefined : parse(file);
-    if (!source) return undefined;
+    if (!source || !usesEffect(source)) return undefined;
     return once(`${source.fileName}\0${name}`, () => {
       for (const statement of source.statements) {
         if (!ts.isExportDeclaration(statement)) continue;
@@ -404,6 +429,8 @@ const checkProjects = (
 const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
   options: Parameters<Preprocessor>[0],
 ) {
+  // Watch mode calls this again after files change.
+  sources.clear();
   const { exportWorkspaces } = options.preprocessorOptions
     ? yield* decodeOptions(options.preprocessorOptions)
     : {};
