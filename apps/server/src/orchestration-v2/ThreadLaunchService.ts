@@ -964,7 +964,25 @@ const make = Effect.gen(function* () {
               refName: startRef === "-" ? "@{-1}" : startRef,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
-        if (!recordedBaseResolves) {
+        // Nobody is there to pick another workspace for a scheduled run, so it follows the same
+        // rule as a person's launch. Decided here, where a base that resolves costs nothing more.
+        const scheduledBase =
+          !recordedBaseResolves &&
+          taskPlan === null &&
+          input.initialMessage?.scheduledTaskId !== undefined
+            ? yield* resolveClientBase(project.id, input.workspaceStrategy)
+            : requestedBaseRef;
+        const runsInProjectFolder = scheduledBase === null;
+        const originBase =
+          runsInProjectFolder || scheduledBase === undefined || scheduledBase === requestedBaseRef
+            ? null
+            : yield* git
+                .fetchWorktreeBaseCommit({ cwd: project.workspaceRoot, refName: scheduledBase })
+                .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+        if (originBase !== null) {
+          startRef = originBase.commitSha;
+          baseRefName = `refs/remotes/${originBase.remoteRefName}`;
+        } else if (!recordedBaseResolves && !runsInProjectFolder) {
           const remoteName =
             remote?.remoteName ??
             (yield* git
@@ -983,6 +1001,7 @@ const make = Effect.gen(function* () {
           }
         }
         if (
+          !runsInProjectFolder &&
           branch !== null &&
           projectIsRepository &&
           (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
@@ -1004,7 +1023,11 @@ const make = Effect.gen(function* () {
             }
           }
         }
-        yield* setupTracker.stageStatus(threadId, "checkout", "running");
+        yield* setupTracker.stageStatus(
+          threadId,
+          "checkout",
+          runsInProjectFolder ? "skipped" : "running",
+        );
         // Set when a repository the project only contains could not get its worktree.
         let leftOutDetail: string | undefined;
         let submoduleProgressReportedAt = Number.NEGATIVE_INFINITY;
@@ -1047,8 +1070,9 @@ const make = Effect.gen(function* () {
               ok ? undefined : (detail ?? "submodule checkout failed"),
             ),
         };
-        const worktree =
-          taskPlan === null
+        const worktree = runsInProjectFolder
+          ? null
+          : taskPlan === null
             ? (yield* git
                 .createWorktree(
                   {
@@ -1117,10 +1141,15 @@ const make = Effect.gen(function* () {
                   Effect.mapError(mapError(input, "provision-worktree", threadId)),
                 );
         yield* Scope.close(checkoutScope, Exit.void);
-        worktreePath = worktree.path;
-        branch = worktree.refName;
-        createdWorktreePath = worktreePath;
-        createdBranch = branch;
+        worktreePath = worktree?.path ?? null;
+        branch =
+          worktree === null
+            ? yield* launchBranch({ type: "root" }, project.workspaceRoot)
+            : worktree.refName;
+        if (worktree !== null) {
+          createdWorktreePath = worktree.path;
+          createdBranch = worktree.refName;
+        }
         yield* setupTracker.update(threadId, (snapshot) => ({
           ...snapshot,
           worktreePath,
@@ -1131,9 +1160,10 @@ const make = Effect.gen(function* () {
               : stage,
           ),
         }));
-        yield* leftOutDetail === undefined
-          ? setupTracker.stageStatus(threadId, "checkout", "done")
-          : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
+        if (worktree !== null)
+          yield* leftOutDetail === undefined
+            ? setupTracker.stageStatus(threadId, "checkout", "done")
+            : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
       }
 
       // Do not rewrite reused worktrees; that could undo the original branch rename.

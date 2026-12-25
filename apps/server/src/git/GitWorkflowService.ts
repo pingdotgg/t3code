@@ -48,7 +48,7 @@ export class GitWorkflowService extends Context.Service<
       readonly cwd: string;
       readonly refName: string;
     }) => Effect.Effect<boolean, GitCommandError>;
-    /** Whether any ref reaches a commit, tags included; fails on a ref Git cannot read. */
+    /** Whether any ref but T3 Code's own reaches a commit, tags included; fails on a ref Git cannot read. */
     readonly hasAnyCommit: (cwd: string) => Effect.Effect<boolean, GitCommandError>;
     readonly hasRefNamed: (input: {
       readonly cwd: string;
@@ -376,7 +376,14 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
           git.execute({
             operation: "GitWorkflowService.hasAnyCommit",
             cwd,
-            args: ["rev-list", "--max-count=1", "--all"],
+            args: [
+              "rev-list",
+              "--max-count=1",
+              // Checkpoints and handoffs store snapshots as commits, also before the user's first one.
+              "--exclude=refs/t3/*",
+              "--exclude=refs/t3code/*",
+              "--all",
+            ],
           }),
         ),
         Effect.map((result) => result.stdout.length > 0),
