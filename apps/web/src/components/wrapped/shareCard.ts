@@ -11,6 +11,7 @@ import {
   measure,
   type Mark,
   type Prim,
+  formatHourLabel,
   type Rect,
   type Scene,
   T3_MARK,
@@ -29,11 +30,14 @@ export interface ShareCardCopy {
   readonly agentsRank: string | null;
   readonly activeDays: string;
   readonly wrapped: string;
-  readonly titleIntro: string;
-  readonly title: string;
+  readonly workdayHours: string;
+  readonly busiestHour: string;
 }
 
 const SANS_TRACK = -0.05;
+const NAME_TRACK = -0.045;
+/** Inter's capitals as a part of the font size, to set "Code" as tall as the T3 beside it. */
+const CAP_HEIGHT = 0.727;
 
 /** The image people post. It names public models only: no projects, computers or money. */
 export function buildShareCard(
@@ -81,10 +85,35 @@ export function buildShareCard(
     fill: frame === "light" ? "#F4F2EC" : "#07080B",
   });
 
+  /* The name along the top, so a stranger knows what the numbers are about. */
+  const band = port ? 92 : 72;
+  const capH = port ? 45 : 36;
+  const nameInk = frame === "light" ? "#0B0D12" : "#F4EFE6";
+  const nameDim = frame === "light" ? "rgba(11,13,18,.62)" : "rgba(244,239,230,.66)";
+  const nameSize = capH / CAP_HEIGHT;
+  const nameBase = edge + (band - capH) / 2 - 7 + capH;
+  const markScale = capH / T3_MARK.h;
+  const codeX = edge + 8 + T3_MARK.w * markScale + capH * 0.3;
+  o.push({
+    k: "mark",
+    mark: T3_MARK,
+    x: edge + 8,
+    y: nameBase - capH,
+    scale: markScale,
+    fill: nameInk,
+  });
+  o.push(text(codeX, nameBase, "Code", nameSize, 600, nameInk, { track: NAME_TRACK }));
+  o.push(
+    text(W - edge - 8, nameBase, copy.wrapped, port ? 40 : 34, 600, nameDim, {
+      anchor: "end",
+      track: -0.035,
+    }),
+  );
+
   /* Main model and the year in Claude and Codex. */
   const hero: Rect = port
-    ? { x: edge, y: edge, w: W - edge * 2, h: 640 }
-    : { x: edge, y: edge, w: 790, h: H - edge * 2 };
+    ? { x: edge, y: edge + band, w: W - edge * 2, h: 600 }
+    : { x: edge, y: edge + band, w: 790, h: H - edge * 2 - band };
   tile(hero, "#13161F");
   const heroW = hero.w - pad * 2;
   const top = report.mainModel?.ranking[0];
@@ -97,6 +126,8 @@ export function buildShareCard(
   const titleSize = Math.min(alone, Math.floor((alone * heroW) / together));
   const titleBounds = inkBounds(title, titleSize, 700);
   const titleBase = hero.y + pad + 34 + 26 + titleBounds.ascent;
+  // A name without a "p" or "y" keeps some of the room one would take.
+  const below = Math.max(titleBounds.descent, titleSize * 0.13);
   write(
     hero.x + pad,
     hero.y + pad + 24,
@@ -120,17 +151,9 @@ export function buildShareCard(
     SANS_TRACK,
   );
   if (top) {
-    write(
-      hero.x + pad,
-      titleBase + titleBounds.descent + 46,
-      copy.mainModelDays,
-      34,
-      600,
-      "#F4EFE6",
-      heroW,
-    );
+    write(hero.x + pad, titleBase + below + 46, copy.mainModelDays, 34, 600, "#F4EFE6", heroW);
   }
-  const chartTop = titleBase + (top ? titleBounds.descent + 88 : 56);
+  const chartTop = titleBase + (top ? below + 88 : 56);
   const chartBottom = hero.y + hero.h - pad - 34;
   const families = report.families;
   if (families) {
@@ -201,18 +224,19 @@ export function buildShareCard(
     });
   }
 
-  /* The title and the four smaller tiles. */
+  /* The smaller tiles. A short history has no busiest hour yet, and the other rows share its room. */
   const right: Rect = port
-    ? { x: edge, y: hero.y + hero.h + gap, w: hero.w, h: H - edge * 2 - hero.h - gap }
-    : { x: hero.x + hero.w + gap, y: edge, w: W - edge * 2 - hero.w - gap, h: hero.h };
-  const rowH = (right.h - gap * 3) / 4;
-  const row = (index: number) => right.y + (index + 1) * (rowH + gap);
+    ? { x: edge, y: hero.y + hero.h + gap, w: hero.w, h: H - edge - hero.y - hero.h - gap }
+    : { x: hero.x + hero.w + gap, y: hero.y, w: W - edge * 2 - hero.w - gap, h: hero.h };
+  const rows = report.hours ? 4 : 3;
+  const rowH = (right.h - gap * (rows - 1)) / rows;
+  const row = (index: number) => right.y + index * (rowH + gap);
   const half = (right.w - gap) / 2;
 
   const stat = (R: Rect, fill: string, value: string, unit: string, color: string, dim: string) => {
     tile(R, fill);
     const room = R.w - pad * 2;
-    const size = fit(value, 128, 700, SANS_TRACK, room);
+    const size = fit(value, Math.min(128, R.h * 0.62), 700, SANS_TRACK, room);
     const { ascent } = inkBounds("0", size, 700);
     const { descent } = inkBounds(value, size, 700);
     const unitSize = fit(unit, 32, 600, -0.025, room);
@@ -222,25 +246,8 @@ export function buildShareCard(
     write(R.x + pad, base + drop, unit, unitSize, 600, dim, room);
   };
 
-  const job: Rect = { x: right.x, y: right.y, w: right.w, h: rowH };
-  tile(job, "#DDFB4B");
-  const jobRoom = right.w - pad * 2;
-  const jobSize = fit(copy.title, 104, 700, SANS_TRACK, jobRoom);
-  const jobInk = inkBounds("I", jobSize, 700).ascent;
-  const jobBase = job.y + (rowH - jobInk - 46) / 2 + 46 + jobInk;
-  write(
-    job.x + pad,
-    jobBase - jobInk - 22,
-    copy.titleIntro,
-    30,
-    600,
-    "rgba(17,18,20,.72)",
-    jobRoom,
-  );
-  write(job.x + pad, jobBase, copy.title, jobSize, 700, "#111214", jobRoom, SANS_TRACK);
-
-  const wide = half * 1.18;
-  const agents: Rect = { x: right.x, y: row(0), w: wide, h: rowH };
+  const { workday, hours } = report;
+  const agents: Rect = { x: right.x, y: row(0), w: workday ? half * 1.12 : right.w, h: rowH };
   stat(
     agents,
     "#153CC6",
@@ -250,7 +257,7 @@ export function buildShareCard(
     "rgba(255,255,255,.86)",
   );
   if (copy.agentsRank) {
-    const size = fit(copy.agentsRank, 38, 700, -0.03, wide * 0.42);
+    const size = fit(copy.agentsRank, 38, 700, -0.03, agents.w * 0.42);
     o.push(
       text(agents.x + agents.w - pad, agents.y + pad + 28, copy.agentsRank, size, 700, "#7DE3FF", {
         anchor: "end",
@@ -258,23 +265,46 @@ export function buildShareCard(
       }),
     );
   }
+  if (workday) {
+    const x = agents.x + agents.w + gap;
+    stat(
+      { x, y: row(0), w: right.x + right.w - x, h: rowH },
+      "#FFB8DA",
+      format.count(Math.round(workday.agentHours), copy.locale),
+      copy.workdayHours,
+      "#2B0A1E",
+      "rgba(43,10,30,.78)",
+    );
+  }
 
-  const brand: Rect = { x: right.x + wide + gap, y: row(0), w: right.w - wide - gap, h: rowH };
-  tile(brand, frame === "light" ? "#0B0D12" : "#1B1E29");
-  const markH = rowH * 0.34;
-  const scale = markH / T3_MARK.h;
-  const markY = brand.y + (rowH - markH - 74) / 2;
-  o.push({ k: "mark", mark: T3_MARK, x: brand.x + pad, y: markY, scale, fill: "#F4EFE6" });
-  write(brand.x + pad, markY + markH + 44, copy.wrapped, 31, 600, "#F4EFE6", brand.w - pad * 2);
-  write(
-    brand.x + pad,
-    markY + markH + 74,
-    "t3.codes",
-    25,
-    600,
-    "rgba(244,239,230,.7)",
-    brand.w - pad * 2,
-  );
+  /* The busiest hour, and a bar for each hour of the day. */
+  if (hours) {
+    const R: Rect = { x: right.x, y: row(1), w: right.w, h: rowH };
+    tile(R, "#DDFB4B");
+    const value = formatHourLabel(hours.busiest, copy.locale);
+    const wordsW = right.w * 0.32;
+    const size = fit(value, 104, 700, SANS_TRACK, wordsW);
+    const hourCap = inkBounds("0", size, 700).ascent;
+    const hourBase = R.y + (rowH - hourCap - 48) / 2 + hourCap;
+    write(R.x + pad, hourBase, value, size, 700, "#111214", wordsW, SANS_TRACK);
+    write(R.x + pad, hourBase + 46, copy.busiestHour, 30, 600, "rgba(17,18,20,.72)", wordsW);
+    const x0 = R.x + pad + wordsW + 34;
+    const step = (R.x + R.w - pad - x0 + 5) / 24;
+    const room = rowH - 52;
+    const most = Math.max(...hours.prompts);
+    hours.prompts.forEach((prompts, hour) => {
+      const height = Math.max(5, (prompts / most) * room);
+      o.push({
+        k: "rect",
+        x: x0 + hour * step,
+        y: R.y + 26 + room - height,
+        w: step - 5,
+        h: height,
+        r: 4,
+        fill: hour === hours.busiest ? "#3D1BA8" : "rgba(17,18,20,.82)",
+      });
+    });
+  }
 
   const secondStat = report.longestThread
     ? { value: report.longestThread.prompts, label: copy.longestThread }
@@ -285,7 +315,7 @@ export function buildShareCard(
   const counted = !top && secondStat !== null;
   if (!counted) {
     stat(
-      { x: right.x, y: row(1), w: secondStat ? half : right.w, h: rowH },
+      { x: right.x, y: row(rows - 2), w: secondStat ? half : right.w, h: rowH },
       "#B81D0C",
       format.count(report.prompts, copy.locale),
       copy.prompts,
@@ -297,7 +327,7 @@ export function buildShareCard(
     stat(
       {
         x: counted ? right.x : right.x + half + gap,
-        y: row(1),
+        y: row(rows - 2),
         w: counted ? right.w : half,
         h: rowH,
       },
@@ -310,7 +340,7 @@ export function buildShareCard(
   }
 
   /* A square for every day since the first prompt, darker on busier ones. */
-  const days: Rect = { x: right.x, y: row(2), w: right.w, h: rowH };
+  const days: Rect = { x: right.x, y: row(rows - 1), w: right.w, h: rowH };
   tile(days, "#FFF3E2");
   const total = format.count(report.daily.length, copy.locale);
   const totalSize = fit(total, 104, 700, SANS_TRACK, right.w * 0.26);
