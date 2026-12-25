@@ -1760,8 +1760,7 @@ type PendingCodexRuntimeRequest =
       readonly node: OrchestrationV2ExecutionNode;
       readonly request: OrchestrationV2RuntimeRequest;
       readonly turnItem: OrchestrationV2TurnItem;
-      /** Null cancels the request without an answer. */
-      readonly answers: Deferred.Deferred<ProviderUserInputAnswers | null, never>;
+      readonly answers: Deferred.Deferred<ProviderUserInputAnswers | "cancel" | "decline", never>;
     };
 
 type CodexWebSearchItem = {
@@ -6070,7 +6069,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const cancelUserInput = Effect.fn("CodexAdapter.cancelUserInput")(function* (
           pending: Extract<PendingCodexRuntimeRequest, { readonly type: "user_input" }>,
         ) {
-          if (!(yield* Deferred.succeed(pending.answers, null))) return;
+          if (!(yield* Deferred.succeed(pending.answers, "cancel"))) return;
           const now = yield* DateTime.now;
           yield* emitProviderEvent({
             type: "runtime_request.updated",
@@ -6104,7 +6103,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const pending = {
             ...artifacts,
             type: "user_input" as const,
-            answers: yield* Deferred.make<ProviderUserInputAnswers | null, never>(),
+            answers: yield* Deferred.make<ProviderUserInputAnswers | "cancel" | "decline", never>(),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
             const updated = new Map(current);
@@ -6129,6 +6128,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           });
 
           return yield* Deferred.await(pending.answers).pipe(
+            Effect.interruptible,
             // Codex can resolve the request itself, which interrupts this handler.
             Effect.onInterrupt(() => cancelUserInput(pending)),
             Effect.ensuring(
@@ -6139,7 +6139,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }),
             ),
           );
-        });
+        }, Effect.uninterruptible);
 
         yield* client.handleServerNotification("item/agentMessage/delta", (payload) =>
           Effect.gen(function* () {
@@ -7532,6 +7532,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }).pipe(Effect.orDie),
         );
 
+        let nextElicitationOrdinal = 0;
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
             const acceptance = toMcpElicitationResponse(payload, "accept");
@@ -7564,8 +7565,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
 
             if (form !== undefined) {
-              // One turn can ask several forms, and each keeps its own card and answer.
-              const nativeRequestId = `mcp-elicitation:${payload.serverName}:${context.providerTurnId}:${context.itemPositions.size}`;
+              // Reserve the id before building the card can yield to another form.
+              const nativeRequestId = `mcp-elicitation:${payload.serverName}:${context.providerTurnId}:${nextElicitationOrdinal++}`;
               const artifacts = yield* buildUserInputRequestArtifacts({
                 context,
                 nativeItemId: nativeRequestId,
@@ -7589,7 +7590,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   })),
                 },
               });
-              const content = answers === null ? undefined : form.content(answers);
+              if (typeof answers === "string") return { action: answers };
+              const content = form.content(answers);
               return (
                 content === undefined ? { action: "cancel" } : { action: "accept", content }
               ) satisfies CodexSchema.McpServerElicitationRequestResponse;
@@ -7891,7 +7893,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
             const resolved = yield* awaitUserInputAnswers(artifacts);
             return {
-              answers: toCodexUserInputAnswers(resolved ?? {}, artifacts.nativeQuestionIds),
+              answers: toCodexUserInputAnswers(
+                typeof resolved === "string" ? {} : resolved,
+                artifacts.nativeQuestionIds,
+              ),
             } satisfies CodexSchema.ToolRequestUserInputResponse;
           }).pipe(Effect.orDie),
         );
@@ -11085,7 +11090,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 });
               }
               if (pending.type === "user_input") {
-                if (requestInput.answers === undefined && requestInput.decision !== "cancel") {
+                if (requestInput.decision === "cancel" || requestInput.decision === "decline") {
+                  yield* Deferred.succeed(pending.answers, requestInput.decision);
+                  return;
+                }
+                if (requestInput.answers === undefined) {
                   return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                     driver: CODEX_PROVIDER,
                     requestId: requestInput.requestId,
@@ -11094,7 +11103,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ),
                   });
                 }
-                yield* Deferred.succeed(pending.answers, requestInput.answers ?? null);
+                yield* Deferred.succeed(pending.answers, requestInput.answers);
                 return;
               }
               if (requestInput.decision === undefined) {
