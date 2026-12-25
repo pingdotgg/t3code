@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { highlightAssistantCitation } from "./assistantCitationHighlight";
+import { highlightAssistantCitation } from "@t3tools/shared/assistantCitationHighlight";
 import { collectMobileAssistantTextSelectors } from "./assistantCitationSelection";
 
 /** A citation made the way Cite makes one, from text selected in the rendered reply. */

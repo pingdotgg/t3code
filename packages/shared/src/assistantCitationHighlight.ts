@@ -1,7 +1,15 @@
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
-import { findAssistantCitationText } from "@t3tools/shared/assistantCitations";
+import type { Root, RootContent } from "mdast";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 
-import { parseMarkdownSource, type MarkdownNode } from "./markdownDocument";
+import { findAssistantCitationText } from "./assistantCitations.ts";
+import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
+
+type MarkdownNode = Root | RootContent;
+
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 
 const INLINE_PARENTS = new Set([
   "paragraph",
@@ -93,7 +101,7 @@ export function highlightAssistantCitation(
   citation: Pick<AssistantCitation, "text" | "start" | "end" | "prefix" | "suffix">,
 ): string | null {
   const pieces: Piece[] = [];
-  collectPieces(parseMarkdownSource(markdown), null, markdown, pieces);
+  collectPieces(parser.parse(markdown), null, markdown, pieces);
 
   // Whitespace collapses as in the citation's own offsets; `rawIndex` maps back to the pieces.
   let normalized = "";

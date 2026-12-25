@@ -281,7 +281,7 @@ import {
   highlightedCitation,
   subscribeThreadMessageJump,
 } from "@t3tools/client-runtime/thread-message-jump";
-import { highlightAssistantCitation } from "../../lib/assistantCitationHighlight";
+import { highlightAssistantCitation } from "@t3tools/shared/assistantCitationHighlight";
 import { splitMessageQuoteBlocks } from "./messageQuoteBlocks";
 import {
   ReviewCommentCard,
