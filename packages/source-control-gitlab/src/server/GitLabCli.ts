@@ -42,6 +42,7 @@ import {
   toSummaryWithOptionalUpdatedAt,
 } from "./gitLabCliHelpers.ts";
 import {
+  GITLAB_RESOURCE_NOT_FOUND,
   GitLabCliAuthenticationError,
   GitLabCliCommandError,
   GitLabCliRateLimitError,
@@ -299,7 +300,7 @@ export const make = Effect.gen(function* () {
           endpointOnly = isEndpointLimit(stderr);
           return classifyGlabFailure(stderr);
         },
-        notFoundDetail: "Merge request not found.",
+        notFoundDetail: GITLAB_RESOURCE_NOT_FOUND,
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),

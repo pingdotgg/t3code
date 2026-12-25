@@ -1,6 +1,9 @@
 import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
-import type { VcsError } from "@t3tools/contracts";
+import { VcsProcessExitError, type VcsError } from "@t3tools/contracts";
+
+export const GITLAB_RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
+const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 
 const gitLabCliExecutionErrorContext = {
   operation: Schema.Literal("execute"),
@@ -102,7 +105,11 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
   { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
 ) {
   get detail(): string {
-    return this.userFacingDetail ?? "GitLab CLI command failed.";
+    if (this.userFacingDetail !== undefined) return this.userFacingDetail;
+    // Use the classified failure, never the upstream text, which can include credentials.
+    return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
+      ? GITLAB_RESOURCE_NOT_FOUND
+      : "GitLab CLI command failed.";
   }
 
   override get message(): string {
