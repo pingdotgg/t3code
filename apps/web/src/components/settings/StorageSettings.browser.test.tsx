@@ -216,17 +216,32 @@ it("saves a newly enabled retention rule only once its age is committed", async 
   await expect.element(ruleSwitch(screen)).toBeChecked();
 });
 
-it("discards a retention draft on Escape, on leaving it untouched, or when switched back off", async () => {
+it("saves an untouched first age when focus leaves the row, not when the window loses focus", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).toHaveFocus();
+
+  // The browser sends this while the field stays the document's active element.
+  await act(() =>
+    daysInput(screen)
+      .element()
+      .dispatchEvent(new FocusEvent("focusout", { bubbles: true })),
+  );
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+  expect(state.update).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 8 }]);
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+});
+
+it("discards a retention draft on Escape or when switched back off", async () => {
   setup();
   await using screen = await render(panel());
   await userEvent.click(ruleSwitch(screen));
   await expect.element(daysInput(screen)).toHaveFocus();
   await userEvent.keyboard("{Escape}");
-  await expect.element(ruleSwitch(screen)).not.toBeChecked();
-
-  await userEvent.click(ruleSwitch(screen));
-  await expect.element(daysInput(screen)).toHaveFocus();
-  await userEvent.click(screen.getByRole("heading", { name: rule }));
   await expect.element(ruleSwitch(screen)).not.toBeChecked();
 
   await userEvent.click(ruleSwitch(screen));
