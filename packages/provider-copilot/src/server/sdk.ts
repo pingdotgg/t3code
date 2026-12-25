@@ -193,7 +193,7 @@ export interface CopilotClientHandle {
   }>;
   readonly settings: () => Promise<CopilotSettingsDocument>;
   readonly models: () => Promise<ReadonlyArray<CopilotModel>>;
-  /** What the Auto model can be told to favor, for the tiers this account may use. */
+  /** The tiers of the Auto model that Copilot shows this account, including ones its plan lacks. */
   readonly autoTiers: () => Promise<ReadonlyArray<CopilotAutoTier>>;
   readonly quota: () => Promise<CopilotQuota>;
   readonly skills: (cwd: string) => Promise<ReadonlyArray<CopilotSkill>>;
@@ -676,7 +676,7 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     autoTiers: async () => {
       const { auto } = await client.rpc.models.list({});
       return (auto?.tiers ?? []).flatMap((tier) =>
-        tier.status?.enabled === true && tier.status.pickerVisible !== false
+        tier.status?.pickerVisible !== false && (tier.type === "auto" || tier.type === "fusion")
           ? [{ ...tier, isDefault: tier.id === auto?.defaultTier }]
           : [],
       );

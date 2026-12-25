@@ -125,17 +125,25 @@ export function copilotContextWindow(
     : standard;
 }
 
+/**
+ * Copilot still calls the model "Auto" where it runs as Fusion, and leaves the renaming to its
+ * clients. A plan without the higher tiers gets Fusion too, with those tiers marked unavailable.
+ */
+const isFusion = (tiers: ReadonlyArray<CopilotAutoTier>) =>
+  tiers.some(({ type }) => type === "fusion");
+
 const autoTierDescriptors = (
   tiers: ReadonlyArray<CopilotAutoTier>,
-): ReadonlyArray<ProviderOptionDescriptor> =>
-  tiers.length < 2
+): ReadonlyArray<ProviderOptionDescriptor> => {
+  const usable = tiers.filter(({ status }) => status?.enabled === true);
+  return usable.length < (isFusion(tiers) ? 1 : 2)
     ? []
     : [
         {
           id: AUTO_TIER_OPTION_ID,
-          label: "Tier",
+          label: isFusion(tiers) ? "Effort Level" : "Tier",
           type: "select",
-          options: tiers.map(({ id, displayName, description, isDefault }) => ({
+          options: usable.map(({ id, displayName, description, isDefault }) => ({
             id,
             label: displayName,
             ...(description?.trim() ? { description: description.trim() } : {}),
@@ -143,6 +151,7 @@ const autoTierDescriptors = (
           })),
         },
       ];
+};
 
 function optionDescriptors(model: CopilotModel): ReadonlyArray<ProviderOptionDescriptor> {
   const efforts = model.supportedReasoningEfforts ?? [];
@@ -188,7 +197,10 @@ export function copilotProviderModels(
       : [
           {
             slug: model.id,
-            name: model.name,
+            name:
+              model.id === COPILOT_AUTO_MODEL && isFusion(autoTiers)
+                ? "Copilot Fusion"
+                : model.name,
             isCustom: false,
             ...(model.id === COPILOT_AUTO_MODEL ? { isDefault: true } : {}),
             capabilities: createModelCapabilities({

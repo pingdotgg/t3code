@@ -22,7 +22,7 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 
 ## Models and context window
 
-- **Models**: Listed from your Copilot account. **Auto** lets Copilot choose, and offers a **Tier** when your plan has more than one. Models your organization has turned off are hidden.
+- **Models**: Listed from your Copilot account. **Copilot Fusion** lets Copilot choose models for each task, at the **Effort Level** you pick from those in your plan. Accounts without Fusion see **Auto** instead. Models your organization has turned off are hidden.
 - **Context window**: Models with a larger window start on the standard one. The larger window costs more, so T3 Code uses it only when you pick it.
 - **Custom agents**: Your own Copilot agents and those in the project's `.github/agents` appear under **Agent** in the model picker. The thread keeps the model you picked, even if the agent names another one.
 - **Usage** shows your allowances under **Limits**. Allow **Usage access** for GitHub Copilot to see **Tokens** and **Cost** from local Copilot sessions, including CLI sessions and subagents. Forked conversations count shared calls once. Cost estimates use API prices and can differ from the credits or premium requests charged to your plan.
