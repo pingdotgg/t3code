@@ -96,7 +96,11 @@ import {
   type PastedSecretSource,
 } from "@t3tools/client-runtime/secret-request";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import {
+  isTriggerAtPromptStart,
+  parseSideChatCommand,
+  serializeComposerFileLink,
+} from "@t3tools/shared/composerTrigger";
 import {
   canFallbackLocalFileToPath,
   type FolderDropTarget,
@@ -615,6 +619,7 @@ export interface ChatComposerProps {
     readonly url: string | null;
     readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
   }> | null;
+  isEditingOfflineMessage?: boolean | undefined;
   removedEditingQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
   onRestoreEditingQueuedAttachment?: ((attachment: ContractChatAttachment) => void) | undefined;
@@ -838,6 +843,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onExpandImage,
     onFileOpen,
     editingQueuedAttachments,
+    isEditingOfflineMessage = false,
     removedEditingQueuedAttachments,
     onRemoveEditingQueuedAttachment,
     onRestoreEditingQueuedAttachment,
@@ -883,7 +889,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
-  const isEditingQueuedMessage = editingQueuedAttachments !== null;
+  const isEditingQueuedMessage = editingQueuedAttachments !== null || isEditingOfflineMessage;
   const applyThreadModelPick = useApplyThreadModelPick();
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
@@ -2540,6 +2546,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+  const primaryActionCanQueueOffline =
+    environmentUnavailable !== null &&
+    routeKind !== "draft" &&
+    canOperateThread &&
+    !isEditingQueuedMessage &&
+    !activePendingProgress &&
+    !noProviderAvailable &&
+    !projectSelectionRequired &&
+    parseSideChatCommand(prompt) === null;
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
@@ -5558,6 +5573,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     isSendHeld={composerSendHeld}
                     sendDisabledReason={primaryActionSendDisabledReason}
                     isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
+                    canQueueOffline={primaryActionCanQueueOffline}
+                    isEditingOfflineMessage={isEditingOfflineMessage}
                     isPreparingWorktree={isPreparingWorktree}
                     hasSendableContent={hasMessageToSend || voiceInputActive}
                     canResume={showResumeAction}

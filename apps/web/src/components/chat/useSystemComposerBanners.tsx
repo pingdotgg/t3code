@@ -1,11 +1,12 @@
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { T, msg, useGT, useMessages } from "gt-react";
+import { T, msg, part, plural, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -23,6 +24,10 @@ import {
   useEnvironmentStateHeldFor,
 } from "../../hooks/useEnvironmentDisconnectDelay";
 import { serverEnvironment } from "../../state/server";
+import {
+  webOutboxFailedCountForEnvironmentAtom,
+  webOutboxPendingCountForEnvironmentAtom,
+} from "../../state/threadOutbox";
 import { type EnvironmentPresentation } from "../../state/environments";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
@@ -44,6 +49,8 @@ import {
   supportsDesktopAppUpdate,
 } from "../../versionSkew";
 
+const ZERO_OUTBOX_COUNT_ATOM = Atom.make(0);
+
 export type EnvironmentUnavailableState = {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -59,6 +66,7 @@ interface SystemComposerBannersInput {
   readonly hasMultipleRegisteredEnvironments: boolean;
   readonly automaticEnvironment: boolean;
   readonly autoUpdateEnvironments: ReadonlyArray<EnvironmentPresentation>;
+  readonly canQueueOffline?: boolean;
 }
 
 /**
@@ -75,6 +83,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     hasMultipleRegisteredEnvironments,
     automaticEnvironment,
     autoUpdateEnvironments,
+    canQueueOffline,
   } = input;
   const gt = useGT();
   const messages = useMessages();
@@ -170,6 +179,16 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const serverUpdateState = useAtomValue(
     serverEnvironment.updateStateAtom(serverUpdateEnvironmentId),
   );
+  const offlinePendingCount = useAtomValue(
+    activeEnvironmentUnavailableState
+      ? webOutboxPendingCountForEnvironmentAtom(activeEnvironmentUnavailableState.environmentId)
+      : ZERO_OUTBOX_COUNT_ATOM,
+  );
+  const offlineFailedCount = useAtomValue(
+    activeEnvironmentUnavailableState
+      ? webOutboxFailedCountForEnvironmentAtom(activeEnvironmentUnavailableState.environmentId)
+      : ZERO_OUTBOX_COUNT_ATOM,
+  );
   const [dismissedServerUpdateState, setDismissedServerUpdateState] = useState<
     typeof serverUpdateState | null
   >(null);
@@ -225,11 +244,50 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
               : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
         description: awaitingApproval ? (
           (unavailableConnection.error ?? undefined)
-        ) : signInMissing ? (
-          gt`Reload to reconnect ${{ environment: activeEnvironmentUnavailableState.label }}.`
-        ) : activeEnvironment ? (
-          <ConnectionDiagnosisHeadline environment={activeEnvironment} />
-        ) : undefined,
+        ) : (
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            {signInMissing ? (
+              <span>{gt`Reload to reconnect ${{ environment: activeEnvironmentUnavailableState.label }}.`}</span>
+            ) : activeEnvironment ? (
+              <ConnectionDiagnosisHeadline environment={activeEnvironment} />
+            ) : null}
+            {offlinePendingCount > 0 || offlineFailedCount > 0 || canQueueOffline !== false ? (
+              <span>
+                {offlinePendingCount > 0 && offlineFailedCount > 0
+                  ? gt`${plural(
+                      { pendingCount: offlinePendingCount },
+                      {
+                        one: part`${{ pendingCount: offlinePendingCount }} message queued until reconnected`,
+                        other: part`${{ pendingCount: offlinePendingCount }} messages queued until reconnected`,
+                      },
+                    )}; ${plural(
+                      { failedCount: offlineFailedCount },
+                      {
+                        one: part`${{ failedCount: offlineFailedCount }} needs retry.`,
+                        other: part`${{ failedCount: offlineFailedCount }} need retry.`,
+                      },
+                    )}`
+                  : offlinePendingCount > 0
+                    ? gt`${plural(
+                        { count: offlinePendingCount },
+                        {
+                          one: part`${{ count: offlinePendingCount }} message queued until reconnected.`,
+                          other: part`${{ count: offlinePendingCount }} messages queued until reconnected.`,
+                        },
+                      )}`
+                    : offlineFailedCount > 0
+                      ? gt`${plural(
+                          { count: offlineFailedCount },
+                          {
+                            one: part`${{ count: offlineFailedCount }} queued message needs retry.`,
+                            other: part`${{ count: offlineFailedCount }} queued messages need retry.`,
+                          },
+                        )}`
+                      : gt`Messages you send will queue until reconnected.`}
+              </span>
+            ) : null}
+          </span>
+        ),
         // Actions are right-aligned, so the retry button stays last and stays mounted: Disconnect
         // appearing later or an attempt starting must never slide Disconnect under the cursor.
         actions: (

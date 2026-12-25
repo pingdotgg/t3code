@@ -12,6 +12,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   ChevronLeftIcon,
+  Clock3Icon,
   Minimize2Icon,
   PlayIcon,
   CornerUpRightIcon,
@@ -62,6 +63,8 @@ interface ComposerPrimaryActionsProps {
   isSendHeld?: boolean;
   sendDisabledReason: string | null;
   isEnvironmentUnavailable: boolean;
+  canQueueOffline?: boolean;
+  isEditingOfflineMessage?: boolean;
   isPreparingWorktree: boolean;
   hasSendableContent: boolean;
   canResume?: boolean;
@@ -286,6 +289,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   isSendHeld = false,
   sendDisabledReason,
   isEnvironmentUnavailable,
+  canQueueOffline = false,
+  isEditingOfflineMessage = false,
   isPreparingWorktree,
   hasSendableContent,
   canResume = false,
@@ -456,7 +461,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     );
   }
 
-  const showResume = canResume && !hasSendableContent && !isEditingQueuedMessage;
+  const showResume =
+    canResume && !hasSendableContent && !isEditingQueuedMessage && !isEnvironmentUnavailable;
+  const offlineQueueSend =
+    isEnvironmentUnavailable && canQueueOffline && !isEditingQueuedMessage && !showResume;
 
   const compactTokens =
     compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage
@@ -468,25 +476,28 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? gt`Resume thread`
     : isEditingQueuedMessage
       ? gt`Update queued message`
-      : compactsBeforeSend
-        ? gt`Compact and send`
-        : isQueuing
-          ? gt`Queue message`
-          : isRunning
-            ? gt`Steer message`
-            : gt`Submit message`;
-  const submitStatus = isEnvironmentUnavailable
-    ? gt`Environment disconnected`
-    : isSendHeld
-      ? gt`Sending when ready`
-      : (sendDisabledReason ??
-        (isPreparingWorktree
-          ? gt`Preparing worktree`
-          : isSendBusy
-            ? isEditingQueuedMessage
-              ? gt`Updating queued message`
-              : gt`Submitting message`
-            : null));
+      : offlineQueueSend
+        ? gt`Queue message offline`
+        : compactsBeforeSend
+          ? gt`Compact and send`
+          : isQueuing
+            ? gt`Queue message`
+            : isRunning
+              ? gt`Steer message`
+              : gt`Submit message`;
+  const submitStatus =
+    isEnvironmentUnavailable && !canQueueOffline && !isEditingOfflineMessage
+      ? gt`Environment disconnected`
+      : isSendHeld
+        ? gt`Sending when ready`
+        : (sendDisabledReason ??
+          (isPreparingWorktree
+            ? gt`Preparing worktree`
+            : isSendBusy
+              ? isEditingQueuedMessage
+                ? gt`Updating queued message`
+                : gt`Submitting message`
+              : null));
   const modifier = isMac ? "⌘" : "Ctrl";
   const dispatchTooltip =
     alternateAction === "queue"
@@ -531,7 +542,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       disabled={
         isBusyOrHeld ||
         isSendDisabled ||
-        isEnvironmentUnavailable ||
+        (isEnvironmentUnavailable && !canQueueOffline && !isEditingOfflineMessage) ||
         (!hasSendableContent && !showResume)
       }
       aria-label={submitStatus ?? submitLabel}
@@ -548,6 +559,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
         <CheckIcon className="size-4" aria-hidden="true" />
+      ) : offlineQueueSend ? (
+        <Clock3Icon className="size-4" aria-hidden="true" />
       ) : isRunning && isQueuing ? (
         <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : isRunning ? (

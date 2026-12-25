@@ -18,6 +18,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
   FORK_UNAVAILABLE,
+  resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   ThreadPendingApproval,
@@ -33,6 +34,7 @@ import {
 } from "@t3tools/client-runtime/text-paste";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -43,6 +45,7 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
+import { randomUUID } from "../../platform/native.ts";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
@@ -157,7 +160,11 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import {
+  enqueueExistingThreadMessage,
+  hasQueuedExistingMessages,
+} from "../../state/threadOutbox.ts";
+import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1329,6 +1336,96 @@ export const Composer = memo(function Composer(props: {
       if (!isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
       const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
       if (failure !== null) setError(failure);
+      return;
+    }
+    if (
+      props.onSend === undefined &&
+      !sideChat &&
+      approvals.length === 0 &&
+      picks.selection !== null &&
+      (!connected || hasQueuedExistingMessages(props.threadRef))
+    ) {
+      const draftSnapshot = readComposerDraft(draftKey);
+      const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
+      const reviewComments = takeReviewComments(
+        props.threadRef,
+        text,
+        sendingReviewCommentIds,
+        records.length,
+      );
+      const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
+      const freshContext = freshSession && local.offersFreshSession;
+      const keptFullHistory = compaction.readKeepFullHistory();
+      const compactBeforeSend =
+        !freshContext &&
+        followUp === undefined &&
+        compaction.compactsOnSend(reviewComments.text, keptFullHistory);
+      const threadDetail = appAtomRegistry.get(
+        environmentThreadDetails.threadAtom(props.threadRef),
+      );
+      const threadInteractionMode = threadDetail?.projection?.thread.interactionMode;
+      const threadRunning =
+        threadDetail?.projection?.runs.some(
+          (run) =>
+            run.status === "preparing" ||
+            run.status === "queued" ||
+            run.status === "starting" ||
+            run.status === "running" ||
+            run.status === "waiting",
+        ) ?? false;
+      const resolvedDispatchMode = compactBeforeSend
+        ? ("queue" as const)
+        : !connected && !threadRunning && followUp === undefined
+          ? ("queue" as const)
+          : threadRunning && followUp !== undefined
+            ? followUp
+            : resolveComposerDispatchMode({
+                running: threadRunning,
+                alternateModifier: false,
+                activeTurnDefault: followUpBehavior,
+                ...(controls ? { canSteer: controls.canSteer } : {}),
+              });
+      const queued = await enqueueExistingThreadMessage({
+        environmentId,
+        threadId: props.threadRef.threadId,
+        messageId: MessageId.make(randomUUID()),
+        commandId: CommandId.make(randomUUID()),
+        text: reviewComments.text,
+        attachments: sending,
+        ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
+        modelSelection: picks.selection,
+        runtimeMode: picks.runtimeMode,
+        ...(threadInteractionMode ? { interactionMode: threadInteractionMode } : {}),
+        dispatchMode: resolvedDispatchMode,
+        ...(compactBeforeSend ? { compactBeforeSend: true } : {}),
+        ...(freshContext ? { freshContext: true } : {}),
+        createdAt: new Date().toISOString(),
+      });
+      if (!queued) {
+        releaseAttachments();
+        restoreDraftAttachments(draftKey, environmentId, sending);
+        reviewComments.restore();
+        setError(m(msg("Could not queue message.")));
+        return;
+      }
+      releaseAttachments();
+      if (freshContext) setFreshSessionPending(composerKey, false);
+      reviewComments.commit();
+      if (keptFullHistory) setKeepFullHistory(composerKey, false);
+      const liveDraft = readComposerDraft(draftKey);
+      const draftUnchanged =
+        liveDraft.text === draftSnapshot.text &&
+        liveDraft.records.length === draftSnapshot.records.length &&
+        liveDraft.records.every(
+          (entry, idx) => entry.contextId === draftSnapshot.records[idx]?.contextId,
+        );
+      if (draftUnchanged) {
+        if (shownDraftKey.current === draftKey) {
+          clearDraft();
+        } else {
+          clearComposerDraft(draftKey);
+        }
+      }
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
