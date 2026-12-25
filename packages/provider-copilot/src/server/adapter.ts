@@ -55,6 +55,7 @@ import {
   copilotModel,
   decodeCompanyModelSettings,
   withCompanyOptions,
+  companyAutoTier,
   type CompanyModelSettings,
 } from "./models.ts";
 import {
@@ -271,6 +272,8 @@ interface ThreadState {
   configKey: string;
   rules: CopilotUserSettings["rules"];
   companyModel: CompanyModelSettings | undefined;
+  /** The session's Auto tier is the user's choice, which Copilot keeps until told otherwise. */
+  choseTier: boolean;
   /** Done once the session has read what the company allows. */
   companyRules: Deferred.Deferred<void>;
   applied: {
@@ -2338,6 +2341,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           );
         }
         state.session = session;
+        state.choseTier ||= copilotAutoTier(selection) !== undefined;
         state.configKey = configKey;
         state.applied = {
           model: modelKey(selection, copilotInference(selection, models)),
@@ -2374,20 +2378,20 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         );
         const model = modelKey(selection, inference);
         if (state.applied.model !== model) {
-          const autoTier = copilotAutoTier(selection);
+          const isAuto = copilotModel(selection) === COPILOT_AUTO_MODEL;
+          const chosenTier = copilotAutoTier(selection);
+          const autoTier = chosenTier ?? companyAutoTier(companyModel);
+          // Copilot already runs the company's tier, and refuses one the plan lacks when asked.
+          const keepsTier = chosenTier === undefined && autoTier !== null && !state.choseTier;
           state.applied.model = "";
+          if (chosenTier !== undefined) state.choseTier = true;
           yield* copilotCall("model.switch", () =>
             session.switchModel(copilotModel(selection), {
               ...inference,
-              ...(copilotModel(selection) !== COPILOT_AUTO_MODEL
-                ? {}
-                : autoTier !== undefined
-                  ? { autoTier }
-                  : companyModel?.autoTier === undefined && companyModel?.fusionTier === undefined
-                    ? { autoTier: null }
-                    : {}),
+              ...(isAuto && !keepsTier ? { autoTier } : {}),
             }),
           );
+          if (isAuto) state.choseTier = chosenTier !== undefined;
           state.applied.model = model;
         }
         if (state.applied.permissionMode !== policy.runtimeMode) {
@@ -2459,6 +2463,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             configKey: "",
             rules: undefined,
             companyModel: undefined,
+            choseTier: false,
             companyRules: Deferred.makeUnsafe(),
             applied: { model: "", permissionMode: "", agentMode: "", agent: null },
             policy: input.runtimePolicy,

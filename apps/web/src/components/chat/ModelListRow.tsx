@@ -8,6 +8,7 @@ import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Kbd } from "../ui/kbd";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -106,7 +107,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
           ) : null}
         </div>
         {props.notice ? (
-          <div className="mt-1 text-xs font-normal leading-snug text-muted-foreground wrap-break-word">
+          <div
+            className="mt-1 text-xs font-normal leading-snug text-muted-foreground wrap-break-word"
+            dir={textDirection(props.notice)}
+          >
             {props.notice}
           </div>
         ) : null}

@@ -245,7 +245,7 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
   }
 }
 
-export function copilotFailureMessage({ reason, operation, cause }: CopilotSdkError): string {
+export function copilotFailureMessage({ reason, operation }: CopilotSdkError): string {
   switch (reason) {
     case "not_installed":
       return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its binary path in Settings > Providers.";
@@ -255,10 +255,8 @@ export function copilotFailureMessage({ reason, operation, cause }: CopilotSdkEr
       return "GitHub Copilot is not signed in. Sign in from Settings > Providers, then try again.";
     case "session_missing":
       return "GitHub Copilot no longer has this conversation.";
-    case "request_failed": {
-      const detail = errorText(cause).trim();
-      return `GitHub Copilot request failed (${operation}).${detail ? ` ${detail}` : ""}`;
-    }
+    case "request_failed":
+      return `GitHub Copilot request failed (${operation}).`;
   }
 }
 export const isCopilotSdkError = Schema.is(CopilotSdkError);

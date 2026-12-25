@@ -86,6 +86,18 @@ export const copilotAutoTier = (selection: ModelSelection): string | undefined =
     ? getModelSelectionStringOptionValue(selection, AUTO_TIER_OPTION_ID)
     : undefined;
 
+const FUSION_AUTO_TIERS: Readonly<Record<string, string>> = {
+  standard: "balance",
+  high: "hydrafusion",
+  max: "hydrafusion-max",
+};
+
+/** The tier a company sets for Auto, or null for Copilot's own default. */
+export const companyAutoTier = (company: CompanyModelSettings | undefined): string | null =>
+  company?.fusionTier === undefined
+    ? (company?.autoTier ?? null)
+    : (FUSION_AUTO_TIERS[company.fusionTier] ?? null);
+
 /** The custom agent to run as, or undefined for Copilot's own. */
 export function copilotAgent(selection: ModelSelection): string | undefined {
   const agent = getModelSelectionStringOptionValue(selection, AGENT_OPTION_ID);
