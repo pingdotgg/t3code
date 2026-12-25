@@ -1592,7 +1592,7 @@ const selectedWorldChecks = (sample: Sample, input: Readonly<Record<string, unkn
   const checks = all.filter((check) =>
     named === null
       ? check.state === "fail" || check.state === "cancelled"
-      : valueText(check.name).toLowerCase() === named,
+      : [check.name, check.url].some((value) => valueText(value).toLowerCase() === named),
   );
   return { number, all, checks, named };
 };
@@ -1878,14 +1878,14 @@ export const t3Default = (
             : named === null && index >= DEFAULT_CHECK_LOGS
               ? {
                   name: valueText(check.name),
-                  url: null,
+                  url: typeof check.url === "string" ? check.url : null,
                   log: null,
                   truncated: false,
                   detail: "Not read, to keep the reply short. Ask for this check by name.",
                 }
               : {
                   name: valueText(check.name),
-                  url: null,
+                  url: typeof check.url === "string" ? check.url : null,
                   log: valueText(check.log ?? `Error: ${valueText(check.name)} failed`),
                   truncated: false,
                   detail: null,

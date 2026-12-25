@@ -13,6 +13,7 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   PullRequestActor,
+  PullRequestCheckStatus,
   PullRequestListEntry,
   PullRequestReviewPosition,
   PullRequestSummary,
@@ -136,6 +137,12 @@ export type DetailRoutes = AddProjectRoutes & {
     );
   PullRequestLabels: DetailRoutes["PullRequest"];
   PullRequestReviewers: DetailRoutes["PullRequest"];
+  PullRequestCheckLogs: DetailRoutes["PullRequest"] & {
+    readonly checkName: string;
+    readonly checkStatus: PullRequestCheckStatus;
+    readonly checkDescription?: string;
+    readonly checkUrl?: string;
+  };
   /** A shell of the thread's workspace; without `terminalId`, its running one or the default. */
   ThreadTerminal: {
     readonly environmentId: EnvironmentId;

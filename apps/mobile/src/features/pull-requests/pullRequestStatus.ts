@@ -1,3 +1,4 @@
+import { isFailingPullRequestCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import type {
   PullRequestActivity,
@@ -119,9 +120,7 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = 
   }
 }
 
-export function isFailingCheck(check: PullRequestCheck) {
-  return check.status === "failure" || check.status === "cancelled";
-}
+export const isFailingCheck = isFailingPullRequestCheck;
 
 export function pullRequestChecksSummary(
   pr: Pick<PullRequestDetail, "checks">,

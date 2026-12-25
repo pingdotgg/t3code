@@ -33,6 +33,7 @@ import {
   fakeSourceControlProvider,
 } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import {
+  CHECK_LOGS_MAX_WIRE_BYTES,
   PullRequestProviderError,
   type ProviderChangeRequest,
   type PullRequestProviderApi,
@@ -1132,6 +1133,80 @@ it.effect(
         ],
       );
       assert.include(many.at(-1)?.detail ?? "", "Ask for this check by name");
+    }),
+);
+
+it.effect(
+  "picks same-named checks by url, bounds their logs, and refuses reruns without access",
+  () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string | null>> = [];
+      const permissions = hostedChangeRequest("Body").viewerPermissions;
+      let access: { rerunChecks?: boolean } = {};
+      const url = (run: number) => `https://github.com/acme/web/runs/${run}`;
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getViewerPermissions: () => Effect.succeed({ ...permissions, ...access }),
+            getChangeRequestChecks: () =>
+              Effect.succeed({
+                state: "open" as const,
+                checks: Array.from({ length: 200 }, (_, run) => ({
+                  name: "Test",
+                  status: "failure" as const,
+                  description: null,
+                  url: url(run),
+                })),
+              }),
+            getCheckLogs: ({ checks }) =>
+              Effect.sync(() => {
+                asked.push(checks.map((check) => check.url));
+                return checks.map(({ name, url }) => ({
+                  name,
+                  url,
+                  log: `${"\u001b[31m🔥失败\u001b[0m ".repeat(4_000)}end`,
+                  truncated: false,
+                  detail: null,
+                }));
+              }),
+            rerunChecks: ({ checks }) =>
+              Effect.sync(() => {
+                asked.push(checks.map((check) => check.url));
+                return checks.map(({ name }) => ({ name, rerun: true, detail: null }));
+              }),
+          }),
+        ],
+      });
+      const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const one = { ...ref, check: "Test", url: url(7) };
+
+      yield* service.rerunChecks(one);
+      access = { rerunChecks: false };
+      const refused = yield* Effect.flip(service.rerunChecks(one));
+      assert.include(refused.message, "write access");
+      const single = yield* service.checkLogs({ ...one, tailLines: 50 });
+      assert.deepStrictEqual(asked, [[url(7)], [url(7)]]);
+      yield* service.checkLogs({ ...ref, check: url(8), tailLines: 50 });
+      assert.deepStrictEqual(asked.at(-1), [url(8)]);
+      const missing = yield* Effect.flip(
+        service.checkLogs({ ...one, url: url(999), tailLines: 50 }),
+      );
+      assert.include(missing.message, url(999));
+
+      const all = yield* service.checkLogs({ ...ref, tailLines: 50 });
+      for (const checks of [single, all]) {
+        assert.isAtMost(Buffer.byteLength(JSON.stringify({ checks })), CHECK_LOGS_MAX_WIRE_BYTES);
+      }
+      const read = all.filter((entry) => entry.log !== null);
+      assert.strictEqual(read.length, 5);
+      assert.isAbove(all.length, 5);
+      for (const { log, truncated } of [...single, ...read]) {
+        assert.isTrue(truncated && log!.endsWith("end") && log!.isWellFormed());
+        assert.isAbove(Buffer.byteLength(log!), 3_000);
+      }
     }),
 );
 

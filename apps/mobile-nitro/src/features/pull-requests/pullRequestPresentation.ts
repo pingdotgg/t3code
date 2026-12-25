@@ -1,3 +1,4 @@
+import { isFailingPullRequestCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
   allowedPullRequestMergeMethods,
@@ -129,8 +130,7 @@ export const CHECK_PRIORITY = {
   success: 6,
 } as const satisfies Record<PullRequestCheck["status"], number>;
 
-export const isFailingCheck = (check: PullRequestCheck) =>
-  check.status === "failure" || check.status === "cancelled";
+export const isFailingCheck = isFailingPullRequestCheck;
 
 /** apps/mobile's pullRequestChecksSummary: the row's title and its trailing count. */
 export function pullRequestChecksSummary(

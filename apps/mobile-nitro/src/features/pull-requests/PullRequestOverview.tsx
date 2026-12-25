@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isRerunningCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
@@ -39,6 +40,7 @@ import {
   pullRequestActionLabel,
   type PullRequestActionState,
   refreshPullRequest,
+  usePullRequestRerun,
 } from "./pullRequestActions.ts";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
@@ -50,6 +52,7 @@ import {
 import {
   CHECK_PRIORITY,
   checkStatus,
+  isFailingCheck,
   MERGE_METHOD_LABELS,
   mergeMethodKind,
   mergeUnavailableReason,
@@ -285,13 +288,16 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
 
 function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const m = useMessages();
-  const { expanded, toggleExpanded, action } = useOverview();
+  const { expanded, toggleExpanded, action, permissions, params } = useOverview();
   const { pr } = props;
   const open = expanded.has("checks");
   const checks = pullRequestChecksSummary(pr.checks, m);
   const definition = sourceControlClients.get(pr.provider);
   const shown = pr.checks.filter((check) => check.placeholder !== true);
+  const hasFailingChecks = shown.some(isFailingCheck);
+  const { openRerun, rerun } = usePullRequestRerun(params);
   return (
     <View>
       <CardRow
@@ -304,6 +310,18 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
       />
       {open ? (
         <View>
+          {permissions.canRerunChecks && hasFailingChecks ? (
+            <CardRow
+              indent
+              title={
+                isRerunningCheck(openRerun, null)
+                  ? m(msg("Re-running failed checks…"))
+                  : m(msg("Re-run failed checks"))
+              }
+              icon="arrow.clockwise"
+              {...(openRerun === null ? { onPress: () => void rerun(null) } : {})}
+            />
+          ) : null}
           {action.available("approve-workflows") ? (
             <CardRow
               indent
@@ -337,7 +355,20 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
                   tint={toneColor(theme, status.tone)}
                   value={status.label}
                   {...(check.description ? { detail: check.description } : {})}
-                  {...(url ? { onPress: () => openUrl(url) } : {})}
+                  {...(permissions.canReadCheckLogs
+                    ? {
+                        onPress: () =>
+                          navigation.push("PullRequestCheckLogs", {
+                            ...params,
+                            checkName: check.name,
+                            checkStatus: check.status,
+                            ...(check.description ? { checkDescription: check.description } : {}),
+                            ...(url ? { checkUrl: url } : {}),
+                          }),
+                      }
+                    : url
+                      ? { onPress: () => openUrl(url) }
+                      : {})}
                 />
               );
             })}

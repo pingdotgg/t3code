@@ -118,8 +118,16 @@ describe("PullRequestCapabilities", () => {
         mergeMethods: ["squash", "semi-linear", "merge"],
         updateMethods: options.updateMethods,
         review: { ...base.review, verdicts: options.verdicts },
+        checkLogs: true,
+        rerunChecks: true,
       },
-      viewerPermissions: { ...options, comment: true, resolve: true, requestReviewers: true },
+      viewerPermissions: {
+        ...options,
+        comment: true,
+        resolve: true,
+        requestReviewers: true,
+        rerunChecks: false,
+      },
     };
     const decoded = decodeDetail(detail);
 
@@ -129,6 +137,8 @@ describe("PullRequestCapabilities", () => {
       mergeMethods: ["squash", "merge"],
       updateMethods: ["rebase", "merge"],
       review: { ...base.review, verdicts: ["request-changes", "approve"] },
+      checkLogs: true,
+      rerunChecks: true,
     });
     expect(decoded.viewerPermissions).toEqual({
       actions: ["close", "merge"],
@@ -137,6 +147,7 @@ describe("PullRequestCapabilities", () => {
       comment: true,
       resolve: true,
       requestReviewers: true,
+      rerunChecks: false,
     });
     expect(decoded.title).toBe(detail.title);
   });

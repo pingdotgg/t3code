@@ -269,6 +269,73 @@ export function tailLogLines(
   return { log: log.slice(splitsPair ? start + 1 : start), truncated: true };
 }
 
+/** Serialized bytes a `{ checks }` reply of check logs may take. */
+export const CHECK_LOGS_MAX_WIRE_BYTES = 32_768;
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+/** The longest start or end of `text` whose JSON form fits in `maxBytes`. */
+function clipToJsonBytes(text: string, maxBytes: number, keep: "start" | "end"): string {
+  const cut = (length: number) =>
+    keep === "start" ? text.slice(0, length) : text.slice(text.length - length);
+  const fits = (length: number) => jsonBytes(cut(length)) - 2 <= maxBytes;
+  if (fits(text.length)) return text;
+  let low = 0;
+  let high = Math.max(0, Math.min(text.length, maxBytes));
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (fits(middle)) low = middle;
+    else high = middle - 1;
+  }
+  // The cut can fall inside a surrogate pair.
+  return cut(low).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, "");
+}
+
+function clipCheckLog(entry: ProviderCheckLog, maxBytes: number): ProviderCheckLog {
+  const { name, url, log, truncated, detail } = entry;
+  const whole = { name, url, log, truncated, detail };
+  if (jsonBytes(whole) <= maxBytes) return whole;
+  const room =
+    maxBytes - jsonBytes({ ...whole, log: log && "", truncated: false, detail: detail && "" });
+  if (room < 0) {
+    const shortName = clipToJsonBytes(name.trim(), 256, "start").trim();
+    return { name: shortName, url: null, log: null, truncated: true, detail: null };
+  }
+  const shortDetail =
+    detail && clipToJsonBytes(detail, log === null ? room : Math.floor(room / 4), "start");
+  const logRoom = room - (shortDetail ? jsonBytes(shortDetail) - 2 : 0);
+  const shortLog = log && clipToJsonBytes(log, logRoom, "end");
+  return { name, url, log: shortLog, truncated: true, detail: shortDetail };
+}
+
+/** Fits read logs, then as many unread checks as still fit, into one capped reply. */
+export function boundCheckLogs(
+  read: ReadonlyArray<ProviderCheckLog>,
+  unread: ReadonlyArray<ProviderCheckLog>,
+): ReadonlyArray<ProviderCheckLog> {
+  let budget = CHECK_LOGS_MAX_WIRE_BYTES - jsonBytes({ checks: [] });
+  // An eighth stays free for the names of unread checks.
+  let logBudget = unread.length === 0 ? budget : Math.floor((budget * 7) / 8);
+  const kept = [...read];
+  // Shortest first, so a short log leaves the rest of its share to the longer ones.
+  const shortestFirst = read
+    .map((entry, index) => ({ index, bytes: jsonBytes(entry) }))
+    .sort((left, right) => left.bytes - right.bytes);
+  for (const [position, { index }] of shortestFirst.entries()) {
+    const share = Math.floor(logBudget / (read.length - position));
+    const entry = clipCheckLog(read[index]!, share - 1);
+    kept[index] = entry;
+    logBudget -= jsonBytes(entry) + 1;
+    budget -= jsonBytes(entry) + 1;
+  }
+  for (const entry of unread) {
+    budget -= jsonBytes(entry) + 1;
+    if (budget < 0) break;
+    kept.push(entry);
+  }
+  return kept;
+}
+
 export interface ProviderChangeRequestStat {
   readonly repository: string;
   readonly number: number;
