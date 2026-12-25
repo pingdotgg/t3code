@@ -107,6 +107,13 @@ describe("DesktopLocalEnvironmentAuth", () => {
         assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-2");
         assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-2");
         assert.strictEqual(yield* Ref.get(requestCount), 2);
+        yield* auth.forgetBearerToken("desktop-bearer-token-1");
+        assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-2");
+        assert.strictEqual(yield* Ref.get(requestCount), 2);
+        yield* auth.forgetBearerToken("desktop-bearer-token-2");
+        assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-3");
+        assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-3");
+        assert.strictEqual(yield* Ref.get(requestCount), 3);
       }).pipe(Effect.provide(layerTest));
     }).pipe(Effect.provide(TestClock.layer())),
   );
