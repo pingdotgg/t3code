@@ -830,32 +830,21 @@ describe("CodexAdapter session lifecycle & initialize", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("sends one initialize when two threads start on a fresh session at once", () =>
+  it.effect("sends one initialize, before a session opens, for every thread on it", () =>
     Effect.gen(function* () {
-      const initializeAwaiting = yield* Deferred.make<void>();
-      const releaseInitialize = yield* Deferred.make<void>();
       const { harness, controller } = yield* openCodexHarness({
         scenario: "concurrent-initialize",
         ensureThread: false,
-        client: {
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method === "initialize"
-              ? Deferred.succeed(initializeAwaiting, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseInitialize)),
-                  Effect.andThen(fallback()),
-                )
-              : fallback(),
-        },
       });
+      // The first prompt after a restart asks this before its thread loads.
+      assert.isTrue(harness.session.canAttachMessageText?.("An agent message."));
 
       const first = yield* harness
         .ensureThread({ threadId: ThreadId.make("thread-concurrent-1") })
         .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(initializeAwaiting);
       const second = yield* harness
         .ensureThread({ threadId: ThreadId.make("thread-concurrent-2") })
         .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.succeed(releaseInitialize, undefined);
 
       const threads = [yield* Fiber.join(first), yield* Fiber.join(second)];
       assert.lengthOf(
