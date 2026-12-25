@@ -309,7 +309,7 @@ export function useQueuedRunEdit(input: {
 
   const focusComposerSoon = () => {
     window.requestAnimationFrame(() => {
-      if (currentRouteThreadKeyRef.current === editKey) composerRef.current?.focusAtEnd();
+      if (currentRouteThreadKeyRef.current === editKey) composerRef.current?.focus();
     });
   };
   const clearEditDraft = (runId: RunId) => {

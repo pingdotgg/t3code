@@ -231,6 +231,7 @@ import {
   formatComposerContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
+  isInsideMarkdownCode,
 } from "@t3tools/shared/composerContextReferences";
 import {
   shouldUseCompactComposerPrimaryActions,
@@ -430,7 +431,9 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
 /** Starts at the caret the draft was left with, or at its end. */
 function composerStateForDraft(draftKey: string, prompt: string) {
   const saved = readComposerDraftSelection(draftKey, prompt);
-  return composerStateAtOffset(prompt, saved?.start ?? prompt.length);
+  const state = composerStateAtOffset(prompt, saved?.start ?? prompt.length);
+  // The editor opens no menu inside code, so a caret restored there opens none either.
+  return saved && isInsideMarkdownCode(prompt, saved.start) ? { ...state, trigger: null } : state;
 }
 
 export interface ChatComposerHandle {
@@ -1444,7 +1447,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     return composerStateForDraft(composerDraftTargetKey, prompt);
   };
-  const [composerCursor, setComposerCursor] = useState(() => readShownComposerState().cursor);
+  const [initialComposerState] = useState(readShownComposerState);
+  const [composerCursor, setComposerCursor] = useState(initialComposerState.cursor);
   const [promptCursorClamper] = useState(createPromptCursorClamper);
   const {
     trigger: composerTrigger,
@@ -1455,7 +1459,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     settleTrigger: settleComposerTrigger,
     dismissTrigger: dismissComposerTrigger,
     resetTrigger: resetComposerTrigger,
-  } = useComposerTriggerState(() => readShownComposerState().trigger);
+  } = useComposerTriggerState(() => initialComposerState.trigger);
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const composerSuggestionId = useId();
   const composerSuggestionListId = `${composerSuggestionId}-${encodeURIComponent(draftId ?? activeThreadId ?? "new")}-suggestions`;
@@ -2033,7 +2037,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ]);
 
   const composerSessionKey = `${draftId ?? ""}:${activeThreadId ?? ""}:${isLiteralPendingAnswer}`;
-  const shownTextKey = `${composerSessionKey}:${answeringPendingQuestion}`;
+  const shownTextKey = `${composerSessionKey}:${composerDraftTargetKey}:${answeringPendingQuestion}`;
   const [previousShownTextKey, setPreviousShownTextKey] = useState(shownTextKey);
   if (previousShownTextKey !== shownTextKey) {
     setPreviousShownTextKey(shownTextKey);
@@ -3313,7 +3317,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setIsComposerFocused(true);
     mobileComposerExpandFrameRef.current = window.requestAnimationFrame(() => {
       mobileComposerExpandFrameRef.current = null;
-      composerEditorRef.current?.focusAtEnd();
+      composerEditorRef.current?.focus();
       mobileComposerExpandReleaseFrameRef.current = window.requestAnimationFrame(() => {
         mobileComposerExpandReleaseFrameRef.current = null;
         mobileComposerExpandInFlightRef.current = false;

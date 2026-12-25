@@ -8,8 +8,11 @@ const selectionByDraftKey = new Map<string, ComposerSelectionRange & { readonly 
 export function saveComposerDraftSelection(
   draftKey: string,
   text: string,
-  { start, end }: ComposerSelectionRange,
+  selection: ComposerSelectionRange,
 ): void {
+  // Android reports a selection made right to left with its ends swapped.
+  const start = Math.min(selection.start, selection.end);
+  const end = Math.max(selection.start, selection.end);
   selectionByDraftKey.delete(draftKey);
   if (start === text.length) return;
   selectionByDraftKey.set(draftKey, { text, start, end });
