@@ -351,6 +351,15 @@ export class DelegateLaunches extends Context.Service<
   DelegateLaunches,
   {
     readonly quotaBlocks: Effect.Effect<readonly [ProviderInstanceId, string | null][]>;
+    /** Whether a known limit blocks the model. If so, `releasedWakes` names the thread once it lifts. */
+    readonly holdWake: (
+      threadId: ThreadId,
+      instanceId: ProviderInstanceId,
+      model: string,
+    ) => Effect.Effect<boolean>;
+    /** Names a held thread in `releasedWakes` now, since its model changed. */
+    readonly recheckWake: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly releasedWakes: Stream.Stream<ThreadId>;
     readonly acquire: (
       instanceId: ProviderInstanceId,
       parent: ThreadId,
@@ -395,6 +404,18 @@ const make = Effect.gen(function* () {
   );
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
+  const heldWakes = new Map<
+    ThreadId,
+    { readonly instanceId: ProviderInstanceId; readonly key: string; readonly model: string }
+  >();
+  const releasedWakes = yield* Queue.unbounded<ThreadId>();
+  const quotaBlocked = (key: string, model: string, now: number) => {
+    const account = accounts.get(key);
+    return (
+      account !== undefined &&
+      (quotaDeadline(account.quota) > now || Boolean(modelBlocked(account, model)))
+    );
+  };
   const wake = yield* Queue.sliding<void>(1);
   const signal = Queue.offer(wake, undefined).pipe(Effect.asVoid);
   const accountKey = Effect.fn("DelegateLaunches.accountKey")(function* (
@@ -474,6 +495,10 @@ const make = Effect.gen(function* () {
         job.account = accountFor(next);
         job.account.pending.add(job);
       }
+    }
+    for (const [threadId, held] of heldWakes) {
+      const binding = bindingFor(held.instanceId);
+      if (binding) heldWakes.set(threadId, { ...held, key: launchKey(binding, held.model) });
     }
   };
 
@@ -734,6 +759,11 @@ const make = Effect.gen(function* () {
       deadline = Math.min(deadline, now + OBSERVATION_MS);
       yield* Deferred.succeed(job.ready, undefined);
     }
+    for (const [threadId, { key, model }] of heldWakes) {
+      if (quotaBlocked(key, model, now)) continue;
+      heldWakes.delete(threadId);
+      yield* Queue.offer(releasedWakes, threadId);
+    }
     if (deadline === Infinity) yield* Queue.take(wake);
     else
       yield* Queue.take(wake).pipe(
@@ -759,13 +789,22 @@ const make = Effect.gen(function* () {
         // A delegate's run keeps the model name its parent typed, which can be an alias.
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
-            const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model)))
-              blocked.push([instanceId, model]);
+            if (quotaBlocked(launchKey(key, model), model, now)) blocked.push([instanceId, model]);
           }
       }
       return blocked;
     }),
+    holdWake: Effect.fn("DelegateLaunches.holdWake")(function* (threadId, instanceId, model) {
+      if (!accounts.size) return false;
+      const key = launchKey((yield* accountKey(instanceId)).key, model);
+      if (!quotaBlocked(key, model, yield* Clock.currentTimeMillis)) return false;
+      heldWakes.set(threadId, { instanceId, key, model });
+      return true;
+    }),
+    recheckWake: Effect.fn("DelegateLaunches.recheckWake")(function* (threadId) {
+      if (heldWakes.delete(threadId)) yield* Queue.offer(releasedWakes, threadId);
+    }),
+    releasedWakes: Stream.fromQueue(releasedWakes),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<void>();

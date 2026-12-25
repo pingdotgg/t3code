@@ -241,6 +241,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       BackgroundCompactionService.layer,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
+      DelegateLaunches.layer,
       layerStores,
       layerEventSink,
       layerCommandReceiptStoreProvided,
