@@ -1308,11 +1308,7 @@ function ChatsContent() {
       syncingEnvironmentIds,
     ],
   );
-  // A shelf toggle's gap change slides the headers instead of jumping. The gap is only measured
-  // once the toggled rows are in the list, which waits for scrolling to stop.
-  const shelfSlide = useRef<"none" | "toggled" | "submitted">("none");
   const toggleShelf = useCallback((kind: ShelfKind) => {
-    shelfSlide.current = "toggled";
     const key = SHELF_PREFERENCE[kind];
     void savePreferences({ [key]: !readPreferences()[key] });
   }, []);
@@ -1413,6 +1409,11 @@ function ChatsContent() {
     (Platform.OS === "ios" ? topInset + bottomInset : ANDROID_TOP_ROW_HEIGHT);
   const [shelfGap, setShelfGap] = useState(0);
   const submittedGap = useRef(0);
+  const openShelves = `${workingShelfExpanded} ${snoozedShelfExpanded} ${settledShelfExpanded}`;
+  const submittedShelves = useRef(openShelves);
+  // Opening or closing a shelf changes the gap one measurement after its rows are submitted. That
+  // change slides the headers; any other gap change is applied at once.
+  const slideNextGap = useRef(false);
   const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
@@ -1425,8 +1426,7 @@ function ChatsContent() {
         const current = submittedGap.current;
         // Without a gap, a row that is not mounted means the list does not fit.
         const next = allMounted || current > 0 ? space : 0;
-        // A toggle that leaves the gap as it was must not animate a later, unrelated change.
-        if (shelfSlide.current === "submitted" && space === current) shelfSlide.current = "none";
+        if (space === current) slideNextGap.current = false;
         setShelfGap(next);
       }),
     [spacing],
@@ -1630,10 +1630,13 @@ function ChatsContent() {
       rows.itemCount !== next.length ||
       next.some((item, index) => !sameListItem(rows.getItem(index), item));
     const submit = () => {
+      if (openShelves !== submittedShelves.current) {
+        submittedShelves.current = openShelves;
+        slideNextGap.current = changed;
+      }
       if (changed) {
-        const slides = shelfSlide.current !== "none" && gap !== submittedGap.current;
-        if (slides || !canFit) shelfSlide.current = "none";
-        else if (shelfSlide.current === "toggled") shelfSlide.current = "submitted";
+        const slides = slideNextGap.current && gap !== submittedGap.current;
+        if (slides || !canFit) slideNextGap.current = false;
         submittedGap.current = gap;
         rows.replaceData(next, slides);
       }
@@ -1658,6 +1661,7 @@ function ChatsContent() {
     rowChips,
     canFit,
     gap,
+    openShelves,
     items,
     jumpHintByKey,
     contextFor,
