@@ -7,8 +7,6 @@ import type { ProviderMaintenanceCapabilities } from "./maintenance.ts";
 
 /** authLabel names the plan, for drivers whose usage report carries it. */
 export type ProviderUsageLimitsReport = ProviderUsageLimitsUpdate & {
-  /** Internal Claude session route. null means native, omitted for other providers. */
-  readonly usageRoute?: string | null;
   readonly checkedAt: string;
   readonly authLabel?: string;
   /** A full reading replaces sparse windows and clears a previous probe failure. */

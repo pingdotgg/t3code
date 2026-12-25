@@ -58,13 +58,13 @@ import {
 } from "./Drivers/ClaudeHome.ts";
 import {
   claudeLaunchArgParseOptions,
-  customClaudeApiEndpoint,
+  customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
 } from "./Drivers/ClaudeSkills.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
-import { makeUnavailableUsageLimits, usageRoutes } from "@t3tools/provider-core/server/usageLimits";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
   type ClaudeScopedLimitNames,
   claudeUsageResponseToLimits,
@@ -1011,8 +1011,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     capabilities.settingsBaseUrl ??
     (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
     resolvedEnvironment.ANTHROPIC_BASE_URL;
-  const customApiEndpoint = customClaudeApiEndpoint(baseUrl);
-  const endpoint = customApiEndpoint?.origin;
+  const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
+  const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
   if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
     const path = yield* Path.Path;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
@@ -1053,11 +1053,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       apiKeySource: capabilities.apiKeySource,
     });
   const usageCheckedAt = capabilities.usageCheckedAt ?? checkedAt;
-  // get_usage describes the signed-in subscription, even for a custom route.
-  // Only that endpoint's own turn events can establish its limits.
-  const usageLimits = customApiEndpoint
-    ? undefined
-    : !capabilities.usage
+  // get_usage reports the signed-in subscription, which a custom endpoint does not spend.
+  const usageLimits =
+    customApiEndpoint || !capabilities.usage
       ? makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })
       : scopedLimitNames
         ? yield* recordClaudeUsageResponse(scopedLimitNames, {
@@ -1071,7 +1069,6 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const resetCredits =
     resolveResetCredits &&
     capabilities.subscriptionType &&
-    usageLimits &&
     !usageLimits.unavailable &&
     parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
@@ -1095,12 +1092,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(authMetadata ? authMetadata : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
-      ...(usageLimits
-        ? { usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits }
-        : {}),
+      usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
     },
   });
-  if (customApiEndpoint) usageRoutes.set(provider.auth, customApiEndpoint.usageRoute);
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and
   // then all of them, including those already configured as custom models. First-party
   // Anthropic has no gateway cache, so its list is complete.
@@ -1115,9 +1109,7 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
   function* (
     claudeSettings: ClaudeSettings,
     modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
-    environment: NodeJS.ProcessEnv = process.env,
-    cwd?: string,
-  ): Effect.fn.Return<ServerProviderDraft, never, FileSystem.FileSystem | Path.Path> {
+  ): Effect.fn.Return<ServerProviderDraft> {
     const checkedAt = yield* nowIso;
     const models = claudeProviderModels(
       modelCatalog.models.map((entry) => entry.model),
@@ -1140,7 +1132,7 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
       });
     }
 
-    const pending = buildServerProvider({
+    return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: true,
       checkedAt,
@@ -1153,19 +1145,6 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
         message: "Claude provider status has not been checked in this session yet.",
       },
     });
-    // Resolve the machine route before any turn can claim the shared snapshot.
-    const { authEnv } = yield* readClaudeLaunchArgProbeSettings(claudeSettings, cwd);
-    const settings = yield* readClaudeSettingsEnv(
-      claudeSettings,
-      cwd,
-      environment,
-      authEnv.ANTHROPIC_BASE_URL,
-    );
-    const endpoint = customClaudeApiEndpoint(
-      settings.ANTHROPIC_BASE_URL ?? environment.ANTHROPIC_BASE_URL,
-    );
-    if (endpoint) usageRoutes.set(pending.auth, endpoint.usageRoute);
-    return pending;
   },
 );
 

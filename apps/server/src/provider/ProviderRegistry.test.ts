@@ -1,4 +1,3 @@
-import { usageRoutes } from "@t3tools/provider-core/server/usageLimits";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -56,7 +55,6 @@ import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
 import {
   type ClaudeCapabilitiesProbe,
   checkClaudeProviderStatus,
-  makePendingClaudeProvider,
   probeClaudeWorkspaceSnapshot,
 } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -3882,9 +3880,7 @@ it.layer(
         });
         yield* fileSystem.writeFileString(
           path.join(configDir, "settings.json"),
-          JSON.stringify({
-            env: { ANTHROPIC_BASE_URL: "https://hub.example.ts.net:8317/tenant-a" },
-          }),
+          JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://hub.example.ts.net:8317" } }),
         );
         const stateDir = yield* fileSystem.makeTempDirectoryScoped();
         yield* fileSystem.makeDirectory(path.join(stateDir, ".claude"));
@@ -3892,40 +3888,22 @@ it.layer(
           path.join(stateDir, ".claude", "settings.json"),
           JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://state-dir.example" } }),
         );
-        const pending = yield* makePendingClaudeProvider(
-          { ...defaultClaudeSettings, homePath: configDir },
-          BUNDLED_CLAUDE_MODEL_CATALOG,
-          { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
-          stateDir,
-        );
-        assert.strictEqual(
-          usageRoutes.get(pending.auth),
-          "https://hub.example.ts.net:8317/tenant-a",
-        );
-        assert.isFalse(JSON.stringify(pending).includes("tenant-a"));
         const status = yield* checkClaudeProviderStatus(
           { ...defaultClaudeSettings, homePath: configDir },
           claudeCapabilities({
-            usage: {
-              rate_limits_available: true,
-              rate_limits: {
-                seven_day: { utilization: 100, resets_at: "2030-12-21T13:00:00Z" },
-              },
-            },
             tokenSource: "ANTHROPIC_AUTH_TOKEN",
             apiKeySource: "none",
             apiProvider,
+            usage: {
+              rate_limits_available: true,
+              rate_limits: { seven_day: { utilization: 100, resets_at: "2030-12-21T13:00:00Z" } },
+            },
           }),
           { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
           stateDir,
         );
-        // A persisted launch failure must not inherit the CLI subscription's weekly limit.
-        assert.isUndefined(status.usageLimits);
-        assert.strictEqual(
-          usageRoutes.get(status.auth),
-          "https://hub.example.ts.net:8317/tenant-a",
-        );
-        assert.isFalse(JSON.stringify(status).includes("tenant-a"));
+        // The subscription's full week must not hold tasks that run on the endpoint.
+        assert.deepStrictEqual(status.usageLimits?.windows, []);
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.type, "customEndpoint");
         assert.strictEqual(status.auth.label, "Custom API endpoint");

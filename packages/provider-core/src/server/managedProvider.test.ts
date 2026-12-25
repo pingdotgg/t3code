@@ -14,7 +14,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "./ProviderHost.ts";
-import { usageRoutes } from "./usageLimits.ts";
 import { makeManagedServerProvider } from "./managedProvider.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
@@ -657,132 +656,60 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
-  it.effect("keeps Claude event limits only while refreshing the same endpoint", () =>
+  it.effect("drops account limits on a custom endpoint and keeps the endpoint's own", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const native: ServerProvider = {
+        const checkedAt = refreshedSnapshot.checkedAt;
+        const account: ServerProvider = {
           ...refreshedSnapshot,
-          driver: ProviderDriverKind.make("claudeAgent"),
-          instanceId: ProviderInstanceId.make("claudeAgent"),
           usageLimits: {
-            checkedAt: refreshedSnapshot.checkedAt,
+            checkedAt,
             windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 100 }],
           },
         };
-        const gateway = (path: string, user: string): ServerProvider => {
-          const auth: ServerProvider["auth"] = {
-            status: "authenticated",
-            type: "customEndpoint",
-            endpoint: "https://proxy.example",
-            email: user + "@example.com",
-            workspaceId: user,
-          };
-          usageRoutes.set(auth, "https://proxy.example/" + path);
-          return {
-            ...refreshedSnapshot,
-            driver: native.driver,
-            instanceId: native.instanceId,
-            auth,
-          };
-        };
-        const windows = [
-          { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
-        ] as const;
-        const warning: ServerProvider = {
+        const endpoint: ServerProvider = {
           ...refreshedSnapshot,
-          driver: native.driver,
-          instanceId: native.instanceId,
-          status: "warning",
-          auth: { status: "unknown" },
+          auth: { ...refreshedSnapshot.auth, endpoint: "https://proxy.example" },
+          usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
         };
-        const pendingAuth: ServerProvider["auth"] = { status: "unknown" };
-        usageRoutes.set(pendingAuth, "https://proxy.example/tenant-a");
-        const route = yield* Ref.make(warning);
-        const checking = yield* Deferred.make<void>();
-        const publish = yield* Deferred.make<void>();
+        const checked = yield* Ref.make(account);
         const started = yield* Deferred.make<void>();
         const finish = yield* Deferred.make<void>();
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
           streamSettings: Stream.empty,
-          haveSettingsChanged: (a, b) => a.enabled !== b.enabled,
-          initialSnapshot: () =>
-            Effect.succeed({
-              ...initialSnapshot,
-              driver: native.driver,
-              installed: false,
-              auth: pendingAuth,
-              instanceId: native.instanceId,
-            }),
-          checkProvider: Effect.gen(function* () {
-            yield* Deferred.succeed(checking, undefined);
-            yield* Deferred.await(publish);
-            return yield* Ref.get(route);
-          }),
-          checkUsageLimits: Effect.gen(function* () {
-            yield* Deferred.succeed(started, undefined);
-            yield* Deferred.await(finish);
-            return native.usageLimits;
-          }),
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(checked),
+          checkUsageLimits: Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(finish)),
+            Effect.as(account.usageLimits),
+          ),
           refreshInterval: "1 hour",
         });
-        // A turn can publish during the first check, before there is any subscription snapshot.
-        yield* Deferred.await(checking);
-        // A project override must not select the route for the entire instance.
-        yield* provider.applyUsageLimits({
-          checkedAt: "2026-04-10T00:01:00.000Z",
-          windows,
-          usageRoute: "https://proxy.example/other",
-        });
-        assert.isUndefined((yield* provider.getSnapshot).usageLimits);
-        yield* provider.applyUsageLimits({
-          checkedAt: "2026-04-10T00:02:00.000Z",
-          windows,
-          usageRoute: "https://proxy.example/tenant-a",
-        });
-        yield* Deferred.succeed(publish, undefined);
-        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
-        // The same configured route still accepts events after an inconclusive first check.
-        yield* provider.applyUsageLimits({
-          checkedAt: "2026-04-10T00:03:00.000Z",
-          windows: [{ ...windows[0], usedPercent: 43 }],
-          usageRoute: "https://proxy.example/tenant-a",
-        });
-        assert.strictEqual((yield* provider.getSnapshot).usageLimits?.windows[0]?.usedPercent, 43);
-        yield* Ref.set(route, gateway("tenant-a", "alice"));
-        assert.strictEqual((yield* provider.refresh).usageLimits?.windows[0]?.usedPercent, 43);
-        yield* Ref.set(route, native);
-        assert.deepStrictEqual((yield* provider.refresh).usageLimits, native.usageLimits);
-        const pending = yield* Effect.forkChild(provider.refreshUsage!());
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, account.usageLimits);
+
+        const accountRefresh = yield* Effect.forkChild(provider.refreshUsage!());
         yield* Deferred.await(started);
-        yield* Ref.set(route, gateway("tenant-a", "alice"));
-        assert.isUndefined((yield* provider.refresh).usageLimits);
-        yield* provider.applyUsageLimits({ checkedAt: "2026-04-10T00:05:00.000Z", windows });
-        yield* Ref.set(route, gateway("tenant-a", "carol"));
-        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
-        yield* Ref.set(route, warning);
-        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
-        // A late subscription result must not win when the warning hides the endpoint.
+        yield* Ref.set(checked, endpoint);
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, []);
         yield* Deferred.succeed(finish, undefined);
-        yield* Fiber.join(pending);
-        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits?.windows, windows);
-        yield* Ref.set(route, gateway("tenant-a", "bob"));
+        yield* Fiber.join(accountRefresh);
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits?.windows, []);
+
+        const windows = [
+          { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
+        ] as const;
+        yield* provider.applyUsageLimits({ checkedAt: "2026-04-10T00:05:00.000Z", windows });
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
+
+        // A failed check hides the endpoint, so a usage refresh can read the account again.
+        yield* Ref.set(checked, { ...refreshedSnapshot, auth: { status: "unknown" } });
+        yield* provider.refresh;
         yield* provider.refreshUsage!();
-        const changedLogin = yield* provider.getSnapshot;
-        assert.deepStrictEqual(changedLogin.usageLimits?.windows, windows);
-        assert.strictEqual(changedLogin.auth.workspaceId, "bob");
-        yield* provider.applyUsageLimits({
-          usageRoute: null,
-          checkedAt: "2026-04-10T00:06:00.000Z",
-          windows: native.usageLimits!.windows,
-        });
-        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits?.windows, windows);
-        yield* Ref.set(route, gateway("tenant-b", "bob"));
-        assert.isUndefined((yield* provider.refresh).usageLimits);
-        yield* Ref.set(route, native);
-        yield* provider.refreshUsage!();
-        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, native.usageLimits);
+        yield* Ref.set(checked, endpoint);
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, []);
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );

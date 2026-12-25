@@ -26,12 +26,10 @@ import {
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
   usageProbeTime,
-  usageRoutes,
 } from "./usageLimits.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 
 interface ProviderSnapshotState {
-  readonly usageRoute: string | undefined;
   readonly snapshot: ServerProvider;
   readonly enrichmentGeneration: number;
   // null preserves an explicitly cleared plan across probes and enrichment.
@@ -39,13 +37,6 @@ interface ProviderSnapshotState {
   readonly checked: boolean;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
-}
-
-function usesEndpoint({ snapshot, usageRoute }: ProviderSnapshotState) {
-  return (
-    usageRoute !== undefined ||
-    (snapshot.driver === "claudeAgent" && snapshot.auth.type === "customEndpoint")
-  );
 }
 
 function withUsageLimits(
@@ -159,7 +150,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const initialSnapshot = yield* input.initialSnapshot(initialSettings);
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
     snapshot: initialSnapshot,
-    usageRoute: usageRoutes.get(initialSnapshot.auth),
     enrichmentGeneration: 0,
     usageAuthLabel: undefined,
     checked: false,
@@ -365,32 +355,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const previous = state.snapshot.auth;
           const differs = (a: string | undefined, b: string | undefined) =>
             a !== undefined && b !== undefined && a !== b;
-          // The subscription owns the account metadata. The gateway owns its turn limits.
-          const usageRoute =
-            probedSnapshot.enabled &&
-            probedSnapshot.installed &&
-            probedSnapshot.auth.status === "unknown"
-              ? state.usageRoute
-              : usageRoutes.get(probedSnapshot.auth);
           const switchedAccount =
-            usageRoute !== state.usageRoute ||
+            (probedSnapshot.auth.status === "authenticated" &&
+              probedSnapshot.auth.endpoint !== previous.endpoint) ||
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
-          const usageLimits =
-            usageRoute !== undefined && usageRoute === state.usageRoute
+          const usageLimits = switchedAccount
+            ? probedSnapshot.usageLimits
+            : probedSnapshot.usageLimits === undefined &&
+                state.snapshot.usageLimits !== usageBeforeProbe
               ? state.snapshot.usageLimits
-              : switchedAccount
-                ? probedSnapshot.usageLimits
-                : probedSnapshot.usageLimits === undefined &&
-                    state.snapshot.usageLimits !== usageBeforeProbe
-                  ? state.snapshot.usageLimits
-                  : resolveUsageLimitsAfterProbe({
-                      published: state.snapshot.usageLimits,
-                      probed: probedSnapshot.usageLimits,
-                      retainedWorkspace: probedSnapshot.auth.workspaceId
-                        ? undefined
-                        : state.snapshot,
-                    });
+              : resolveUsageLimitsAfterProbe({
+                  published: state.snapshot.usageLimits,
+                  probed: probedSnapshot.usageLimits,
+                  retainedWorkspace: probedSnapshot.auth.workspaceId ? undefined : state.snapshot,
+                });
           const workspaceId =
             switchedAccount ||
             !usageLimits ||
@@ -422,7 +401,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             { snapshot: next, generation: nextGeneration },
             {
               snapshot: next,
-              usageRoute,
               enrichmentGeneration: nextGeneration,
               usageAuthLabel,
               checked: true,
@@ -458,9 +436,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
-        // Project overrides and retired sessions cannot set the machine allowance.
-        if (update.usageRoute !== undefined && update.usageRoute !== (state.usageRoute ?? null))
-          return [null, state] as const;
         const complete = update.complete && update.windows.length > 0;
         const previous = state.snapshot.usageLimits;
         const usageLimits = update.needsUsageAccess
@@ -543,9 +518,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimitsProbe = Effect.fn("ManagedServerProvider.applyUsageLimitsProbe")(function* (
     checkUsageLimits: Effect.Effect<UsageLimitsProbeResult>,
   ) {
-    const start = yield* Ref.get(snapshotStateRef);
-    const before = start.snapshot;
-    if (usesEndpoint(start) || !canRefreshUsage(before)) return;
+    const { snapshot: before } = yield* Ref.get(snapshotStateRef);
+    if (!canRefreshUsage(before)) return;
     const { usageLimits: probed, auth: probedAuth } = unpackUsageLimitsProbe(
       yield* checkUsageLimits,
     );
@@ -557,8 +531,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const differs = (a: string | undefined, b: string | undefined) =>
         a !== undefined && b !== undefined && a !== b;
       const concurrentSwitch =
-        // An unknown-auth warning can hide the endpoint while its route remains active.
-        usesEndpoint(state) ||
+        state.snapshot.auth.endpoint !== before.auth.endpoint ||
         differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
         differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
       if (concurrentSwitch) return [null, state] as const;
@@ -628,13 +601,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   });
 
   const refreshUsage = Effect.fn("ManagedServerProvider.refreshUsage")(function* () {
-    const current = yield* Ref.get(snapshotStateRef);
-    if (!canRefreshUsage(current.snapshot)) return;
+    const { snapshot } = yield* Ref.get(snapshotStateRef);
+    if (!canRefreshUsage(snapshot)) return;
     // An in-flight refresh may have read cached usage, so one refresh waits behind it.
     const claim = Symbol();
     const release = Ref.update(usageRefreshQueued, (queued) => (queued === claim ? null : queued));
-    // Only a full Claude check reads the current endpoint from merged settings.
-    const checkUsageLimits = usesEndpoint(current) ? undefined : input.checkUsageLimits;
+    const checkUsageLimits = input.checkUsageLimits;
     yield* Effect.uninterruptibleMask((restore) =>
       Ref.modify(usageRefreshQueued, (queued) => [queued !== null, queued ?? claim]).pipe(
         Effect.flatMap((held) =>

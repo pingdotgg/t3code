@@ -910,23 +910,19 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
-  launchBaseUrl?: string,
 ): Effect.fn.Return<typeof SettingsEnv.Type, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
   const settingsEnv: typeof SettingsEnv.Type = {};
-  const sources = [
-    path.join(configDirPath, "settings.json"),
-    ...(launchBaseUrl === undefined ? [] : [{ ANTHROPIC_BASE_URL: launchBaseUrl }]),
-    ...claudeManagedSettingsPaths(path, platform, environment),
-  ];
-  for (const settingsPath of sources) {
-    if (typeof settingsPath !== "string") {
-      Object.assign(settingsEnv, settingsPath);
-      continue;
-    }
+  for (const settingsPath of claudeSettingsPaths(
+    path,
+    configDirPath,
+    undefined,
+    platform,
+    environment,
+  )) {
     const contents = yield* fileSystem
       .readFileString(settingsPath)
       .pipe(Effect.orElseSucceed(() => undefined));
@@ -956,25 +952,15 @@ export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(functi
   );
 });
 
-/** Only the origin is public. The private route distinguishes tenants without credentials or query strings. */
-export function customClaudeApiEndpoint(baseUrl: string | undefined) {
-  const endpoint = URL.parse(baseUrl?.trim() ?? "");
-  if (
-    !endpoint ||
-    (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") ||
-    !endpoint.hostname ||
-    endpoint.hostname === "api.anthropic.com"
-  )
-    return undefined;
-  return {
-    hostname: endpoint.hostname,
-    origin: endpoint.origin,
-    usageRoute: endpoint.origin + endpoint.pathname,
-  };
-}
-
+/** The host of an `ANTHROPIC_BASE_URL` that is not Anthropic's own API. */
 export function customClaudeApiEndpointHost(baseUrl: string | undefined): string | undefined {
-  return customClaudeApiEndpoint(baseUrl)?.hostname;
+  const endpoint = URL.parse(baseUrl?.trim() ?? "");
+  return endpoint !== null &&
+    (endpoint.protocol === "http:" || endpoint.protocol === "https:") &&
+    endpoint.hostname !== "" &&
+    endpoint.hostname !== "api.anthropic.com"
+    ? endpoint.hostname
+    : undefined;
 }
 
 // Claude's --add-dir is repeatable and variadic; parseCliArgs keeps only one value.

@@ -232,8 +232,6 @@ import {
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
   customClaudeApiEndpointHost,
-  customClaudeApiEndpoint,
-  claudeManagedSettingsPaths,
   discoverClaudeSkills,
   readClaudeLaunchArgSettings,
   readClaudeSettingsEnv,
@@ -6461,7 +6459,6 @@ const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
   !query.resumed && !query.receivedInit;
 
 interface ClaudeLiveQueryContext {
-  readonly usageRoute: string | null;
   // What the process was opened with; a background compaction runs its copy the same way.
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
@@ -7201,7 +7198,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     const { readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     return {
-      readEnv,
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
       allowMcpRetry: !envSources.some(hasMcpWait),
     };
@@ -13429,7 +13425,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const now = yield* DateTime.now;
             if (update && adapterOptions.onUsageLimits) {
               yield* adapterOptions.onUsageLimits({
-                usageRoute: liveQuery.usageRoute,
                 ...update,
                 checkedAt: DateTime.formatIso(now),
               });
@@ -16778,7 +16773,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
-          const [appendSystemPromptFileText, startupEnvSettings, claudeInChrome, managedEnv] =
+          const [appendSystemPromptFileText, startupEnvSettings, claudeInChrome] =
             yield* Effect.all(
               [
                 readClaudeAppendSystemPromptFile({
@@ -16792,26 +16787,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   mcpSession?.capabilities?.has("preview") === true,
                   turnInput.runtimePolicy.cwd,
                 ),
-                Effect.forEach(
-                  claudeManagedSettingsPaths(path, hostPlatform, adapterOptions.environment),
-                  (file) =>
-                    fileSystem.readFileString(file).pipe(
-                      Effect.map((raw) => Option.getOrUndefined(decodeClaudeEnvSettings(raw))?.env),
-                      Effect.orElseSucceed(() => undefined),
-                    ),
-                  { concurrency: "unbounded" },
-                ),
               ],
               { concurrency: "unbounded" },
             );
-          const { readEnv, toolSearchOverride, allowMcpRetry } = startupEnvSettings;
-          const managedUrl = managedEnv
-            .map((env) => env?.ANTHROPIC_BASE_URL)
-            .findLast((url) => typeof url === "string");
-          const usageRoute =
-            customClaudeApiEndpoint(
-              typeof managedUrl === "string" ? managedUrl : readEnv("ANTHROPIC_BASE_URL"),
-            )?.usageRoute ?? null;
+          const { toolSearchOverride, allowMcpRetry } = startupEnvSettings;
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -17003,7 +16982,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A new process reads its own compaction point; the old one's is not carried over.
           autoCompactThresholds.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
-            usageRoute,
             options: queryOptions,
             runtimePolicy: turnInput.runtimePolicy,
             queryPolicy,
