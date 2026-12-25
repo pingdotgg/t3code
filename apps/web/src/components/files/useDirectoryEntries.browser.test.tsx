@@ -217,6 +217,25 @@ it("reads a folder that failed while unreachable again once a new session is up"
   await expect.element(screen.getByText("README.md")).toBeInTheDocument();
 });
 
+it("reads a folder again after a new session when it failed while others were still loading", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using _screen = await render(<state.Probe />, { router: false });
+  const folders = ["a", "b", "slow"].map((path) => ({ path, kind: "directory" as const }));
+  await state.settle(0, folders);
+  await act(async () => {
+    for (const folder of folders) void state.view.load(folder.path);
+  });
+  await state.settle(1);
+  await state.fail(2, new Error("Environment is reconnecting."));
+  await act(async () => appAtomRegistry.set(mocks.connectedSession, 2));
+  expect(state.calls.map((call) => call.path)).toEqual(["", "a", "b", "slow", "b"]);
+  await state.settle(4, [{ path: "b/found.ts", kind: "file" }]);
+  await state.settle(3);
+  expect(state.view.error).toBeNull();
+  expect(state.view.entries.map((entry) => entry.path)).toContain("b/found.ts");
+});
+
 it("reads again the listings a new explorer joins that a closed one left pending", async () => {
   const state = setup();
   // The hook probe does not navigate.

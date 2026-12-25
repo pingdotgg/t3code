@@ -224,13 +224,16 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     };
   }, [startRequest]);
 
+  // Read from the refs: an error reaches `errors` only with the next publish.
+  const failedFolders = () => [...requested.current].filter((path) => !loaded.current.has(path));
+
   // A folder read fails at once while its environment is unreachable; read it again once a new
   // session is up rather than leaving the error until someone retries by hand.
   const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
   // A listener alone does not compute the atom, so nothing would follow the connection.
   useAtomMount(sessionGeneration);
   useAtomSubscribe(sessionGeneration, () => {
-    for (const path of errors.keys()) void load(path);
+    for (const path of failedFolders()) void load(path);
   });
 
   const entries: ProjectEntry[] = [];
@@ -253,7 +256,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     if (!active.current) return;
     for (const path of requested.current) if (path !== "") stale.current.add(path);
     void load("", true);
-    for (const path of errors.keys()) revalidate(path);
+    for (const path of failedFolders()) revalidate(path);
   };
 
   /** Reads again the stale listings that put a row on screen: `directoryPath` and its ancestors. */
