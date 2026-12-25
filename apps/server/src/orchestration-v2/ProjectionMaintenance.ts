@@ -628,10 +628,28 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         }
     `.pipe(NodeSqliteClient.readOnly);
 
+    const hasThreadTombstoneShape = (alias: "thread" | "ev") => {
+      const payload = sql(`${alias}.payload_json`);
+      return sql`COALESCE(CASE
+        WHEN json_valid(${payload})
+        THEN json_type(${payload}) = 'object'
+          AND json_type(${payload}, '$.id') = 'text'
+          AND json_type(${payload}, '$.projectId') = 'text'
+          AND json_type(${payload}, '$.providerInstanceId') = 'text'
+          AND json_type(${payload}, '$.modelSelection') = 'object'
+          AND json_type(${payload}, '$.runtimeMode') = 'text'
+          AND json_type(${payload}, '$.interactionMode') = 'text'
+          AND json_type(${payload}, '$.lineage') = 'object'
+          AND json_type(${payload}, '$.createdAt') = 'text'
+          AND json_type(${payload}, '$.updatedAt') = 'text'
+        ELSE 0
+      END, 0)`;
+    };
+
     // Builds a valid thread.deleted tombstone even when the projection row's JSON is malformed.
     const threadTombstone = (threadId: string, now: string) => sql`(
       SELECT CASE
-        WHEN (CASE WHEN json_valid(thread.payload_json) THEN json_type(thread.payload_json) END) = 'object'
+        WHEN ${hasThreadTombstoneShape("thread")}
         THEN json_remove(
           json_set(thread.payload_json, '$.title', ${DELETED_THREAD_TITLE}),
           '$.guestShare'
@@ -654,7 +672,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND ev.aggregate_kind = 'thread'
               AND ev.stream_id = thread.thread_id
               AND ev.event_type IN ('thread.deleted', 'thread.created')
-              AND (CASE WHEN json_valid(ev.payload_json) THEN json_type(ev.payload_json) END) = 'object'
+              AND ${hasThreadTombstoneShape("ev")}
             ORDER BY ev.sequence DESC
             LIMIT 1
           ),
