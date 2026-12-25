@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopBridge,
+  type DesktopEnvironmentBootstrap,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts/ipc";
@@ -10,7 +11,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
@@ -30,8 +30,6 @@ import {
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
-import * as PrimaryEnvironmentHttpClient from "../environments/primary/httpClient.ts";
-import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {
   alias: "devbox",
@@ -424,6 +422,27 @@ describe("desktop-local bearer cache across token changes", () => {
 });
 
 describe("desktop primary bearer refresh", () => {
+  const PRIMARY_BOOTSTRAP: DesktopEnvironmentBootstrap = {
+    id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+    label: "Local",
+    httpBaseUrl: "http://127.0.0.1:3773",
+    wsBaseUrl: "ws://127.0.0.1:3773",
+    bootstrapToken: "desktop-bootstrap-token",
+  };
+
+  function installDesktopWindow(
+    getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[],
+  ) {
+    vi.stubGlobal("window", {
+      location: { origin: "t3code://app", href: "t3code://app/" },
+      desktopBridge: {
+        getLocalEnvironmentEnabled: () => true,
+        getLocalEnvironmentBootstraps,
+        getLocalEnvironmentBearerToken: async () => "desktop-bearer-token",
+      } as unknown as DesktopBridge,
+    });
+  }
+
   function installStalledSessionFetch() {
     const requestSignal = Promise.withResolvers<AbortSignal>();
     vi.stubGlobal(
@@ -440,34 +459,38 @@ describe("desktop primary bearer refresh", () => {
         });
       }),
     );
-    vi.stubGlobal("window", {
-      location: { origin: "t3code://app", href: "t3code://app/" },
-      desktopBridge: {
-        getLocalEnvironmentEnabled: () => true,
-        getLocalEnvironmentBootstraps: () => [
-          {
-            id: PRIMARY_LOCAL_ENVIRONMENT_ID,
-            label: "Local",
-            httpBaseUrl: "http://127.0.0.1:3773",
-            wsBaseUrl: "ws://127.0.0.1:3773",
-            bootstrapToken: "desktop-bootstrap-token",
-          },
-        ],
-        getLocalEnvironmentBearerToken: async () => "desktop-bearer-token",
-      } as unknown as DesktopBridge,
-    });
-    const httpLayer = PrimaryEnvironmentHttpClient.layer.pipe(
-      Layer.provide(PrimaryEnvironmentHttpLayer.layerForCurrentOrigin()),
-    );
-    return { requestSignal: requestSignal.promise, httpLayer };
+    installDesktopWindow(() => [PRIMARY_BOOTSTRAP]);
+    return requestSignal.promise;
   }
+
+  it.effect(
+    "returns the bearer token when the session check dies, and checks again next time",
+    () =>
+      Effect.gen(function* () {
+        const fetchMock = vi.fn(async () => Promise.reject(new TypeError("Failed to fetch")));
+        vi.stubGlobal("fetch", fetchMock);
+        let bootstraps: readonly DesktopEnvironmentBootstrap[] = [];
+        installDesktopWindow(() => bootstraps);
+
+        expect(yield* resolveDesktopPrimaryBearerToken()).toEqual(
+          Option.some("desktop-bearer-token"),
+        );
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        bootstraps = [PRIMARY_BOOTSTRAP];
+        expect(yield* resolveDesktopPrimaryBearerToken()).toEqual(
+          Option.some("desktop-bearer-token"),
+        );
+        expect(fetchMock).toHaveBeenCalled();
+      }),
+  );
 
   it.effect(
     "aborts a stalled session check after 3 seconds and still returns the bearer token",
     () =>
       Effect.gen(function* () {
-        const { requestSignal, httpLayer } = installStalledSessionFetch();
-        const pending = yield* Effect.forkChild(resolveDesktopPrimaryBearerToken(httpLayer), {
+        const requestSignal = installStalledSessionFetch();
+        const pending = yield* Effect.forkChild(resolveDesktopPrimaryBearerToken(), {
           startImmediately: true,
         });
         const signal = yield* Effect.promise(() => requestSignal);
@@ -483,8 +506,8 @@ describe("desktop primary bearer refresh", () => {
 
   it.effect("aborts an in-flight session check when the reconnect fiber is interrupted", () =>
     Effect.gen(function* () {
-      const { requestSignal, httpLayer } = installStalledSessionFetch();
-      const pending = yield* Effect.forkChild(resolveDesktopPrimaryBearerToken(httpLayer), {
+      const requestSignal = installStalledSessionFetch();
+      const pending = yield* Effect.forkChild(resolveDesktopPrimaryBearerToken(), {
         startImmediately: true,
       });
       const signal = yield* Effect.promise(() => requestSignal);
