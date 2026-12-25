@@ -783,14 +783,21 @@ export const clearedProjectScope = (keyboard: boolean) =>
 
 /**
  * apps/web's route reveal: history, the palette and links can open a thread the project filter
- * hides, so the filter widens to every project and the widened filter is saved.
+ * hides, so the filter adds the thread's project and the widened filter is saved. A thread of an
+ * archived or missing project has no project to add, so every project shows.
  */
 export const revealedSelectedThread = (ref: ScopedThreadRef) =>
   SidebarDef.update(($) => {
     const thread = $.props.threads.find((candidate) => sameThreadRef(candidate.ref, ref));
-    return thread === undefined || inProjectScope($.model.projectScope, thread.groupProject)
-      ? $.model
-      : $.combine(scopedTo([])).evolve({ selection: [] });
+    if (thread === undefined || inProjectScope($.model.projectScope, thread.groupProject)) {
+      return $.model;
+    }
+    const keys = toggledScopeKeys($.model.projectScopeKeys, thread.groupProject, $.props.projects);
+    const widened =
+      keys === $.model.projectScopeKeys
+        ? scopedTo([])
+        : scopedTo(scopeRefsOf(keys, $.props.projects), thread.groupProject);
+    return $.combine(widened).evolve({ selection: [] });
   });
 
 /** apps/web's project filter and closed folders, now that the project rows they name loaded. */
