@@ -755,9 +755,6 @@ export function repositorySectionSummary(
 const TRUNCATION_MARKER = /(?:\r?\n){1,2}\[truncated\]\s*$/;
 const QUOTED_PATH = String.raw`"(?:[^"\\]|\\.)*"`;
 const GIT_HEADER_PATHS = new RegExp(`^(${QUOTED_PATH}|a/.*?) (${QUOTED_PATH}|b/.*)$`);
-const BINARY_FILES = new RegExp(
-  `^Binary files (${QUOTED_PATH}|.+?) and (${QUOTED_PATH}|.+) differ$`,
-);
 const HEADER_PATH_LINES = [
   ["--- ", "a/"],
   ["+++ ", "b/"],
@@ -791,12 +788,13 @@ function gitHeaderPaths(paths: string): readonly [string, string] | null {
 
 function patchInFolder(patch: string, folder: string): string {
   let inHeader = false;
+  let paths: readonly [string, string] | null = null;
   return patch
     .split("\n")
     .map((line) => {
       if (line.startsWith("diff --git ")) {
         inHeader = true;
-        const paths = gitHeaderPaths(line.slice("diff --git ".length));
+        paths = gitHeaderPaths(line.slice("diff --git ".length));
         return paths === null
           ? line
           : `diff --git ${pathInFolder(paths[0], folder, "a/")} ${pathInFolder(paths[1], folder, "b/")}`;
@@ -812,10 +810,13 @@ function patchInFolder(patch: string, folder: string): string {
         const token = line.slice(lead.length, line.length - tab.length);
         return `${lead}${pathInFolder(token, folder, side)}${tab}`;
       }
-      const binary = BINARY_FILES.exec(line);
-      return binary
+      if (!paths || !line.startsWith("Binary files ")) return line;
+      // A filename can contain " and ". Use the paths from this file's diff header.
+      const before = line.startsWith("Binary files /dev/null and ") ? "/dev/null" : paths[0];
+      const after = line.endsWith(" and /dev/null differ") ? "/dev/null" : paths[1];
+      return line === `Binary files ${before} and ${after} differ`
         ? // oxlint-disable-next-line t3code/no-untranslated-copy -- a line of Git patch text, parsed as a diff
-          `Binary files ${pathInFolder(binary[1]!, folder, "a/")} and ${pathInFolder(binary[2]!, folder, "b/")} differ`
+          `Binary files ${pathInFolder(before, folder, "a/")} and ${pathInFolder(after, folder, "b/")} differ`
         : line;
     })
     .join("\n");
