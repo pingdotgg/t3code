@@ -1107,7 +1107,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
   );
 
   // regression: #65650
-  it.effect.each(["aborted", "idle", "silent"] as const)(
+  it.effect.each(["aborted", "idle", "silent", "failure"] as const)(
     "fails a turn whose provider retries outlast the retry budget (%s after the abort)",
     (ending) =>
       Effect.gen(function* () {
@@ -1119,6 +1119,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             abort: async ({ sessionID }: { sessionID: string }) => {
               aborted.push(sessionID);
               abortCalled.resolve();
+              if (ending === "failure") throw new Error("abort failed");
               return ok(true);
             },
           },
@@ -1147,9 +1148,14 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         if (ending === "idle") yield* push(ev.status("idle"));
         else yield* TestClock.adjust("10 seconds");
         const terminal = yield* turn.awaitTerminal();
-        assert.deepInclude(terminal, { status: "failed" });
+        assert.deepInclude(terminal, {
+          status: "failed",
+          threadDisposition: ending === "failure" ? "broken" : "reusable",
+        });
         assert.equal(terminal.failure?.message, "Overloaded");
         assert.deepEqual(aborted, ["root"]);
+        const next = yield* thread.startTurn("again").pipe(Effect.exit);
+        assert.equal(Exit.isFailure(next), ending === "failure");
       }),
   );
 

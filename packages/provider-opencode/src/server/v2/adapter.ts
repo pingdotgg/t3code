@@ -1945,31 +1945,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn: ActiveTurn,
       startedAt: DateTime.Utc,
     ): Effect.fn.Return<void> {
-      const wait = yield* lock.withPermit(
-        Effect.sync(() => {
-          const retry = turn.retry;
-          if (state.active !== turn || retry?.startedAt !== startedAt) return undefined;
-          // A reconnect may still reveal output, and a pending Stop keeps its interrupted outcome.
-          if (streamFailure !== undefined) return Deferred.await(reconnected);
-          if (turn.interrupted) return Effect.sleep(INTERRUPT_TIMEOUT);
-          turn.expiredRetry = { ...retry.failure, retryable: false };
-          return Effect.void;
-        }),
-      );
-      if (wait === undefined) return;
-      yield* wait;
-      if (turn.expiredRetry === undefined) return yield* failExpiredRetry(state, turn, startedAt);
-      // Stop the run before settling, or a queued message would find the session still busy.
-      yield* client.session
-        .interrupt({ sessionID: Session.ID.make(state.sessionId) })
-        .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
-      yield* lock.withPermit(
+      // The gate keeps the next turn from starting until this interrupt can no longer reach it.
+      const recheck = yield* exclusive(state.providerThread)(
         Effect.gen(function* () {
-          if (state.active !== turn) return;
-          markUnsettled(state);
-          yield* finishTurn(state, { status: "interrupted" });
+          const undecided = yield* lock.withPermit(
+            Effect.sync(() => {
+              const retry = turn.retry;
+              if (state.active !== turn || retry?.startedAt !== startedAt) return undefined;
+              // A reconnect may still reveal output, and a pending Stop keeps its interrupted outcome.
+              if (streamFailure !== undefined) return Deferred.await(reconnected);
+              if (turn.interrupted) return Effect.sleep(INTERRUPT_TIMEOUT);
+              turn.expiredRetry = { ...retry.failure, retryable: false };
+              return undefined;
+            }),
+          );
+          if (turn.expiredRetry === undefined) return undecided;
+          // Stop the run before settling, or a queued message would find the session still busy.
+          yield* client.session
+            .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+            .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
+          yield* lock.withPermit(
+            Effect.gen(function* () {
+              if (state.active !== turn) return;
+              markUnsettled(state);
+              yield* finishTurn(state, { status: "interrupted" });
+            }),
+          );
+          return undefined;
         }),
       );
+      if (recheck === undefined) return;
+      yield* recheck;
+      yield* failExpiredRetry(state, turn, startedAt);
     });
 
     // A background child's question outlives its parent's turn; keep the ingestor from dismissing it.

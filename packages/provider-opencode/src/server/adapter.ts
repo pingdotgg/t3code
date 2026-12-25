@@ -1738,25 +1738,33 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           startedAt: DateTime.Utc,
         ) {
           // Stop holds this permit, so a pending one first keeps its interrupted outcome or fails.
-          const aborted = yield* state.lifecyclePermit.withPermit(
+          const abort = yield* state.lifecyclePermit.withPermit(
             Effect.gen(function* () {
               const retry = turn.retry;
-              if (!turnIsLive(state, turn) || retry?.startedAt !== startedAt) return false;
+              if (!turnIsLive(state, turn) || retry?.startedAt !== startedAt) return undefined;
               turn.expiredRetry = { ...retry.failure, retryable: false };
-              yield* cleanupSessionWork(state, abortRootSession(state)).pipe(
-                Effect.ignore({ log: true }),
+              return yield* cleanupSessionWork(state, abortRootSession(state)).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Could not abort an OpenCode session.", cause),
+                ),
+                Effect.result,
               );
-              return true;
             }),
           );
-          if (!aborted) return;
+          if (abort === undefined) return;
           // The abort's own events normally settle the turn. Settling before they arrive would let
           // them end the next turn.
           yield* Effect.sleep("10 seconds");
           yield* eventPermit.withPermit(
-            Effect.suspend(() =>
-              state.activeTurn === turn ? finalizeTurn(state, turn, "failed") : Effect.void,
-            ),
+            Effect.gen(function* () {
+              if (state.activeTurn !== turn) return;
+              // The run may still be going, and its late events would settle a new turn.
+              if (abort._tag === "Failure" && turn.expiredRetry !== null) {
+                nativeStreamFailure ??= turn.expiredRetry;
+                yield* updateProviderSession("error", nativeStreamFailure.message);
+              }
+              yield* finalizeTurn(state, turn, "failed");
+            }),
           );
         });
 
