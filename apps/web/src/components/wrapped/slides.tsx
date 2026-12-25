@@ -2860,7 +2860,7 @@ function useQualification(report: WrappedReport): string {
       // The title compares the last weeks. A day before them can stand taller in the city.
       const busiest = report.daily.findLast(({ prompts }) => prompts === best.value);
       return busiest
-        ? gt`${{ n }} prompts on ${{ date: format.shortDay(busiest.day, locale) }}`
+        ? gt`${{ n }} prompts on ${{ date: format.longDay(busiest.day, locale) }}`
         : gt`${{ n }} prompts in one day`;
     }
     case "nightPrompts":

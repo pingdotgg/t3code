@@ -393,9 +393,14 @@ function busiestMoment(spans: ReadonlyArray<Span>): WrappedReport["peak"] {
   };
 }
 
+const workingRuns = (turns: ReadonlyArray<Turn>) =>
+  turns.filter(
+    ({ startedAt, endedAt }) => endedAt - startedAt <= LONGEST_WORKING_RUN_HOURS * HOUR_MS,
+  );
+
 function busiestBreak(
   prompts: ReadonlyArray<Sent>,
-  runs: ReadonlyArray<Turn>,
+  turns: ReadonlyArray<Turn>,
 ): WrappedReport["away"] {
   let best: WrappedReport["away"];
   for (let index = 1; index < prompts.length; index += 1) {
@@ -403,9 +408,9 @@ function busiestBreak(
     const endedAt = prompts[index]!.sentAt;
     const length = (endedAt - startedAt) / HOUR_MS;
     if (length < BREAK_HOURS.least || length > BREAK_HOURS.most) continue;
-    const during = runs.filter((run) => run.endedAt > startedAt && run.startedAt < endedAt);
+    const during = turns.filter((turn) => turn.endedAt > startedAt && turn.startedAt < endedAt);
     if (during.some((run) => run.mayHidePrompts)) continue;
-    const spans = during
+    const spans = workingRuns(during)
       .map((run) => ({
         startedAt: Math.max(run.startedAt, startedAt),
         endedAt: Math.min(run.endedAt, endedAt),
@@ -797,9 +802,7 @@ export function buildWrappedReport(
     (a, b) => b[1].length - a[1].length,
   );
   rankings.sort((a, b) => a.topPercent - b.topPercent);
-  const runs = history.turns.filter(
-    ({ startedAt, endedAt }) => endedAt - startedAt <= LONGEST_WORKING_RUN_HOURS * HOUR_MS,
-  );
+  const runs = workingRuns(history.turns);
   const families = new Set(prompts.map((prompt) => prompt.family));
 
   const optional = {
@@ -815,7 +818,7 @@ export function buildWrappedReport(
             ),
           }
         : undefined,
-    away: busiestBreak(compared, runs),
+    away: busiestBreak(compared, history.turns),
     workday: busiestWorkday(runs, dayOf),
     launches: launches(prompts),
     families: familyShares(periods, unit),
