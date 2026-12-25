@@ -468,7 +468,8 @@ function AssistantCitationSheetContent(props: {
                   change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH),
                 )
               }
-              layout={{ minHeight: 84, height: undefined }}
+              // Past this it scrolls inside, so the cursor stays above the keyboard.
+              layout={{ minHeight: 84, maxHeight: 160, height: undefined }}
             />
           </View>
         </GroupedSection>

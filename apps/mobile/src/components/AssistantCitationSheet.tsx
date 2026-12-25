@@ -107,7 +107,8 @@ export function AssistantCitationSheet(props: {
               maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
               value={comment}
               onChangeText={setComment}
-              className="min-h-24 px-4 py-3 text-base text-foreground"
+              // Past this it scrolls inside, so the cursor stays above the keyboard.
+              className="max-h-40 min-h-24 px-4 py-3 text-base text-foreground"
               style={{ textAlignVertical: "top" }}
             />
             {commentTooLong ? (
