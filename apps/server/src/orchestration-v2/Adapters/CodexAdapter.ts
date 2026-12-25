@@ -652,9 +652,7 @@ class CodexAppServerRetiredError extends Schema.TaggedError<CodexAppServerRetire
 // Codex emits clock.sleep as a display item. Track it with other interruptible tools
 // so a turn ending without item/completed also clears the wait.
 function asCodexDynamicTool(
-  item:
-    | CodexSchema.V2ItemStartedNotification__ThreadItem
-    | CodexSchema.V2ItemCompletedNotification__ThreadItem,
+  item: CodexSchema.V2ThreadItem,
   phase: "started" | "completed",
 ): CodexDynamicToolItem | undefined {
   if (item.type === "dynamicToolCall" || item.type === "mcpToolCall") return item;
