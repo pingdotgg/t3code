@@ -3075,6 +3075,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     );
     if (runs.some(isActiveRun)) return;
+    const now = yield* DateTime.now;
+    const updated = {
+      type: "thread.runtime-mode-updated" as const,
+      threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: { ...thread, pendingRuntimeMode: null, updatedAt: now },
+    };
+    if (isRuntimeModeAbove(runtimeMode, runtimeModeCeiling?.maxRuntimeMode)) {
+      return yield* writeSystemEvents([updated]);
+    }
     const context = yield* projectionStore.getThreadProviderContext(threadId);
     const sessions = context.providerSessions.filter(
       (session) =>
@@ -3087,20 +3098,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (yield* sessionHasBackgroundWork(session, providerThreads)) return;
       }
     }
-    const now = yield* DateTime.now;
     const commandId = yield* idAllocator.allocate.command({
       fixtureName: "runtime-mode",
       commandName: "apply-pending",
     });
     yield* writeSystemEvents(
       [
-        {
-          type: "thread.runtime-mode-updated",
-          threadId,
-          providerInstanceId: thread.providerInstanceId,
-          occurredAt: now,
-          payload: { ...thread, runtimeMode, pendingRuntimeMode: null, updatedAt: now },
-        },
+        { ...updated, payload: { ...updated.payload, runtimeMode } },
         ...sessions.map((session) => ({
           type: "provider-session.detached" as const,
           threadId,
@@ -7478,6 +7482,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const refuseAbovePendingModeLimit = (
+    command: OrchestrationV2ServerCommand,
+    thread: Pick<OrchestrationV2AppThread, "id" | "interactionMode" | "pendingRuntimeMode">,
+  ) =>
+    thread.pendingRuntimeMode == null
+      ? Effect.void
+      : refuseAboveDispatchModeLimit(command, thread.id, {
+          runtimeMode: thread.pendingRuntimeMode,
+          interactionMode: thread.interactionMode,
+        });
+
   const refuseAboveRuntimeModeCeiling = Effect.fn(
     "orchestrationV2.dispatch.refuseAboveRuntimeModeCeiling",
   )(function* (
@@ -7537,6 +7552,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     // Read under the source's lock; validate the modes copied here, not an earlier read.
     yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, sourceProjection.thread);
+    yield* refuseAbovePendingModeLimit(command, sourceProjection.thread);
     const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
     const sourceDeleted = sourceProjection.thread.deletedAt !== null;
     // A live fork still shows its deleted source's responses, so they can be forked from there.
@@ -14295,6 +14311,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (runtimeRequest.responseCapability.type === "message") {
         if (resolvedNodeStatus === "cancelled") return;
+        yield* refuseAbovePendingModeLimit(
+          command,
+          yield* projectionStore.getThread(command.threadId).pipe(mapDispatchError(command)),
+        );
         let dispatchMode: Extract<
           OrchestrationV2Command,
           { type: "message.dispatch" }
@@ -20028,6 +20048,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* replayCommandReceipt(command, existingReceipt.value);
     }
 
+    if (command.type !== "thread.runtime-mode.set") {
+      yield* mapDispatchError(command)(applyPendingRuntimeMode(commandThreadId(command)));
+    }
+
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
     if (limit !== undefined) {
@@ -20038,16 +20062,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       if (shell !== null) {
         yield* refuseAboveDispatchModeLimit(command, threadId, shell);
-        if (command.type === "message.dispatch" && shell.pendingRuntimeMode != null) {
-          yield* refuseAboveDispatchModeLimit(command, threadId, {
-            ...shell,
-            runtimeMode: shell.pendingRuntimeMode,
-          });
+        if (
+          command.type === "message.dispatch" ||
+          command.type === "queued-run.edit" ||
+          command.type === "queued-run.reorder" ||
+          command.type === "queued-message.promote-to-steer" ||
+          command.type === "thread.merge_back"
+        ) {
+          yield* refuseAbovePendingModeLimit(command, shell);
         }
       }
-    }
-    if (command.type === "message.dispatch") {
-      yield* mapDispatchError(command)(applyPendingRuntimeMode(command.threadId));
     }
 
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.

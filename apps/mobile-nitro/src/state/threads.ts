@@ -352,6 +352,12 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
+export function releaseSavedRuntimeModePick(ref: ThreadRef, saved: RuntimeMode) {
+  updateComposerSettings(ref, ({ runtimeMode: current, ...rest }) =>
+    current === undefined || current === saved ? rest : { ...rest, runtimeMode: current },
+  );
+}
+
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "queued",
@@ -412,9 +418,7 @@ export async function sendMessage(
     });
     if (saved._tag === "Failure") return saved;
   }
-  updateComposerSettings(input, ({ runtimeMode: current, ...rest }) =>
-    current === undefined || current === runtimeMode ? rest : { ...rest, runtimeMode: current },
-  );
+  releaseSavedRuntimeModePick(input, runtimeMode);
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,

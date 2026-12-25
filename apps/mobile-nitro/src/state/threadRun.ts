@@ -31,6 +31,7 @@ import type {
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -83,6 +84,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  releaseSavedRuntimeModePick,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -182,7 +184,11 @@ export function stopThread(ref: ThreadRef, runId: RunId) {
 }
 
 /** apps/mobile's Resume: continues a stopped or usage-limited run, else releases the held queue. */
-export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection | null) {
+export async function resumeThreadRun(
+  ref: ThreadRef,
+  modelSelection: ModelSelection | null,
+  runtimeModePick?: RuntimeMode,
+) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   if (thread === null) return null;
   const { projection } = thread;
@@ -202,12 +208,20 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     },
     resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
-    runtimeMode: nextRuntimeMode(projection.thread),
+    runtimeMode: runtimeModePick ?? nextRuntimeMode(projection.thread),
     interactionMode: projection.thread.interactionMode,
     modelSelection,
     messageId: MessageId.make(randomUUID()),
     createdAt: new Date().toISOString(),
-    setRuntimeMode: command(threadEnvironment.setRuntimeMode),
+    setRuntimeMode: async (request) => {
+      const saved = await runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.setRuntimeMode,
+        request,
+      );
+      if (saved._tag === "Success") releaseSavedRuntimeModePick(ref, request.input.runtimeMode);
+      return saved;
+    },
     setInteractionMode: command(threadEnvironment.setInteractionMode),
     startTurn: command(threadEnvironment.startTurn),
     resumeQueue: command(threadEnvironment.resumeThreadQueue),

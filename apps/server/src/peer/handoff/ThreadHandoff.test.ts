@@ -20,6 +20,7 @@ import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -1109,6 +1110,41 @@ it.live("a thread moved over a limited link stays fenced until its user there ad
       const adopted = yield* origin;
       expect(adopted).toMatchObject({ access: "auto", adopted: true });
       expect(adopted !== undefined && linkOriginIsFenced(adopted)).toBe(false);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread moved before its pending stricter mode applied arrives in that mode", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+      const { thread } = yield* a.orchestrator.getThreadProjection(threadId);
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("event:pending-mode:laptop-login"),
+            type: "thread.runtime-mode-updated",
+            threadId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...thread, pendingRuntimeMode: "approval-required" },
+          },
+        ],
+      });
+
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+      const there = (yield* b.orchestrator.getThreadProjection(moved.threadId)).thread;
+      expect([there.runtimeMode, there.pendingRuntimeMode ?? null]).toEqual([
+        "approval-required",
+        null,
+      ]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
