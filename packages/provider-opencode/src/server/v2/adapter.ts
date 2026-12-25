@@ -106,6 +106,7 @@ import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
+  PROVIDER_RETRY_BUDGET_MS,
 } from "@t3tools/provider-core/server/failure";
 import {
   makeSubagentChildThread,
@@ -203,6 +204,8 @@ interface ActiveTurn {
         readonly retry: OrchestrationV2ProviderRetry;
         readonly failure: OrchestrationV2ProviderFailure;
         readonly startedAt: DateTime.Utc;
+        // Epoch ms after which a retry still without output fails the turn.
+        readonly deadline: number;
       }
     | undefined;
   interrupted: boolean;
@@ -1925,12 +1928,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       { attempt, error }: Pick<EventOf<"session.retry.scheduled">["data"], "attempt" | "error">,
       delayMs: number,
     ) {
+      const previous = turn.retry;
+      const now = yield* DateTime.now;
+      const startedAt = previous?.startedAt ?? now;
+      const retryDelayMs = Math.max(0, Math.trunc(delayMs));
       turn.retry = {
         retry: {
           // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
           attempt: Math.max(1, attempt - 1),
           maxAttempts: null,
-          retryDelayMs: Math.max(0, Math.trunc(delayMs)),
+          retryDelayMs,
         },
         failure: makeProviderFailure({
           message: readableProviderErrorMessage(error.message, error.status, error.response?.body),
@@ -1938,9 +1945,61 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           class: isUsageLimit(error) ? "usage_limit" : "provider_error",
           retryable: true,
         }),
-        startedAt: turn.retry?.startedAt ?? (yield* DateTime.now),
+        startedAt,
+        // A wait the provider announced that alone outlasts the budget, such as a usage limit's
+        // reset, is not a failing provider: the attempt after it gets the budget instead.
+        deadline:
+          retryDelayMs >= PROVIDER_RETRY_BUDGET_MS
+            ? DateTime.toEpochMillis(now) + retryDelayMs + PROVIDER_RETRY_BUDGET_MS
+            : (previous?.deadline ?? DateTime.toEpochMillis(now) + PROVIDER_RETRY_BUDGET_MS),
       };
       yield* emitRetry(state, turn, "running");
+      if (previous === undefined) {
+        yield* Effect.forkIn(watchRetry(state, turn, startedAt), sessionScope);
+      }
+    });
+
+    // OpenCode 2 keeps retrying a failing provider for about an hour; one sleeping fiber per
+    // retry window ends the turn at the budget, as the Codex and Claude adapters do.
+    const watchRetry: (
+      state: ThreadState,
+      turn: ActiveTurn,
+      startedAt: DateTime.Utc,
+    ) => Effect.Effect<void> = Effect.fnUntraced(function* (state, turn, startedAt) {
+      // The provider's first output ends the window; a later retry starts one with a new startedAt.
+      const current = () =>
+        state.active === turn && turn.retry?.startedAt === startedAt ? turn.retry : undefined;
+      for (let retry = current(); retry !== undefined; retry = current()) {
+        const remaining = retry.deadline - DateTime.toEpochMillis(yield* DateTime.now);
+        if (remaining > 0) {
+          yield* Effect.sleep(remaining);
+          continue;
+        }
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            const expired = current();
+            if (
+              expired === undefined ||
+              expired.deadline > DateTime.toEpochMillis(yield* DateTime.now)
+            ) {
+              return;
+            }
+            markUnsettled(state);
+            yield* finishTurn(state, {
+              status: "failed",
+              failure: { ...expired.failure, retryable: null },
+            });
+            // Not awaited under the lock: a slow OpenCode must not stall the session's other threads.
+            yield* client.session
+              .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+              .pipe(
+                Effect.timeout("2 seconds"),
+                Effect.ignore({ log: true }),
+                Effect.forkIn(sessionScope, { startImmediately: true }),
+              );
+          }),
+        );
+      }
     });
 
     // A background child's question outlives its parent's turn; keep the ingestor from dismissing it.
