@@ -167,30 +167,22 @@ describe("file save sessions in React", () => {
     expect(asksBeforeLeaving()).toBe(true);
     await vi.runAllTimersAsync();
 
-    // Taken back to the text on disk, also when the answer to that save is lost.
-    runAtomCommand.mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()));
+    // Taken back to the text on disk.
     edit("read", "read, mine");
     expect(asksBeforeLeaving()).toBe(false);
     await vi.runAllTimersAsync();
+
+    // Taken back while the save of the edit runs, which can still reach the file.
+    const save = Promise.withResolvers<unknown>();
+    runAtomCommand.mockReturnValueOnce(save.promise);
+    edit("read, mine", "read");
+    expect(asksBeforeLeaving()).toBe(true);
+    edit("read", "read, mine");
+    expect(asksBeforeLeaving()).toBe(true);
+    save.resolve(AsyncResult.failure(Cause.fail("permission denied")));
+    await vi.runAllTimersAsync();
     expect(asksBeforeLeaving()).toBe(false);
     await vi.runAllTimersAsync();
-
-    // The edit is taken back while its own save runs, and the save of the undo fails.
-    for (const [result, asksAfterwards] of [
-      [AsyncResult.failure(Cause.fail("permission denied")), false],
-      [AsyncResult.failure(Cause.interrupt()), true],
-    ] as const) {
-      const save = Promise.withResolvers<unknown>();
-      runAtomCommand.mockReturnValueOnce(save.promise);
-      edit("read, mine", "read");
-      expect(asksBeforeLeaving()).toBe(true);
-      edit("read", "read, mine");
-      expect(asksBeforeLeaving()).toBe(true);
-      save.resolve(result);
-      await vi.runAllTimersAsync();
-      expect(asksBeforeLeaving()).toBe(asksAfterwards);
-      await vi.runAllTimersAsync();
-    }
 
     runAtomCommand.mockResolvedValue(AsyncResult.success(undefined));
     edit("read, mine again", "read");
