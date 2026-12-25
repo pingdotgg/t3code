@@ -79,6 +79,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private var contentInsetVertical = 0
   private var tokensJson = "[]"
   private var tokens: List<ComposerToken> = emptyList()
+  private var appliedChipKey: String? = null
+  private var appliedChipEditable: Editable? = null
   private val redrawChipsWithIcon: (String) -> Unit = { uri ->
     editor.text?.let { editable ->
       editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
@@ -529,6 +531,19 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
   private fun applyTokenSpans() {
     val editable = editor.text ?: return
+    val maximumWidth = (
+      editor.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+      ).toFloat()
+    val chipKey = listOf(
+      tokensJson,
+      editor.textSize,
+      System.identityHashCode(chipTypeface),
+      editor.currentTextColor,
+      maximumWidth,
+    ).joinToString("\u0000")
+    // A selection echo carries the same tokens: re-setting the spans would invalidate the layout
+    // under Samsung's selection magnifier, which crashes on the missing layout (#51917).
+    if (chipKey == appliedChipKey && appliedChipEditable === editable) return
     editable.getSpans(
       0,
       editable.length,
@@ -551,11 +566,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
             fontSize = editor.textSize,
             chipTypeface = chipTypeface,
             color = T3ContextChip.color(token.accent, editor.currentTextColor),
-            maximumWidth = (
-              editor.width.takeIf {
-                it > 0
-              } ?: resources.displayMetrics.widthPixels
-              ).toFloat(),
+            maximumWidth = maximumWidth,
             density = resources.displayMetrics.density,
           )
         ),
@@ -564,6 +575,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
       )
     }
+    appliedChipKey = chipKey
+    appliedChipEditable = editable
     editor.invalidate()
   }
 

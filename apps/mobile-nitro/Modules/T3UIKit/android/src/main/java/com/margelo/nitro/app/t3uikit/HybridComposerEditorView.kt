@@ -483,6 +483,8 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onImagePaste: ((List<String>, Boolean) -> Unit)? = null
 
   private var activeChips: Array<ComposerChip> = emptyArray()
+  private var appliedChipsKey: String? = null
+  private var appliedChipsEditable: Editable? = null
   private var downX = 0f
   private var downY = 0f
   private var touchDragged = false
@@ -585,12 +587,18 @@ class ComposerEditText(context: Context) : EditText(context) {
     activeChips = chips
     val editable = text ?: return
     if (editable.toString() != expectedText) return
+    val density = resources.displayMetrics.density
+    val maxWidth = (width.takeIf { it > 0 }?.toFloat() ?: (280f * density)) * 0.85f
+    val chipsKey = chips.joinToString("\u0000") {
+      "${it.start}:${it.end}:${it.source}:${it.label}:${it.detail}:${it.color}"
+    } + "\u0000$maxWidth\u0000$textSize\u0000$currentTextColor"
+    // Unchanged chips keep their spans: re-setting them invalidates the layout under
+    // Samsung's selection magnifier, which crashes on the missing layout (#51917).
+    if (chipsKey == appliedChipsKey && appliedChipsEditable === editable) return
     val existing = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
     val prevApplying = applying
     applying = true
     for (span in existing) editable.removeSpan(span)
-    val density = resources.displayMetrics.density
-    val maxWidth = (width.takeIf { it > 0 }?.toFloat() ?: (280f * density)) * 0.85f
     val defaultColor = currentTextColor
     for (chip in chips) {
       val start = chip.start.toInt()
@@ -606,6 +614,8 @@ class ComposerEditText(context: Context) : EditText(context) {
       )
     }
     applying = prevApplying
+    appliedChipsKey = chipsKey
+    appliedChipsEditable = editable
   }
 
   override fun onSelectionChanged(selStart: Int, selEnd: Int) {
