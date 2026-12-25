@@ -1287,8 +1287,9 @@ const make = Effect.gen(function* () {
     if (!desktop) opened.push(() => page.close());
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
     const cdp = await context.newCDPSession(page);
-    // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
-    const setPainting = desktop || host.platform !== "linux" ? undefined : await pagePainting(page);
+    // Not tried on macOS. A page that does not draw again after a stop is lost to everyone.
+    const setPainting =
+      desktop || host.platform === "darwin" ? undefined : await pagePainting(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
     const control = new SessionControl(

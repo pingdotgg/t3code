@@ -4218,7 +4218,7 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "darwin")(
   "a page nobody watches stops painting until an agent or a viewer needs it",
   () =>
     Effect.scoped(
