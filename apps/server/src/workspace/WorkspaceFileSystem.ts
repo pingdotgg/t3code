@@ -44,6 +44,7 @@ const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
+const decodeBase64 = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64);
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {
@@ -232,7 +233,7 @@ async function restoreStart(
 // permissions stay. `compared` is the text just read from the file, which saves reading it again.
 async function replaceContents(
   filePath: string,
-  contents: string,
+  contents: string | Uint8Array,
   compared: ProjectReadFileResult | null,
 ): Promise<void> {
   const handle = await NodeFSP.open(
@@ -268,7 +269,7 @@ async function replaceContents(
 }
 
 /** Writes a file that is not there yet. False when one is, which stays as it is. */
-async function createContents(filePath: string, contents: string): Promise<boolean> {
+async function createContents(filePath: string, contents: string | Uint8Array): Promise<boolean> {
   let handle: NodeFSP.FileHandle;
   try {
     handle = await NodeFSP.open(filePath, "wx");
@@ -625,12 +626,17 @@ export const make = Effect.gen(function* () {
               relativePath: input.relativePath,
               resolvedPath: realTargetPath,
             });
-          if (fileBytes.includes(0)) return yield* binaryFileError();
+          const base64 = input.encoding === "base64";
+          if (!base64 && fileBytes.includes(0)) return yield* binaryFileError();
           // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
           const contents = yield* Effect.try({
             try: () =>
-              new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
+              base64
+                ? fileBytes.toString("base64")
+                : new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, {
+                    stream: truncated,
+                  }),
             catch: binaryFileError,
           });
           return {
@@ -769,8 +775,10 @@ export const make = Effect.gen(function* () {
     replacesFile: boolean,
   ) {
     const realTargetPath = target.realTargetPath;
+    const base64 = input.encoding === "base64";
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
+      !base64 &&
       replacesFile &&
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
@@ -814,8 +822,10 @@ export const make = Effect.gen(function* () {
     );
     const written = yield* Effect.tryPromise({
       try: async () => {
-        if (input.overwrite === false) return createContents(realTargetPath, contents);
-        await replaceContents(realTargetPath, contents, compared);
+        const bytes = base64 ? decodeBase64(input.contents) : contents;
+        if (input.overwrite === false) return createContents(realTargetPath, bytes);
+        // `compared` holds base64 text for base64 contents, not what is in the file.
+        await replaceContents(realTargetPath, bytes, base64 ? null : compared);
         return true;
       },
       catch: (cause) =>
