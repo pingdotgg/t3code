@@ -22,19 +22,26 @@ const CHANGE_REQUEST_PATH = new RegExp(
   String.raw`${PAGE_ROOT}([^/]+/[^/]+)/pull/(\d+)(?:/|$)`,
   "u",
 );
-export const CURSOR_ORIGIN_REPOSITORY_PAGE_PATH = new RegExp(
+const REPOSITORY_PAGE_PATH = new RegExp(
   String.raw`${PAGE_ROOT}([^/]+/[^/]+?)(?:/(?:tree|blob|commits?|pulls?)(?:/|$)|/?$)`,
   "u",
 );
 
 const KIND = SourceControlProviderKind.make("cursor-origin");
 
+const cursorPagePath = (url: URL) =>
+  (url.protocol === "https:" || url.protocol === "http:") &&
+  /^(?:www\.)?cursor\.com$/iu.test(url.hostname)
+    ? url.pathname
+    : "";
+
+/** `owner/repo` as a repository's cursor.com page spells it. */
+export const repositoryPathFromPage = (url: URL) =>
+  REPOSITORY_PAGE_PATH.exec(cursorPagePath(url))?.[1] ?? null;
+
 /** A cursor.com page names a repository on Origin's git host, which is what projects key under. */
 export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
-  const hostname = url.hostname.toLowerCase();
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;
-  const match = CHANGE_REQUEST_PATH.exec(url.pathname);
+  const match = CHANGE_REQUEST_PATH.exec(cursorPagePath(url));
   const repository = match?.[1];
   const number = Number(match?.[2]);
   return repository && Number.isSafeInteger(number) && number > 0
@@ -69,10 +76,7 @@ export const definition = defineSourceControl({
     `${CURSOR_ORIGIN_WEB_BASE_URL}/${repository}/pull/${number}`,
   parseChangeRequestUrl,
   repositoryUrlFromPage: (url) => {
-    const hostname = url.hostname.toLowerCase();
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;
-    const repository = CURSOR_ORIGIN_REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
+    const repository = repositoryPathFromPage(url);
     if (!repository || repository.split("/").some((segment) => /^\.+$/u.test(segment))) {
       return null;
     }

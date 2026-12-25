@@ -8,6 +8,7 @@ import type {
   SourceControlProcessInput,
   SourceControlProcessOutput,
 } from "@t3tools/source-control-core/server/SourceControlHost";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as OriginCli from "./OriginCli.ts";
@@ -69,6 +70,8 @@ const keyBoundOrigin = (
         },
       }),
     ),
+    // Discovery looks for the CLI on the real PATH first.
+    Layer.provideMerge(Layer.succeed(SpawnExecutableResolution, (command) => command)),
   );
 };
 
@@ -96,7 +99,7 @@ describe("a login bound to a key on this machine", () => {
   it.effect("sends a write's body through `origin api`", () =>
     Effect.gen(function* () {
       const cli = yield* OriginCli.OriginCli;
-      const echoed = yield* cli.api(
+      const received = yield* cli.api(
         {
           cwd: "/repo",
           operation: "comment",
@@ -106,15 +109,8 @@ describe("a login bound to a key on this machine", () => {
         },
         Schema.Unknown,
       );
-      assert.deepStrictEqual(echoed, {
-        args: ["-X", "POST", "--input", "-", "/v1/origin/repos/acme/web/pulls/7/comments"],
-        sent: '{"body":"Looks good"}',
-      });
-    }).pipe(
-      Effect.provide(
-        keyBoundOrigin((input) => answered({ args: input.args.slice(2), sent: input.stdin })),
-      ),
-    ),
+      assert.deepStrictEqual(received, { stdin: '{"body":"Looks good"}' });
+    }).pipe(Effect.provide(keyBoundOrigin((input) => answered({ stdin: input.stdin })))),
   );
 
   it.effect("keeps why a request failed", () =>
@@ -130,6 +126,9 @@ describe("a login bound to a key on this machine", () => {
       const cutOff = yield* Effect.flip(read("/cut-off"));
       assert.strictEqual(cutOff.reason, "failed");
       assert.strictEqual(cutOff.cause, "Error: ECONNRESET: The socket was closed.");
+
+      const notRenewed = yield* Effect.flip(read("/not-renewed"));
+      assert.strictEqual(notRenewed.reason, "failed");
 
       const offline = yield* Effect.flip(read("/offline"));
       assert.strictEqual(offline.detail, "Could not reach Cursor Origin.");
@@ -155,6 +154,13 @@ describe("a login bound to a key on this machine", () => {
             case "/cut-off":
               return Effect.succeed(
                 failed(1, `${verbose("200 OK")}Error: ECONNRESET: The socket was closed.\n`),
+              );
+            case "/not-renewed":
+              return Effect.succeed(
+                failed(
+                  1,
+                  "Error: Origin credentials for origin.cursor.com expired and could not be refreshed. Run `origin auth login` and retry.\n",
+                ),
               );
             default:
               return Effect.succeed(

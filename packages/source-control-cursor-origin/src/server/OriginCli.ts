@@ -6,9 +6,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
@@ -21,10 +19,8 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
-import {
-  CURSOR_ORIGIN_GIT_HOST,
-  CURSOR_ORIGIN_REPOSITORY_PAGE_PATH,
-} from "../shared/definition.ts";
+import { CURSOR_ORIGIN_GIT_HOST, repositoryPathFromPage } from "../shared/definition.ts";
+import { isSuccessStatus, requestThroughCli, type OriginResponse } from "./originCliRequest.ts";
 import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -32,7 +28,11 @@ import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MISSING_SESSION_TTL_MS = 10_000;
-/** How long a session is trusted before the CLI is asked again, as the GitHub and GitCafe credentials are. */
+/**
+ * How long a session is trusted before the CLI is asked again, as the GitHub and GitCafe
+ * credentials are. Reading it also renews a token that expires within five minutes, so a longer
+ * time here would let one lapse in between.
+ */
 const SESSION_TTL_MS = 5 * 60_000;
 const MAX_OUTPUT_BYTES = 8_000_000;
 const API_BASE_URL = "https://api.cursor.com";
@@ -55,6 +55,8 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
   httpStatus: Schema.optional(Schema.Int),
   /** When a rate-limited request may be sent again, in epoch milliseconds. */
   retryAt: Schema.optional(Schema.Number),
+  /** The request went out but its answer never fully arrived, so a write may have landed. */
+  outcomeUnknown: Schema.optional(Schema.Boolean),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -72,15 +74,10 @@ const OriginAuthStatusSchema = Schema.Struct({
 type OriginAuthStatus = typeof OriginAuthStatusSchema.Type;
 
 /**
- * Origin CLI 2026.11.03 exits 1 on a bare `--json`; it wants the fields named. Its `tokenValid` is
- * left out: a token lapses within about a day, and the CLI renews it on the next request.
+ * Origin CLI 2026.11.03 exits 1 on a bare `--json`; it wants the fields named. `tokenValid` is
+ * never asked for: a token lapses within about a day, and the CLI renews it on the next request.
  */
-export const ORIGIN_AUTH_STATUS_ARGS = [
-  "auth",
-  "status",
-  "--json",
-  "authenticated,account",
-] as const;
+export const originAuthStatusArgs = (fields: string) => ["auth", "status", "--json", fields];
 
 const OriginSessionBindingSchema = Schema.Struct({
   sessionBinding: Schema.NullOr(Schema.String),
@@ -89,12 +86,6 @@ const OriginSessionBindingSchema = Schema.Struct({
 export function parseOriginAuthStatus(raw: string): OriginAuthStatus | null {
   const decoded = decodeJsonResult(OriginAuthStatusSchema)(raw);
   return Result.isSuccess(decoded) ? decoded.success : null;
-}
-
-/** The signed-in account's email, which is what `origin auth status` names it by. */
-export function originAccount(status: OriginAuthStatus | null): string | null {
-  if (!status?.authenticated) return null;
-  return status.account?.email?.trim() || null;
 }
 
 const OriginNamespaceListSchema = Schema.Struct({
@@ -144,15 +135,8 @@ export function parseOriginRepository(input: string): string | null {
   }
   const url = URL.parse(trimmed);
   if (url !== null) {
-    const hostname = url.hostname.toLowerCase();
-    if (
-      (url.protocol !== "https:" && url.protocol !== "http:") ||
-      (hostname !== "cursor.com" && hostname !== "www.cursor.com")
-    ) {
-      return null;
-    }
-    const webPath = CURSOR_ORIGIN_REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
-    return webPath === undefined ? null : normalizeOriginRepositoryPath(webPath);
+    const pagePath = repositoryPathFromPage(url);
+    return pagePath === null ? null : normalizeOriginRepositoryPath(pagePath);
   }
   return normalizeOriginRepositoryPath(trimmed);
 }
@@ -186,6 +170,14 @@ function classifyOriginFailure(input: {
   readonly stderr: string;
 }): OriginCliError {
   const text = `${input.stderr}\n${input.stdout}`;
+  // The CLI keeps such a login and tries again next time, though it also suggests a new one.
+  if (/could not be refreshed/iu.test(text))
+    return new OriginCliError({
+      operation: input.operation,
+      cwd: input.cwd,
+      reason: "failed",
+      detail: "Cursor Origin CLI could not renew its sign-in. Try again in a moment.",
+    });
   const reason: OriginCliError["reason"] =
     /not authenticated|not (?:logged|signed) in|origin auth login|unauthenticated|unauthorized/iu.test(
       text,
@@ -252,33 +244,6 @@ function classifyOriginResponse(input: {
           : (errorBodyMessage(input.body) ??
             `Cursor Origin request failed (HTTP ${input.status}).`),
   });
-}
-
-interface OriginResponse {
-  readonly status: number;
-  readonly headers: Readonly<Record<string, string | undefined>>;
-  readonly body: string;
-}
-
-const encodeJsonBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-const isSuccessStatus = (status: number) => status >= 200 && status < 300;
-
-/**
- * The last response in what `origin api --verbose` wrote to stderr, or null before one arrives.
- * It prints `< ` header lines closed by a bare `<`. A refused request's body follows them; a
- * successful one's goes to stdout.
- */
-function parseVerboseResponse(stderr: string): OriginResponse | null {
-  const block = [...stderr.matchAll(/^< HTTP\/\S+ (\d{3}).*\n((?:< .*\n)*)<\r?\n/gmu)].at(-1);
-  if (block === undefined) return null;
-  const headers: Record<string, string> = {};
-  for (const [, name = "", value = ""] of (block[2] ?? "").matchAll(/^< ([^:\n]+):(.*)$/gmu))
-    headers[name.toLowerCase()] = value.trim();
-  return {
-    status: Number(block[1]),
-    headers,
-    body: stderr.slice(block.index + block[0].length).replace(/^Error: origin api:.*$/mu, ""),
-  };
 }
 
 /** How requests are signed in: with the login's own token, or by the CLI that holds its key. */
@@ -350,18 +315,31 @@ const make = Effect.gen(function* () {
             cause._tag === "VcsProcessSpawnError" &&
             cause.cause instanceof PlatformError.PlatformError &&
             cause.cause.reason._tag === "NotFound";
+          const failure = { operation: input.operation, cwd: input.cwd, cause };
+          if (missing)
+            return new OriginCliError({
+              ...failure,
+              reason: "missing-tool",
+              detail: "Cursor Origin CLI (`origin`) is required but not available on PATH.",
+            });
+          if (cause._tag === "VcsProcessTimeoutError")
+            return new OriginCliError({
+              ...failure,
+              reason: "failed",
+              detail: "Cursor Origin CLI did not answer in time.",
+              outcomeUnknown: true,
+            });
+          if (cause._tag === "VcsProcessOutputLimitError")
+            return new OriginCliError({
+              ...failure,
+              reason: "failed",
+              detail: TOO_LARGE_DETAIL,
+              outcomeUnknown: true,
+            });
           return new OriginCliError({
-            operation: input.operation,
-            cwd: input.cwd,
-            reason: missing ? "missing-tool" : "failed",
-            detail: missing
-              ? "Cursor Origin CLI (`origin`) is required but not available on PATH."
-              : cause._tag === "VcsProcessTimeoutError"
-                ? "Cursor Origin CLI did not answer in time."
-                : cause._tag === "VcsProcessOutputLimitError"
-                  ? TOO_LARGE_DETAIL
-                  : "Cursor Origin CLI could not be run.",
-            cause,
+            ...failure,
+            reason: "failed",
+            detail: "Cursor Origin CLI could not be run.",
           });
         }),
       );
@@ -392,7 +370,7 @@ const make = Effect.gen(function* () {
     const status = yield* run({
       cwd,
       operation: "authStatus",
-      args: ["auth", "status", "--json", "sessionBinding"],
+      args: originAuthStatusArgs("sessionBinding"),
     });
     const binding = decodeJsonResult(OriginSessionBindingSchema)(status.stdout);
     if (Result.isSuccess(binding) && binding.success.sessionBinding === "dpop")
@@ -449,6 +427,7 @@ const make = Effect.gen(function* () {
               cwd: input.cwd,
               reason: "failed",
               detail: UNREACHABLE_DETAIL,
+              outcomeUnknown: true,
               cause,
             }),
         ),
@@ -460,6 +439,7 @@ const make = Effect.gen(function* () {
                   cwd: input.cwd,
                   reason: "failed",
                   detail: TOO_LARGE_DETAIL,
+                  outcomeUnknown: true,
                 }),
               )
             : Effect.succeed<OriginResponse>({
@@ -471,89 +451,74 @@ const make = Effect.gen(function* () {
       );
   };
 
-  const sendThroughCli = Effect.fnUntraced(function* (input: OriginApiInput) {
-    // The CLI waits out a rate limit itself, for up to a minute, and says so only on stderr. Every
-    // caller needs to know at once, so the CLI is stopped when the refusal arrives.
-    const rateLimited = yield* Deferred.make<OriginResponse>();
-    const decoder = new TextDecoder();
-    let received = "";
-    const exchange = run({
-      cwd: input.cwd,
-      operation: input.operation,
-      args: [
-        "api",
-        "--verbose",
-        "-X",
-        input.method ?? "GET",
-        ...(input.body === undefined ? [] : ["--input", "-"]),
-        input.path,
-      ],
-      ...(input.body === undefined ? {} : { stdin: encodeJsonBody(input.body) }),
-      onStderrChunk: (chunk) => {
-        received += decoder.decode(chunk, { stream: true });
-        const response = parseVerboseResponse(received);
-        if (response?.status === 429) Deferred.doneUnsafe(rateLimited, Exit.succeed(response));
-      },
+  const sendThroughCli = (input: OriginApiInput) => {
+    const { cwd, operation } = input;
+    return requestThroughCli((request) => run({ cwd, operation, ...request }), {
+      method: input.method ?? "GET",
+      path: input.path,
+      body: input.body,
     }).pipe(
-      Effect.flatMap((output): Effect.Effect<OriginResponse, OriginCliError> => {
-        const response = parseVerboseResponse(output.stderr);
-        const lost = (detail: string, cause: string) =>
-          Effect.fail(
-            new OriginCliError({
-              operation: input.operation,
-              cwd: input.cwd,
-              reason: "failed",
-              detail,
-              cause: cause.trim(),
-            }),
-          );
-        if (response === null) {
-          const complaint = output.stderr.replace(/^>.*\n?/gmu, "");
-          if (complaint !== output.stderr) return lost(UNREACHABLE_DETAIL, complaint);
-          // The CLI gave up before sending. Signed out, that is the refusal Origin would have made.
-          const error = classifyOriginFailure({
-            ...input,
-            stdout: output.stdout,
-            stderr: complaint,
-          });
-          return error.reason === "unauthenticated"
-            ? Effect.succeed({ status: 401, headers: {}, body: "" })
-            : Effect.fail(error);
+      Effect.flatMap((answer) => {
+        switch (answer.kind) {
+          case "response":
+            return Effect.succeed(answer.response);
+          case "lost":
+            return Effect.fail(
+              new OriginCliError({
+                operation,
+                cwd,
+                reason: "failed",
+                detail: answer.answered ? CUT_OFF_DETAIL : UNREACHABLE_DETAIL,
+                outcomeUnknown: true,
+                cause: answer.cause,
+              }),
+            );
+          case "unsent":
+            return Effect.fail(classifyOriginFailure({ operation, cwd, ...answer.output }));
         }
-        if (!isSuccessStatus(response.status)) return Effect.succeed(response);
-        if (output.exitCode === 0) return Effect.succeed({ ...response, body: output.stdout });
-        // The headers print before the body is read, so a connection lost in between still shows
-        // a success. Its missing body must not pass for an empty answer.
-        return lost(
-          (input.method ?? "GET") === "GET"
-            ? CUT_OFF_DETAIL
-            : `${CUT_OFF_DETAIL} Check whether the change was made before you retry.`,
-          response.body,
-        );
       }),
     );
-    return yield* Effect.raceFirst(exchange, Deferred.await(rateLimited));
-  });
+  };
 
-  const send = (input: OriginApiInput, current: OriginSession) =>
-    current.kind === "bearer" ? sendWithToken(input, current.token) : sendThroughCli(input);
-
-  const api: OriginCli["Service"]["api"] = Effect.fn("OriginCli.api")(function* (input, schema) {
-    const current = yield* currentSession(input.cwd);
-    let response = yield* send(input, current);
-    // `origin auth login` may have replaced a refused session; read it again once.
-    if (response.status === 401) {
-      yield* forgetSession(current);
-      response = yield* send(input, yield* currentSession(input.cwd));
-    }
-    if (!isSuccessStatus(response.status))
+  /** Sends once with the current session and returns the body of a successful answer. */
+  const attempt = Effect.fnUntraced(
+    function* (input: OriginApiInput, current: OriginSession) {
+      const { status, headers, body } = yield* current.kind === "bearer"
+        ? sendWithToken(input, current.token)
+        : sendThroughCli(input);
+      if (isSuccessStatus(status)) return body;
       return yield* classifyOriginResponse({
         operation: input.operation,
         cwd: input.cwd,
-        ...response,
+        status,
+        headers,
+        body,
         now: yield* Clock.currentTimeMillis,
       });
-    const body = response.body.trim().length === 0 ? "{}" : response.body;
+    },
+    (effect, _input, current) =>
+      effect.pipe(
+        Effect.tapError((error) =>
+          error.reason === "unauthenticated" ? forgetSession(current) : Effect.void,
+        ),
+      ),
+  );
+
+  const api: OriginCli["Service"]["api"] = Effect.fn("OriginCli.api")(function* (input, schema) {
+    const answer = yield* currentSession(input.cwd).pipe(
+      Effect.flatMap((current) => attempt(input, current)),
+      // `origin auth login` may have replaced a refused session; read it again once.
+      Effect.retry({ times: 1, while: (error) => error.reason === "unauthenticated" }),
+      Effect.mapError((error) =>
+        error.outcomeUnknown && (input.method ?? "GET") !== "GET"
+          ? new OriginCliError({
+              ...error,
+              detail: `${error.detail} The change may have been made, so check before you retry.`,
+            })
+          : error,
+      ),
+    );
+    const body = answer.trim().length === 0 ? "{}" : answer;
     return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(body).pipe(
       Effect.mapError(
         (cause) =>
@@ -569,7 +534,7 @@ const make = Effect.gen(function* () {
   });
 
   const authStatus = (cwd: string) =>
-    run({ cwd, operation: "authStatus", args: ORIGIN_AUTH_STATUS_ARGS }).pipe(
+    run({ cwd, operation: "authStatus", args: originAuthStatusArgs("authenticated,account") }).pipe(
       Effect.flatMap((result) => {
         const status = parseOriginAuthStatus(result.stdout);
         if (status !== null) return Effect.succeed(status);
@@ -596,21 +561,12 @@ const make = Effect.gen(function* () {
 
   const viewer: OriginCli["Service"]["viewer"] = Effect.fn("OriginCli.viewer")(function* (cwd) {
     // `origin auth status` names no account once the login's token has lapsed, and does not renew
-    // it. Reading the session does, so the account is only asked for again when it was missing.
-    const [early] = yield* Effect.all(
-      [
-        authStatus(cwd),
-        currentSession(cwd).pipe(
-          Effect.tap((current) =>
-            current.kind === "bearer" ? Effect.forkIn(warmUp, scope) : Effect.void,
-          ),
-        ),
-      ],
-      { concurrency: "unbounded" },
-    );
-    const status = originAccount(early) === null ? yield* authStatus(cwd) : early;
-    const account = originAccount(status);
-    if (account !== null) return account;
+    // it. Reading the session does, so that comes first.
+    const current = yield* currentSession(cwd);
+    if (current.kind === "bearer") yield* Effect.forkIn(warmUp, scope);
+    const status = yield* authStatus(cwd);
+    const account = status.account?.email?.trim();
+    if (account) return account;
     return yield* new OriginCliError({
       operation: "viewer",
       cwd,
