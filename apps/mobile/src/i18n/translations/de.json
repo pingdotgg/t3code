@@ -7272,6 +7272,7 @@
   "da53e8b2e6b0f117": "Öffnet die Subagenten dieser Runde",
   "f7868e6f4f77c279": [["count", "plural", { "one": ["Warteschlange öffnen, ", ["count"], " Nachricht"], "other": ["Warteschlange öffnen, ", ["count"], " Nachrichten"] }]],
   "ae8b77333f48483d": "Öffnet eingereihte Nachrichten, um sie jetzt zu senden, zu bearbeiten oder zu entfernen",
+  "2fc38c3b00f327fe": "Weitere Statusangaben",
   "17b875b68b15c9d7": "Zum Ende scrollen",
   "0670e7f30dbecd48": "Warte auf Gerätegenehmigung",
   "54749e4dbf685fcb": "Verbinde neu…",

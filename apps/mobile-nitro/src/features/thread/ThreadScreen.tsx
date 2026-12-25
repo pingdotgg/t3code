@@ -62,7 +62,10 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
+import {
+  resolveOwnPromptTitle,
+  resolveUserMessageGrouping,
+} from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -141,7 +144,6 @@ import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../p
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import type { KeyboardInsetView } from "app-t3uikit";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -1669,10 +1671,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     const update = () => {
       const next = rows.getSnapshot().entries.flatMap(({ item }, index) => {
         if (item.type !== "user-message" || item.data.entry.type !== "message") return [];
-        const { text, attribution } = resolveUserMessagePresentation(item.data.entry.message);
-        return attribution === null
-          ? [{ key: item.key, index, title: text.trim().slice(0, 140) || m(msg`User message`) }]
-          : [];
+        const title = resolveOwnPromptTitle(item.data.entry.message);
+        return title === null
+          ? []
+          : [{ key: item.key, index, title: title || m(msg`User message`) }];
       });
       if (
         next.length === prompts.length &&
@@ -1691,6 +1693,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         next.map((p) => p.title),
         m(msg`Previous turn`),
         m(msg`Next turn`),
+        m(msg`Your messages`),
+        m(msg`Scroll to end`),
         (index) => {
           const target = next[index];
           if (target)
@@ -1706,7 +1710,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     const unsubscribe = rows.subscribe(update);
     return () => {
       unsubscribe();
-      host.setPromptRows([], [], "", "", undefined);
+      host.setPromptRows([], [], "", "", "", "", undefined);
     };
   }, [keyboardInset, rows, m]);
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));

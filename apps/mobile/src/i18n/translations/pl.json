@@ -7583,6 +7583,7 @@
   "da53e8b2e6b0f117": "Otwiera subagentów tej wymiany",
   "f7868e6f4f77c279": [["count", "plural", { "other": ["Otwórz kolejkę, ", ["count"], " wiadomości"] }]],
   "ae8b77333f48483d": "Otwiera wiadomości w kolejce do wysłania teraz, edycji lub usunięcia",
+  "2fc38c3b00f327fe": "Więcej statusów",
   "17b875b68b15c9d7": "Przewiń na koniec",
   "0670e7f30dbecd48": "Oczekiwanie na zatwierdzenie urządzenia",
   "54749e4dbf685fcb": "Łączenie ponownie…",

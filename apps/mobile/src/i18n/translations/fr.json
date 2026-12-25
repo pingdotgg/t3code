@@ -7140,6 +7140,7 @@
   "da53e8b2e6b0f117": "Ouvre les sous-agents de ce tour",
   "f7868e6f4f77c279": [["count", "plural", { "one": ["Ouvrir la file d’attente, ", ["count"], " message"], "other": ["Ouvrir la file d’attente, ", ["count"], " messages"] }]],
   "ae8b77333f48483d": "Ouvre les messages en file d’attente pour les envoyer maintenant, les modifier ou les supprimer",
+  "2fc38c3b00f327fe": "Plus d’infos d’état",
   "17b875b68b15c9d7": "Faire défiler jusqu’à la fin",
   "0670e7f30dbecd48": "En attente d’approbation de l’appareil",
   "54749e4dbf685fcb": "Reconnexion…",

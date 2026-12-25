@@ -7078,6 +7078,7 @@
   "da53e8b2e6b0f117": "Abre os subagentes deste turno",
   "f7868e6f4f77c279": [["count", "plural", { "one": ["Abrir fila, ", ["count"], " mensagem"], "other": ["Abrir fila, ", ["count"], " mensagens"] }]],
   "ae8b77333f48483d": "Abre as mensagens da fila para enviar agora, editar ou remover",
+  "2fc38c3b00f327fe": "Mais status",
   "17b875b68b15c9d7": "Rolar até o fim",
   "0670e7f30dbecd48": "Aguardando aprovação do dispositivo",
   "54749e4dbf685fcb": "Reconectando…",

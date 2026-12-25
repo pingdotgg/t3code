@@ -6882,6 +6882,7 @@
   "da53e8b2e6b0f117": "Öppnar omgångens subagenter",
   "f7868e6f4f77c279": [["count", "plural", { "one": ["Öppna kön, ", ["count"], " meddelande"], "other": ["Öppna kön, ", ["count"], " meddelanden"] }]],
   "ae8b77333f48483d": "Öppnar köade meddelanden för att skicka nu, redigera eller ta bort",
+  "2fc38c3b00f327fe": "Mer status",
   "17b875b68b15c9d7": "Rulla till slutet",
   "0670e7f30dbecd48": "Väntar på godkännande av enheten",
   "54749e4dbf685fcb": "Återansluter…",

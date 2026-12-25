@@ -112,6 +112,7 @@ import {
   fileQuotePreview,
   resolveUserMessageDelivery,
   resolveUserMessageFileCards,
+  resolveOwnPromptTitle,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
   withoutVoiceReferences,
@@ -4715,16 +4716,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const prompts = useMemo(
     () =>
       presentedFeed.flatMap((entry, index) => {
-        if (
-          entry.type !== "message" ||
-          entry.message.role !== "user" ||
-          isCompactionCommandFeedEntry(entry)
-        )
-          return [];
-        const { attribution, text } = resolveUserMessagePresentation(entry.message);
-        return attribution === null
-          ? [{ index, id: entry.message.id, text: text.trim().slice(0, 140) }]
-          : [];
+        if (entry.type !== "message") return [];
+        const text = resolveOwnPromptTitle(entry.message);
+        return text === null ? [] : [{ index, id: entry.message.id, text }];
       }),
     [presentedFeed],
   );

@@ -22,6 +22,8 @@ export declare class KeyboardInsetView extends View {
     titles: string[],
     previous: string,
     next: string,
+    list: string,
+    end: string,
     onSelect: ((index: number) => void) | undefined,
   ): void;
   /**

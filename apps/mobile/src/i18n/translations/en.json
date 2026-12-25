@@ -6630,6 +6630,7 @@
   "da53e8b2e6b0f117": "Opens this turn's subagents",
   "f7868e6f4f77c279": [["count", "plural", { "one": ["Open queue, ", ["count"], " message"], "other": ["Open queue, ", ["count"], " messages"] }]],
   "ae8b77333f48483d": "Opens queued messages to send now, edit, or remove",
+  "2fc38c3b00f327fe": "More status",
   "17b875b68b15c9d7": "Scroll to end",
   "0670e7f30dbecd48": "Awaiting device approval",
   "54749e4dbf685fcb": "Reconnecting…",
