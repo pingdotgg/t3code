@@ -41,6 +41,7 @@ import {
   type EnvironmentRpcFailure,
   type EnvironmentRpcStreamFailure,
   type EnvironmentRpcStreamValue,
+  type EnvironmentStreamCommandRpcTag,
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
@@ -48,6 +49,7 @@ import {
   request,
   requestGuarded,
   RpcPermissionGuard,
+  runStreamGuarded,
   subscribe,
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -1310,6 +1312,55 @@ export function createEnvironmentRpcCommand<
         Effect.onExit((exit) => options.onSettled?.(target, registry, exit) ?? Effect.void),
       );
     },
+  });
+  return {
+    ...command,
+    requiredScopes: permissions.requiredScopes,
+    permissionAtom: permissions.permissionAtom,
+  };
+}
+
+/**
+ * A command over one streamed request that is not resubscribed, so a reconnect never repeats it.
+ * `stream` checks the scope as it opens.
+ */
+export function createEnvironmentRpcStreamCommand<
+  R,
+  ER,
+  TTag extends EnvironmentStreamCommandRpcTag,
+  Input,
+  A,
+  E,
+>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+  options: {
+    readonly label: string;
+    readonly tag: TTag;
+    readonly execute: (
+      input: Input,
+      stream: (request: EnvironmentRpcInput<TTag>) => ReturnType<typeof runStreamGuarded<TTag>>,
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentIdType,
+    ) => Effect.Effect<A, E, EnvironmentSupervisor.EnvironmentSupervisor>;
+  },
+) {
+  const permissions = createCommandPermissions(runtime, options.tag);
+  const command = createEnvironmentCommand(runtime, {
+    label: options.label,
+    execute: (input: Input, registry, environmentId) =>
+      options
+        .execute(
+          input,
+          (request) => runStreamGuarded(options.tag, request),
+          registry,
+          environmentId,
+        )
+        .pipe(
+          Effect.provideService(RpcPermissionGuard, {
+            authorize: (id, method, payload) =>
+              createCommandPermissions(runtime, method).authorize(registry, id, payload),
+          }),
+        ),
   });
   return {
     ...command,

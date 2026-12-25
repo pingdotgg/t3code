@@ -1,0 +1,455 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as C from "@t2code/contracts/spaces";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../../config.ts";
+import * as Settings from "../../serverSettings.ts";
+import { env, fixture, identity, recoveryIntent } from "../service/Spaces.testkit.ts";
+import * as SpacesService from "../SpacesService.ts";
+import * as DriveService from "./DriveService.ts";
+import * as FakeGoogle from "./google/FakeGoogle.testkit.ts";
+
+const PNG = Uint8Array.from(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpUqgAAAABJRU5ErkJggg==",
+    "base64",
+  ),
+);
+const IMAGE_URI = "https://lh3.googleusercontent.com/doc-image";
+
+const harness = <A, E>(
+  fake: FakeGoogle.FakeGoogle,
+  use: Effect.Effect<
+    A,
+    E,
+    DriveService.SpacesDrive | SpacesService.SpacesService | Settings.ServerSettingsService
+  >,
+) =>
+  fixture(() =>
+    Effect.gen(function* () {
+      const settings = yield* Settings.ServerSettingsService;
+      yield* settings.updateSettings({ googleDriveEnabled: true });
+      return yield* use.pipe(
+        Effect.provide(
+          DriveService.layer.pipe(
+            Layer.provide(fake.layer),
+            Layer.provide(identity),
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t2-drive-test-" })),
+            Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      );
+    }),
+  ).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+const runImport = Effect.fnUntraced(function* (
+  fake: FakeGoogle.FakeGoogle,
+  pickedFileIds: ReadonlyArray<string>,
+  reconnectAccountId?: C.SpaceDriveAccountId,
+) {
+  const drive = yield* DriveService.SpacesDrive;
+  const spaces = yield* SpacesService.SpacesService;
+  const { defaultSpaceId } = yield* spaces.listSpaces(env);
+  const events: Array<C.SpaceDriveImportEvent> = [];
+  yield* drive
+    .importStart(
+      {
+        ...env,
+        spaceId: defaultSpaceId,
+        keepInSync: true,
+        ...(reconnectAccountId === undefined ? {} : { reconnectAccountId }),
+      },
+      "session",
+    )
+    .pipe(
+      Stream.runForEach((event) => {
+        events.push(event);
+        return event.type === "authorization"
+          ? drive.submitCallback(
+              {
+                ...env,
+                attemptId: event.attemptId,
+                callbackUrl: fake.authorize(event.authorizationUrl, { pickedFileIds }),
+              },
+              "session",
+            )
+          : Effect.void;
+      }),
+    );
+  const completed = events.at(-1);
+  if (completed?.type !== "completed") return yield* Effect.die("import did not complete");
+  return completed;
+});
+
+/** A fake with one linked Doc of three paragraphs, and the page it became. */
+const linkDoc = Effect.fnUntraced(function* (fake: FakeGoogle.FakeGoogle) {
+  const drive = yield* DriveService.SpacesDrive;
+  yield* drive.configureApp({
+    ...env,
+    clientId: fake.app.clientId,
+    clientSecret: fake.app.clientSecret,
+  });
+  fake.addDocument("doc", "Notes", ["Alpha", "Beta", "Gamma"]);
+  const completed = yield* runImport(fake, ["doc"]);
+  const pageId = completed.results[0]!.pageId!;
+  // Waits out the catch-up cycle that starting to sync runs.
+  yield* drive.syncNow({ ...env, pageId });
+  return { pageId, accountId: completed.accountId, target: { ...env, pageId } };
+});
+
+// The watcher reads the database before it registers a timer, so one adjust can come too early.
+const advanceUntil = <A, E, R>(done: Effect.Effect<A, E, R>, step: "10 seconds" | "30 seconds") =>
+  Effect.raceFirst(done, Effect.forever(TestClock.adjust(step)));
+
+const readBlocks = Effect.fnUntraced(function* (pageId: C.SpacePageId) {
+  const spaces = yield* SpacesService.SpacesService;
+  const { page } = yield* spaces.getPage({ ...env, pageId });
+  const { blocks } = yield* spaces.readBlocks({ ...env, pageId, revision: page.revision });
+  return { page, blocks };
+});
+
+const textOf = (block: C.SpaceBlock) =>
+  ((block.content as { runs?: C.SpaceRichText }).runs ?? []).map((run) => run.text).join("");
+
+const pageText = (pageId: C.SpacePageId) =>
+  Effect.map(readBlocks(pageId), ({ blocks }) => blocks.map(textOf));
+
+/** Types in Spaces: rewrites the block that reads `from`, or deletes it when `to` is null. */
+const editPage = Effect.fnUntraced(function* (
+  pageId: C.SpacePageId,
+  from: string,
+  to: string | null,
+) {
+  const spaces = yield* SpacesService.SpacesService;
+  const { page, blocks } = yield* readBlocks(pageId);
+  const { mutationAdmission } = yield* spaces.getPage({ ...env, pageId });
+  const block = blocks.find((item) => textOf(item) === from)!;
+  yield* spaces.applyBlockBatch({
+    ...env,
+    receiptEpoch: mutationAdmission.epoch,
+    mutationId: `edit-${page.revision}`,
+    pageId,
+    baseRevision: page.revision,
+    generation: 0,
+    mutations: [
+      to === null
+        ? { kind: "delete", blockId: block.id }
+        : {
+            kind: "replace",
+            block: { ...block, content: { runs: [{ text: to, marks: [] }] } },
+          },
+    ],
+  });
+});
+
+/** Types at the start of the Doc paragraph that reads `paragraph`. */
+const editDoc = (fake: FakeGoogle.FakeGoogle, paragraph: string, typed: string) =>
+  fake.edit("doc", [
+    { insertText: { location: { index: fake.text("doc").indexOf(paragraph) + 1 }, text: typed } },
+  ]);
+
+const writes = (fake: FakeGoogle.FakeGoogle) =>
+  fake.requests.filter((request) => request.url.endsWith(":batchUpdate")).length;
+
+it.effect("imports each picked file on its own and keeps only Docs linked", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  fake.addImage(IMAGE_URI, PNG);
+  fake.addDocument("doc", "Plan", [
+    { runs: ["Title"], namedStyleType: "HEADING_1" },
+    { runs: ["One"], bullet: { kind: "bulleted" } },
+    { runs: ["Nested"], bullet: { kind: "bulleted", level: 1 } },
+    { image: { objectId: "image-1", contentUri: IMAGE_URI } },
+  ]);
+  fake.addFile("photo", "photo.png", "image/png", PNG);
+  fake.addFile("sheet", "Budget", "application/vnd.google-apps.spreadsheet", new Uint8Array());
+  fake.addFile("broken", "broken.png", "image/png", new Uint8Array([1, 2, 3]));
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      yield* drive.configureApp({
+        ...env,
+        clientId: fake.app.clientId,
+        clientSecret: fake.app.clientSecret,
+      });
+      const { results, accountId } = yield* runImport(fake, [
+        "doc",
+        "photo",
+        "sheet",
+        "broken",
+        "gone",
+      ]);
+      assert.deepStrictEqual(
+        results.map((result) => [result.outcome, result.linked, result.reason]),
+        [
+          ["imported", true, undefined],
+          ["copied", false, undefined],
+          ["skipped", false, "unsupported_type"],
+          ["failed", false, "write_failed"],
+          ["failed", false, "access_denied"],
+        ],
+      );
+      const { blocks } = yield* readBlocks(results[0]!.pageId!);
+      const heading = blocks[0]!;
+      const item = blocks.find((block) => textOf(block) === "One")!;
+      assert.deepStrictEqual(
+        blocks.map((block) => block.type),
+        ["heading", "bulleted_item", "bulleted_item", "image"],
+      );
+      assert.strictEqual(heading.parentId, null);
+      assert.strictEqual(blocks.find((block) => textOf(block) === "Nested")!.parentId, item.id);
+
+      // What was just imported needs no write on either side.
+      const target = { ...env, pageId: results[0]!.pageId! };
+      const before = (yield* readBlocks(target.pageId)).page.revision;
+      const synced = yield* drive.syncNow(target);
+      assert.strictEqual(synced.link?.state, "synced");
+      assert.strictEqual(writes(fake), 0);
+      assert.strictEqual((yield* readBlocks(target.pageId)).page.revision, before);
+
+      assert.deepStrictEqual((yield* drive.status(env)).accounts, [
+        { accountId, label: "Test account-1", needsReconnect: false, linkCount: 1 },
+      ]);
+      const again = yield* runImport(fake, ["doc"]);
+      assert.deepStrictEqual(
+        [again.results[0]!.reason, again.results[0]!.pageId],
+        ["already_linked", target.pageId],
+      );
+    }),
+  );
+});
+
+it.effect("carries edits both ways and keeps both versions of a paragraph edited twice", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const spaces = yield* SpacesService.SpacesService;
+      const { pageId, target } = yield* linkDoc(fake);
+
+      yield* editPage(pageId, "Alpha", "Alpha from Spaces");
+      editDoc(fake, "Gamma", "Google ");
+      yield* drive.syncNow(target);
+      const merged = ["Alpha from Spaces", "Beta", "Google Gamma"];
+      assert.deepStrictEqual(yield* pageText(pageId), merged);
+      assert.strictEqual(fake.text("doc"), `${merged.join("\n")}\n`);
+      const { entries } = yield* spaces.listPageRevisions({ ...env, pageId });
+      assert.deepInclude(
+        entries.map((entry) => entry.actor),
+        { kind: "agent", label: "Google Drive" },
+      );
+
+      for (const keep of ["spaces", "google"] as const) {
+        const [, beta] = yield* pageText(pageId);
+        yield* editPage(pageId, beta!, `spaces ${keep}`);
+        fake.edit("doc", [
+          {
+            deleteContentRange: {
+              range: {
+                startIndex: fake.text("doc").indexOf(beta!) + 1,
+                endIndex: fake.text("doc").indexOf(beta!) + 1 + beta!.length,
+              },
+            },
+          },
+          {
+            insertText: {
+              location: { index: fake.text("doc").indexOf(beta!) + 1 },
+              text: `google ${keep}`,
+            },
+          },
+        ]);
+        const conflicted = yield* drive.syncNow(target);
+        assert.strictEqual(conflicted.link?.state, "conflict");
+        const [conflict] = (yield* drive.listConflicts(target)).conflicts;
+        assert.deepStrictEqual(
+          [conflict!.spaces?.text, conflict!.google?.text],
+          [`spaces ${keep}`, `google ${keep}`],
+        );
+        const resolved = yield* drive.resolveConflict({
+          ...target,
+          conflictId: conflict!.conflictId,
+          keep,
+        });
+        assert.strictEqual(resolved.link?.state, "synced");
+        assert.strictEqual((yield* pageText(pageId))[1], `${keep} ${keep}`);
+        assert.include(fake.text("doc"), `\n${keep} ${keep}\n`);
+      }
+    }),
+  );
+});
+
+it.effect("converges when the Doc moves on mid-write or the write's answer is lost", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const { pageId, target } = yield* linkDoc(fake);
+      const both = Effect.gen(function* () {
+        return [fake.text("doc"), yield* pageText(pageId)] as const;
+      });
+
+      // Someone types in Google between the read and the write.
+      yield* editPage(pageId, "Alpha", "Alpha 2");
+      fake.fail({ match: ":batchUpdate", before: () => void editDoc(fake, "Gamma", "new ") });
+      yield* drive.syncNow(target);
+      assert.deepStrictEqual(yield* both, [
+        "Alpha 2\nBeta\nnew Gamma\n",
+        ["Alpha 2", "Beta", "new Gamma"],
+      ]);
+
+      // The Doc takes the write but the answer never arrives, with a Doc edit still to pull.
+      yield* editPage(pageId, "Beta", "Beta 2");
+      editDoc(fake, "new Gamma", "very ");
+      const before = writes(fake);
+      fake.fail({ match: ":batchUpdate", status: 0, afterApply: true });
+      yield* drive.syncNow(target);
+      assert.deepStrictEqual(yield* pageText(pageId), ["Alpha 2", "Beta 2", "new Gamma"]);
+      yield* drive.syncNow(target);
+      assert.strictEqual(writes(fake), before + 1);
+      assert.deepStrictEqual(yield* both, [
+        "Alpha 2\nBeta 2\nvery new Gamma\n",
+        ["Alpha 2", "Beta 2", "very new Gamma"],
+      ]);
+    }),
+  );
+});
+
+it.effect("asks before a deletion that would take most of a side", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const { pageId, target } = yield* linkDoc(fake);
+      fake.edit("doc", [{ deleteContentRange: { range: { startIndex: 1, endIndex: 12 } } }]);
+      const stopped = yield* drive.syncNow(target);
+      assert.deepStrictEqual(
+        [stopped.link?.pauseReason, stopped.link?.guard],
+        ["mass_deletion", { side: "spaces", deleted: 2, total: 3 }],
+      );
+      assert.strictEqual((yield* drive.resume(target)).link?.pauseReason, "mass_deletion");
+      assert.lengthOf(yield* pageText(pageId), 3);
+      const resumed = yield* drive.resume({ ...target, confirmDeletions: true });
+      assert.strictEqual(resumed.link?.state, "synced");
+      assert.deepStrictEqual(yield* pageText(pageId), ["Gamma"]);
+    }),
+  );
+});
+
+it.effect("pauses on a trashed Doc or page without touching the other side", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const spaces = yield* SpacesService.SpacesService;
+      const { pageId, target } = yield* linkDoc(fake);
+      const library = yield* spaces.listSpaces(env);
+      const common = { ...env, receiptEpoch: library.mutationAdmission.epoch };
+
+      fake.trash("doc");
+      assert.strictEqual((yield* drive.syncNow(target)).link?.pauseReason, "doc_trashed");
+      assert.lengthOf(yield* pageText(pageId), 3);
+      fake.trash("doc", false);
+      assert.strictEqual((yield* drive.resume(target)).link?.state, "synced");
+
+      yield* spaces.trashPage(yield* recoveryIntent(spaces, common, pageId, "trash", "trash"));
+      assert.strictEqual((yield* drive.syncNow(target)).link?.pauseReason, "page_trashed");
+      assert.strictEqual(fake.text("doc"), "Alpha\nBeta\nGamma\n");
+      yield* spaces.restorePage(
+        yield* recoveryIntent(spaces, common, pageId, "restore", "restore"),
+      );
+      assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
+
+      assert.isNull((yield* drive.stop(target)).link);
+      assert.lengthOf(yield* pageText(pageId), 3);
+    }),
+  );
+});
+
+it.effect("asks to reconnect when Google drops the grant, and carries on afterwards", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const { pageId, accountId, target } = yield* linkDoc(fake);
+      fake.revokeGrants();
+      yield* editPage(pageId, "Alpha", "Alpha offline");
+      assert.strictEqual((yield* drive.syncNow(target)).link?.state, "reconnect");
+      assert.isTrue((yield* drive.status(env)).accounts[0]!.needsReconnect);
+      yield* runImport(fake, [], accountId);
+      assert.include(fake.text("doc"), "Alpha offline");
+
+      yield* drive.disconnectAccount({ ...env, accountId });
+      assert.strictEqual((yield* drive.syncNow(target)).link?.pauseReason, "account_disconnected");
+    }),
+  );
+});
+
+it.effect("syncs on its own after typing stops and by polling, and not at all when off", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      const spaces = yield* SpacesService.SpacesService;
+      const settings = yield* Settings.ServerSettingsService;
+      const { pageId, target } = yield* linkDoc(fake);
+      /** Resolves when the next write to the Doc is sent. */
+      const nextWrite = Effect.gen(function* () {
+        const written = yield* Deferred.make<void>();
+        fake.fail({
+          match: ":batchUpdate",
+          before: () => void Deferred.doneUnsafe(written, Effect.void),
+        });
+        return Deferred.await(written);
+      });
+
+      const typed = yield* nextWrite;
+      yield* editPage(pageId, "Alpha", "Alpha typed");
+      yield* advanceUntil(typed, "10 seconds");
+      // Takes the link's lock, so the debounced cycle has finished.
+      yield* drive.syncNow(target);
+      assert.include(fake.text("doc"), "Alpha typed");
+
+      editDoc(fake, "Gamma", "polled ");
+      const pulled = yield* spaces.subscribePageChanges(env).pipe(
+        Stream.filter((event) => event.type === "changed"),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* advanceUntil(Fiber.join(pulled), "30 seconds");
+      assert.include(yield* pageText(pageId), "polled Gamma");
+      yield* drive.syncNow(target);
+
+      yield* settings.updateSettings({ googleDriveEnabled: false });
+      assert.strictEqual((yield* Effect.flip(drive.syncNow(target)))._tag, "SpaceDriveError");
+      const requests = fake.requests.length;
+      yield* editPage(pageId, "Beta", "Beta while off");
+      editDoc(fake, "Alpha typed", "Off ");
+      yield* TestClock.adjust("1 hour");
+      assert.strictEqual(fake.requests.length, requests);
+      assert.strictEqual((yield* spaces.getPage({ ...env, pageId })).page.id, pageId);
+
+      const resumed = yield* nextWrite;
+      yield* settings.updateSettings({ googleDriveEnabled: true });
+      yield* resumed;
+      yield* drive.syncNow(target);
+      assert.include(fake.text("doc"), "Beta while off");
+      assert.include(fake.text("doc"), "Off Alpha typed");
+    }),
+  );
+});

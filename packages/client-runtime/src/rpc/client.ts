@@ -90,6 +90,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes
   | typeof WS_METHODS.spacesDatabasesSubscribeChanges
   | typeof WS_METHODS.spacesPagesSubscribeChanges
+  | typeof WS_METHODS.spacesDriveLinksSubscribe
   | typeof WS_METHODS.subscribeVcsStatus
   | typeof WS_METHODS.subscribeVcsBranch
   | typeof WS_METHODS.subscribeWorktreeSetup
@@ -101,7 +102,8 @@ export type EnvironmentStreamCommandRpcTag =
   | typeof WS_METHODS.chatGptHandoffSubscribe
   | typeof WS_METHODS.cloudInstallRelayClient
   | typeof WS_METHODS.serverUpdateServerWithProgress
-  | typeof WS_METHODS.gitRunStackedAction;
+  | typeof WS_METHODS.gitRunStackedAction
+  | typeof WS_METHODS.spacesDriveImportStart;
 
 export type EnvironmentStreamRpcTag =
   | EnvironmentSubscriptionRpcTag

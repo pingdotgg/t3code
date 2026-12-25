@@ -1,8 +1,13 @@
-import type { ThreadId } from "@t2code/contracts/baseSchemas";
+// oxlint-disable effecttsgo/node-builtin-import -- server edits mint mutation ids with the platform generator.
+import * as NodeCrypto from "node:crypto";
+import type { EnvironmentId, ThreadId } from "@t2code/contracts/baseSchemas";
 import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { byteLength, ensureLimit } from "../CorePolicy.ts";
+import * as Liveness from "../databases/Liveness.ts";
+import * as PageStore from "../PageStore.ts";
+import { applyBatch } from "./BlockBatch.ts";
 import * as Receipts from "../Receipts.ts";
 import {
   decodeRecoveryResult,
@@ -27,6 +32,7 @@ import {
   isServiceError,
   validateRaw,
   checkIds,
+  getPageRow,
 } from "./Helpers.ts";
 import { execute } from "./Execute.ts";
 import type { Runtime } from "./Runtime.ts";
@@ -168,6 +174,35 @@ export const make = (rt: Runtime) => {
       return decodeResult((yield* mutate(operation, input)).result);
     });
   };
+  // Several bounded batches in one transaction, refused when the body moved past `baseRevision`.
+  const applyServerBlocks = Effect.fn("SpacesService.applyServerBlocks")(function* (input: {
+    readonly environmentId: EnvironmentId;
+    readonly pageId: C.SpacePageId;
+    readonly baseRevision: number;
+    readonly batches: ReadonlyArray<ReadonlyArray<C.SpaceBlockMutation>>;
+  }) {
+    yield* checkEnvironment(yield* admit(), input.environmentId);
+    return yield* run(input.environmentId, (meta) =>
+      Effect.gen(function* () {
+        let page = yield* getPageRow(input.pageId);
+        yield* PageStore.assertActive(page);
+        if (page.root_order === null) yield* Liveness.assertPageLive(page.page_id);
+        if (input.baseRevision < page.body_revision || input.baseRevision > page.revision)
+          return { status: "conflict" as const };
+        for (const mutations of input.batches) {
+          yield* applyBatch({
+            page,
+            mutations,
+            mutationId: NodeCrypto.randomUUID(),
+            nowMs: meta.observed_time_ms,
+            requestBytes: byteLength(mutations),
+          });
+          page = yield* getPageRow(input.pageId);
+        }
+        return { status: "saved" as const, revision: page.revision };
+      }),
+    );
+  });
   const lookupMutationReceipt = Effect.fn("SpacesService.lookupMutationReceipt")(function* (
     raw: unknown,
   ): Effect.fn.Return<C.SpaceReceiptLookupResult, C.SpaceServiceError> {
@@ -198,6 +233,7 @@ export const make = (rt: Runtime) => {
     );
   });
   return {
+    applyServerBlocks,
     createSpace,
     renameSpace,
     setDefaultSpace,

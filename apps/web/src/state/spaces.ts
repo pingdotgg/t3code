@@ -1,11 +1,16 @@
 import { mSource as m } from "gt-react";
 
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t2code/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+} from "@t2code/contracts/auth";
 import type { EnvironmentId } from "@t2code/contracts/baseSchemas";
 import {
   canBrowseSpaces,
   createSpacesEnvironmentAtoms,
   spacesAvailability,
+  spacesFeature,
 } from "@t2code/client-runtime/state/spaces";
 import { createSpacePageNavigationFactory } from "@t2code/client-runtime/spaces";
 import * as Atom from "effect/reactivity/Atom";
@@ -40,6 +45,21 @@ export function useSpacesAvailability(environmentId: EnvironmentId | null) {
     canRead,
     canOperate,
   });
+}
+
+/**
+ * What this client may do with Google Drive here. `supported` says the server has it; whether it
+ * is turned on is the `googleDriveEnabled` server setting.
+ */
+export function useSpacesDriveAccess(environmentId: EnvironmentId | null) {
+  const environment = useEnvironment(environmentId);
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const supported =
+    environment?.connection.phase === "connected" &&
+    spacesFeature(environment.serverConfig?.environment.capabilities.spaces, "googleDrive");
+  return { supported, canRead, canOperate, canManage };
 }
 
 export function useSpacesEnvironments() {

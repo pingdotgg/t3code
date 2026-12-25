@@ -16,6 +16,7 @@ import { SpaceContextCaptureResult } from "@t2code/contracts/composerContext";
 import * as C from "@t2code/contracts/spaces";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -33,6 +34,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Settings from "../serverSettings.ts";
 import { WS_RPC_SERVER_OPTIONS } from "../ws.ts";
 import { canonical } from "./CorePolicy.ts";
+import * as DriveService from "./drive/DriveService.ts";
 import * as SpacesRpc from "./Rpc.ts";
 import * as SpacesService from "./SpacesService.ts";
 
@@ -159,6 +161,7 @@ const fixture = Effect.fn("SpacesRpcTest.fixture")(function* <A, E>(
   use: Effect.Effect<
     A,
     E,
+    | DriveService.SpacesDrive
     | SpacesService.SpacesService
     | ServerSecretStore.ServerSecretStore
     | Settings.ServerSettingsService
@@ -170,19 +173,31 @@ const fixture = Effect.fn("SpacesRpcTest.fixture")(function* <A, E>(
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "spaces-rpc-" });
   return yield* use.pipe(
     Effect.provide(
-      Layer.mergeAll(
-        ServerSecretStore.layer.pipe(
-          Layer.provide(
-            ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "spaces-rpc-secret-" }),
+      DriveService.layer.pipe(
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            ServerSecretStore.layer.pipe(
+              Layer.provide(
+                ServerConfig.ServerConfig.layerTest(process.cwd(), {
+                  prefix: "spaces-rpc-secret-",
+                }),
+              ),
+            ),
+            SpacesService.layerFromPath(path.join(directory, "spaces.sqlite")).pipe(
+              Layer.provide(
+                Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                  getEnvironmentId: Effect.succeed(environmentId),
+                }),
+              ),
+              Layer.provideMerge(Settings.layerTest({ spacesEnabled: true })),
+            ),
           ),
         ),
-        SpacesService.layerFromPath(path.join(directory, "spaces.sqlite")).pipe(
-          Layer.provide(
-            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-              getEnvironmentId: Effect.succeed(environmentId),
-            }),
-          ),
-          Layer.provideMerge(Settings.layerTest({ spacesEnabled: true })),
+        Layer.provideMerge(
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
         ),
       ),
     ),

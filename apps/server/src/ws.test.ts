@@ -134,6 +134,7 @@ import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as SpacesService from "./spaces/SpacesService.ts";
+import * as SpacesDriveService from "./spaces/drive/DriveService.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
@@ -502,6 +503,7 @@ const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics(
   Layer.mergeAll(
     Layer.succeed(AnalyticsService, analytics),
     Layer.mock(SpacesService.SpacesService)({ getCapability: () => Effect.succeed(null) }),
+    Layer.mock(SpacesDriveService.SpacesDrive)({}),
     Layer.succeed(
       ServerEnvironment.ServerEnvironment,
       ServerEnvironment.ServerEnvironment.of({

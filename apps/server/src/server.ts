@@ -208,6 +208,7 @@ import * as SpaceAgentService from "./spaces/agent/SpaceAgentService.ts";
 import * as SpaceBookmarkFetcher from "./spaces/bookmarks/BookmarkFetcher.ts";
 import * as SpaceBookmarkService from "./spaces/bookmarks/SpaceBookmarkService.ts";
 import * as SpacesService from "./spaces/SpacesService.ts";
+import * as SpacesDriveService from "./spaces/drive/DriveService.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as PrivateNetworkListener from "./environment/PrivateNetworkListener.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
@@ -837,6 +838,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   KeepAwake.layer,
   SpacePageShareService.layer.pipe(Layer.provide(layerSpaces)),
   SpaceFormLinkService.layer.pipe(Layer.provide(layerSpaces)),
+  SpacesDriveService.layer.pipe(
+    Layer.provide(layerSpaces),
+    Layer.provide(layerServerSettings),
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(FetchHttpClient.layer),
+  ),
   SpaceBookmarkService.layer.pipe(
     Layer.provide(SpaceBookmarkFetcher.layer),
     Layer.provide(layerSpaces),

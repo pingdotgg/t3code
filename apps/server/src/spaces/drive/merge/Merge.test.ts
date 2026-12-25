@@ -1,0 +1,450 @@
+import { SpaceBlockId } from "@t2code/contracts/spaces";
+import { describe, expect, it } from "vite-plus/test";
+
+import type {
+  DriveBaseEntry,
+  DriveConflict,
+  DriveDocElement,
+  DriveElement,
+  DriveMergeResult,
+  DrivePageElement,
+} from "../types.ts";
+import { driveElementText, hashDriveElement } from "./Element.ts";
+import { mergeDrive, resolvedBaseEntry } from "./Merge.ts";
+
+interface DocNode {
+  readonly element: DriveElement;
+  readonly locked: boolean;
+}
+
+interface State {
+  readonly base: ReadonlyArray<DriveBaseEntry>;
+  readonly page: ReadonlyArray<DrivePageElement>;
+  readonly doc: ReadonlyArray<DocNode>;
+}
+
+const p = (text: string): DriveElement => ({ kind: "paragraph", runs: [{ text }] });
+const rule: DriveElement = { kind: "divider" };
+const picture: DriveElement = { kind: "image", objectId: "img" };
+const node = (element: DriveElement, locked = false): DocNode => ({ element, locked });
+const id = (value: string) => SpaceBlockId.make(value);
+const block = (blockId: string, element: DriveElement): DrivePageElement => ({
+  blockId: id(blockId),
+  element,
+});
+
+/** Page and Doc as they are right after a sync of `elements`. */
+function synced(...elements: Array<string | DriveElement>): State {
+  const values = elements.map((value) => (typeof value === "string" ? p(value) : value));
+  return {
+    base: values.map((element, index) => ({
+      blockId: id(`b${index}`),
+      element,
+      hash: hashDriveElement(element),
+    })),
+    page: values.map((element, index) => block(`b${index}`, element)),
+    doc: values.map((element) => node(element)),
+  };
+}
+
+const ranged = (doc: ReadonlyArray<DocNode>) => {
+  let at = 1;
+  return doc.map(({ element, locked }): DriveDocElement => {
+    const startIndex = at;
+    at += driveElementText(element).length + 1;
+    return { element, locked, startIndex, endIndex: at };
+  });
+};
+
+let ids = 0;
+
+function merge(state: State, allowMassDeletion = true) {
+  const doc = ranged(state.doc);
+  const result = mergeDrive({
+    base: state.base,
+    page: state.page,
+    doc,
+    newBlockId: () => id(`new${ids++}`),
+    allowMassDeletion,
+  });
+  return { result, doc };
+}
+
+function applyPage(page: ReadonlyArray<DrivePageElement>, ops: DriveMergeResult["pageOps"]) {
+  const next = [...page];
+  const find = (blockId: SpaceBlockId) => {
+    const index = next.findIndex((item) => item.blockId === blockId);
+    if (index < 0) throw new Error(`no block ${blockId}`);
+    return index;
+  };
+  for (const op of ops) {
+    if (op.kind === "delete") next.splice(find(op.blockId), 1);
+    else if (op.kind === "update")
+      next[find(op.blockId)] = { blockId: op.blockId, element: op.element };
+    else {
+      if (next.some((item) => item.blockId === op.blockId)) throw new Error("block exists");
+      const at = op.afterBlockId === null ? 0 : find(op.afterBlockId) + 1;
+      next.splice(at, 0, { blockId: op.blockId, element: op.element });
+    }
+  }
+  return next;
+}
+
+/** Edits by the original indexes, as one Docs `batchUpdate` does when they only go down. */
+function applyDoc(doc: ReadonlyArray<DriveDocElement>, ops: DriveMergeResult["docOps"]) {
+  const next = doc.map((value) => ({ at: value.startIndex, value: value as DocNode, old: value }));
+  let last = Number.POSITIVE_INFINITY;
+  for (const op of ops) {
+    const at = op.kind === "insert" ? op.index : op.target.startIndex;
+    if (at > last) throw new Error("ops are not in descending order");
+    last = at;
+    if (op.kind === "insert") {
+      const found = next.findIndex((item) => item.at >= at);
+      const value = node(op.element);
+      next.splice(found < 0 ? next.length : found, 0, { at, value, old: undefined as never });
+      continue;
+    }
+    if (op.target.locked) throw new Error("wrote a locked element");
+    const found = next.findIndex((item) => item.old === op.target);
+    if (found < 0) throw new Error("target moved or gone");
+    if (op.kind === "delete") next.splice(found, 1);
+    else next[found] = { ...next[found]!, value: node(op.element) };
+  }
+  return next.map(({ value }) => node(value.element, value.locked));
+}
+
+function sync(state: State, allowMassDeletion = true) {
+  const { result, doc } = merge(state, allowMassDeletion);
+  const next: State = {
+    base: result.nextBase,
+    page: applyPage(state.page, result.pageOps),
+    doc: applyDoc(doc, result.docOps),
+  };
+  return { result, next, halves: { page: next.page, doc: next.doc } };
+}
+
+const texts = (side: ReadonlyArray<{ readonly element: DriveElement }>) =>
+  side.map(({ element }) =>
+    element.kind === "divider" || element.kind === "image"
+      ? element.kind
+      : driveElementText(element),
+  );
+
+const writes = (result: DriveMergeResult) => [...result.pageOps, ...result.docOps];
+
+/** Both sides must hold the same content in the same order, outside open conflicts. */
+function expectAgreement(state: State, conflicts: ReadonlyArray<DriveConflict>, label: string) {
+  const hidden = new Set(conflicts.map((conflict) => conflict.blockId));
+  const page = state.page
+    .filter((item) => !hidden.has(item.blockId))
+    .map((item) => hashDriveElement(item.element));
+  const doc = state.doc.map((item) => hashDriveElement(item.element));
+  const google = conflicts.flatMap((c) => (c.google ? [hashDriveElement(c.google)] : []));
+  // A conflicted Doc element may repeat other text, so any one copy may be the one left out.
+  const matches = (i: number, j: number, left: ReadonlyArray<string>): boolean => {
+    if (j === doc.length) return i === page.length;
+    if (page[i] === doc[j] && matches(i + 1, j + 1, left)) return true;
+    const at = left.indexOf(doc[j]!);
+    return at >= 0 && matches(i, j + 1, left.toSpliced(at, 1));
+  };
+  expect(matches(0, 0, google), `${label}: ${JSON.stringify([page, doc])}`).toBe(true);
+}
+
+describe("mergeDrive", () => {
+  it("writes nothing when nothing changed, however Google splits the runs", () => {
+    const state = synced("a", "same", "same", rule, picture);
+    const doc = [...state.doc];
+    doc[0] = node({ kind: "paragraph", runs: [{ text: "" }, { text: "a" }] });
+    const { result } = merge({ ...state, doc }, false);
+    expect(writes(result)).toEqual([]);
+    expect(result.nextBase.map((entry) => entry.blockId)).toEqual(
+      state.base.map((entry) => entry.blockId),
+    );
+  });
+
+  it("carries each side's edits, inserts, deletes and moves to the other", () => {
+    const state = synced("one", "two", "three", "four", "five");
+    const { next, result } = sync({
+      ...state,
+      page: [
+        block("b0", p("one, edited in Spaces")),
+        block("x", p("added in Spaces")),
+        block("b1", p("two")),
+        block("b2", p("three")),
+        block("b3", p("four")),
+      ],
+      doc: [node(p("four")), ...state.doc.slice(0, 3), node(p("five"))],
+    });
+    const expected = ["four", "one, edited in Spaces", "added in Spaces", "two", "three"];
+    expect(texts(next.page)).toEqual(expected);
+    expect(texts(next.doc)).toEqual(expected);
+    expect(result.conflicts).toEqual([]);
+    expect(writes(merge(next).result)).toEqual([]);
+  });
+
+  it.each([
+    ["both edit", [p("ours")], [p("theirs")]],
+    ["delete in Spaces, edit in Google", [], [p("the original text, edited")]],
+    ["edit in Spaces, delete in Google", [p("the original text, edited")], []],
+  ])("keeps both versions and writes neither: %s", (_, ours, theirs) => {
+    const state = synced("first", "the original text", "last");
+    const edited: State = {
+      ...state,
+      page: [state.page[0]!, ...ours.map((value) => block("b1", value)), state.page[2]!],
+      doc: [state.doc[0]!, ...theirs.map((value) => node(value)), state.doc[2]!],
+    };
+    const first = sync(edited);
+    expect(writes(first.result)).toEqual([]);
+    expect(first.result.conflicts).toHaveLength(1);
+    const again = sync(first.next);
+    expect(writes(again.result)).toEqual([]);
+    expect(again.result.conflicts).toEqual(first.result.conflicts);
+
+    // Other blocks keep syncing while it is open.
+    const later = sync({
+      ...again.next,
+      page: [...again.next.page, block("x", p("added later"))],
+    });
+    expect(texts(later.next.doc).at(-1)).toBe("added later");
+    expect(later.result.conflicts).toEqual(first.result.conflicts);
+
+    for (const keep of ["spaces", "google"] as const) {
+      const [conflict] = first.result.conflicts;
+      const entry = resolvedBaseEntry(conflict!, keep);
+      const base = again.next.base.flatMap((value) =>
+        value.blockId === conflict!.blockId ? (entry ? [entry] : []) : [value],
+      );
+      const settled = sync({ ...again.next, base }).next;
+      const winner = keep === "spaces" ? ours : theirs;
+      const expected = ["first", ...winner.map(driveElementText), "last"];
+      expect(texts(settled.page)).toEqual(expected);
+      expect(texts(settled.doc)).toEqual(expected);
+    }
+  });
+
+  it("asks before dropping an edit when the Doc removes one of two identical paragraphs", () => {
+    const state = synced("same", "same");
+    const { next, result } = sync({
+      ...state,
+      page: [state.page[0]!, block("b1", p("same, but edited"))],
+      doc: [state.doc[0]!],
+    });
+    expect(texts(next.page)).toEqual(["same", "same, but edited"]);
+    expect(result.conflicts.map((conflict) => conflict.blockId)).toEqual(["b1"]);
+    expect(writes(sync(next).result)).toEqual([]);
+  });
+
+  it("does not duplicate a repeat of existing text after a crash before the base commit", () => {
+    const state = synced("same");
+    const first = sync({ ...state, page: [block("x", p("same")), state.page[0]!] });
+    const again = sync({ ...first.next, base: state.base });
+    expect(writes(again.result)).toEqual([]);
+    expect(texts(again.next.doc)).toEqual(["same", "same"]);
+  });
+
+  it("never writes a locked element or an image, and keeps their place", () => {
+    const state = synced("intro", "has a chip", picture, "outro");
+    const doc = [state.doc[0]!, node(p("has a chip"), true), state.doc[2]!, state.doc[3]!];
+    const edited = sync({
+      ...state,
+      doc,
+      page: [state.page[0]!, block("b1", p("chip rewritten")), state.page[3]!],
+    });
+    expect(edited.result.docOps).toEqual([]);
+    expect(edited.result.conflicts).toHaveLength(1);
+    expect(texts(edited.next.doc)).toEqual(["intro", "has a chip", "image", "outro"]);
+    const removed = sync({ ...state, doc, page: [state.page[0]!, state.page[2]!] });
+    expect(texts(removed.next.doc)).toEqual(["intro", "has a chip", "image"]);
+    expect(removed.result.conflicts).toHaveLength(1);
+  });
+
+  it.each([
+    ["google", { page: [], doc: undefined }],
+    ["spaces", { page: undefined, doc: [] }],
+  ])("stops before deleting most of the %s side", (side, emptied) => {
+    const state = synced("a", "b", "c");
+    const input = {
+      base: state.base,
+      page: emptied.page ?? state.page,
+      doc: emptied.doc ?? state.doc,
+    };
+    const { result } = merge(input, false);
+    expect(writes(result)).toEqual([]);
+    expect(result.guard).toEqual({ side, deleted: 3, total: 3 });
+    expect(result.nextBase).toBe(state.base);
+    expect(writes(merge(input).result)).toHaveLength(3);
+  });
+
+  it("counts emptied lines as deleted, and takes a confirmed guard", () => {
+    const state = synced("a", "b", "c");
+    const emptied = { ...state, page: [0, 1, 2].map((index) => block(`b${index}`, p(""))) };
+    expect(merge(emptied, false).result.guard).toEqual({ side: "google", deleted: 3, total: 3 });
+    expect(texts(sync(emptied).next.doc)).toEqual(["", "", ""]);
+  });
+
+  it("never asks the Doc to insert a divider or an image", () => {
+    const state = synced("a", "b", "c");
+    const { result, next } = sync({
+      ...state,
+      page: [state.page[0]!, block("b1", rule), block("x", picture), state.page[2]!],
+    });
+    expect(result.docOps.map((op) => op.kind)).toEqual(["delete"]);
+    expect(texts(next.page)).toEqual(["a", "divider", "image", "c"]);
+    expect(texts(next.doc)).toEqual(["a", "c"]);
+    expect(writes(sync(next).result)).toEqual([]);
+  });
+
+  it("lets half be deleted without asking", () => {
+    const state = synced("a", "b", "c", "d");
+    const { result } = merge({ ...state, doc: state.doc.slice(2) }, false);
+    expect(result.guard).toBeNull();
+    expect(result.pageOps).toHaveLength(2);
+  });
+});
+
+/** mulberry32 */
+function random(seed: number) {
+  let state = seed;
+  const next = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let value = Math.imul(state ^ (state >>> 15), 1 | state);
+    value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+  return (bound: number) => Math.floor(next() * bound);
+}
+
+const WORDS = ["", "todo", "note", "the quick brown fox", "the quick brown dog", "agenda"];
+
+type Edit = "edit" | "delete" | "move" | "insert";
+
+/** Random edits to one side; `fresh` text appears nowhere else. */
+function scramble<A>(
+  side: ReadonlyArray<A>,
+  pick: (bound: number) => number,
+  options: {
+    readonly make: (text: string) => A;
+    readonly edit: (value: A, suffix: string) => A;
+    readonly movable: (value: A) => boolean;
+    readonly tag: string;
+  },
+) {
+  const next = [...side];
+  const fresh: Array<string> = [];
+  const touched = new Set<A>();
+  const count = pick(5);
+  for (let step = 0; step < count; step++) {
+    const kind = (["edit", "delete", "move", "insert"] as const)[pick(4)] as Edit;
+    const at = pick(next.length + 1);
+    const token = `<${options.tag}${step}>`;
+    if (kind === "insert") {
+      const value = options.make(pick(3) === 0 ? WORDS[pick(WORDS.length)]! : `new ${token}`);
+      if (driveElementText((value as DocNode).element).includes(token)) fresh.push(token);
+      touched.add(value);
+      next.splice(at, 0, value);
+      continue;
+    }
+    const value = next[at];
+    if (value === undefined || !options.movable(value)) continue;
+    touched.add(value);
+    next.splice(at, 1);
+    if (kind === "move") next.splice(pick(next.length + 1), 0, value);
+    if (kind === "edit") {
+      const edited = options.edit(value, token);
+      touched.add(edited);
+      fresh.push(token);
+      next.splice(at, 0, edited);
+    }
+  }
+  // A later step may have dropped what an earlier one wrote.
+  const written = next.map((value) => driveElementText((value as DocNode).element)).join("\n");
+  return { next, fresh: fresh.filter((token) => written.includes(token)), touched };
+}
+
+function scenario(seed: number) {
+  const pick = random(seed);
+  const state = synced(
+    ...Array.from({ length: pick(8) }, (_, index): DriveElement => {
+      const roll = pick(10);
+      if (roll === 0) return rule;
+      if (roll === 1) return { kind: "image", objectId: `img${index}` };
+      return p(roll < 6 ? WORDS[pick(WORDS.length)]! : `line ${index} of seed ${seed}`);
+    }),
+  );
+  const locked = state.doc.map((value) => (pick(10) === 0 ? node(value.element, true) : value));
+  const append = (element: DriveElement, suffix: string) =>
+    p(`${driveElementText(element)} ${suffix}`);
+  const isText = (element: DriveElement) => element.kind === "paragraph";
+  const ours = scramble(state.page, pick, {
+    tag: "s",
+    make: (text) => block(`x${ids++}`, p(text)),
+    edit: (value, suffix) => block(value.blockId, append(value.element, suffix)),
+    movable: (value) => isText(value.element),
+  });
+  const theirs = scramble(locked, pick, {
+    tag: "g",
+    make: (text) => node(p(text)),
+    edit: (value, suffix) => node(append(value.element, suffix)),
+    movable: (value) => !value.locked && isText(value.element),
+  });
+  return { state: { base: state.base, page: ours.next, doc: theirs.next }, ours, theirs };
+}
+
+describe("mergeDrive with random edits", () => {
+  const seeds = Array.from({ length: 3000 }, (_, index) => index + 1);
+
+  it("converges, loses no one-sided edit, and then has nothing to do", () => {
+    for (const seed of seeds) {
+      const { state, ours, theirs } = scenario(seed);
+      const { result, next } = sync(state);
+      expectAgreement(next, result.conflicts, `seed ${seed}`);
+
+      const spaces = texts(next.page).join("\n");
+      const google = texts(next.doc).join("\n");
+      for (const token of [...ours.fresh, ...theirs.fresh]) {
+        const offered = result.conflicts.some((conflict) =>
+          [conflict.spaces, conflict.google].some(
+            (value) => value && driveElementText(value).includes(token),
+          ),
+        );
+        if (offered) continue;
+        expect(spaces, `seed ${seed}`).toContain(token);
+        expect(google, `seed ${seed}`).toContain(token);
+      }
+      // Blocks neither side touched stay on both.
+      for (const item of state.page) {
+        if (ours.touched.has(item) || !item.element.kind.startsWith("para")) continue;
+        const text = driveElementText(item.element);
+        if (!text.startsWith("line ")) continue;
+        const there = [...theirs.touched].some(
+          (value) => driveElementText((value as DocNode).element) === text,
+        );
+        if (!there) expect(google, `seed ${seed}`).toContain(text);
+      }
+
+      const again = sync(next);
+      expect(writes(again.result), `seed ${seed}`).toEqual([]);
+      const byId = (list: ReadonlyArray<DriveConflict>) =>
+        list.map((conflict) => conflict.conflictId).sort();
+      expect(byId(again.result.conflicts), `seed ${seed}`).toEqual(byId(result.conflicts));
+    }
+  });
+
+  it("converges without duplicates when only one of the two writes landed", () => {
+    for (const seed of seeds) {
+      const { state, ours, theirs } = scenario(seed);
+      const { halves } = sync(state);
+      for (const half of [{ page: halves.page }, { doc: halves.doc }]) {
+        const { result, next } = sync({ ...state, ...half });
+        expectAgreement(next, result.conflicts, `seed ${seed}`);
+        for (const token of [...ours.fresh, ...theirs.fresh]) {
+          for (const side of [texts(next.page), texts(next.doc)]) {
+            const count = side.filter((text) => text.includes(token)).length;
+            expect(count, `seed ${seed} ${token}`).toBeLessThanOrEqual(1);
+          }
+        }
+        expect(writes(sync(next).result), `seed ${seed}`).toEqual([]);
+      }
+    }
+  });
+});

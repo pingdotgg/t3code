@@ -1,0 +1,194 @@
+import type { SpaceBlockId } from "@t2code/contracts/spaces";
+
+import type { DriveBaseEntry, DriveDocElement, DrivePageElement } from "../types.ts";
+import { heaviestChain, type ChainPair } from "./Chain.ts";
+import { driveElementFamily, driveElementSimilarity } from "./Element.ts";
+
+const SIMILAR = 0.5;
+/** Caps the pairs that hundreds of identical lines would make. */
+const MAX_COPIES = 64;
+/** Above this, a gap is paired by position only. */
+const MAX_SIMILARITY_CELLS = 250_000;
+
+export interface Hashed<A> {
+  readonly value: A;
+  readonly hash: string;
+}
+
+export interface DriveMatch {
+  /** Base index to Doc index. */
+  readonly baseToDoc: ReadonlyMap<number, number>;
+  /** Page block not in the base to the Doc element with the same content. */
+  readonly newToDoc: ReadonlyMap<SpaceBlockId, number>;
+}
+
+interface Rank {
+  /** This is the `rank`th of `count` equal texts on its side. */
+  readonly rank: number;
+  readonly count: number;
+}
+
+/** Where the `rank`th copy of a text can have gone, allowing for the copies added or dropped. */
+function near(copies: ReadonlyArray<number>, { rank, count }: Rank) {
+  if (copies.length <= MAX_COPIES) return copies;
+  const from = rank - MAX_COPIES / 2 - Math.max(0, count - copies.length);
+  const to = rank + MAX_COPIES / 2 + Math.max(0, copies.length - count);
+  return copies.slice(Math.max(0, from), to);
+}
+
+function ranks(hashes: ReadonlyArray<string>): ReadonlyArray<Rank> {
+  const counts = new Map<string, number>();
+  const found = hashes.map((hash) => {
+    const rank = counts.get(hash) ?? 0;
+    counts.set(hash, rank + 1);
+    return rank;
+  });
+  return hashes.map((hash, index) => ({ rank: found[index]!, count: counts.get(hash)! }));
+}
+
+function indexByHash(doc: ReadonlyArray<Hashed<DriveDocElement>>) {
+  const byHash = new Map<string, Array<number>>();
+  doc.forEach(({ hash }, index) => {
+    const list = byHash.get(hash);
+    if (list) list.push(index);
+    else byHash.set(hash, [index]);
+  });
+  return byHash;
+}
+
+/**
+ * Says which Doc element each base entry and new page block is. Doc elements have no stable id, so
+ * they match by unchanged content in order, then moved content, then edited content in place.
+ */
+export function matchDoc(
+  base: ReadonlyArray<DriveBaseEntry>,
+  page: ReadonlyArray<Hashed<DrivePageElement>>,
+  doc: ReadonlyArray<Hashed<DriveDocElement>>,
+): DriveMatch {
+  const byHash = indexByHash(doc);
+  const inBase = new Set(base.map((entry) => entry.blockId));
+  const pageById = new Map(page.map((item, index) => [item.value.blockId, { ...item, index }]));
+
+  // Where page and Doc already agree, which is what a crash between the writes leaves behind.
+  const agreed = new Map<number, SpaceBlockId>();
+  const agreedPairs: Array<ChainPair> = [];
+  const pageRanks = ranks(page.map((item) => item.hash));
+  page.forEach((item, i) => {
+    const weight = inBase.has(item.value.blockId) ? 1000 : 1001;
+    for (const j of near(byHash.get(item.hash) ?? [], pageRanks[i]!))
+      agreedPairs.push({ i, j, weight });
+  });
+  for (const { i, j } of heaviestChain(agreedPairs, doc.length))
+    agreed.set(j, page[i]!.value.blockId);
+
+  const copies = new Map<string, number>();
+  for (const { hash } of page) copies.set(hash, (copies.get(hash) ?? 0) + 1);
+  const baseRanks = ranks(base.map((entry) => entry.hash));
+  const candidates = base.map((entry, index) => {
+    const current = pageById.get(entry.blockId);
+    // Once the Doc holds every copy of the edited text, the edit landed there and any copy of the
+    // old text is another paragraph.
+    const landed =
+      current &&
+      current.hash !== entry.hash &&
+      (byHash.get(current.hash)?.length ?? 0) >= copies.get(current.hash)!;
+    const hashes = new Set([landed ? current.hash : entry.hash, current?.hash ?? entry.hash]);
+    // Ties go to the untouched duplicate, which also keeps an open conflict from moving later.
+    const presence = !current ? 1 : current.hash === entry.hash ? 3 : 2;
+    const found = [...hashes].flatMap((hash) =>
+      near(byHash.get(hash) ?? [], baseRanks[index]!).map((j) => {
+        const owner = agreed.get(j);
+        const weight =
+          1_000_000 +
+          (owner === entry.blockId ? 1000 : 0) +
+          (hash === entry.hash ? 10 : 0) +
+          presence;
+        return { j, weight, presence, ofNew: owner !== undefined && !inBase.has(owner) };
+      }),
+    );
+    // A copy that a new page block accounts for is left to it, unless this block has no other.
+    const own = found.filter((candidate) => !candidate.ofNew);
+    return current && own.length === 0 ? found : own;
+  });
+
+  const baseToDoc = new Map<number, number>();
+  const used = new Set<number>();
+  const take = (i: number, j: number) => {
+    baseToDoc.set(i, j);
+    used.add(j);
+  };
+
+  const anchors = heaviestChain(
+    candidates.flatMap((list, i) => list.map(({ j, weight }) => ({ i, j, weight }))),
+    doc.length,
+  );
+  for (const { i, j } of anchors) take(i, j);
+
+  // Moved: same content, out of order.
+  candidates
+    .map((list, i) => ({ i, list }))
+    .filter(({ i, list }) => list.length > 0 && !baseToDoc.has(i))
+    .sort((a, b) => b.list[0]!.presence - a.list[0]!.presence || a.i - b.i)
+    .forEach(({ i, list }) => {
+      const free = list.find(({ j }) => !used.has(j));
+      if (free) take(i, free.j);
+    });
+
+  // New on both sides with the same content.
+  const newToDoc = new Map<SpaceBlockId, number>();
+  for (const [j, blockId] of agreed) {
+    if (inBase.has(blockId) || used.has(j)) continue;
+    newToDoc.set(blockId, j);
+    used.add(j);
+  }
+
+  // Edited: pair what is left between the same two anchors.
+  const changed = (i: number) => {
+    const current = pageById.get(base[i]!.blockId);
+    return !current || current.hash !== base[i]!.hash;
+  };
+  const compatible = (i: number, j: number) =>
+    driveElementFamily(base[i]!.element) === driveElementFamily(doc[j]!.value.element);
+  const between = (from: number, to: number, isFree: (index: number) => boolean) => {
+    const found: Array<number> = [];
+    for (let index = from + 1; index < to; index++) if (isFree(index)) found.push(index);
+    return found;
+  };
+  const pairByPosition = (olds: ReadonlyArray<number>, news: ReadonlyArray<number>) => {
+    const only = olds.length === 1 && news.length === 1;
+    let next = 0;
+    for (const i of olds) {
+      // An edited block takes an unlike element only when there is no other candidate.
+      if (changed(i) && !only) continue;
+      while (next < news.length && !compatible(i, news[next]!)) next++;
+      if (next < news.length) take(i, news[next++]!);
+    }
+  };
+
+  const edges = [{ i: -1, j: -1 }, ...anchors, { i: base.length, j: doc.length }];
+  for (let edge = 1; edge < edges.length; edge++) {
+    const from = edges[edge - 1]!;
+    const to = edges[edge]!;
+    const olds = between(from.i, to.i, (i) => !baseToDoc.has(i));
+    const news = between(from.j, to.j, (j) => !used.has(j));
+    if (olds.length === 0 || news.length === 0) continue;
+    const similar: Array<ChainPair> = [];
+    if (olds.length * news.length <= MAX_SIMILARITY_CELLS)
+      olds.forEach((i, a) =>
+        news.forEach((j, b) => {
+          const score = driveElementSimilarity(base[i]!.element, doc[j]!.value.element);
+          if (score >= SIMILAR) similar.push({ i: a, j: b, weight: score });
+        }),
+      );
+    let previous = { i: -1, j: -1 };
+    for (const next of [
+      ...heaviestChain(similar, news.length),
+      { i: olds.length, j: news.length },
+    ]) {
+      pairByPosition(olds.slice(previous.i + 1, next.i), news.slice(previous.j + 1, next.j));
+      if (next.i < olds.length) take(olds[next.i]!, news[next.j]!);
+      previous = next;
+    }
+  }
+  return { baseToDoc, newToDoc };
+}

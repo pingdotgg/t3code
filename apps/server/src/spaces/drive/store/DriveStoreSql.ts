@@ -1,0 +1,315 @@
+import * as C from "@t2code/contracts/spaces";
+import * as Arr from "effect/Array";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
+
+import * as SpacesSql from "../../SpacesSql.ts";
+import {
+  DriveStore,
+  DriveStoreError,
+  type DriveBaseEntry,
+  type DriveConflict,
+  type DriveElement,
+  type DriveStoredAccount,
+  type DriveStoredLink,
+} from "../types.ts";
+
+const INSERT_CHUNK = 500;
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+const encodeJson = Schema.encodeEffect(Json);
+const decodeJson = Schema.decodeUnknownEffect(Json);
+
+interface AccountRow {
+  readonly account_id: C.SpaceDriveAccountId;
+  readonly label: string;
+  readonly needs_reconnect: number;
+  readonly changes_page_token: string | null;
+}
+
+interface LinkRow {
+  readonly page_id: C.SpacePageId;
+  readonly account_id: C.SpaceDriveAccountId;
+  readonly file_id: C.SpaceDriveFileId;
+  readonly web_view_url: string;
+  readonly revision_id: string | null;
+  readonly pause_reason: C.SpaceDrivePauseReason | null;
+  readonly guard: string | null;
+  readonly last_synced_at: string | null;
+}
+
+interface BaseRow {
+  readonly block_id: C.SpaceBlockId;
+  readonly element: string;
+  readonly hash: string;
+  readonly asset_id: C.SpaceAssetId | null;
+}
+
+interface ConflictRow {
+  readonly block_id: C.SpaceBlockId;
+  readonly conflict_id: C.SpaceDriveConflictId;
+  readonly spaces_element: string | null;
+  readonly google_element: string | null;
+}
+
+const accountFromRow = (row: AccountRow): DriveStoredAccount => ({
+  accountId: row.account_id,
+  label: row.label,
+  needsReconnect: row.needs_reconnect === 1,
+  changesPageToken: row.changes_page_token,
+});
+
+const encodeElement = (element: DriveElement | null) =>
+  element === null ? Effect.succeed(null) : encodeJson(element);
+
+const decodeElement = (json: string) =>
+  decodeJson(json).pipe(Effect.map((value) => value as DriveElement));
+
+const decodeGuard = Schema.decodeUnknownEffect(Schema.fromJsonString(C.SpaceDriveDeletionGuard));
+
+const baseFromRow = Effect.fnUntraced(function* (row: BaseRow) {
+  return {
+    blockId: row.block_id,
+    element: yield* decodeElement(row.element),
+    hash: row.hash,
+    ...(row.asset_id === null ? {} : { assetId: row.asset_id }),
+  } satisfies DriveBaseEntry;
+});
+
+const conflictFromRow = Effect.fnUntraced(function* (row: ConflictRow) {
+  return {
+    conflictId: row.conflict_id,
+    blockId: row.block_id,
+    spaces: row.spaces_element === null ? null : yield* decodeElement(row.spaces_element),
+    google: row.google_element === null ? null : yield* decodeElement(row.google_element),
+  } satisfies DriveConflict;
+});
+
+const linkFromRow = Effect.fnUntraced(function* (row: LinkRow) {
+  return {
+    pageId: row.page_id,
+    accountId: row.account_id,
+    fileId: row.file_id,
+    webViewUrl: row.web_view_url,
+    revisionId: row.revision_id,
+    pauseReason: row.pause_reason,
+    guard: row.guard === null ? null : yield* decodeGuard(row.guard),
+    lastSyncedAt: row.last_synced_at,
+  } satisfies DriveStoredLink;
+});
+
+const baseValues = Effect.fnUntraced(function* (
+  pageId: C.SpacePageId,
+  entry: DriveBaseEntry,
+  position: number,
+) {
+  return {
+    page_id: pageId,
+    position,
+    block_id: entry.blockId,
+    element: yield* encodeJson(entry.element),
+    hash: entry.hash,
+    asset_id: entry.assetId ?? null,
+  };
+});
+
+/** `acquire` runs per call, because the Spaces database opens only once Spaces is enabled. */
+export const make = <E>(acquire: Effect.Effect<SqlClient.SqlClient, E>): DriveStore["Service"] => {
+  const fail = (operation: string) =>
+    Effect.mapError((cause: unknown) => new DriveStoreError({ operation, cause }));
+
+  const insertBase = Effect.fnUntraced(function* (
+    sql: SqlClient.SqlClient,
+    pageId: C.SpacePageId,
+    base: ReadonlyArray<DriveBaseEntry>,
+  ) {
+    for (let start = 0; start < base.length; start += INSERT_CHUNK) {
+      const rows = yield* Effect.forEach(base.slice(start, start + INSERT_CHUNK), (entry, index) =>
+        baseValues(pageId, entry, start + index),
+      );
+      if (Arr.isArrayNonEmpty(rows))
+        yield* sql`INSERT INTO spaces_drive_base_blocks ${sql.insert(rows)}`;
+    }
+  });
+
+  const listAccounts = Effect.gen(function* () {
+    const sql = yield* acquire;
+    const rows = yield* sql<AccountRow>`SELECT * FROM spaces_drive_accounts
+      ORDER BY created_at, account_id`;
+    return rows.map(accountFromRow);
+  }).pipe(fail("listAccounts"), Effect.withSpan("SpacesDriveStore.listAccounts"));
+
+  const saveAccount = Effect.fn("SpacesDriveStore.saveAccount")(function* (
+    account: DriveStoredAccount,
+  ) {
+    const sql = yield* acquire;
+    const createdAt = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`INSERT INTO spaces_drive_accounts
+        (account_id, label, needs_reconnect, changes_page_token, created_at)
+      VALUES (${account.accountId}, ${account.label}, ${account.needsReconnect ? 1 : 0},
+        ${account.changesPageToken}, ${createdAt})
+      ON CONFLICT(account_id) DO UPDATE SET label = excluded.label,
+        needs_reconnect = excluded.needs_reconnect,
+        changes_page_token = excluded.changes_page_token`;
+  }, fail("saveAccount"));
+
+  const removeAccount = Effect.fn("SpacesDriveStore.removeAccount")(function* (
+    accountId: C.SpaceDriveAccountId,
+  ) {
+    const sql = yield* acquire;
+    yield* sql`DELETE FROM spaces_drive_accounts WHERE account_id = ${accountId}`;
+  }, fail("removeAccount"));
+
+  const listLinks = Effect.gen(function* () {
+    const sql = yield* acquire;
+    const rows = yield* sql<LinkRow>`SELECT * FROM spaces_drive_links ORDER BY created_at, page_id`;
+    return yield* Effect.forEach(rows, linkFromRow);
+  }).pipe(fail("listLinks"), Effect.withSpan("SpacesDriveStore.listLinks"));
+
+  const getLink = Effect.fn("SpacesDriveStore.getLink")(function* (pageId: C.SpacePageId) {
+    const sql = yield* acquire;
+    const [row] = yield* sql<LinkRow>`SELECT * FROM spaces_drive_links WHERE page_id = ${pageId}`;
+    return row ? yield* linkFromRow(row) : null;
+  }, fail("getLink"));
+
+  const findLinkByFile = Effect.fn("SpacesDriveStore.findLinkByFile")(function* (
+    fileId: C.SpaceDriveFileId,
+  ) {
+    const sql = yield* acquire;
+    const [row] = yield* sql<LinkRow>`SELECT * FROM spaces_drive_links WHERE file_id = ${fileId}`;
+    return row ? yield* linkFromRow(row) : null;
+  }, fail("findLinkByFile"));
+
+  // A second page for one file, or a second file for one page, fails on the unique keys.
+  const createLink = Effect.fn("SpacesDriveStore.createLink")(function* (
+    link: DriveStoredLink,
+    base: ReadonlyArray<DriveBaseEntry>,
+  ) {
+    const sql = yield* acquire;
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const createdAt = DateTime.formatIso(yield* DateTime.now);
+        const guard = link.guard === null ? null : yield* encodeJson(link.guard);
+        yield* sql`INSERT INTO spaces_drive_links
+            (page_id, account_id, file_id, web_view_url, revision_id, pause_reason, guard,
+             last_synced_at, created_at)
+          VALUES (${link.pageId}, ${link.accountId}, ${link.fileId}, ${link.webViewUrl},
+            ${link.revisionId}, ${link.pauseReason}, ${guard}, ${link.lastSyncedAt},
+            ${createdAt})`;
+        yield* insertBase(sql, link.pageId, base);
+      }),
+    );
+  }, fail("createLink"));
+
+  const setPause = Effect.fn("SpacesDriveStore.setPause")(function* (
+    pageId: C.SpacePageId,
+    pause: Parameters<DriveStore["Service"]["setPause"]>[1],
+  ) {
+    const sql = yield* acquire;
+    const guard = pause.guard === null ? null : yield* encodeJson(pause.guard);
+    yield* sql`UPDATE spaces_drive_links SET pause_reason = ${pause.reason}, guard = ${guard}
+      WHERE page_id = ${pageId}`;
+  }, fail("setPause"));
+
+  const deleteLink = Effect.fn("SpacesDriveStore.deleteLink")(function* (pageId: C.SpacePageId) {
+    const sql = yield* acquire;
+    yield* sql`DELETE FROM spaces_drive_links WHERE page_id = ${pageId}`;
+  }, fail("deleteLink"));
+
+  const getBase = Effect.fn("SpacesDriveStore.getBase")(function* (pageId: C.SpacePageId) {
+    const sql = yield* acquire;
+    const rows = yield* sql<BaseRow>`SELECT block_id, element, hash, asset_id
+      FROM spaces_drive_base_blocks WHERE page_id = ${pageId} ORDER BY position`;
+    return yield* Effect.forEach(rows, baseFromRow);
+  }, fail("getBase"));
+
+  // A link stopped or purged while its cycle ran has nothing left to record.
+  const commitCycle = Effect.fn("SpacesDriveStore.commitCycle")(function* (
+    input: Parameters<DriveStore["Service"]["commitCycle"]>[0],
+  ) {
+    const sql = yield* acquire;
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const linked = yield* sql`UPDATE spaces_drive_links
+          SET revision_id = ${input.revisionId}, last_synced_at = ${input.syncedAt}
+          WHERE page_id = ${input.pageId} RETURNING page_id`;
+        if (linked.length === 0) return;
+        yield* sql`DELETE FROM spaces_drive_base_blocks WHERE page_id = ${input.pageId}`;
+        yield* sql`DELETE FROM spaces_drive_conflicts WHERE page_id = ${input.pageId}`;
+        yield* insertBase(sql, input.pageId, input.base);
+        for (const conflict of input.conflicts) {
+          yield* sql`INSERT INTO spaces_drive_conflicts
+              (page_id, block_id, conflict_id, spaces_element, google_element)
+            VALUES (${input.pageId}, ${conflict.blockId}, ${conflict.conflictId},
+              ${yield* encodeElement(conflict.spaces)},
+              ${yield* encodeElement(conflict.google)})`;
+        }
+      }),
+    );
+  }, fail("commitCycle"));
+
+  const listConflicts = Effect.fn("SpacesDriveStore.listConflicts")(function* (
+    pageId: C.SpacePageId,
+  ) {
+    const sql = yield* acquire;
+    const rows = yield* sql<ConflictRow>`SELECT c.block_id, c.conflict_id,
+        c.spaces_element, c.google_element
+      FROM spaces_drive_conflicts c
+      LEFT JOIN spaces_drive_base_blocks b
+        ON b.page_id = c.page_id AND b.block_id = c.block_id
+      WHERE c.page_id = ${pageId} ORDER BY b.position, c.block_id`;
+    return yield* Effect.forEach(rows, conflictFromRow);
+  }, fail("listConflicts"));
+
+  // A stale conflict id changes nothing, so an old choice cannot rewrite a newer base.
+  const resolveConflict = Effect.fn("SpacesDriveStore.resolveConflict")(function* (
+    input: Parameters<DriveStore["Service"]["resolveConflict"]>[0],
+  ) {
+    const sql = yield* acquire;
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const dropped = yield* sql`DELETE FROM spaces_drive_conflicts
+          WHERE page_id = ${input.pageId} AND block_id = ${input.blockId}
+            AND conflict_id = ${input.conflictId}
+          RETURNING conflict_id`;
+        if (dropped.length === 0) return;
+        if (input.base === null) {
+          yield* sql`DELETE FROM spaces_drive_base_blocks
+            WHERE page_id = ${input.pageId} AND block_id = ${input.blockId}`;
+          return;
+        }
+        const [end] = yield* sql<{ readonly position: number }>`
+          SELECT COALESCE(MAX(position) + 1, 0) AS position
+          FROM spaces_drive_base_blocks WHERE page_id = ${input.pageId}`;
+        const row = yield* baseValues(input.pageId, input.base, end?.position ?? 0);
+        yield* sql`INSERT INTO spaces_drive_base_blocks ${sql.insert(row)}
+          ON CONFLICT(page_id, block_id) DO UPDATE SET element = excluded.element,
+            hash = excluded.hash, asset_id = excluded.asset_id`;
+      }),
+    );
+  }, fail("resolveConflict"));
+
+  return DriveStore.of({
+    listAccounts,
+    saveAccount,
+    removeAccount,
+    listLinks,
+    getLink,
+    findLinkByFile,
+    createLink,
+    setPause,
+    deleteLink,
+    getBase,
+    commitCycle,
+    listConflicts,
+    resolveConflict,
+  });
+};
+
+export const layer = Layer.effect(
+  DriveStore,
+  Effect.map(SpacesSql.SpacesSql, (sql) => make(Effect.succeed(sql))),
+);

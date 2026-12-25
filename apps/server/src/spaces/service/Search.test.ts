@@ -588,6 +588,7 @@ it.layer(NodeServices.layer)("Spaces core service", (it) => {
             pageSessions: true,
             agentAsk: true,
             appendBlocks: true,
+            googleDrive: true,
             tableOfContents: true,
             tables: true,
             columns: true,

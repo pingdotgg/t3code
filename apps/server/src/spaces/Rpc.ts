@@ -1,6 +1,19 @@
 import {
   RpcScopeAuthorization,
   WS_METHODS,
+  WsSpacesDriveStatusRpc,
+  WsSpacesDriveConfigureAppRpc,
+  WsSpacesDriveClearAppRpc,
+  WsSpacesDriveAccountsDisconnectRpc,
+  WsSpacesDriveImportStartRpc,
+  WsSpacesDriveImportSubmitCallbackRpc,
+  WsSpacesDriveLinksSubscribeRpc,
+  WsSpacesDriveLinksSyncNowRpc,
+  WsSpacesDriveLinksPauseRpc,
+  WsSpacesDriveLinksResumeRpc,
+  WsSpacesDriveLinksStopRpc,
+  WsSpacesDriveConflictsListRpc,
+  WsSpacesDriveConflictsResolveRpc,
   WsSpacesListRpc,
   WsSpacesCreateRpc,
   WsSpacesRenameRpc,
@@ -77,6 +90,7 @@ import * as C from "@t2code/contracts/spaces";
 import * as Effect from "effect/Effect";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
+import * as DriveService from "./drive/DriveService.ts";
 import * as SpacesService from "./SpacesService.ts";
 import { strictSpacePayload as strictPayload } from "./InputCodec.ts";
 
@@ -252,10 +266,24 @@ export const group = RpcGroup.make(
       input,
     })),
   ),
+  WsSpacesDriveStatusRpc.setPayload(strictPayload(C.SpaceDriveStatusInput)),
+  WsSpacesDriveConfigureAppRpc.setPayload(strictPayload(C.SpaceDriveConfigureAppInput)),
+  WsSpacesDriveClearAppRpc.setPayload(strictPayload(C.SpaceDriveStatusInput)),
+  WsSpacesDriveAccountsDisconnectRpc.setPayload(strictPayload(C.SpaceDriveDisconnectAccountInput)),
+  WsSpacesDriveImportStartRpc.setPayload(strictPayload(C.SpaceDriveImportStartInput)),
+  WsSpacesDriveImportSubmitCallbackRpc.setPayload(strictPayload(C.SpaceDriveSubmitCallbackInput)),
+  WsSpacesDriveLinksSubscribeRpc.setPayload(strictPayload(C.SpaceDriveLinkInput)),
+  WsSpacesDriveLinksSyncNowRpc.setPayload(strictPayload(C.SpaceDriveLinkInput)),
+  WsSpacesDriveLinksPauseRpc.setPayload(strictPayload(C.SpaceDriveLinkInput)),
+  WsSpacesDriveLinksResumeRpc.setPayload(strictPayload(C.SpaceDriveResumeInput)),
+  WsSpacesDriveLinksStopRpc.setPayload(strictPayload(C.SpaceDriveLinkInput)),
+  WsSpacesDriveConflictsListRpc.setPayload(strictPayload(C.SpaceDriveLinkInput)),
+  WsSpacesDriveConflictsResolveRpc.setPayload(strictPayload(C.SpaceDriveResolveConflictInput)),
 ).middleware(RpcScopeAuthorization);
 
 export const handlers = Effect.fn("SpacesRpc.handlers")(function* (callerId: string) {
   const service = yield* SpacesService.SpacesService;
+  const drive = yield* DriveService.SpacesDrive;
   return group.of({
     [WS_METHODS.spacesAssetsUploadCreate]: (input) => service.createAssetUpload(input, callerId),
     [WS_METHODS.spacesAssetsUploadGet]: (input) => service.getAssetUpload(input, callerId),
@@ -330,5 +358,18 @@ export const handlers = Effect.fn("SpacesRpc.handlers")(function* (callerId: str
     [WS_METHODS.spacesCommentsDelete]: (input) => service.deleteComment(input),
     [WS_METHODS.spacesCommentsResolve]: (input) => service.resolveCommentThread(input),
     [WS_METHODS.spacesCommentsReopen]: (input) => service.reopenCommentThread(input),
+    [WS_METHODS.spacesDriveStatus]: (input) => drive.status(input),
+    [WS_METHODS.spacesDriveConfigureApp]: (input) => drive.configureApp(input),
+    [WS_METHODS.spacesDriveClearApp]: (input) => drive.clearApp(input),
+    [WS_METHODS.spacesDriveAccountsDisconnect]: (input) => drive.disconnectAccount(input),
+    [WS_METHODS.spacesDriveImportStart]: (input) => drive.importStart(input, callerId),
+    [WS_METHODS.spacesDriveImportSubmitCallback]: (input) => drive.submitCallback(input, callerId),
+    [WS_METHODS.spacesDriveLinksSubscribe]: (input) => drive.subscribeLink(input),
+    [WS_METHODS.spacesDriveLinksSyncNow]: (input) => drive.syncNow(input),
+    [WS_METHODS.spacesDriveLinksPause]: (input) => drive.pause(input),
+    [WS_METHODS.spacesDriveLinksResume]: (input) => drive.resume(input),
+    [WS_METHODS.spacesDriveLinksStop]: (input) => drive.stop(input),
+    [WS_METHODS.spacesDriveConflictsList]: (input) => drive.listConflicts(input),
+    [WS_METHODS.spacesDriveConflictsResolve]: (input) => drive.resolveConflict(input),
   });
 });

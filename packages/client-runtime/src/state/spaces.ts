@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { createSpacesDatabaseAtoms } from "./spacesDatabases.ts";
+import { createSpacesDriveAtoms } from "./spacesDrive.ts";
 import { createSpacesCommentAtoms } from "./spacesComments.ts";
 import { createSpacesAgentAtoms } from "./spacesAgent.ts";
 import { createSpacesContentAtoms } from "./spacesContent.ts";
@@ -30,6 +31,13 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
+
+export {
+  spaceDriveErrorMessage,
+  spaceDriveImportReasonMessage,
+  type SpaceDriveImportCompleted,
+} from "./spacesDrive.ts";
+export { spacesFeature };
 
 export type SpacesAvailability =
   | "disconnected"
@@ -112,6 +120,14 @@ export function createSpacesEnvironmentAtoms<R, E>(
     treeLive: pages.treeLive,
     libraryChanged,
     databases,
+    drive: createSpacesDriveAtoms(runtime, {
+      ...(options ? { capabilityAtom: options.capabilityAtom } : {}),
+      pageLive: pages.pageLive,
+      pagesChanged: (registry, environmentId) => {
+        registry.update(changed(environmentId), (count) => count + 1);
+        registry.update(libraryChanged(environmentId), (count) => count + 1);
+      },
+    }),
     ...library,
     ...createSpacesAgentAtoms(runtime, {
       ...(options ? { capabilityAtom: options.capabilityAtom } : {}),

@@ -84,6 +84,7 @@ export const make = (rt: Runtime) => {
               pageHistory: true,
               agentReview: true,
               databaseAgentButtons: true,
+              googleDrive: true,
               agentAskModel: true,
             },
           } satisfies C.SpaceCapability;

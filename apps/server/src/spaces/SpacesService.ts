@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type * as SqlClient from "effect/sql/SqlClient";
 import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { openMediaFile } from "../assets/MediaFile.ts";
 import * as Runtime from "./service/Runtime.ts";
@@ -67,6 +68,18 @@ export interface ResolvedAssetFile {
 export class SpacesService extends Context.Service<
   SpacesService,
   {
+    /** The open database, for server features that keep their own tables in it. */
+    readonly database: Effect.Effect<SqlClient.SqlClient, C.SpacesUnavailableError>;
+    /** Block edits the server makes itself, atomically and under the page's revision check. */
+    readonly applyServerBlocks: (input: {
+      readonly environmentId: EnvironmentId;
+      readonly pageId: C.SpacePageId;
+      readonly baseRevision: number;
+      readonly batches: ReadonlyArray<ReadonlyArray<C.SpaceBlockMutation>>;
+    }) => Effect.Effect<
+      { readonly status: "saved"; readonly revision: number } | { readonly status: "conflict" },
+      C.SpaceServiceError
+    >;
     readonly reclaimExistingStorage: Effect.Effect<void, C.SpaceServiceError>;
     readonly maintainAssets: Effect.Effect<SpacesStorageStatus | null, C.SpaceServiceError>;
     readonly createAssetUpload: (
@@ -507,6 +520,8 @@ const make = Effect.fn("SpacesService.make")(function* (
   const pageChanges = PageChangeOps.make(runtime);
   const maintenance = MaintenanceOps.make(runtime);
   return SpacesService.of({
+    database: runtime.acquire,
+    applyServerBlocks: mutations.applyServerBlocks,
     reclaimExistingStorage: maintenance.reclaimExistingStorage(),
     maintainAssets: maintenance.maintainAssets,
     createAssetUpload: assets.createAssetUpload,

@@ -1092,11 +1092,24 @@ it.effect("denies every Spaces mutation with read-only grants before its handler
       WS_METHODS.spacesDatabasesRowsGet,
       WS_METHODS.spacesDatabasesRowsAgentRuns,
       WS_METHODS.spacesCommentsList,
+      WS_METHODS.spacesDriveStatus,
+      WS_METHODS.spacesDriveLinksSubscribe,
+      WS_METHODS.spacesDriveConflictsList,
+      WS_METHODS.spacesDriveConfigureApp,
+      WS_METHODS.spacesDriveClearApp,
+      WS_METHODS.spacesDriveAccountsDisconnect,
     );
     const client = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         Layer.merge(
           group.toLayer({
+            "spaces.drive.import.start": () => Stream.fromEffect(deniedHandler()),
+            "spaces.drive.import.submitCallback": deniedHandler,
+            "spaces.drive.links.syncNow": deniedHandler,
+            "spaces.drive.links.pause": deniedHandler,
+            "spaces.drive.links.resume": deniedHandler,
+            "spaces.drive.links.stop": deniedHandler,
+            "spaces.drive.conflicts.resolve": deniedHandler,
             "spaces.comments.create": deniedHandler,
             "spaces.comments.reply": deniedHandler,
             "spaces.comments.edit": deniedHandler,
@@ -1330,6 +1343,15 @@ it.effect("denies every Spaces mutation with read-only grants before its handler
         ...common,
         commentThreadId: C.SpaceCommentThreadId.make("thread"),
       }),
+      client[WS_METHODS.spacesDriveImportSubmitCallback]({
+        environmentId: common.environmentId,
+        attemptId: C.SpaceDriveAttemptId.make("attempt"),
+        callbackUrl: "http://127.0.0.1/?code=code&state=state",
+      }),
+      client[WS_METHODS.spacesDriveLinksSyncNow]({ environmentId: common.environmentId, pageId }),
+      client[WS_METHODS.spacesDriveLinksPause]({ environmentId: common.environmentId, pageId }),
+      client[WS_METHODS.spacesDriveLinksResume]({ environmentId: common.environmentId, pageId }),
+      client[WS_METHODS.spacesDriveLinksStop]({ environmentId: common.environmentId, pageId }),
     ] as ReadonlyArray<
       Effect.Effect<
         unknown,
@@ -1396,11 +1418,24 @@ it.effect("keeps Spaces reads behind read scope even for operate-only clients", 
       WS_METHODS.spacesCommentsDelete,
       WS_METHODS.spacesCommentsResolve,
       WS_METHODS.spacesCommentsReopen,
+      WS_METHODS.spacesDriveImportStart,
+      WS_METHODS.spacesDriveImportSubmitCallback,
+      WS_METHODS.spacesDriveLinksSyncNow,
+      WS_METHODS.spacesDriveLinksPause,
+      WS_METHODS.spacesDriveLinksResume,
+      WS_METHODS.spacesDriveLinksStop,
+      WS_METHODS.spacesDriveConflictsResolve,
+      WS_METHODS.spacesDriveConfigureApp,
+      WS_METHODS.spacesDriveClearApp,
+      WS_METHODS.spacesDriveAccountsDisconnect,
     );
     const client = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         Layer.merge(
           group.toLayer({
+            "spaces.drive.status": deniedHandler,
+            "spaces.drive.conflicts.list": deniedHandler,
+            "spaces.drive.links.subscribe": () => Stream.fromEffect(deniedHandler()),
             "spaces.comments.list": deniedHandler,
             "spaces.assets.get": deniedHandler,
             "spaces.assets.list": deniedHandler,
@@ -1494,6 +1529,8 @@ it.effect("keeps Spaces reads behind read scope even for operate-only clients", 
           },
         },
       }),
+      client[WS_METHODS.spacesDriveStatus]({ environmentId }),
+      client[WS_METHODS.spacesDriveConflictsList]({ environmentId, pageId }),
     ] as ReadonlyArray<
       Effect.Effect<
         unknown,
