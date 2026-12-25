@@ -5,7 +5,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Fragment, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -13,6 +13,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";

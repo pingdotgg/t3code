@@ -20,7 +20,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
-import { Text, TextInput, View } from "nitro-ui-renderer";
+import { TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
@@ -36,11 +36,11 @@ import {
   updateBearerConnection,
 } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { useTextScale } from "../../ui/typography.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import {
   connectionDiagnosis,
@@ -141,7 +141,6 @@ export function ConnectionDiagnosisDetails(props: {
   readonly diagnosis: ConnectionDiagnosis;
 }) {
   const theme = useTheme();
-  const size = useTextScale();
   const m = useMessages();
   const { diagnosis } = props;
   const mark = {
@@ -157,7 +156,7 @@ export function ConnectionDiagnosisDetails(props: {
           return (
             <View key={hop.hop} layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Icon name={mark[hop.result]} size={14} color={color} />
-              <Text fontSize={size(14)} color={color} layout={{ flexShrink: 1 }}>
+              <Text fontSize={14} color={color} layout={{ flexShrink: 1 }}>
                 {hop.result === "failed"
                   ? m(msg`${{ hop: hop.label }} · Failed`)
                   : hop.result === "unchecked"
@@ -169,16 +168,16 @@ export function ConnectionDiagnosisDetails(props: {
         })}
       </View>
       <View layout={{ gap: 2 }}>
-        <Text fontSize={size(14)} fontWeight="bold" color={theme.foreground}>
+        <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
           {m(msg("What to try"))}
         </Text>
         {diagnosis.steps.map((step, index) => (
-          <Text key={step} fontSize={size(14)} color={theme.muted} numberOfLines={0}>
+          <Text key={step} fontSize={14} color={theme.muted} numberOfLines={0}>
             {`${index + 1}. ${step}`}
           </Text>
         ))}
       </View>
-      <Text fontSize={size(12)} color={theme.muted} numberOfLines={0}>
+      <Text fontSize={12} color={theme.muted} numberOfLines={0}>
         {diagnosis.facts.map(([label, value]) => `${label}: ${value}`).join("\n")}
       </Text>
       <PillButton
@@ -206,7 +205,6 @@ function PillButton(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const size = useTextScale();
   const primary = props.tone === "primary";
   const color = primary ? theme.primaryForeground : theme.secondaryButtonForeground;
   return (
@@ -224,7 +222,7 @@ function PillButton(props: {
       style={{ background: primary ? theme.primary : theme.secondaryButton, cornerRadius: 14 }}
     >
       {props.icon === undefined ? null : <Icon name={props.icon} size={14} color={color} />}
-      <Text fontSize={size(15)} fontWeight="semibold" color={color}>
+      <Text fontSize={15} fontWeight="semibold" color={color}>
         {props.title}
       </Text>
     </Pressable>

@@ -43,6 +43,7 @@ import {
   useRootContext,
   View,
   ViewController,
+  Text,
 } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -62,7 +63,7 @@ import {
   selectThreadModel,
   setComposerRuntimeMode,
 } from "../../state/threads.ts";
-import { AppText as Text } from "../../ui/AppText.tsx";
+import { TextScaleProvider } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -70,6 +71,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import {
   buildModelOptions,
   findModelOption,
@@ -271,6 +273,7 @@ const railRenderers: ListRenderers<RailRowMap> = {
 
 function SectionHeaderView(props: MainRowMap["header"]) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View
       layout={{
@@ -288,7 +291,7 @@ function SectionHeaderView(props: MainRowMap["header"]) {
         <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
       ) : null}
       <Text
-        fontSize={13}
+        fontSize={size(13)}
         fontWeight="semibold"
         color={theme.secondary}
         numberOfLines={1}
@@ -302,6 +305,7 @@ function SectionHeaderView(props: MainRowMap["header"]) {
 
 function ModelRowView(props: MainRowMap["model"]) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const actions = useContext(ActionsContext);
   return (
@@ -336,7 +340,7 @@ function ModelRowView(props: MainRowMap["model"]) {
           <View layout={{ flex: 1, paddingTop: 6, paddingBottom: 6, gap: 2 }}>
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Text
-                fontSize={16}
+                fontSize={size(16)}
                 fontWeight={props.selected ? "semibold" : "medium"}
                 color={theme.foreground}
                 numberOfLines={2}
@@ -357,7 +361,7 @@ function ModelRowView(props: MainRowMap["model"]) {
                     cornerRadius: 6,
                   }}
                 >
-                  <Text fontSize={11} fontWeight="semibold" color={theme.muted}>
+                  <Text fontSize={size(11)} fontWeight="semibold" color={theme.muted}>
                     {m(msg({ context: "badge on the default model" })`Default`)}
                   </Text>
                 </View>
@@ -373,14 +377,14 @@ function ModelRowView(props: MainRowMap["model"]) {
                     cornerRadius: 6,
                   }}
                 >
-                  <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+                  <Text fontSize={size(11)} fontWeight="medium" color={theme.muted}>
                     {m(msg({ context: "badge on an older model" })`Legacy`)}
                   </Text>
                 </View>
               ) : null}
             </View>
             {props.option.notice ? (
-              <Text fontSize={13} color={theme.muted}>
+              <Text fontSize={size(13)} color={theme.muted}>
                 {props.option.notice}
               </Text>
             ) : null}
@@ -414,6 +418,7 @@ function ModelRowView(props: MainRowMap["model"]) {
 /** The web picker's "Show more" row: plain muted text in line with the model names. */
 function LegacyToggleView(props: MainRowMap["legacyToggle"]) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const actions = useContext(ActionsContext);
   return (
@@ -423,7 +428,7 @@ function LegacyToggleView(props: MainRowMap["legacyToggle"]) {
         layout={{ justifyContent: "center", paddingLeft: 12, paddingRight: 12, minHeight: 44 }}
         style={{ cornerRadius: 12, cornerCurve: "continuous" }}
       >
-        <Text fontSize={15} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+        <Text fontSize={size(15)} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {props.expanded
             ? m(msg({ context: "collapses the list of older models" })`Show less`)
             : m(msg({ context: "expands the list of older models" })`Show more`)}
@@ -444,6 +449,7 @@ function OptionMenuRow(props: {
   readonly onSelect: (id: string) => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View
       layout={{
@@ -457,12 +463,12 @@ function OptionMenuRow(props: {
         paddingBottom: 10,
       }}
     >
-      <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
+      <Text fontSize={size(16)} color={theme.foreground} numberOfLines={1} iosRenderer="label">
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
       <Text
-        fontSize={15}
+        fontSize={size(15)}
         color={theme.secondary}
         numberOfLines={1}
         iosRenderer="label"
@@ -487,6 +493,7 @@ function OptionToggleRow(props: {
   readonly onChange: (value: boolean) => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <Pressable
       onPress={() => props.onChange(!props.value)}
@@ -502,7 +509,7 @@ function OptionToggleRow(props: {
       }}
     >
       <Text
-        fontSize={16}
+        fontSize={size(16)}
         color={theme.foreground}
         numberOfLines={1}
         iosRenderer="label"
@@ -524,6 +531,7 @@ function OptionToggleRow(props: {
 
 function OptionsCardView(props: { readonly state: OptionsState; readonly bottomInset: number }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const actions = useContext(ActionsContext);
   const { state } = props;
@@ -601,12 +609,12 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
       }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 6 }}>
-        <Text fontSize={13} fontWeight="semibold" color={theme.secondary}>
+        <Text fontSize={size(13)} fontWeight="semibold" color={theme.secondary}>
           {m(msg("Options"))}
         </Text>
         {state.showModelSubtitle && state.currentModelLabel !== null ? (
           <Text
-            fontSize={13}
+            fontSize={size(13)}
             color={theme.tertiary}
             numberOfLines={1}
             iosRenderer="label"
@@ -652,8 +660,9 @@ function ListOptionsView() {
 
 function EmptyView(props: { readonly message: string }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
-    <Text fontSize={15} color={theme.secondary} layout={{ padding: 16 }}>
+    <Text fontSize={size(15)} color={theme.secondary} layout={{ padding: 16 }}>
       {props.message}
     </Text>
   );
@@ -1109,7 +1118,9 @@ function presentModelSheet(target: PickerTarget): void {
     sheet = new ViewController();
     renderRoot(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <ModelPickerContent />
+        <TextScaleProvider>
+          <ModelPickerContent />
+        </TextScaleProvider>
       </RegistryContext.Provider>,
       sheet,
     );

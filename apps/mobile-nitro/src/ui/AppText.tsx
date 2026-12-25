@@ -1,6 +1,15 @@
+import { useAtomValue } from "@effect/atom-react";
 import { Text, type TextProps } from "nitro-ui-renderer";
+import type { ReactNode } from "react";
 
-import { useTextScale } from "./typography.ts";
+import { appearanceTypographyAtom } from "./fonts.ts";
+import { textScale, TextScaleContext, useTextScale } from "./typography.ts";
+
+/** Goes once around a React root, so its scaled text follows a change of the text size. */
+export function TextScaleProvider(props: { readonly children: ReactNode }) {
+  const scale = useAtomValue(appearanceTypographyAtom, textScale);
+  return <TextScaleContext value={scale}>{props.children}</TextScaleContext>;
+}
 
 /**
  * apps/mobile's AppText: `fontSize` and `lineHeight` are given for the default 16 pt text size and

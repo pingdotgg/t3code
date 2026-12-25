@@ -34,7 +34,7 @@ import {
   useState,
 } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { ListDataSource, List, type ListRenderers, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
@@ -50,12 +50,12 @@ import {
 } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
-import { AppText as Text } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { ButtonChip, ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
 import { filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import {
   FORGE_LIST_SKELETON_ROWS,
   ForgeListMoreRow,
@@ -109,6 +109,7 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
 /** apps/mobile's IssueListRow: state, author and key, title, two labels and the comment count. */
 function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
+  const size = useTextScale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const { entry } = props;
@@ -138,7 +139,7 @@ function IssueRow(props: Rows["issue"]) {
             }}
           >
             <Icon name="bubble.left" size={12} color={theme.iconMuted} />
-            <Text fontSize={11} color={theme.secondary}>
+            <Text fontSize={size(11)} color={theme.secondary}>
               {String(entry.commentCount)}
             </Text>
           </View>

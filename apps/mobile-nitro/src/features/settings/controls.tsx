@@ -4,10 +4,11 @@ import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matr
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
+import { type RefreshControl, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useSlow } from "../../lib/useSlow.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -412,6 +413,7 @@ export function FieldRow(props: {
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const focus = useRef<(() => void) | null>(null);
   const autoFocus = props.autoFocus === true;
@@ -487,7 +489,7 @@ export function FieldRow(props: {
         disabled={disabled}
         onPress={() => focus.current?.()}
         layout={{
-          width: 134,
+          width: 30 + size(104),
           minHeight: 48,
           justifyContent: "center",
           paddingLeft: 18,
@@ -559,7 +561,6 @@ export function StatusRow(props: {
   readonly onPress?: () => void;
 }) {
   const theme = useTheme();
-  const size = useTextScale();
   const content = (
     <View
       layout={{
@@ -577,7 +578,7 @@ export function StatusRow(props: {
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
           {props.mark}
           <Text
-            fontSize={size(17)}
+            fontSize={17}
             color={props.tone === "danger" ? theme.danger : theme.foreground}
             numberOfLines={1}
             layout={{ flexShrink: 1 }}
@@ -587,7 +588,7 @@ export function StatusRow(props: {
         </View>
         {props.line === undefined ? null : (
           <Text
-            fontSize={size(14)}
+            fontSize={14}
             color={props.lineTone === "danger" ? theme.danger : theme.muted}
             numberOfLines={1}
             ellipsizeMode="tail"
@@ -597,7 +598,7 @@ export function StatusRow(props: {
         )}
       </View>
       {props.value === undefined ? null : (
-        <Text fontSize={size(15)} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
           {props.value}
         </Text>
       )}

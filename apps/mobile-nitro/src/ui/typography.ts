@@ -1,7 +1,13 @@
 import { Platform } from "nitro-ui-core";
+import { createContext, useContext } from "react";
 
 import { DEFAULT_BASE_FONT_SIZE, normalizeBaseFontSize } from "../state/preferences.logic.ts";
-import { useAppearanceTypography } from "./fonts.ts";
+import { appAtomRegistry } from "../state/registry.ts";
+import {
+  type AppearanceTypography,
+  appearanceTypographyAtom,
+  useAppearanceTypography,
+} from "./fonts.ts";
 
 /** apps/mobile's MOBILE_TYPOGRAPHY: the text roles at the default 16 pt base size. */
 const TEXT_ROLES = {
@@ -28,10 +34,20 @@ export function useTextRoles(): (role: TextRole) => number {
   return (role) => textRoleSize(role, appearance.baseFontSize);
 }
 
-/** Scales a size tuned at the default 16 pt base to the reader's Appearance text size. */
+/** The Appearance text size over the default; `TextScaleProvider` keeps it current in a root. */
+export const TextScaleContext = createContext<number | null>(null);
+
+export const textScale = (typography: AppearanceTypography) =>
+  typography.appearance.baseFontSize / DEFAULT_BASE_FONT_SIZE;
+
+/**
+ * Scales a size tuned at the default 16 pt base to the reader's Appearance text size. Reads a
+ * context, so list rows add no subscription. A root without the provider keeps the scale it
+ * first rendered with.
+ */
 export function useTextScale(): (size: number) => number {
-  const { appearance } = useAppearanceTypography();
-  const scale = appearance.baseFontSize / DEFAULT_BASE_FONT_SIZE;
+  const scale =
+    useContext(TextScaleContext) ?? textScale(appAtomRegistry.get(appearanceTypographyAtom));
   return (size) => Math.round(size * scale);
 }
 
