@@ -36,6 +36,7 @@ describe("AcpStderr", () => {
         "Authorization: Basic dXNlcjpwYXNz",
         "Authorization: Token plain-auth-value",
         "Authorization:",
+        "Authorization: Basic",
         "x-api-key: ant-api-key-value",
       ].join("\n"),
       "/Users/ada",
@@ -67,11 +68,26 @@ describe("AcpStderr", () => {
     expect(excerpt).toBe("anthropic=[redacted]\nopenai=[redacted]");
   });
 
-  it("redacts credentials in long output", () => {
-    const secret = "made-up-api-key-value";
-    const end = `\n${"x".repeat(4_000)}\nError: could not start`;
-    const output = `x-api-key: ${secret}${end}${"!".repeat(4_096 - end.length - 9)}`;
-    const excerpt = sanitizeAcpStderrExcerpt(appendAcpStderrTail("", output), "/Users/ada", {});
+  it.each([
+    ["x-api-key: made-up-api-", "key-value\nError: could not start\n"],
+    ["x-api-", "key:\nmade-up-api-key-value\nError: could not start\n"],
+    ["x-api-key:\n", "made-up-api-key-value\nError: could not start\n"],
+    ["x-api-key: made-up-api-key-value\n", "Error: could not start\n"],
+    [
+      '["x-api-key: made-up-api-',
+      `key-value","Authorization: Token key-value"${',"b"'.repeat(990)},"Error: could not start"]`,
+    ],
+    [
+      String.raw`["x-api-key: \\\"made"'-up-api-`,
+      String.raw`key-value'\\\""${',"b"'.repeat(990)},"Error: could not start"]`,
+    ],
+    [
+      String.raw`["x-api-key:","Authorization: Token \"made-up-`,
+      String.raw`key-value=\"","Authorization:","Error: could not start"${',"b"'.repeat(990)}]`,
+    ],
+  ])("redacts credentials in long output cut after %j", (before, after) => {
+    const tail = appendAcpStderrTail(before, after.padEnd(4_096, "!"));
+    const excerpt = sanitizeAcpStderrExcerpt(tail, "/Users/ada", {});
 
     expect(excerpt).not.toContain("key-value");
     expect(excerpt).toContain("Error: could not start");
