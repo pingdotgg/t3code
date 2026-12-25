@@ -23,14 +23,14 @@ export const checkCatalogs = Effect.fn("i18nCheck")(function* (apps: ReadonlyArr
   let failed = false;
   let drifted = false;
 
-  for (const app of apps) {
+  const check = Effect.fnUntraced(function* (app: string) {
     const cwd = path.join(root, app);
     if (!(yield* fs.exists(path.join(cwd, "node_modules/gt/bin/main.js")))) {
       failed = true;
       yield* Console.error(
         `${app}: GT CLI is missing. Install this app's dependencies before checking catalogs.`,
       );
-      continue;
+      return;
     }
     // The gt CLI runs through Node because the `.bin/gt` shim is a shell script Windows cannot spawn.
     const gt = yield* Effect.scoped(
@@ -55,7 +55,8 @@ export const checkCatalogs = Effect.fn("i18nCheck")(function* (apps: ReadonlyArr
       drifted = true;
       yield* Console.error(`${app}: catalog check failed\n${gt.success.output}`);
     }
-  }
+  });
+  yield* Effect.forEach(new Set(apps), check, { concurrency: "unbounded", discard: true });
 
   if (failed) {
     if (drifted) {
