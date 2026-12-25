@@ -5145,9 +5145,10 @@ function claudeWritePatch(filePath: string, content: string): string | undefined
   const endsWithNewline = lines.at(-1) === "";
   if (endsWithNewline) lines.pop();
   const body = lines.map((line) => `+${line}\n`).join("");
-  return `--- ${filePath}\n+++ ${filePath}\n@@ -0,0 +1,${lines.length} @@\n${body}${
+  const patch = `--- ${filePath}\n+++ ${filePath}\n@@ -0,0 +1,${lines.length} @@\n${body}${
     endsWithNewline ? "" : "\\ No newline at end of file\n"
   }`;
+  return patch.length <= MAX_PROPOSED_FILE_CHANGE_LENGTH ? patch : undefined;
 }
 
 /** The change an Edit or Write asks to make, for the approval card (`prompt`) and the Diff panel. */
