@@ -3094,41 +3094,193 @@ const make = Effect.gen(function* () {
       string,
       { cwd: string; prefixes: Set<string>; scopeIds: Set<string> }
     >();
+    const retainedScopeIds = new Set<string>();
+    const retainPrefixes = (prefixes: Iterable<string>) => {
+      for (const prefix of prefixes) {
+        const scopeId = scopeIdByPrefix.get(prefix);
+        if (scopeId !== undefined) retainedScopeIds.add(scopeId);
+      }
+    };
+    const retainRepository = (prefixes: Iterable<string>, scopeIds: Iterable<string>) => {
+      retainPrefixes(prefixes);
+      for (const scopeId of scopeIds) retainedScopeIds.add(scopeId);
+    };
+    const registerRepository = (commonDir: string, cwd: string, prefixes: Iterable<string>) => {
+      const repository = repositories.get(commonDir) ?? {
+        cwd,
+        prefixes: new Set<string>(),
+        scopeIds: new Set<string>(),
+      };
+      for (const prefix of prefixes) repository.prefixes.add(prefix);
+      repositories.set(commonDir, repository);
+      return repository;
+    };
     for (const [cwd, prefixes] of targets) {
       yield* Effect.gen(function* () {
         if (!(yield* fs.exists(cwd))) return;
         const result = yield* git.execute({
           operation: "StorageCleanup.checkpointRepository",
           cwd,
-          args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+          args: ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"],
           allowNonZeroExit: true,
         });
         if (result.exitCode !== 0) return;
-        const commonDir = yield* fs.realPath(result.stdout.trim());
-        const repository = repositories.get(commonDir) ?? {
-          cwd,
-          prefixes: new Set<string>(),
-          scopeIds: new Set<string>(),
-        };
-        for (const prefix of prefixes) repository.prefixes.add(prefix);
-        repositories.set(commonDir, repository);
-        const scopes = checkouts.get(cwd);
-        if (scopes === undefined) return;
+        if (result.stdoutTruncated) {
+          retainPrefixes(prefixes);
+          return;
+        }
+        const dirLines = result.stdout.trim().split(/\r?\n/);
+        let commonDirRaw: string;
+        let gitDirRaw: string;
+        if (dirLines.length === 2) {
+          commonDirRaw = dirLines[0]!;
+          gitDirRaw = dirLines[1]!;
+        } else {
+          const fallbackCommon = yield* git.execute({
+            operation: "StorageCleanup.checkpointRepository",
+            cwd,
+            args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            allowNonZeroExit: true,
+          });
+          if (fallbackCommon.exitCode !== 0 || fallbackCommon.stdoutTruncated) {
+            retainPrefixes(prefixes);
+            return;
+          }
+          const fallbackGit = yield* git.execute({
+            operation: "StorageCleanup.checkpointRepository",
+            cwd,
+            args: ["rev-parse", "--path-format=absolute", "--git-dir"],
+            allowNonZeroExit: true,
+          });
+          if (fallbackGit.exitCode !== 0 || fallbackGit.stdoutTruncated) {
+            retainPrefixes(prefixes);
+            return;
+          }
+          commonDirRaw = fallbackCommon.stdout.trim();
+          gitDirRaw = fallbackGit.stdout.trim();
+        }
+        const commonDir = yield* fs.realPath(commonDirRaw);
+        const gitDir = yield* fs.realPath(gitDirRaw);
+        const repository = registerRepository(commonDir, cwd, prefixes);
         const root = yield* git.execute({
           operation: "StorageCleanup.checkpointCheckoutRoot",
           cwd,
           args: ["rev-parse", "--path-format=absolute", "--show-toplevel"],
           allowNonZeroExit: true,
         });
-        if (root.exitCode !== 0 || root.stdoutTruncated) return;
-        if ((yield* fs.realPath(root.stdout.trim())) !== (yield* fs.realPath(cwd))) return;
-        for (const { scopeId, removedWorktree } of scopes) {
-          if (removedWorktree === null || !(yield* fs.exists(removedWorktree)))
-            repository.scopeIds.add(scopeId);
+        if (root.stdoutTruncated) {
+          retainPrefixes(prefixes);
+          return;
+        }
+        if (root.exitCode !== 0) return;
+        const topLevel = yield* fs.realPath(root.stdout.trim());
+        const scopes = checkouts.get(cwd);
+        if (scopes !== undefined && topLevel === (yield* fs.realPath(cwd))) {
+          for (const { scopeId, removedWorktree } of scopes) {
+            if (removedWorktree === null || !(yield* fs.exists(removedWorktree)))
+              repository.scopeIds.add(scopeId);
+          }
+        }
+        // Checkpoint capture writes the same ref in every populated submodule, so clean them too.
+        const storedModules = path.join(gitDir, "modules");
+        const hasStoredModules = yield* fs.exists(storedModules);
+        const hasSubmodules =
+          hasStoredModules || (yield* fs.exists(path.join(topLevel, ".gitmodules")));
+        if (!hasSubmodules) return;
+        const submodules = yield* git.execute({
+          operation: "StorageCleanup.checkpointSubmodules",
+          cwd,
+          args: ["submodule", "foreach", "--recursive", "--quiet", 'printf "%s\\0" "$displaypath"'],
+          maxOutputBytes: 64 * 1024,
+          appendTruncationMarker: true,
+        });
+        if (submodules.stdoutTruncated || submodules.stderrTruncated) {
+          retainPrefixes(prefixes);
+          return;
+        }
+        const populatedCommonDirs = new Set<string>();
+        for (const entry of submodules.stdout.split("\0")) {
+          if (entry === "" || entry === ".." || entry.startsWith("../")) continue;
+          const submoduleCwd = path.resolve(cwd, entry);
+          const submoduleRepo = yield* git.execute({
+            operation: "StorageCleanup.checkpointRepository",
+            cwd: submoduleCwd,
+            args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            allowNonZeroExit: true,
+          });
+          if (submoduleRepo.exitCode !== 0 || submoduleRepo.stdoutTruncated) {
+            retainPrefixes(prefixes);
+            continue;
+          }
+          const submoduleCommonDir = yield* fs.realPath(submoduleRepo.stdout.trim());
+          populatedCommonDirs.add(submoduleCommonDir);
+          registerRepository(submoduleCommonDir, submoduleCwd, prefixes);
+        }
+        // Deinitialized submodules are omitted by `submodule foreach` while keeping refs in
+        // `.git/modules`; retain any scope whose prefix still appears there until re-initialized.
+        if (hasStoredModules) {
+          const patterns =
+            prefixes.size <= 64
+              ? [...prefixes].map((prefix) => prefix.slice(0, -1))
+              : ["refs/t3/checkpoints/", "refs/t3/orchestration-v2/checkpoints/"];
+          const pending = [storedModules];
+          const visited = new Set<string>();
+          while (pending.length > 0) {
+            const directory = pending.pop()!;
+            if (!(yield* fs.exists(directory))) continue;
+            const canonical = yield* fs.realPath(directory);
+            if (visited.has(canonical)) continue;
+            visited.add(canonical);
+            if (visited.size > 10_000) {
+              retainPrefixes(prefixes);
+              break;
+            }
+            if ((yield* fs.stat(directory)).type !== "Directory") continue;
+            if (yield* fs.exists(path.join(directory, "HEAD"))) {
+              if (!populatedCommonDirs.has(canonical)) {
+                const listed = yield* git
+                  .execute({
+                    operation: "StorageCleanup.listCheckpointRefs",
+                    cwd,
+                    args: [
+                      "--git-dir",
+                      canonical,
+                      "for-each-ref",
+                      "--format=%(refname)",
+                      ...patterns,
+                    ],
+                    appendTruncationMarker: true,
+                    keepLineCallbacksAfterTruncation: true,
+                    progress: {
+                      onStdoutLine: (ref) => {
+                        const prefix = ref.slice(0, ref.lastIndexOf("/") + 1);
+                        if (prefixes.has(prefix)) retainPrefixes([prefix]);
+                        return Effect.void;
+                      },
+                    },
+                  })
+                  .pipe(
+                    Effect.as(true),
+                    Effect.catch((cause) =>
+                      Effect.logWarning("deinitialized submodule ref inspection failed", {
+                        cause,
+                      }).pipe(Effect.as(false)),
+                    ),
+                  );
+                if (!listed) retainPrefixes(prefixes);
+              }
+              pending.push(path.join(directory, "modules"));
+            } else {
+              for (const name of yield* fs.readDirectory(directory))
+                pending.push(path.join(directory, name));
+            }
+          }
         }
       }).pipe(
         Effect.catch((cause) =>
-          Effect.logWarning("checkpoint repository inspection failed", { cause }),
+          Effect.logWarning("checkpoint repository inspection failed", { cause }).pipe(
+            Effect.andThen(Effect.sync(() => retainPrefixes(prefixes))),
+          ),
         ),
       );
     }
@@ -3159,7 +3311,10 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
         );
-      if (!result) continue;
+      if (!result) {
+        retainRepository(prefixes, scopeIds);
+        continue;
+      }
       const owners = [...prefixes].map((prefix) => ownerByPrefix.get(prefix)!);
       yield* Effect.gen(function* () {
         const current = yield* stillEligible;
@@ -3198,9 +3353,14 @@ const make = Effect.gen(function* () {
         }
       }).pipe(
         (effect) => withOwnerLocks(owners, effect),
-        Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
+        Effect.catch((cause) =>
+          Effect.logWarning("checkpoint ref cleanup failed", { cause }).pipe(
+            Effect.andThen(Effect.sync(() => retainRepository(prefixes, scopeIds))),
+          ),
+        ),
       );
     }
+    for (const scopeId of retainedScopeIds) cleanedScopeIds.delete(scopeId);
     if (cleanedScopeIds.size === 0) return;
     const scopes = [...cleanedScopeIds];
     yield* withOwnerLocks(
