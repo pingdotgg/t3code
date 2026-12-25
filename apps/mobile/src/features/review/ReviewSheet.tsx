@@ -861,7 +861,8 @@ export function ReviewSheet(props: ReviewSheetProps) {
         selectedThreadCwd={selectedThreadCwd}
         sectionMenu={sectionMenu}
         followsLatestTurn={
-          selectedSection?.kind === "turn" && selectedSection.id !== reviewCache.selectedSectionId
+          selectedSection?.kind === "turn" &&
+          (reviewCache.selectedSectionId ?? LATEST_TURN_SECTION_ID) === LATEST_TURN_SECTION_ID
         }
         selectedSection={selectedSection}
         showSectionToolbar={showSectionToolbar}
