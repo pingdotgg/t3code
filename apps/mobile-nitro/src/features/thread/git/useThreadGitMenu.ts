@@ -131,6 +131,7 @@ export function useThreadGitMenu(input: {
   readonly projection: ThreadOutline | null;
   readonly navigation: StackNavigationProp<DetailRoutes>;
   readonly onOpenReview?: () => void;
+  readonly onOpenGitGraph?: () => void;
   readonly onOpenGitOverview?: () => void;
 }): {
   readonly title: string;
@@ -146,10 +147,11 @@ export function useThreadGitMenu(input: {
   const git = useThreadGit(threadRef);
   const { status, target, shell } = git;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, shell?.projectId));
-  const supportsPullRequestLinks = useAtomValue(
-    environmentServerConfigsAtom,
-    (configs) => configs.get(threadRef.environmentId) !== undefined,
+  const serverConfig = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    configs.get(threadRef.environmentId),
   );
+  const supportsPullRequestLinks = serverConfig !== undefined;
+  const supportsCommitGraph = serverConfig?.environment.capabilities.commitGraph === true;
   const reconciledPullRequests = useReconciledThreadPullRequests(
     threadRef.environmentId,
     shell?.pullRequests,
@@ -346,6 +348,17 @@ export function useThreadGitMenu(input: {
       subtitle: repositoriesOnly ? m(msg("Turn diffs")) : m(msg("Turn diffs and worktree changes")),
       onPress: () =>
         input.onOpenReview ? input.onOpenReview() : navigation.push("ThreadReview", threadRef),
+    },
+    {
+      id: "git-graph",
+      title: m(msg("Git graph")),
+      icon: "point.topleft.down.curvedto.point.bottomright.up",
+      disabled: !isRepo || !supportsCommitGraph,
+      subtitle: !supportsCommitGraph
+        ? m(msg("Update this environment's T3 Code server to view the Git graph."))
+        : m(msg("Commit history and branches")),
+      onPress: () =>
+        input.onOpenGitGraph ? input.onOpenGitGraph() : navigation.push("GitGraph", threadRef),
     },
     ...(mergeBackTarget !== null && mergeBackRun !== null
       ? [

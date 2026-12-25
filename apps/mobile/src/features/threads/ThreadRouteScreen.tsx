@@ -110,6 +110,7 @@ import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./ThreadScreenHost";
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
+import { GitGraphSheet } from "./git/GitGraphSheet";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
@@ -1001,6 +1002,11 @@ function ThreadRouteContent(
     setChosenInspectorMode("git");
     showInspector();
   };
+  const handleOpenGitGraphInspector = () => {
+    navigation.setParams({ inspector: undefined });
+    setChosenInspectorMode("git-graph");
+    showInspector();
+  };
   const handleOpenFilesInspector = () => {
     if (selectedThread === null || selectedThreadCwd === null) {
       return;
@@ -1040,6 +1046,12 @@ function ThreadRouteContent(
   };
   const renderGitInspector = () => (
     <GitOverviewSheet
+      presentation="inspector"
+      route={{ params: { environmentId: environmentId!, threadId: threadId! } }}
+    />
+  );
+  const renderGitGraphInspector = () => (
+    <GitGraphSheet
       presentation="inspector"
       route={{ params: { environmentId: environmentId!, threadId: threadId! } }}
     />
@@ -1113,6 +1125,7 @@ function ThreadRouteContent(
               : []),
             { key: "files", render: renderFilesInspector, prewarm: true },
             { key: "git", render: renderGitInspector, prewarm: true },
+            { key: "git-graph", render: renderGitGraphInspector },
             { key: "agents", render: renderAgentsInspector },
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
@@ -1278,6 +1291,7 @@ function ThreadRouteContent(
     threadId: threadId ?? "",
     onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
     onOpenGitInspector: handleOpenGitInspector,
+    onOpenGitGraphInspector: handleOpenGitGraphInspector,
     onMergeBack:
       mergeBackTargetThreadId !== null && mergeBackRun !== null
         ? () => void handleMergeBack()

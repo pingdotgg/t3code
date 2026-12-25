@@ -2155,6 +2155,15 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo ||
     (activeProject?.trackedFolders?.length ?? 0) > 0 ||
     turnDiffSummaries.some((summary) => summary.repositories !== undefined);
+  const supportsCommitGraph = serverConfig?.environment.capabilities.commitGraph === true;
+  const gitGraphAvailable =
+    supportsCommitGraph &&
+    activeProject !== null &&
+    (knownIsGitRepo === true || (activeProject.trackedFolders?.length ?? 0) > 0);
+  const gitGraphDisabledReason =
+    serverConfig !== undefined && !supportsCommitGraph
+      ? gt`Update this environment's T3 Code server to view the Git graph.`
+      : null;
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;
@@ -2905,6 +2914,7 @@ export default function ChatView(props: ChatViewProps) {
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
+    addGitGraphSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
@@ -5003,6 +5013,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
+          onAddGitGraph={addGitGraphSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
@@ -5012,6 +5023,8 @@ export default function ChatView(props: ChatViewProps) {
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={diffAvailable}
           filesAvailable={activeProject !== null}
+          gitGraphAvailable={gitGraphAvailable}
+          gitGraphDisabledReason={gitGraphDisabledReason}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}

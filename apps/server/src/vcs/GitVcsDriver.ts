@@ -40,6 +40,8 @@ import {
 import type {
   ReviewBranchCommitsInput,
   ReviewBranchCommitsResult,
+  ReviewCommitGraphInput,
+  ReviewCommitGraphResult,
   ReviewDiffPreviewInput,
   ReviewDiffPreviewResult,
   ReviewDiffFileContentsInput,
@@ -533,6 +535,9 @@ export class GitVcsDriver extends Context.Service<
     readonly getReviewBranchCommits: (
       input: ReviewBranchCommitsInput,
     ) => Effect.Effect<ReviewBranchCommitsResult, GitCommandError>;
+    readonly getReviewCommitGraph: (
+      input: ReviewCommitGraphInput,
+    ) => Effect.Effect<ReviewCommitGraphResult, GitCommandError>;
     readonly getReviewDiffPreview: (
       input: ReviewDiffPreviewInput,
     ) => Effect.Effect<ReviewDiffPreviewResult, GitCommandError>;

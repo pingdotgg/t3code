@@ -484,30 +484,54 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         />
       ) : null}
 
-      {repository === undefined || isPinnedRepository ? (
+      {repository === undefined || isPinnedRepository || isRepo ? (
         <ListSection>
           {repository === undefined ? (
-            <>
-              <ListRow
-                icon="text.bubble"
-                label={gt`Review changes`}
-                description={
-                  trackedRepositoryCount > 0
-                    ? gt`Inspect turn diffs`
-                    : gt`Inspect changes, uncommitted edits, and turn diffs`
+            <ListRow
+              icon="text.bubble"
+              label={gt`Review changes`}
+              description={
+                trackedRepositoryCount > 0
+                  ? gt`Inspect turn diffs`
+                  : gt`Inspect changes, uncommitted edits, and turn diffs`
+              }
+              disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
+              onPress={() => {
+                const params = { environmentId, threadId };
+                if (presentation === "sheet") {
+                  navigation.dispatch(StackActions.replace("ThreadReview", params));
+                } else {
+                  presentRoute(() =>
+                    navigation.dispatch(CommonActions.navigate("ThreadReview", params)),
+                  );
                 }
-                disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
-                onPress={() => {
-                  const params = { environmentId, threadId };
-                  if (presentation === "sheet") {
-                    navigation.dispatch(StackActions.replace("ThreadReview", params));
-                  } else {
-                    presentRoute(() =>
-                      navigation.dispatch(CommonActions.navigate("ThreadReview", params)),
-                    );
-                  }
-                }}
-              />
+              }}
+            />
+          ) : null}
+          {repository === undefined || isRepo ? (
+            <ListRow
+              icon="point.topleft.down.curvedto.point.bottomright.up"
+              label={gt`Git graph`}
+              description={gt`Commit history and branches`}
+              disabled={
+                busy ||
+                !isRepo ||
+                selectedEnvironmentRuntime?.serverConfig?.environment.capabilities.commitGraph !==
+                  true
+              }
+              onPress={() =>
+                presentRoute(() =>
+                  navigation.navigate("GitGraph", {
+                    environmentId: String(environmentId),
+                    threadId: String(threadId),
+                    ...repositoryParams,
+                  }),
+                )
+              }
+            />
+          ) : null}
+          {repository === undefined ? (
+            <>
               <ListRow
                 icon="point.topleft.down.curvedto.point.bottomright.up"
                 label={gt`Branches & worktrees`}

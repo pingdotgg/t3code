@@ -66,6 +66,7 @@ import {
   getCachedReviewParsedDiff,
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
+  getReviewSectionIdForCommit,
   type ReviewGitSectionKind,
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
@@ -129,15 +130,44 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   }));
   const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
-  const gitCwd = access.canReadFiles ? cwd : null;
+  // A file link's Open diff names a turn and a file in it; Git graph links may name a commit or cwd.
+  const target = inspector === undefined ? routeParams : null;
+  const reviewCwd = target?.cwd ?? cwd;
+  const gitCwd = access.canReadFiles ? reviewCwd : null;
   const statusResult = useOptionalAtomValue(
     gitCwd === null ? null : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } }),
   );
   const status = statusResult === null ? null : AsyncResult.getOrElse(statusResult, () => null);
   const workingTree = useGitPreview(environmentId, gitCwd, "working-tree", status);
   const branch = useGitPreview(environmentId, gitCwd, "branch-range", status);
-  const previewFor = (kind: ReviewGitSectionKind) =>
-    kind === "working-tree" ? workingTree : branch;
+  const commitAtom =
+    gitCwd !== null && target?.commitSha !== undefined
+      ? reviewEnvironment.diffPreview({
+          environmentId,
+          input: { cwd: gitCwd, commitSha: target.commitSha },
+        })
+      : null;
+  const commitResult = useOptionalAtomValue(commitAtom);
+  const commitSource =
+    commitResult === null
+      ? null
+      : (AsyncResult.getOrElse(commitResult, () => null)?.sources.find(
+          (source) => source.kind === "commit",
+        ) ??
+        AsyncResult.getOrElse(commitResult, () => null)?.sources[0] ??
+        null);
+  const commitState = () => {
+    if (access.isPending) return "loading" as const;
+    if (commitResult === null) return null;
+    if (commitResult._tag === "Failure") return "failed" as const;
+    return commitResult._tag === "Initial" || commitResult.waiting ? ("loading" as const) : null;
+  };
+  const previewFor = (kind: ReviewGitSectionKind | "commit") =>
+    kind === "working-tree"
+      ? workingTree
+      : kind === "branch-range"
+        ? branch
+        : { atom: commitAtom, result: commitResult };
   const gitSections = [workingTree, branch].flatMap(
     ({ result }) =>
       AsyncResult.getOrElse(result ?? AsyncResult.initial(), () => null)?.sources ?? [],
@@ -157,13 +187,18 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       ),
     [thread],
   );
-  // A file link's Open diff names a turn and a file in it; the selection starts on that turn.
-  const target = inspector === undefined ? routeParams : null;
-  const [storedSectionId, setStoredSectionId] = useState<string | null>(() =>
-    target?.turnCount === undefined
-      ? null
-      : getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount }),
-  );
+  const [storedSectionId, setStoredSectionId] = useState<string | null>(() => {
+    if (target?.commitSha !== undefined) {
+      return getReviewSectionIdForCommit(target.commitSha);
+    }
+    if (target?.turnCount !== undefined) {
+      return getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount });
+    }
+    if (target?.initialSection !== undefined) {
+      return `git:${target.initialSection}`;
+    }
+    return null;
+  });
   const baseSections = buildReviewSectionItems({
     checkpoints,
     gitSections,
@@ -172,6 +207,16 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       "working-tree": gitState("working-tree"),
       "branch-range": gitState("branch-range"),
     },
+    ...(target?.commitSha !== undefined
+      ? {
+          commitSection: {
+            sha: target.commitSha,
+            source: commitSource,
+            state: commitState(),
+            subject: target.commitSubject ?? null,
+          },
+        }
+      : {}),
     rootName: projectName,
     resolve: m,
   });
@@ -206,7 +251,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     baseSection?.kind === "turn" && turnText !== null
       ? { ...baseSection, diff: turnText }
       : baseSection;
-  const sectionKey = `${cwd ?? ""}:${section?.id ?? "none"}`;
+  const sectionKey = `${reviewCwd ?? ""}:${section?.id ?? "none"}`;
   const diffText = section?.diff;
   const files = section?.files;
   const truncated = section?.truncated;
@@ -363,7 +408,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             title: m(msg("Couldn't load changes")),
             detail: error,
           }
-        : section === null && cwd === null
+        : section === null && reviewCwd === null
           ? { icon: "ellipsis", title: m(msg("Loading the thread's folder")), detail: "" }
           : loading || (section === null && access.isPending)
             ? { icon: "ellipsis", title: m(msg("Loading changes")), detail: "" }

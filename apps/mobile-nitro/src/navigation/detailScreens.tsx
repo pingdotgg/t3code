@@ -40,6 +40,7 @@ import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.
 import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
 import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
 import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
+import { GitGraphScreen } from "../features/thread/git/GitGraphScreen.tsx";
 import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
 import { HtmlRenderScreen } from "../features/thread/HtmlRender.tsx";
 import { LinkedThreadScreen } from "../features/thread/LinkedThreadScreen.tsx";
@@ -256,6 +257,11 @@ export function detailScreens(m: MessageResolver) {
         name="GitOverview"
         component={GitOverviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Git`) }}
+      />
+      <DetailStack.Screen
+        name="GitGraph"
+        component={GitGraphScreen}
+        options={{ title: m(msg("Git graph")) }}
       />
       <DetailStack.Screen
         name="GitCommit"

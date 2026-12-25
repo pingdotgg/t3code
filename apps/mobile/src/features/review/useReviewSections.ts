@@ -57,8 +57,20 @@ export function useReviewSections(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
   readonly reviewCache: ReviewCacheForThread;
+  readonly initialSectionId?: string | undefined;
+  readonly commitSha?: string | undefined;
+  readonly commitSubject?: string | undefined;
+  readonly repositoryCwd?: string | undefined;
 }) {
-  const { environmentId, reviewCache, threadId } = input;
+  const {
+    commitSha,
+    commitSubject,
+    environmentId,
+    initialSectionId,
+    repositoryCwd,
+    reviewCache,
+    threadId,
+  } = input;
   const messages = useMessages();
   const enabled = input.enabled ?? true;
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -81,6 +93,7 @@ export function useReviewSections(input: {
   );
   const { canReadFiles } = fileAccess;
   const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const effectiveCwd = repositoryCwd ?? selectedThreadCwd;
   const { selectedThreadDetailRef, selectedThreadProject } = useThreadSelection();
   const checkpointSummaries = useAtomValue(
     selectedThreadDetailRef === null
@@ -89,15 +102,15 @@ export function useReviewSections(input: {
   );
   const atomRegistry = useContext(RegistryContext);
   const diffPreviewQuery = (sourceKind: ReviewGitSectionKind) =>
-    canReadFiles && enabled && environmentId !== undefined && selectedThreadCwd !== null
+    canReadFiles && enabled && environmentId !== undefined && effectiveCwd !== null
       ? reviewEnvironment.diffPreview({
           environmentId,
-          input: { cwd: selectedThreadCwd, sourceKind },
+          input: { cwd: effectiveCwd, sourceKind },
         })
       : null;
   const gitStatus = useEnvironmentQuery(
-    enabled && environmentId !== undefined && selectedThreadCwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
+    enabled && environmentId !== undefined && effectiveCwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd: effectiveCwd } })
       : null,
   );
   const statusRevisionedPreview = (kind: ReviewGitSectionKind) => {
@@ -110,9 +123,21 @@ export function useReviewSections(input: {
   };
   const workingTreePreview = useEnvironmentQuery(statusRevisionedPreview("working-tree"));
   const branchPreview = useEnvironmentQuery(statusRevisionedPreview("branch-range"));
+  const commitPreview = useEnvironmentQuery(
+    commitSha !== undefined &&
+      canReadFiles &&
+      enabled &&
+      environmentId !== undefined &&
+      effectiveCwd !== null
+      ? reviewEnvironment.diffPreview({
+          environmentId,
+          input: { cwd: effectiveCwd, commitSha },
+        })
+      : null,
+  );
   const lastGitSections = useAtomValue(
-    environmentId !== undefined && selectedThreadCwd !== null
-      ? lastReviewGitSectionsAtom(environmentId, selectedThreadCwd)
+    environmentId !== undefined && effectiveCwd !== null
+      ? lastReviewGitSectionsAtom(environmentId, effectiveCwd)
       : NO_GIT_SECTIONS_ATOM,
   );
 
@@ -140,6 +165,12 @@ export function useReviewSections(input: {
   );
   // Turns show their last answered diff; the active turn's live query below overrides it.
   // Section ids and the selection do not depend on the live query, so they are resolved first.
+  const commitSource =
+    commitSha === undefined
+      ? null
+      : (commitPreview.data?.sources.find((source) => source.kind === "commit") ??
+        commitPreview.data?.sources[0] ??
+        null);
   const cachedSections = buildReviewSectionItems({
     checkpoints: readyCheckpoints,
     gitSections: canReadFiles || fileAccess.isPending ? gitSections : [],
@@ -148,12 +179,22 @@ export function useReviewSections(input: {
       "working-tree": gitSectionState(fileAccess.isPending, workingTreePreview),
       "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
     },
+    ...(commitSha !== undefined
+      ? {
+          commitSection: {
+            sha: commitSha,
+            source: canReadFiles ? commitSource : null,
+            state: gitSectionState(fileAccess.isPending, commitPreview),
+            subject: commitSubject ?? null,
+          },
+        }
+      : {}),
     ...(selectedThreadProject ? { rootName: selectedThreadProject.title } : {}),
     resolve: messages,
   });
   const selectedSectionId = resolveReviewSelectedSectionId(
     cachedSections,
-    reviewCache.selectedSectionId,
+    initialSectionId ?? reviewCache.selectedSectionId,
     defaultSection,
   );
 
@@ -198,7 +239,9 @@ export function useReviewSections(input: {
       ? workingTreePreview
       : selectedSection?.kind === "branch-range"
         ? branchPreview
-        : null;
+        : selectedSection?.kind === "commit"
+          ? commitPreview
+          : null;
 
   const refreshSelectedSection = async () => {
     if (!enabled) {
@@ -208,7 +251,17 @@ export function useReviewSections(input: {
       activeTurnDiff.refresh();
       return;
     }
-    if (environmentId !== undefined && selectedThreadCwd !== null) {
+    if (selectedSection?.kind === "commit") {
+      if (environmentId !== undefined && effectiveCwd !== null && commitSha !== undefined) {
+        reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
+          environmentId,
+          input: { cwd: effectiveCwd, commitSha },
+        });
+      }
+      commitPreview.refresh();
+      return;
+    }
+    if (environmentId !== undefined && effectiveCwd !== null) {
       const refreshedKinds =
         selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
           ? [selectedSection.kind]
@@ -216,7 +269,7 @@ export function useReviewSections(input: {
       for (const sourceKind of refreshedKinds) {
         reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
           environmentId,
-          input: { cwd: selectedThreadCwd, sourceKind },
+          input: { cwd: effectiveCwd, sourceKind },
         });
       }
     }

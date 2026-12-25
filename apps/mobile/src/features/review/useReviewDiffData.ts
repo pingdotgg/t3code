@@ -192,7 +192,12 @@ export function useReviewDiffData(input: {
   );
   const registry = useContext(RegistryContext);
   const { environmentId, cwd } = input;
-  const scope = JSON.stringify([environmentId, cwd, lazySource?.kind, source?.baseRef]);
+  const scope = JSON.stringify([
+    environmentId,
+    cwd,
+    lazySource?.kind,
+    lazySource?.kind === "commit" ? lazySource.headRef : source?.baseRef,
+  ]);
   const readsGroups =
     useEnvironmentServerConfig(environmentId ?? null)?.environment.capabilities.reviewFileGroups ===
     true;
@@ -222,9 +227,17 @@ export function useReviewDiffData(input: {
             input: {
               cacheKey: scope,
               // Newer preview revisions refresh patches read under an older one.
-              preview: { cwd, sourceKind: lazySource.kind },
+              preview:
+                lazySource.kind === "commit"
+                  ? lazySource.headRef
+                    ? { cwd, commitSha: lazySource.headRef }
+                    : { cwd }
+                  : { cwd, sourceKind: lazySource.kind },
               request: {
                 cwd,
+                ...(lazySource.kind === "commit" && lazySource.headRef
+                  ? { commitSha: lazySource.headRef }
+                  : {}),
                 ...(lazySource.baseRef ? { baseRef: lazySource.baseRef } : {}),
                 ...(lazySource.mergeBase ? { mergeBase: lazySource.mergeBase } : {}),
               },

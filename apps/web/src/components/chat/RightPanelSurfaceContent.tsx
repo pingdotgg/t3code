@@ -36,6 +36,7 @@ import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
+  GitGraphPanel,
   IssueDetailPanel,
   loadPullRequestDetailPanel,
   ThreadPullRequestsPanel,
@@ -409,6 +410,17 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       );
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+    case "git-graph":
+      if (!visible) return null;
+      return (
+        <GitGraphPanel
+          key={scopedThreadKey(threadRef)}
+          threadRef={threadRef}
+          composerDraftTarget={props.composerDraftTarget}
+          workspaceMutationId={props.workspaceMutationId}
+          visible={visible}
+        />
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

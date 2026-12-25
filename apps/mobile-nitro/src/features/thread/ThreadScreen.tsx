@@ -171,6 +171,7 @@ import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
+import { GitGraphScreen } from "./git/GitGraphScreen.tsx";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
@@ -438,6 +439,7 @@ function toggled<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
 type ThreadInspectorMode =
   | "files"
   | "git"
+  | "git-graph"
   | "review"
   | "terminal"
   | "agents"
@@ -691,6 +693,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ...(canUseInspector
       ? {
           ...(canUseInspectorColumn ? { onOpenReview: () => openInspectorMode("review") } : {}),
+          onOpenGitGraph: () => openInspectorMode("git-graph"),
           onOpenGitOverview: () => openInspectorMode("git"),
         }
       : {}),
@@ -944,9 +947,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       navigation.push("ThreadReview", { environmentId, threadId });
                     }
                   },
+                  onOpenGitGraph: () => openInspectorMode("git-graph"),
                 }}
               />
             ),
+          },
+          {
+            key: "git-graph",
+            title: m(msg("Git graph")),
+            render: () => <GitGraphScreen inspector={{ environmentId, threadId }} />,
           },
           {
             key: "review",

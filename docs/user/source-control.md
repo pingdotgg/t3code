@@ -61,6 +61,7 @@ Select **Cancel** during **Push** or **Commit & push** to stop the action. This 
 A turn's diff shows only that turn's own edits, commits, and conflict fixes—excluding unrelated files brought in by a pull, merge, or rebase. Use the branch comparison to view everything changed against your base branch.
 
 - **Commits view** (web/desktop): Switch the Diff pane source picker to **Commits** to inspect the latest 100 local commits one by one.
+- **Git graph**: Open **Git graph** from the right panel's **+** menu or command palette on web/desktop, or from a thread's Git menu or command palette on mobile, to browse commit history, uncommitted working-tree changes, and color-coded branch, remote, and tag labels. Switch between **HEAD** and **All** (all branches, remotes, and tags), load older commit pages, click a commit or uncommitted changes to inspect its diff, or copy a full SHA.
 - **Commit links**: Links to local commits open in the Diff pane (follows **Settings → Diffs → Open pull requests in T3 Code**; `Cmd/Ctrl+Click` opens in browser).
 - **Multi-repo projects**: Use the repository picker in the Diff pane and expand per-repo rows in thread details. See [Projects with several repositories](./multi-repo-projects.md).
 

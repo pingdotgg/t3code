@@ -12,9 +12,9 @@ import { mSource, msg, plural, part } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
-export type ReviewSectionKind = "turn" | "working-tree" | "branch-range";
-export type ReviewGitSectionKind = Exclude<ReviewSectionKind, "turn">;
-type ReviewGitSource = ReviewDiffPreviewSource & { readonly kind: ReviewGitSectionKind };
+export type ReviewSectionKind = "turn" | "working-tree" | "branch-range" | "commit";
+export type ReviewGitSectionKind = "working-tree" | "branch-range";
+type ReviewGitSource = ReviewDiffPreviewSource;
 
 const CHANGES_SECTION_ID = "git:branch-range";
 const GIT_SECTION_KINDS = ["working-tree", "branch-range"] as const;
@@ -571,6 +571,10 @@ export function getReviewSectionIdForCheckpoint(
   return `turn:${checkpoint.checkpointTurnCount}`;
 }
 
+export function getReviewSectionIdForCommit(commitSha: string): string {
+  return `git:commit:${commitSha}`;
+}
+
 export function getReadyReviewCheckpoints(
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
 ): ReadonlyArray<ThreadCheckpointSummary> {
@@ -599,6 +603,12 @@ export function buildReviewSectionItems(input: {
   readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
   readonly turnDiffById: Readonly<Record<string, string | undefined>>;
   readonly gitSectionStates: Readonly<Record<ReviewGitSectionKind, "loading" | "failed" | null>>;
+  readonly commitSection?: {
+    readonly sha: string;
+    readonly source: ReviewDiffPreviewSource | null;
+    readonly state: "loading" | "failed" | null;
+    readonly subject?: string | null;
+  };
   /** Names the thread folder's own files beside its repositories. */
   readonly rootName?: string;
   readonly resolve?: MessageResolver;
@@ -658,7 +668,26 @@ export function buildReviewSectionItems(input: {
         ];
   });
 
-  return [...turnItems, ...gitItems];
+  const commitItems: ReadonlyArray<ReviewSectionItem> = input.commitSection
+    ? [
+        {
+          id: getReviewSectionIdForCommit(input.commitSection.sha),
+          kind: "commit",
+          title: input.commitSection.source?.title ?? input.commitSection.sha.slice(0, 7),
+          subtitle:
+            input.commitSection.source?.commitSubject ?? input.commitSection.subject ?? null,
+          diff: input.commitSection.source?.diff ?? null,
+          ...(input.commitSection.source ? { source: input.commitSection.source } : {}),
+          ...(input.commitSection.source?.files ? { files: input.commitSection.source.files } : {}),
+          ...(input.commitSection.source?.truncated !== undefined
+            ? { truncated: input.commitSection.source.truncated }
+            : {}),
+          isLoading: input.commitSection.state === "loading",
+        },
+      ]
+    : [];
+
+  return [...commitItems, ...turnItems, ...gitItems];
 }
 
 /** The section kind picked last; a thread without its own pick opens on it. */
