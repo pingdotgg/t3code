@@ -9,6 +9,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -290,6 +291,33 @@ it.effect.each(["startup", "shutdown"] as const)(
         unreadableMessage,
       ]);
     }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect("a database failure in a later read still stops startup recovery", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* createThread("database-failure");
+    yield* createRun(threadId, "running", {
+      activeAttemptId: RunAttemptId.make("attempt:database-failure"),
+    });
+    const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+        ...projections,
+        getThreadRecords: (...args) =>
+          sql`DROP TABLE orchestration_v2_projection_provider_turns`.pipe(
+            Effect.orDie,
+            Effect.andThen(projections.getThreadRecords(...args)),
+          ),
+      }),
+      Effect.provide(ServerSettings.layerTest()),
+    );
+
+    const error = yield* recovery.reconcile("startup").pipe(Effect.flip);
+
+    assert.equal(error.operation, "read-projections");
+    assert.equal(error.threadId, threadId);
+  }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
 it.effect.each(["startup", "shutdown"] as const)(

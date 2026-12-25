@@ -68,10 +68,13 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 const isProjectionStoreError = Schema.is(ProjectionStore.ProjectionStoreV2Error);
 
-const isUnreadableThread = (error: ProviderRuntimeRecoveryError) =>
-  error.operation === "read-projections" &&
-  isProjectionStoreError(error.cause) &&
-  !SqlError.isSqlError(error.cause.cause);
+function isUnreadableThread(error: ProviderRuntimeRecoveryError): boolean {
+  if (error.operation !== "read-projections" || !isProjectionStoreError(error.cause)) return false;
+  // Some reads wrap their failure in more than one projection error.
+  let cause: unknown = error.cause;
+  while (isProjectionStoreError(cause)) cause = cause.cause;
+  return !SqlError.isSqlError(cause);
+}
 
 const MAX_RESENDS = 3;
 // Planned Desktop/service update restarts finish within a minute; older shutdown resends come from a normal quit.
