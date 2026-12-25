@@ -172,6 +172,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     name: string,
     options: {
       readonly loginRequired?: boolean;
+      readonly omitModels?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
@@ -193,6 +194,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
+        ...(options.omitModels ? ["export T3_ACP_OMIT_MODEL_OPTIONS=1"] : []),
         ...(options.newSessionErrorData === undefined
           ? []
           : [
@@ -1147,6 +1149,18 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }),
     );
   }
+
+  it.effect.skipIf(windowsHost)("keeps the previous catalog when a refresh lists no models", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ signedIn: true });
+      yield* h.refresh();
+      const before = yield* h.instance.snapshot.getSnapshot;
+      expect(before.models).not.toEqual([]);
+      h.controls.selected = yield* h.makeExecutable("runtime offline", { omitModels: true });
+      yield* h.refresh().pipe(Effect.ignore);
+      expect((yield* h.instance.snapshot.getSnapshot).models).toEqual(before.models);
+    }),
+  );
 
   it.effect.skipIf(windowsHost)("keeps the previous catalog when executable resolution fails", () =>
     Effect.gen(function* () {
