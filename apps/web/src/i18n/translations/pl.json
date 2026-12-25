@@ -8119,10 +8119,10 @@
       "count",
       "plural",
       {
-        "few": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], ")"],
-        "many": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], ")"],
+        "few": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], ")"],
+        "many": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], ")"],
         "one": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], ")"],
-        "other": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], ")"]
+        "other": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], ")"]
       }
     ]
   ],
@@ -8131,10 +8131,10 @@
       "count",
       "plural",
       {
-        "few": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
-        "many": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
+        "few": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], "?"],
+        "many": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
         "one": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"],
-        "other": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"]
+        "other": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"]
       }
     ]
   ],
@@ -8142,7 +8142,12 @@
     [
       "count",
       "plural",
-      { "one": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"], "other": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"] }
+      {
+        "one": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"],
+        "few": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], "?"],
+        "many": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
+        "other": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"]
+      }
     ]
   ],
   "cf7a548595267ea0": [
@@ -8150,10 +8155,10 @@
       "count",
       "plural",
       {
-        "few": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
-        "many": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
+        "few": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
+        "many": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
         "one": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"],
-        "other": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"]
+        "other": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"]
       }
     ]
   ],

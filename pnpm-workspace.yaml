@@ -105,9 +105,11 @@ catalog:
   # Markdown pipeline: the server counts find matches with the same parser the
   # web renders with, so both must resolve to one version.
   mdast-util-directive: 3.1.0
+  micromark: 4.0.2
   micromark-extension-directive: 4.0.0
   micromark-util-character: 2.1.1
   micromark-util-decode-string: 2.0.1
+  micromark-util-subtokenize: 2.1.0
   micromark-util-types: 2.0.2
   rehype-raw: 7.0.0
   rehype-sanitize: 6.0.0
