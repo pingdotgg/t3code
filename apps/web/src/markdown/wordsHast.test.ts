@@ -707,6 +707,8 @@ describe("wordsHast", () => {
     const markdown = [
       "# Setup\n\nSee [docs][d], a note[^n] and é $x_1$.",
       '# Setup\n\n<a id="setup-2">x</a>',
+      // One id reads like a footnote's, and one has no space before it.
+      '# fn-1\n\n# Topic\n\n<a id="fn-1">x</a> <a href="#x"id="topic">y</a>',
       // An HTML parser closes `<p>` at `<h2>`, and drops table parts outside a table.
       '<p align="center">\n<h2>Setup</h2>\ntext\n</p>',
       "text\n<td>\n\nArray<string> and `<p>`",

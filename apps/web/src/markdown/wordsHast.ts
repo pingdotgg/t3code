@@ -2123,10 +2123,11 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
   const readIdsUpTo = (block: number) => {
     if (!isReserved) {
       isReserved = true;
-      const { html, blocks } = render();
-      if (AUTHORED_ID.test(html)) {
+      // Words' own footnote ids get two prefixes, so no heading's id meets one.
+      if (HAS_ID.test(markdown)) {
+        const { blocks } = render();
         for (let index = 0; index < blocks.length; index++) {
-          if (AUTHORED_ID.test(part(index, index + 1))) {
+          if (HAS_ID.test(part(index, index + 1))) {
             headingIds.reserve(contentOf(index, index + 1, false));
           }
         }
@@ -2163,16 +2164,15 @@ export function wordsBlocks(markdown: string, math: boolean): WordsBlocks {
       return hast;
     },
     headingIds: (first, last) => {
-      if (isWhole || ANY_ID.test(part(first, last))) return null;
+      if (isWhole || HAS_ID.test(part(first, last))) return null;
       readIdsUpTo(last);
       return idsIn(first, last).filter((id) => id !== undefined);
     },
   };
 }
 
-// Words' footnote ids get two prefixes, which no heading's id has.
-const AUTHORED_ID = /\sid\s*=(?!"fn(?:ref)?-)/i;
-const ANY_ID = /\sid\s*=/i;
+// An attribute can follow a quoted value or a `/` with no space.
+const HAS_ID = /[\s"'/]id\s*=/i;
 const HEADING_TAG = /<h[1-6][\s>]/i;
 
 export interface CodexDirectiveSource {
