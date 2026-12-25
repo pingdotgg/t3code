@@ -25,7 +25,7 @@ const isAlive = (pid: number) => {
 };
 
 const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
-  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey",
+  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey" | "customModelProvider",
   options: { readonly missingBinary?: boolean } = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -147,6 +147,19 @@ it.live("explains how to enable device code sign-in when ChatGPT refuses it", ()
     yield* h.controller.start("owner", undefined, "chatgpt", undefined, "client");
     const failed = yield* h.phase("failed");
     assert.include(failed.message, "Turn on device code sign-in for Codex in ChatGPT security");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.live("does not ask to retry a saved sign-in that a custom model provider hides", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness("customModelProvider");
+    yield* h.controller.start("owner", undefined, undefined, undefined, "server");
+    const done = yield* h.controller.subscribe("owner").pipe(
+      Stream.filter((state) => state.phase === "succeeded" || state.phase === "failed"),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    assert.notInclude(done.message ?? "", "Start again");
   }).pipe(Effect.scoped, provide),
 );
 

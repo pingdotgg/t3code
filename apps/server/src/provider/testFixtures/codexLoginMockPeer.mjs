@@ -1,6 +1,7 @@
 // Mock `codex app-server` for Codex CLI sign-in tests. It ignores its arguments, appends each
 // request to $T3_CODEX_LOGIN_LOG, writes its PID to $T3_CODEX_LOGIN_LOG.pid, and follows
-// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "hang", "deviceCodeDisabled", "rejectApiKey".
+// $T3_CODEX_LOGIN_SCENARIO: "complete" (default), "hang", "deviceCodeDisabled", "rejectApiKey",
+// "customModelProvider" (config.toml selects a provider with requires_openai_auth = false).
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
@@ -40,8 +41,11 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       return write({
         id,
         result: {
-          account: signedIn ? { type: "chatgpt", email: "a@example.com", planType: "pro" } : null,
-          requiresOpenaiAuth: true,
+          account:
+            signedIn && scenario !== "customModelProvider"
+              ? { type: "chatgpt", email: "a@example.com", planType: "pro" }
+              : null,
+          requiresOpenaiAuth: scenario !== "customModelProvider",
         },
       });
     case "account/login/start":
@@ -54,7 +58,8 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
             authUrl: "https://auth.openai.com/oauth/authorize?state=s",
           },
         });
-        if (scenario === "complete") complete("login-browser");
+        if (scenario === "complete" || scenario === "customModelProvider")
+          complete("login-browser");
         return;
       }
       if (params.type === "chatgptDeviceCode") {
