@@ -8,13 +8,14 @@ import {
   type PreviewMiniPlayerObstacles,
   type PreviewMiniPlayerPosition,
   type PreviewMiniPlayerSize,
+  type PreviewMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout.ts";
 
 export interface ChatCanvasPreview {
   readonly key: string;
   readonly width: number | null;
   readonly position: PreviewMiniPlayerPosition | null;
-  readonly source: PreviewMiniPlayerSize;
+  readonly source: PreviewMiniPlayerSourceSize;
 }
 
 const GAP = 12;

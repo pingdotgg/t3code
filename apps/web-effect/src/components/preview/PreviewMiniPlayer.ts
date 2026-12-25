@@ -34,6 +34,7 @@ import {
   MINI_PLAYER_RESIZE_ATTRIBUTE,
 } from "./previewMiniPlayerFrame.ts";
 import type { PreviewMiniPlayerResizeDirection } from "./previewMiniPlayerLayout.ts";
+import { MeasurePageArea } from "./ViewportResizeHandles.ts";
 import {
   canPopOutPreview,
   closeServerPictureInPicture,
@@ -56,6 +57,7 @@ export const PreviewMiniPlayerMessage = UiSchema.TaggedEnum({
   PressedClose: {},
   PressedExpand: {},
   ReportedBrowser: { event: ServerBrowserEvent },
+  MeasuredControlBar: { height: Schema.Number },
   ReceivedDesktopHosted: { hosted: Schema.Boolean },
   ReceivedRecording: { recording: Schema.Boolean },
   PressedPictureInPicture: {},
@@ -231,6 +233,8 @@ const PreviewMiniPlayerNoDeps = Html.component({
       }),
     ),
     command: Schema.NullOr(ServerBrowserCommand),
+    /** The control bar's height under the stream, which the frame holds below the page. */
+    controlBarHeight: Schema.Number,
   }),
   message: PreviewMiniPlayerMessage,
   events: PreviewMiniPlayerEvents,
@@ -246,6 +250,7 @@ const PreviewMiniPlayerNoDeps = Html.component({
     viewport: null,
     control: null,
     command: null,
+    controlBarHeight: 0,
   }),
   update: {
     PressedClose: ($) =>
@@ -267,6 +272,8 @@ const PreviewMiniPlayerNoDeps = Html.component({
       }
       return event._tag === "LostControl" ? $.evolve({ control: null }) : $.model;
     },
+    MeasuredControlBar: ($, { height }) =>
+      height === $.model.controlBarHeight ? $.model : $.evolve({ controlBarHeight: height }),
     PressedToggleControl: ($) => {
       const seq = ($.model.command?.seq ?? 0) + 1;
       return $.evolve({
@@ -423,6 +430,7 @@ const PreviewMiniPlayerNoDeps = Html.component({
           threadId: h.props.threadId,
           sourceWidth: source.width,
           sourceHeight: source.height,
+          sourceBarHeight: model.desktopHosted === false ? model.controlBarHeight : 0,
         }).pipe(Mount.map(() => Component.noop)),
       )
       .children(
@@ -555,6 +563,19 @@ const PreviewMiniPlayerNoDeps = Html.component({
                         .key("control")
                         .class(
                           "flex shrink-0 items-center justify-between gap-2 border-t border-border bg-background px-2 py-1",
+                        )
+                        // The bar has no button until the stream reports control, so its height
+                        // before that is not final.
+                        .pipe((bar) =>
+                          model.control === null
+                            ? bar
+                            : bar.onMount(
+                                MeasurePageArea({}).pipe(
+                                  Mount.map(({ height }) =>
+                                    PreviewMiniPlayerMessage.MeasuredControlBar({ height }),
+                                  ),
+                                ),
+                              ),
                         )
                         .children(
                           h.span

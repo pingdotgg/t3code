@@ -73,4 +73,18 @@ describe("resolvePreviewMiniPlayerFrame", () => {
     expect(frame(null)).toEqual({ x: 860, y: 100 + gap, width: 128, height: 276 });
     expect(frame({ x: 600, y: 300 }, 300)).toMatchObject({ width: 148, height: 320 });
   });
+
+  it("holds the control bar below a full-width picture, short of height giving up picture height", () => {
+    const frame = (height: number) =>
+      resolvePreviewMiniPlayerFrame({
+        width: 320,
+        position: { x: 0, y: 0 },
+        source: { ...source, barHeight: 40 },
+        container: { width: 1_000, height },
+      });
+    // The picture keeps the page's shape across the whole width, with the bar under it.
+    expect(frame(700)).toMatchObject({ width: 320, height: 240 });
+    // Without room for both, the frame narrows only to the width the bar's controls need.
+    expect(frame(180 + gap * 2)).toMatchObject({ width: 240, height: 180 });
+  });
 });
