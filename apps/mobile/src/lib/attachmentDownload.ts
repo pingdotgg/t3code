@@ -320,6 +320,15 @@ export async function downloadAttachmentForPreview(input: {
           );
         await cached.file.write(Uint8Array.from(bytes));
       }
+    } else if (input.background && Platform.OS === "ios") {
+      // A system session keeps downloading while iOS suspends the app.
+      const task = File.createDownloadTask(input.url, cached.file, {
+        signal: input.signal,
+        deferBackgroundSessionCompletion: true,
+      });
+      // Lets iOS suspend the app again once the caller is done with the file.
+      endBackground = () => void task.acknowledgeBackgroundCompletionAsync().catch(() => {});
+      await task.downloadAsync();
     } else {
       await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
     }
