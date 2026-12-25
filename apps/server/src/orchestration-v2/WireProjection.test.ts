@@ -73,6 +73,9 @@ describe("orchestration V2 wire projection", () => {
       output: { thread, items: [{ text: "history" }], recentRuns: [] },
     };
     expect(compactThreadReadForStorage(item)).toEqual({ ...item, output: { thread } });
+    const text = JSON.stringify({ thread, recentRuns: [], items: [{ text: "x".repeat(150_000) }] });
+    const oversized = { ...item, output: { content: [{ type: "text", text }] } };
+    expect(compactThreadReadForStorage(oversized)).toEqual({ ...item, output: { thread } });
     expect(compactThreadReadForStorage({ ...item, status: "failed" })).toEqual({
       ...item,
       status: "failed",
