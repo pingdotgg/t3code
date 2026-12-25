@@ -17740,10 +17740,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         entry.error === "rate_limit"));
                   if (entry.type !== "result" && !supersededLimitFrame) {
                     yield* handleSdkMessage({ query: querySession.query, message: entry });
-                  } else if (entry !== settlingResult) {
-                    // Its turn is part of this run: keep its usage and release the notice it answered.
-                    context.heldResult = entry;
-                    absorbHeldResult(context);
+                  } else if (entry.type === "result" && entry !== settlingResult) {
+                    // A recovered 429 is metered by finalization or the newer-wake push below.
+                    if (!supersededRateLimit || entry !== lastResult) {
+                      // Its turn is part of this run: keep its usage.
+                      context.heldResult = entry;
+                      absorbHeldResult(context);
+                    }
+                    // Release the notice it answered.
                     yield* releaseHeldTurnNotifications(
                       nativeThreadId,
                       entry,
@@ -17780,6 +17784,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const completeNow =
                   wakeAbsorbed ||
                   (supersededRateLimit && !newerWakeStarted) ||
+                  (!context.nativeWakeStarted && querySession.streamEnded && !turnInput.resume) ||
                   (hasOpaqueTaskNotification && !context.nativeWakeStarted);
                 if (newerWakeStarted && !completeNow) {
                   context.steeredSegmentUsage.push(lastResult.usage);
