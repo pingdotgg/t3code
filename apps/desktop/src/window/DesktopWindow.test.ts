@@ -916,6 +916,22 @@ describe("DesktopWindow", () => {
         assert.equal(popup.reload.mock.calls.length, 0);
         assert.equal(popup.reloadIgnoringCache.mock.calls.length, 0);
         assert.equal(popup.toggleDevTools.mock.calls.length, 0);
+
+        const openSettingsWhileLoading = Effect.gen(function* () {
+          fakeWindow.window.webContents.isLoadingMainFrame = () => true;
+          yield* desktopWindow.dispatchMenuAction("open-settings");
+          fakeWindow.webContentsOnce.mock.calls.findLast(
+            ([name]) => name === "did-finish-load",
+          )?.[1]();
+        });
+        // A reload keeps its page and gets the message; a new window opens at Settings.
+        yield* openSettingsWhileLoading;
+        assert.equal(fakeWindow.send.mock.calls.length, 2);
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "agentvela-dev://app/");
+        yield* Ref.set(mainWindow, Option.none());
+        yield* openSettingsWhileLoading;
+        assert.equal(fakeWindow.send.mock.calls.length, 2);
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "agentvela-dev://app/#/settings");
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1005,7 +1021,8 @@ describe("DesktopWindow", () => {
       yield* Effect.gen(function* () {
         const windows = yield* DesktopWindow.DesktopWindow;
         yield* windows.dispatchMenuAction("open-settings");
-        assert.deepEqual(main.send.mock.calls, [["desktop:menu-action", "open-settings"]]);
+        assert.match(String(main.loadURL.mock.lastCall?.[0]), /#\/settings$/);
+        assert.equal(main.send.mock.calls.length, 0);
         assert.equal(auxiliary.send.mock.calls.length, 0);
         assert.equal(yield* Ref.get(createCount), 1);
         assert.strictEqual(yield* windows.ensureMain, main.window);
