@@ -1505,4 +1505,12 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
       ),
     ).toBeNull();
   });
+
+  // GitLab leaves approvals out of userNotesCount and ONLY_COMMENTS notes, but activity reports them.
+  it("moves remarks when a reviewer approves or withdraws an approval", () => {
+    const approvedBy = (...usernames: ReadonlyArray<string>) =>
+      read({ approvedBy: { nodes: usernames.map((username) => ({ username })) } });
+
+    expect(approvedBy("reviewer")?.remarks).not.toBe(approvedBy()?.remarks);
+  });
 });
