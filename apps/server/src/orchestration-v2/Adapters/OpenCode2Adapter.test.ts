@@ -4354,6 +4354,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
       assert.isTrue(listed.some((tasks) => tasks.length === 1));
       assert.lengthOf(listed.at(-1) ?? [], 0);
+      const lost = events
+        .slice(0, end)
+        .flatMap((e) => (e.type === "subagent.updated" ? [e.subagent] : []))
+        .at(-1);
+      assert.equal(lost?.status, "interrupted");
+      assert.include(lost?.result ?? "", "lost its connection to OpenCode");
     }),
   );
 

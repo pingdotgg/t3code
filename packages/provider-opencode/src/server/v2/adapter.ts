@@ -4569,6 +4569,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (state.unsettled && !(state.sessionId in active)) state.unsettledStarted = true;
       }
       for (const childId of strays.keys()) if (!(childId in active)) strays.delete(childId);
+      const recovered = new Set<ThreadState>();
+      const recoverJobs = Effect.fnUntraced(function* (state: ThreadState) {
+        if (recovered.has(state)) return;
+        recovered.add(state);
+        if (state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0) {
+          yield* recoverScripts(state);
+        }
+        yield* lock
+          .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
+          .pipe(Effect.ignore({ log: true }));
+      });
+      const settleLost = Effect.fnUntraced(function* (state: ThreadState, ending?: ActiveTurn) {
+        for (const call of runningCalls(state)) {
+          // The ending turn settles its own foreground calls.
+          if (!call.background && call.turn === ending) continue;
+          const child = call.child?.sessionId;
+          if (child === undefined || !(child in active)) {
+            yield* settleCall(call, "interrupted", LOST_BACKGROUND);
+          }
+        }
+        const sessions = sessionsOf(state);
+        for (const session of sessions) {
+          discardWakes(session, session.wakes.splice(0));
+          session.reports.clear();
+        }
+        for (const session of sessions.toReversed()) yield* syncRoster(session);
+      });
       for (const [sessionId, state] of running) {
         const turn = state.active;
         if (turn === undefined) continue;
@@ -4578,12 +4605,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           delete active[Session.ID.make(sessionId)];
           busy.delete(sessionId);
         }
+        // A run stops reading events at an interrupted terminal, so lost work settles before it.
+        const settlesLost = !(sessionId in active) && background.includes(state);
+        if (settlesLost) yield* Effect.forEach(sessionsOf(state), recoverJobs, { discard: true });
         yield* lock.withPermit(
           Effect.gen(function* () {
             if (state.active !== turn) return;
             if (sessionId in active) {
               return yield* clearHeldEnd(turn);
             }
+            if (settlesLost) yield* settleLost(state, turn);
             if (ended?.outcome === "missing") {
               return yield* finishTurn(state, { status: "interrupted" }, "broken");
             }
@@ -4609,30 +4640,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         );
       }
-      for (const state of threads.values()) {
-        if (state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0) {
-          yield* recoverScripts(state);
-        }
-        yield* lock
-          .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
-          .pipe(Effect.ignore({ log: true }));
-      }
+      for (const state of threads.values()) yield* recoverJobs(state);
       yield* lock.withPermit(
         Effect.gen(function* () {
-          for (const state of background) {
-            for (const call of runningCalls(state)) {
-              const child = call.child?.sessionId;
-              if (child === undefined || !(child in active)) {
-                yield* settleCall(call, "interrupted", LOST_BACKGROUND);
-              }
-            }
-            const sessions = sessionsOf(state);
-            for (const session of sessions) {
-              discardWakes(session, session.wakes.splice(0));
-              session.reports.clear();
-            }
-            for (const session of sessions.toReversed()) yield* syncRoster(session);
-          }
+          for (const state of background) yield* settleLost(state);
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
           for (const thread of new Set([...strays.values()].map(rootOf))) {
             yield* Effect.forkIn(stopStrays(thread), sessionScope);
