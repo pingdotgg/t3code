@@ -1118,7 +1118,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         // Starting the held explicit-model queued run must still hand over inherited parent history
         // and side-chat framing.
-        Story.when(Thread.startQueued(side)),
+        Story.when(Thread.resumeQueue(side)),
         Story.call(codex.unloadThread, { threadId: side }),
         Story.succeed(codex.unloadThread),
         Story.turnStarts(
