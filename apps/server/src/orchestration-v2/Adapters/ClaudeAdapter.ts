@@ -1651,6 +1651,25 @@ const claudeConfigDirOf = (
   homeDirectory: string,
 ) => path.resolve(environment.CLAUDE_CONFIG_DIR ?? path.join(homeDirectory, ".claude"));
 
+const locateClaudeTranscriptIn = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  projectsDir: string,
+  nativeThreadId: string,
+) {
+  let newest: { readonly path: string; readonly mtime: number } | undefined;
+  for (const project of directoryCandidateNames(
+    yield* fileSystem.readDirectoryEntries(projectsDir),
+  )) {
+    const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
+    const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.type !== "File") continue;
+    const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
+    if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
+  }
+  return newest?.path;
+});
+
 // The SDK reads CLAUDE_CONFIG_DIR from process.env. Read other Claude homes in the history
 // worker so concurrent providers keep the server's environment.
 const sharesServerClaudeHome = Effect.fnUntraced(function* (
@@ -2684,11 +2703,76 @@ export const makeClaudeQueryRunner = (
       );
     });
 
+    // Keeps a revert without a compaction from waiting for the history worker's process.
+    const compactedAfter = Effect.fn("ClaudeAgentSdkQueryRunner.compactedAfter")(function* (
+      sessionId: string,
+      environment: NodeJS.ProcessEnv,
+      messageId: string,
+    ) {
+      const configDir = claudeConfigDirOf(path, environment, yield* HostProcess.HomeDirectory);
+      const transcriptPath = yield* locateClaudeTranscriptIn(
+        fileSystem,
+        path,
+        path.join(configDir, "projects"),
+        sessionId,
+      );
+      if (transcriptPath === undefined) return false;
+      const boundary = yield* fileSystem.stream(transcriptPath).pipe(
+        Stream.decodeText,
+        Stream.splitLines,
+        Stream.dropWhile((line) => !line.includes(messageId)),
+        Stream.filter((line) => line.includes('"compact_boundary"')),
+        Stream.runHead,
+      );
+      return Option.isSome(boundary);
+    });
+
+    // The CLI loads only the messages after the newest compaction, so it refuses to resume at a
+    // rollback's head from before it. A fork that ends on that head resumes without one.
+    const forkAtUnreachableHead = Effect.fn("ClaudeAgentSdkQueryRunner.forkAtUnreachableHead")(
+      function* (input: ClaudeAgentSdkQueryOpenInput) {
+        const { resumeSessionAt, ...options } = input.options;
+        if (options.resume === undefined || resumeSessionAt === undefined) return input;
+        const source = {
+          sessionId: options.resume,
+          environment: options.env ?? hostEnvironment,
+        };
+        if (!(yield* compactedAfter(source.sessionId, source.environment, resumeSessionAt))) {
+          return input;
+        }
+        const messages = yield* runClaudeWorker({ ...source, method: "getSessionMessages" }).pipe(
+          Effect.flatMap(decodeClaudeHistoryMessages),
+        );
+        if (messages.some((message) => message.uuid === resumeSessionAt)) return input;
+        const forked = yield* forkClaudeSessionInWorker({
+          ...source,
+          options: { upToMessageId: resumeSessionAt },
+          threadId: input.threadId,
+          providerSessionId: input.providerSessionId,
+        });
+        // The adapter adopts the fork's id from the init message, as it does after /clear.
+        return { ...input, options: { ...options, resume: forked.sessionId } };
+      },
+      (effect, input) =>
+        effect.pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(Path.Path, path),
+          Effect.catch((cause) =>
+            Effect.logWarning("orchestration-v2.claude-unreachable-head-fork-failed", {
+              threadId: input.threadId,
+              cause,
+            }).pipe(Effect.as(input)),
+          ),
+        ),
+    );
+
     return ClaudeAgentSdkQueryRunner.of({
       allocateSessionId: random.uuidV4(),
       open: Effect.fn("ClaudeAgentSdkQueryRunner.open")(function* (
-        input: ClaudeAgentSdkQueryOpenInput,
+        requested: ClaudeAgentSdkQueryOpenInput,
       ) {
+        // Before the first attempt, so a reopen does not copy the transcript again.
+        const input = yield* forkAtUnreachableHead(requested);
         // A fresh ID may already have a transcript, so a fresh session retries under a new ID;
         // the adapter adopts it from the init message, as it does after /clear.
         const reopen = Effect.fnUntraced(function* (retry: ClaudeAgentSdkQueryOpenInput) {
@@ -16334,20 +16418,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
         });
 
-        const locateClaudeTranscript = Effect.fnUntraced(function* (nativeThreadId: string) {
-          const projectsDir = yield* claudeProjectsDir;
-          let newest: { readonly path: string; readonly mtime: number } | undefined;
-          for (const project of directoryCandidateNames(
-            yield* fileSystem.readDirectoryEntries(projectsDir),
-          )) {
-            const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
-            const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
-            if (Option.isNone(info) || info.value.type !== "File") continue;
-            const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
-            if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
-          }
-          return newest?.path;
-        });
+        const locateClaudeTranscript = (nativeThreadId: string) =>
+          Effect.flatMap(claudeProjectsDir, (projectsDir) =>
+            locateClaudeTranscriptIn(fileSystem, path, projectsDir, nativeThreadId),
+          );
 
         // Auto-memory lives outside the workspace and is read by every later session, so the
         // notes removed turns wrote would outlive the rewind; undo the ones nobody changed since.

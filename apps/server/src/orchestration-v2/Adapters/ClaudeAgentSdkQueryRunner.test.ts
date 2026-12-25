@@ -223,6 +223,80 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("resumes on a fork when a compaction hides the rolled-back head", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const configDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-claude-compacted-head-",
+    });
+    const id = (n: number) => `aaaaaaaa-0000-4000-8000-00000000000${n}`;
+    const user = (uuid: string, parentUuid: string | null, content: string) => ({
+      ...sessionEntry(uuid, parentUuid, { role: "user", content }),
+      type: "user",
+    });
+    const head = id(2);
+    const visibleHead = id(6);
+    const projectDir = yield* writeClaudeSession(configDir, [
+      user(id(1), null, "hello"),
+      sessionEntry(head, id(1), { role: "assistant", content: [{ type: "text", text: "hi" }] }),
+      user(id(3), head, "rolled back"),
+      {
+        ...sessionEntry(id(4), null, undefined),
+        type: "system",
+        subtype: "compact_boundary",
+        content: "Conversation compacted",
+        logicalParentUuid: id(3),
+        compactMetadata: { trigger: "auto", preTokens: 1 },
+      },
+      { ...user(id(5), id(4), "summary"), isCompactSummary: true },
+      sessionEntry(visibleHead, id(5), {
+        role: "assistant",
+        content: [{ type: "text", text: "after" }],
+      }),
+    ]);
+    const queryCalls: Array<Parameters<typeof ClaudeSdk.query>[0]> = [];
+    const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+      Effect.provide(
+        makeTestQueryRunner({
+          query: (input) => {
+            queryCalls.push(input);
+            return { close: () => {} } as unknown as ClaudeSdk.Query;
+          },
+        }),
+      ),
+    );
+    const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+    const openAt = Effect.fnUntraced(function* (resumeSessionAt: string) {
+      const session = yield* runner.open({
+        ...resumedMcpQueryInput,
+        options: {
+          ...options,
+          resumeSessionAt,
+          cwd: "/repo",
+          env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+        },
+      });
+      yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+      return queryCalls.at(-1)?.options;
+    });
+
+    const forked = yield* openAt(head);
+    assert.isString(forked?.resume);
+    assert.notEqual(forked?.resume, FORK_SESSION_ID);
+    assert.isUndefined(forked?.resumeSessionAt);
+    const transcript = yield* fileSystem.readFileString(
+      path.join(projectDir, `${forked?.resume}.jsonl`),
+    );
+    assert.include(transcript, '"text":"hi"');
+    assert.notInclude(transcript, "rolled back");
+
+    const reachable = yield* openAt(visibleHead);
+    assert.equal(reachable?.resume, FORK_SESSION_ID);
+    assert.equal(reachable?.resumeSessionAt, visibleHead);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect(
   "reopens a stalled MCP registration with every server before delivering the resumed prompt",
   () =>
