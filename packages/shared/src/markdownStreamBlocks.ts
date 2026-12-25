@@ -18,8 +18,9 @@ const REFERENCE_DEFINITION_PATTERN =
 // A fence inside a list can also open on the marker line or past column three.
 const FENCE_PATTERN = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?![^`\n]*`)|~{3,})/;
 // Raw HTML that closes or scopes a paragraph in wordsHast can stay open past the next blank line.
+// So can a bare `<a>`, which wordsHast shows as text unless a later block closes it.
 const UNCLOSED_HTML_PATTERN =
-  /<(?:address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;
+  /<(?:a(?=[ \t]*\/?>)|address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;
 const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // After a blank line these still continue the previous block: a list item or indented content.
 const LIST_ITEM_PATTERN = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
@@ -188,8 +189,9 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     if (/[_~[\]<&\\!$]|:(?!\s|$)/.test(stripCodeSpans(headingText))) return true;
     const slug = githubHeadingSlug(headingText);
     if (!slug) return false;
-    // A code span loses its padding, so compare without the hyphens that spaces become.
-    const key = slug.replaceAll("-", "");
+    // A code span loses its padding, so compare without the hyphens that spaces become. Markup
+    // next to a capital sigma also decides which lowercase form it gets.
+    const key = slug.replaceAll("-", "").replaceAll("ς", "σ");
     if (headingKeys !== null ? headingKeys.has(key) : base?.headingKeys.has(key) === true) {
       return true;
     }
