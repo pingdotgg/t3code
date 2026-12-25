@@ -394,7 +394,7 @@ describe("Spec: Steering & Completion Races", () => {
           origin: "provider_native",
           driver: ProviderDriverKind.make("claudeAgent"),
           providerInstanceId: ProviderInstanceId.make("claude"),
-          childThreadId: null,
+          childThreadId: Thread.ref("compaction-subagent"),
           prompt: "Review the change",
           result: null,
         }),

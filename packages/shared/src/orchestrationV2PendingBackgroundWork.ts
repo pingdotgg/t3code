@@ -149,7 +149,8 @@ type PendingBackgroundWorkPullRequest = Pick<
 type PendingBackgroundWorkProviderThread = Pick<
   OrchestrationV2ProviderThread,
   "id" | "pendingBackgroundTasks"
-> & { readonly providerInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"] };
+> &
+  Partial<Pick<OrchestrationV2ProviderThread, "providerInstanceId" | "providerSessionId">>;
 
 type PendingBackgroundWorkTurnItem = {
   readonly id: OrchestrationV2TurnItem["id"] | string;
@@ -159,6 +160,7 @@ type PendingBackgroundWorkTurnItem = {
   /** Shell readers join the owner, even when its provider thread belongs to a child app thread. */
   readonly owningProviderInstanceId?: OrchestrationV2ProviderThread["providerInstanceId"];
   readonly runId?: OrchestrationV2Run["id"] | string | null;
+  readonly providerThreadId?: OrchestrationV2TurnItem["providerThreadId"];
   readonly nativeItemRef?: {
     readonly nativeId: string | null;
   } | null;
@@ -265,6 +267,34 @@ export function pendingBackgroundTurnItems<Item extends PendingBackgroundWorkTur
       (item.runId === undefined ||
         item.runId === null ||
         !rolledBackRunIds.has(String(item.runId))),
+  );
+}
+
+/** The input of the command row that shows the server preparing a run's workspace. */
+export const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
+
+/**
+ * Whether stopping this provider thread's turn would also end background work. Work in another
+ * provider session, delegated tasks and workspace preparation survive.
+ */
+export function stoppingTurnEndsBackgroundWork(input: {
+  readonly providerThreadId: OrchestrationV2Run["providerThreadId"];
+  readonly providerThreads: ReadonlyArray<PendingBackgroundWorkProviderThread>;
+  readonly turnItems: ReadonlyArray<PendingBackgroundWorkTurnItem>;
+  readonly runs: ReadonlyArray<PendingBackgroundWorkRun>;
+}): boolean {
+  const providerThread = (id: PendingBackgroundWorkTurnItem["providerThreadId"]) =>
+    input.providerThreads.find((thread) => thread.id === id);
+  const stopped = providerThread(input.providerThreadId);
+  return (
+    (stopped?.pendingBackgroundTasks ?? []).length > 0 ||
+    pendingBackgroundTurnItems(input).some((item) => {
+      const sessionId = providerThread(item.providerThreadId)?.providerSessionId;
+      if (sessionId != null && sessionId !== stopped?.providerSessionId) return false;
+      return item.type === "subagent"
+        ? item.origin !== "app_owned"
+        : item.type !== "command_execution" || item.input !== WORKSPACE_PREPARATION_INPUT;
+    })
   );
 }
 

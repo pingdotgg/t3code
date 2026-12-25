@@ -17,7 +17,6 @@ import {
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
   resolveActiveThreadRun,
-  runStopRequested,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
@@ -149,6 +148,7 @@ function queueWorkflowStatesEqual(
     left.canSendNow === right.canSendNow &&
     left.canPromoteToSteer === right.canPromoteToSteer &&
     left.promoteSkipsCompaction === right.promoteSkipsCompaction &&
+    left.promoteWaitsForCompaction === right.promoteWaitsForCompaction &&
     left.queuedRuns.length === right.queuedRuns.length &&
     left.queuedRuns.every(
       (queued, index) =>
@@ -574,8 +574,8 @@ export function makeTimelineVisibleTurnItemsSelector() {
 }
 
 /**
- * Reads Stop from the structure, which holds through streamed text, so it is checked without a
- * scan per chunk.
+ * Stop and background work live in turn items. The structure holds through streamed text, so they
+ * are read without a scan per chunk.
  * @public
  */
 export function makeQueueWorkflowSelector() {
@@ -583,27 +583,19 @@ export function makeQueueWorkflowSelector() {
     OrchestrationV2ThreadProjection,
     "thread" | "runs" | "messages" | "providerThreads" | "providerSessions" | "providerTurns"
   > | null = null;
-  let previousStopRequested = false;
   let previousStructure: EnvironmentThreadStructure | null = null;
-  let stopRequested = false;
   let value: ThreadQueueWorkflowState | null = null;
   return (
     state: EnvironmentThreadState,
     structure: EnvironmentThreadStructure | null,
   ): ThreadQueueWorkflowState | null => {
     const projection = Option.getOrNull(state.data);
-    if (structure !== previousStructure) {
-      previousStructure = structure;
-      stopRequested =
-        structure !== null &&
-        runStopRequested(structure.projection, resolveActiveThreadRun(structure.projection)?.id);
-    }
     if (projection === null) {
       previous = null;
       value = null;
     } else if (
       previous === null ||
-      stopRequested !== previousStopRequested ||
+      structure !== previousStructure ||
       projection.thread !== previous.thread ||
       projection.runs !== previous.runs ||
       projection.providerThreads !== previous.providerThreads ||
@@ -618,7 +610,7 @@ export function makeQueueWorkflowSelector() {
       const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
         projection;
       previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };
-      previousStopRequested = stopRequested;
+      previousStructure = structure;
     } else if (projection.messages !== previous.messages) {
       // Keep the latest messages reference so consecutive streamed replacements stay linked.
       previous = { ...previous, messages: projection.messages };

@@ -236,6 +236,76 @@ describe("thread workflows", () => {
     ).toEqual([["queued", blocked]]);
   });
 
+  const helper = { type: "subagent", status: "running", runId: "work", providerThreadId: "claude" };
+  it.each([
+    ["skips a compaction", [], false],
+    ["skips a compaction while a delegated task runs", [{ ...helper, origin: "app_owned" }], false],
+    [
+      "skips a compaction while another session's subagent runs",
+      [{ ...helper, providerThreadId: "codex" }],
+      false,
+    ],
+    [
+      "skips a compaction while T3 Code prepares the workspace",
+      [{ ...helper, type: "command_execution", input: "Preparing workspace" }],
+      false,
+    ],
+    ["waits for a compaction while a native subagent runs", [helper], true],
+    [
+      "waits for a compaction while a command runs",
+      [{ ...helper, type: "command_execution", input: "bun run dev" }],
+      true,
+    ],
+    [
+      "waits for a compaction while a subagent on its own thread of the same session runs",
+      [{ ...helper, providerThreadId: "claude-child" }],
+      true,
+    ],
+    [
+      "waits for a compaction while a subagent of an unknown session runs",
+      [{ ...helper, providerThreadId: null }],
+      true,
+    ],
+  ])("sending a queued message %s", (_, turnItems, waits) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "claude" },
+      runs: [
+        { id: "work", ordinal: 1, status: "completed" },
+        {
+          id: "active",
+          ordinal: 2,
+          status: "running",
+          userMessageId: "compact",
+          providerThreadId: "claude",
+        },
+        { id: "queued", ordinal: 3, status: "queued", userMessageId: "next", freshContext: true },
+      ],
+      messages: [
+        { id: "compact", role: "user", text: "/compact", attachments: [] },
+        { id: "next", role: "user", text: "Next", attachments: [] },
+      ],
+      providerThreads: [
+        { id: "claude", providerSessionId: "claude-session" },
+        { id: "claude-child", providerSessionId: "claude-session" },
+        {
+          id: "codex",
+          providerSessionId: "codex-session",
+          pendingBackgroundTasks: [{ taskId: "server", kind: "command" }],
+        },
+      ],
+      providerSessions: [],
+      providerTurns: [],
+      turnItems,
+    } as never);
+
+    expect(state).toMatchObject({
+      canPromoteToSteer: true,
+      promoteSkipsCompaction: !waits,
+      promoteWaitsForCompaction: waits,
+    });
+    expect(state.queuedRuns[0]?.startsOwnTurn).toBe(false);
+  });
+
   it("marks queued runs that must start their own turn", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },

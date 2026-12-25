@@ -149,6 +149,8 @@ import {
   hasPendingBackgroundSubagent,
   isPullRequestWatchTask,
   pendingBackgroundTurnItems,
+  stoppingTurnEndsBackgroundWork,
+  WORKSPACE_PREPARATION_INPUT,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -976,7 +978,6 @@ function delegatedTasksStopEffect(command: {
   };
 }
 
-const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 /** How long automatic settlement waits for a queued turn to start. */
 export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
 const RUNTIME_REQUEST_DELIVERY_FAILED_MESSAGE =
@@ -14542,20 +14543,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemStatuses: ["pending", "running", "waiting"],
       });
       // Stopping would end the provider's background work too, so the compaction finishes first.
-      // Delegated tasks and workspace preparation run outside the provider and survive. Session
-      // probes don't fit here: some providers report their own running turn as pending work.
+      // Session probes don't fit here: some providers report their own running turn as pending work.
       const waitsForCompaction =
         canStop &&
-        (projection.providerThreads.some(
-          (thread) =>
-            thread.id === target.providerThreadId &&
-            (thread.pendingBackgroundTasks ?? []).length > 0,
-        ) ||
-          pendingBackgroundTurnItems({ turnItems, runs: projection.runs }).some((item) =>
-            item.type === "subagent"
-              ? item.origin !== "app_owned"
-              : item.type !== "command_execution" || item.input !== WORKSPACE_PREPARATION_INPUT,
-          ));
+        stoppingTurnEndsBackgroundWork({
+          providerThreadId: target.providerThreadId,
+          providerThreads: projection.providerThreads,
+          turnItems,
+          runs: projection.runs,
+        });
       if (waitsForCompaction && alreadyFirst) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

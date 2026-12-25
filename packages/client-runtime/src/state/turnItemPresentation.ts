@@ -3,10 +3,9 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { WORKSPACE_PREPARATION_INPUT } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
-
-const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
 export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): boolean {
   return (
