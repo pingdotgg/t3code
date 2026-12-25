@@ -489,6 +489,38 @@ export function collapsedWorkLogHeight(
   return bottomMargin + workLogRowsHeight(activities);
 }
 
+function workGroupContentHeight(
+  activities: ReadonlyArray<ThreadFeedActivity>,
+  expandedRows: Readonly<Record<string, boolean>>,
+  expandedRowHeights: ReadonlyMap<string, number>,
+  rowHeight: number,
+): number {
+  return activities.reduce(
+    (total, row) =>
+      total + ((expandedRows[row.id] ? expandedRowHeights.get(row.id) : undefined) ?? rowHeight),
+    Math.max(0, activities.length - 1) * WORK_ROW_GAP,
+  );
+}
+
+/** The first height of a group forming around an open command; undefined once the group is measured. */
+export function joinedWorkGroupHeight(
+  activities: ReadonlyArray<ThreadFeedActivity>,
+  expandedRows: Readonly<Record<string, boolean>>,
+  expandedRowHeights: ReadonlyMap<string, number>,
+  rowHeight: number,
+  continues = false,
+): number | undefined {
+  if (!activities.some((row) => expandedRows[row.id] && expandedRowHeights.has(row.id))) {
+    return undefined;
+  }
+  return (
+    Math.min(
+      workGroupContentHeight(activities, expandedRows, expandedRowHeights, rowHeight),
+      WORK_GROUP_MAX_HEIGHT,
+    ) + (continues ? 0 : WORK_LOG_BOTTOM_MARGIN)
+  );
+}
+
 export type ViewedImageRenderer = (
   path: string,
   storedSize: AssetImageDimensions | undefined,
@@ -809,13 +841,11 @@ function ThreadWorkGroupList(props: {
   // ignores measurements of fixed rows, so they go back to being measured once it is ready.
   const [heightsFixed, setHeightsFixed] = useState(initialHeights.size > 0);
   const [contentHeight, setContentHeight] = useState(() =>
-    props.activities.reduce(
-      (total, row, index) =>
-        total +
-        (initialHeights.get(row.id) ??
-          props.rowSizing.estimatedRowHeight +
-            (index < props.activities.length - 1 ? WORK_ROW_GAP : 0)),
-      0,
+    workGroupContentHeight(
+      props.activities,
+      props.expandedRows,
+      props.expandedRowHeights,
+      props.rowSizing.estimatedRowHeight,
     ),
   );
   const height = Math.min(contentHeight, WORK_GROUP_MAX_HEIGHT);
