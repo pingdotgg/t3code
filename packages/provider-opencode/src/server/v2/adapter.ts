@@ -5699,6 +5699,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+      retireProcess: Effect.suspend(() => connection.retire ?? Effect.void),
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
@@ -6726,6 +6727,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               [...partitionsByEnvKey.values()],
               (partition) => partition.runtime.hasPendingBackgroundWork ?? Effect.succeed(false),
             ).pipe(Effect.map((results) => results.some(Boolean))),
+          ),
+          retireProcess: Effect.suspend(() =>
+            Effect.forEach(
+              [...partitionsByEnvKey.values()],
+              (partition) => partition.runtime.retireProcess ?? Effect.void,
+              { discard: true },
+            ),
           ),
           hasPendingBackgroundWorkForThread: (providerThread) =>
             partitionForThread(providerThread).runtime.hasPendingBackgroundWorkForThread?.(
