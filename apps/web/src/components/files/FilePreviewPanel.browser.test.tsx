@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
+  onExplorerSelectedFilesChange: null as ((paths: readonly string[]) => void) | null,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -38,6 +39,7 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
+  readPreparedConnection: () => ({ httpBaseUrl: "http://environment.test" }) as never,
   useEnvironmentScope: () => true,
 }));
 vi.mock(import("~/state/filesystem"), async (original) => ({
@@ -138,21 +140,30 @@ vi.mock(import("./OfficeFilePreview"), () => ({
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
-  default: ({ onRefreshSelectedFile }: { onRefreshSelectedFile?: () => void }) => (
-    <div role="tree">
-      {onRefreshSelectedFile ? (
-        <button type="button" onClick={onRefreshSelectedFile}>
-          Refresh workspace files
+  default: ({
+    onRefreshSelectedFile,
+    onSelectedFilesChange,
+  }: {
+    onRefreshSelectedFile?: () => void;
+    onSelectedFilesChange?: (paths: readonly string[]) => void;
+  }) => {
+    state.onExplorerSelectedFilesChange = onSelectedFilesChange ?? null;
+    return (
+      <div role="tree">
+        {onRefreshSelectedFile ? (
+          <button type="button" onClick={onRefreshSelectedFile}>
+            Refresh workspace files
+          </button>
+        ) : null}
+        <button type="button" role="treeitem" data-item-path="src/">
+          src
         </button>
-      ) : null}
-      <button type="button" role="treeitem" data-item-path="src/">
-        src
-      </button>
-      <button type="button" role="treeitem" data-item-path="server.ts">
-        server.ts
-      </button>
-    </div>
-  ),
+        <button type="button" role="treeitem" data-item-path="server.ts">
+          server.ts
+        </button>
+      </div>
+    );
+  },
 }));
 vi.mock(import("../DiffWorkerPoolProvider"), () => ({
   // Like the real provider, a pool that is still starting unmounts the viewer it wraps.
@@ -225,6 +236,7 @@ function setup() {
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
+  state.onExplorerSelectedFilesChange = null;
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -1589,5 +1601,49 @@ describe("source file highlight quoting", () => {
     await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
+  });
+});
+
+describe("explorer multi-select download", () => {
+  it("downloads every file selected in the explorer from the header Save button", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    state.file = {
+      relativePath: "a.txt",
+      contents: "hello\n",
+      byteLength: 6,
+      truncated: false,
+    };
+
+    await using screen = await render(filePreview("a.txt", null, null));
+    const downloadedNames: string[] = [];
+    using _fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () => new Response(new Blob(["file-bytes"], { type: "text/plain" })),
+      );
+    using _clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloadedNames.push(this.download);
+    });
+
+    await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
+    await vi.waitFor(() => expect(state.onExplorerSelectedFilesChange).not.toBeNull());
+
+    await act(async () => {
+      state.onExplorerSelectedFilesChange?.(["a.txt", "b.txt", "c.txt"]);
+    });
+
+    const saveMany = screen.getByRole("button", { name: "Save 3 files" });
+    await expect.element(saveMany).toBeVisible();
+    await userEvent.click(saveMany);
+    await vi.waitFor(() => expect(downloadedNames).toEqual(["a.txt", "b.txt", "c.txt"]));
+
+    // Hiding and reopening the explorer clears its prior multi-selection so Save stays on the open file.
+    await userEvent.click(screen.getByRole("button", { name: "Hide file explorer" }));
+    await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Show file explorer" }));
+    await expect.element(screen.getByRole("button", { name: "Save file" })).toBeVisible();
   });
 });

@@ -6859,6 +6859,7 @@
   "3e7ac644de5ef747": "Szukaj plików",
   "fa7de5b27d4622aa": "Otwórz w nowej karcie",
   "c505637f45050dc1": "Otwórz podgląd",
+  "078164415705e2c6": [["count", "plural", { "one": ["Pobierz ", ["count"], " plik"], "few": ["Pobierz ", ["count"], " pliki"], "many": ["Pobierz ", ["count"], " plików"], "other": ["Pobierz ", ["count"], " pliku"] }]],
   "9b06e8601b5b3727": "Skopiuj wzmiankę",
   "b0e67819483ba238": "Nie udało się skopiować wzmianki",
   "95acc5776c80a51d": "Otwórz czat dla tego projektu i spróbuj ponownie.",
@@ -6876,6 +6877,7 @@
   "8251def45cd3f5ad": "Otwórz w panelu",
   "d3712f31ab236465": "Ten plik jest niedostępny.",
   "7cf00bd57f039338": "Plik",
+  "4e60689cde19adc6": [["count", "plural", { "one": ["Zapisz ", ["count"], " plik"], "few": ["Zapisz ", ["count"], " pliki"], "many": ["Zapisz ", ["count"], " plików"], "other": ["Zapisz ", ["count"], " pliku"] }]],
   "d78cfeb7477ba03b": "To połączenie nie może odczytać plików hosta.",
   "9fff0b93f46f5dc7": "Otwórz plik w przeglądarce podglądu",
   "66d2a0e6e11d4d16": "Ukryj eksplorator plików",
@@ -7110,6 +7112,15 @@
   "11ac2059c450348e": "Możesz go wkleić po zakończeniu pobierania.",
   "21394636104a9b95": "Kopiowanie pliku…",
   "5b1c5de444b1e917": "Nie udało się pobrać pliku",
+  "acadfb8fc6d7073f": [["count", "plural", { "one": ["Nie udało się pobrać ", ["count"], " pliku"], "few": ["Nie udało się pobrać ", ["count"], " plików"], "many": ["Nie udało się pobrać ", ["count"], " plików"], "other": ["Nie udało się pobrać ", ["count"], " pliku"] }]],
+  "a41f1e5d1cb2b1bc": [
+    [
+      "count",
+      "plural",
+      { "one": ["Nie udało się pobrać ", ["failed"], " z ", ["count"], " pliku"], "few": ["Nie udało się pobrać ", ["failed"], " z ", ["count"], " plików"], "many": ["Nie udało się pobrać ", ["failed"], " z ", ["count"], " plików"], "other": ["Nie udało się pobrać ", ["failed"], " z ", ["count"], " pliku"] }
+    ]
+  ],
+  "f7546885f7689f27": [["count", "plural", { "one": ["Pobieranie ", ["count"], " pliku…"], "few": ["Pobieranie ", ["count"], " plików…"], "many": ["Pobieranie ", ["count"], " plików…"], "other": ["Pobieranie ", ["count"], " pliku…"] }]],
   "d498e8e9a32fe62b": "Nie udało się połączyć z serwerem.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
   "7227c80299491e90": "Wysłano",

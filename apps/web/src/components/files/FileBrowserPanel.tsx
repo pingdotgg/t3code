@@ -16,7 +16,7 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -69,6 +69,7 @@ interface FileBrowserPanelProps {
   selectedPathRevealId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onOpenFilePreview?: (relativePath: string) => void;
+  onSelectedFilesChange?: (paths: readonly string[]) => void;
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
    * loaded folders. */
   hostFolder?: boolean;
@@ -79,6 +80,20 @@ interface FileBrowserPanelProps {
 
 function treePath(entry: ProjectEntry): string {
   return entry.kind === "directory" ? `${entry.path}/` : entry.path;
+}
+
+function selectedFilePaths(
+  paths: readonly string[],
+  entryKinds: ReadonlyMap<string, ProjectEntry["kind"]>,
+): string[] {
+  const files: string[] = [];
+  for (const rawPath of paths) {
+    const normalized = rawPath.replace(/\/$/, "");
+    if (entryKinds.get(normalized) === "file") {
+      files.push(normalized);
+    }
+  }
+  return files;
 }
 
 function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }) {
@@ -187,6 +202,7 @@ export default function FileBrowserPanel({
   selectedPathRevealId,
   onOpenFile,
   onOpenFilePreview,
+  onSelectedFilesChange,
   onRefreshSelectedFile,
   workspaceMutationId,
   hostFolder = false,
@@ -228,6 +244,7 @@ export default function FileBrowserPanel({
   const entryKindsRef = useRef(entryKinds);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
+  const selectedPathsRef = useRef<readonly string[]>([]);
   const treeSelectionPathRef = useRef<string | null>(null);
   const handledRevealRef = useRef<{ path: string; revealId: number } | null>(null);
   // Tree path of the revealed row. Folders restored or loaded later insert rows above it, so each
@@ -265,6 +282,12 @@ export default function FileBrowserPanel({
       };
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
       const isFile = entryKindsRef.current.get(relativePath) === "file";
+      const currentSelection = selectedPathsRef.current;
+      const downloadTargets = currentSelection.includes(item.path)
+        ? selectedFilePaths(currentSelection, entryKindsRef.current)
+        : item.kind !== "directory"
+          ? [relativePath]
+          : [];
       const canOpenPreview =
         onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
@@ -275,8 +298,22 @@ export default function FileBrowserPanel({
             ...(isFile ? [{ id: "open-in-new-tab", label: gt`Open in new tab` }] : []),
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
             ...fileMenuItems,
-            ...(downloadFile && item.kind !== "directory"
-              ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
+            ...(downloadFile && downloadTargets.length > 0
+              ? [
+                  {
+                    id: "download",
+                    label:
+                      downloadTargets.length === 1
+                        ? gt({ context: "verb, saves a file" })`Download`
+                        : gt`${plural(
+                            { count: downloadTargets.length },
+                            {
+                              one: part`Download ${{ count: downloadTargets.length }} file`,
+                              other: part`Download ${{ count: downloadTargets.length }} files`,
+                            },
+                          )}`,
+                  },
+                ]
               : []),
             ...(copyFile && item.kind !== "directory"
               ? [{ id: "copy-file", label: gt`Copy file` }]
@@ -305,7 +342,8 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "download") {
-          downloadFile?.(cwd, projectPanelPath(relativePath));
+          const paths = downloadTargets.map(projectPanelPath);
+          downloadFile?.(cwd, paths.length === 1 ? paths[0]! : paths);
           return;
         }
         if (clicked === "copy-file") {
@@ -354,6 +392,9 @@ export default function FileBrowserPanel({
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
+  const notifySelectedFiles = useStableCallback((selectedPaths: readonly string[]) => {
+    onSelectedFilesChange?.(selectedFilePaths(selectedPaths, entryKindsRef.current).map(panelPath));
+  });
   const dragMention = createFileTreeDragMentionController({ mentionPath: panelPath });
   const { model } = useFileTree({
     composition: {
@@ -372,7 +413,9 @@ export default function FileBrowserPanel({
     icons: T3_PIERRE_ICONS,
     onSelectionChange: (selectedPaths) => {
       // Update drag selection even for reveals so subsequent drags cannot use stale paths.
+      selectedPathsRef.current = selectedPaths;
       dragMention.handleSelectionChange(selectedPaths);
+      notifySelectedFiles(selectedPaths);
       if (syncingSelectionRef.current) return;
       if (dragMention.isDragInProgress()) {
         return;

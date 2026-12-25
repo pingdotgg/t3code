@@ -49,7 +49,10 @@ vi.mock("~/fileContextMenu", () => ({
 }));
 const downloadFile = vi.fn();
 vi.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
-const contextMenuChoice = vi.hoisted(() => ({ value: null as string | null }));
+const contextMenuChoice = vi.hoisted(() => ({
+  value: null as string | null,
+  items: [] as Array<{ id: string; label?: string }>,
+}));
 vi.mock("~/localApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/localApi")>();
   return {
@@ -57,7 +60,14 @@ vi.mock("~/localApi", async (importOriginal) => {
     readLocalApi: () =>
       contextMenuChoice.value === null
         ? actual.readLocalApi()
-        : ({ contextMenu: { show: async () => contextMenuChoice.value } } as never),
+        : ({
+            contextMenu: {
+              show: async (items: Array<{ id: string; label?: string }>) => {
+                contextMenuChoice.items = items;
+                return contextMenuChoice.value;
+              },
+            },
+          } as never),
   };
 });
 vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
@@ -82,7 +92,13 @@ function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
 
 function chooseContextMenuItem(id: string): Disposable {
   contextMenuChoice.value = id;
-  return { [Symbol.dispose]: () => (contextMenuChoice.value = null) };
+  contextMenuChoice.items = [];
+  return {
+    [Symbol.dispose]: () => {
+      contextMenuChoice.value = null;
+      contextMenuChoice.items = [];
+    },
+  };
 }
 
 function openContextMenu(row: HTMLElement) {
@@ -304,5 +320,59 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
     expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
     await expect.element(search).toHaveValue("generated-");
+  });
+
+  it("reports and downloads all selected files while skipping directories", async () => {
+    using _listing = withDirectoryListing([
+      { path: "src", kind: "directory" },
+      { path: "a.txt", kind: "file" },
+      { path: "b.txt", kind: "file" },
+      { path: "c.txt", kind: "file" },
+    ]);
+    using _choice = chooseContextMenuItem("download");
+    downloadFile.mockClear();
+    const onSelectedFilesChange = vi.fn();
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files-multi")}
+        cwd="/repo-multi"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        onSelectedFilesChange={onSelectedFilesChange}
+        workspaceMutationId={null}
+      />,
+    );
+    await vi.waitFor(() => expect(findTreeRow("c.txt")).not.toBeNull());
+    const isMac = isMacPlatform(navigator.platform);
+    const mod = isMac ? { metaKey: true } : { ctrlKey: true };
+    const rowA = findTreeRow("a.txt")!;
+    const rowB = findTreeRow("b.txt")!;
+    const rowC = findTreeRow("c.txt")!;
+    const rowSrc = findTreeRow("src/")!;
+
+    rowA.click();
+    rowB.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, ...mod }));
+    rowSrc.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, ...mod }));
+    await vi.waitFor(() =>
+      expect(onSelectedFilesChange).toHaveBeenLastCalledWith(["a.txt", "b.txt"]),
+    );
+
+    openContextMenu(rowA);
+    await vi.waitFor(() =>
+      expect(downloadFile).toHaveBeenCalledWith("/repo-multi", ["a.txt", "b.txt"]),
+    );
+    expect(contextMenuChoice.items.find((entry) => entry.id === "download")?.label).toBe(
+      "Download 2 files",
+    );
+
+    // Right-clicking an unselected row downloads only that row.
+    downloadFile.mockClear();
+    openContextMenu(rowC);
+    await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-multi", "c.txt"));
+    expect(contextMenuChoice.items.find((entry) => entry.id === "download")?.label).toBe(
+      "Download",
+    );
   });
 });
