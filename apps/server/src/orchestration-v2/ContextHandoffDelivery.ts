@@ -2,6 +2,7 @@ import type { RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isCompactionCommandMessage,
   type OrchestrationV2ContextHandoff,
+  type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -89,23 +90,25 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
       coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
     }
-    const seen = new Set(input.alreadyDeliveredItemIds);
-    const messages = pending
-      .flatMap((handoff) => handoff.history?.messages ?? [])
-      .filter((message) => {
-        if (seen.has(message.itemId)) return false;
-        seen.add(message.itemId);
-        return true;
-      })
-      // Quoting breaks the command match, so classify first. A record stored without the flag may
-      // have lost its attachments, so it keeps its place as an instruction.
-      .map((message) => ({
-        ...message,
-        ...(isCompactionCommandMessage(message)
-          ? { compactionCommand: message.compactionCommand === true }
-          : {}),
-        text: quoteSlashCommands(message.text),
-      }));
+    // A provider switch and a fork merge can share one delivery budget.
+    const strategyByItem = new Map<string, OrchestrationV2ContextHandoff["strategy"]>();
+    const messages: Array<OrchestrationV2HistoricalMessage> = [];
+    for (const handoff of pending) {
+      for (const message of handoff.history?.messages ?? []) {
+        if (input.alreadyDeliveredItemIds.has(message.itemId) || strategyByItem.has(message.itemId))
+          continue;
+        strategyByItem.set(message.itemId, handoff.strategy);
+        // Quoting breaks the command match, so classify first. A record stored without the flag may
+        // have lost its attachments, so it keeps its place as an instruction.
+        messages.push({
+          ...message,
+          ...(isCompactionCommandMessage(message)
+            ? { compactionCommand: message.compactionCommand === true }
+            : {}),
+          text: quoteSlashCommands(message.text),
+        });
+      }
+    }
     const oldContext = quoteSlashCommands(
       pending
         .filter((handoff) => handoff.history === undefined)
@@ -119,6 +122,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     const selected = selectHistory({
       messages,
       coverage: fullCoverage,
+      deferErrorCopies: ({ itemId }) => {
+        const strategy = strategyByItem.get(itemId);
+        return strategy === "full_thread_summary" || strategy === "delta_since_target_last_seen";
+      },
       omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,
