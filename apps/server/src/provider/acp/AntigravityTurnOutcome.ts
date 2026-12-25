@@ -437,30 +437,6 @@ const BLANK_REPLY = {
 
 const conversationSegments = ["antigravity-acp", "conversations"];
 
-/**
- * Whether the session log now ends in an error that the turn's failure will name. An error the
- * failure can only describe generically does not count: agy's own message is then the only detail.
- */
-export const antigravityEndsInNamedError = Effect.fn("AntigravityTurnOutcome.endsInNamedError")(
-  function* (profileDirectory: string, sessionId: string) {
-    if (!NATIVE_SESSION_ID.test(sessionId)) return false;
-    const database = yield* Effect.tryPromise({
-      try: async () => {
-        const root = await antigravityProfileRoot(profileDirectory);
-        return root === undefined
-          ? undefined
-          : antigravityManagedPath(root, [...conversationSegments, `${sessionId}.db`], "file");
-      },
-      catch: sessionLogError,
-    });
-    if (database === undefined) return false;
-    const step = yield* readSteps(database.path, lastStepAfter(-1, -1, false));
-    const outcome = turnFailure("end_turn", step, undefined);
-    return outcome !== undefined && outcome.failure.code != null;
-  },
-  Effect.orElseSucceed(() => false),
-);
-
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
@@ -538,7 +514,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         turnBaseline.identity.ino === before.identity.ino))
       ? turnBaseline.startIndex
       : startIndex;
-  const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
+  const readOutcome: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
     options?: { readonly retired?: boolean },
   ) {
@@ -571,6 +547,21 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     if (retired) return step?.plannerFinal === true ? ("completed" as const) : undefined;
     return step?.blankReply === true && result.stopReason === "end_turn" ? BLANK_REPLY : undefined;
   });
+  // The adapter and the turn both ask about the same response; the log is read once for it.
+  let answered:
+    | {
+        readonly result: EffectAcpSchema.PromptResponse;
+        readonly outcome: Effect.Success<ReturnType<PromptOutcomeCheck>>;
+      }
+    | undefined;
+  const check: PromptOutcomeCheck = (result, options) =>
+    Effect.suspend(() =>
+      answered?.result === result
+        ? Effect.succeed(answered.outcome)
+        : readOutcome(result, options).pipe(
+            Effect.tap((outcome) => Effect.sync(() => (answered = { result, outcome }))),
+          ),
+    );
   promptBaselines.set(check, {
     root: before.root,
     sessionId,

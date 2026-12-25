@@ -44,10 +44,7 @@ import {
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
-import {
-  antigravityEndsInNamedError,
-  watchAntigravityPromptOutcome,
-} from "../../provider/acp/AntigravityTurnOutcome.ts";
+import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -93,6 +90,19 @@ const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
   "tool_call_update",
   "plan",
 ]);
+
+// agy answers the prompt within milliseconds of its error message; a silent prompt must not hide text.
+const ANTIGRAVITY_ERROR_MESSAGE_HOLD = "2 seconds";
+
+type AntigravityOutcomeCheck = Effect.Success<ReturnType<typeof watchAntigravityPromptOutcome>>;
+type AntigravityOutcome = Effect.Success<ReturnType<AntigravityOutcomeCheck>>;
+
+/** A failure without a code is generic, so agy's own message is then the only detail. */
+const namesError = (outcome: AntigravityOutcome) =>
+  outcome !== undefined &&
+  outcome !== "completed" &&
+  !("blankReply" in outcome) &&
+  outcome.failure.code != null;
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
 export type AntigravityAdapterRuntimeInput = Omit<
@@ -194,6 +204,8 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
+  // The running prompt's outcome check, by native session.
+  const outcomeChecks = new Map<string, AntigravityOutcomeCheck>();
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -226,18 +238,28 @@ export function makeAntigravityAcpAdapterFlavor(
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
       let openPrompts = 0;
-      // agy's chat copy of the error that the open prompt is about to fail with.
-      let heldError: Parameters<Parameters<typeof runtime.handleSessionUpdate>[0]>[0] | undefined;
-      const failsWithNamedError = (sessionId: string) =>
-        profileDirectory === undefined
-          ? Effect.succeed(false)
-          : antigravityEndsInNamedError(profileDirectory, sessionId);
-      const releaseHeldError = Effect.suspend(() => {
-        const held = heldError;
-        heldError = undefined;
-        return held === undefined || projectUpdate === undefined
-          ? Effect.void
-          : projectUpdate(held);
+      let promptSessionId: string | undefined;
+      // agy's chat copy of an error, then what followed it, until the prompt's outcome is known.
+      let held: Array<Parameters<NonNullable<typeof projectUpdate>>[0]> | undefined;
+      const releaseHeld = (withoutMessage = false) =>
+        Effect.suspend(() => {
+          const pending = withoutMessage ? held?.slice(1) : held;
+          held = undefined;
+          return Effect.forEach(pending ?? [], (update) => projectUpdate?.(update) ?? Effect.void, {
+            discard: true,
+          });
+        });
+      const settleHeld = Effect.fnUntraced(function* (
+        result?: Effect.Success<ReturnType<typeof runtime.prompt>>,
+      ) {
+        if (held === undefined || openPrompts > 1) return;
+        const check = outcomeChecks.get(held[0]!.sessionId);
+        const named =
+          result !== undefined &&
+          result.stopReason !== "cancelled" &&
+          check !== undefined &&
+          namesError(yield* check(result));
+        yield* updates.withPermit(releaseHeld(named));
       });
       const prompt: typeof runtime.prompt = (...args) =>
         Effect.suspend(() => {
@@ -250,19 +272,14 @@ export function makeAntigravityAcpAdapterFlavor(
                 Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               ),
           }),
-          Effect.tap(() =>
-            heldError === undefined || openPrompts > 1
-              ? Effect.void
-              : failsWithNamedError(heldError.sessionId).pipe(
-                  Effect.flatMap((fails) =>
-                    fails ? Effect.void : updates.withPermit(releaseHeldError),
-                  ),
-                ),
-          ),
+          Effect.tap(settleHeld),
+          Effect.tapError(() => settleHeld()),
           Effect.ensuring(
             Effect.sync(() => {
               openPrompts -= 1;
-              if (openPrompts === 0) heldError = undefined;
+              if (openPrompts > 0) return;
+              held = undefined;
+              if (promptSessionId !== undefined) outcomeChecks.delete(promptSessionId);
             }),
           ),
         );
@@ -374,22 +391,32 @@ export function makeAntigravityAcpAdapterFlavor(
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           const project = Effect.fnUntraced(function* (update: Parameters<typeof handler>[0]) {
-            if (
-              heldError !== undefined &&
-              ANTIGRAVITY_PROMPT_ACTIVITY.has(update.update.sessionUpdate)
-            ) {
-              yield* releaseHeldError;
+            if (held !== undefined) {
+              if (!ANTIGRAVITY_PROMPT_ACTIVITY.has(update.update.sessionUpdate)) {
+                held.push(update);
+                return;
+              }
+              yield* releaseHeld();
             }
+            if (outcomeChecks.has(update.sessionId)) promptSessionId = update.sessionId;
             // Without an open prompt no turn failure follows, so the message is the only report.
             if (
-              openPrompts > 0 &&
-              mayBeAntigravityErrorMessage(update.update) &&
-              (yield* failsWithNamedError(update.sessionId))
+              openPrompts === 0 ||
+              promptSessionId !== update.sessionId ||
+              !mayBeAntigravityErrorMessage(update.update)
             ) {
-              if (openPrompts > 0) heldError = update;
-              return;
+              return yield* handler(update);
             }
-            yield* handler(update);
+            const holding = [update];
+            held = holding;
+            yield* Effect.sleep(ANTIGRAVITY_ERROR_MESSAGE_HOLD).pipe(
+              Effect.andThen(
+                updates.withPermit(
+                  Effect.suspend(() => (held === holding ? releaseHeld() : Effect.void)),
+                ),
+              ),
+              Effect.forkIn(scope),
+            );
           });
           return runtime.handleSessionUpdate((notification) => {
             const started =
@@ -555,7 +582,9 @@ export function makeAntigravityAcpAdapterFlavor(
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart).pipe(
+              Effect.tap((check) => Effect.sync(() => outcomeChecks.set(sessionId, check))),
+            ),
           subagentsOutlivingPrompt: ({
             sessionId,
             nativeTaskIds,

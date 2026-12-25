@@ -1455,6 +1455,54 @@ describe("AntigravityAdapter provider errors", () => {
       assert.equal(texts.at(-1), recovers ? `${message}Found it.` : message);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("keeps a warning message that only an earlier turn's error could explain", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-error-earlier-");
+      yield* profile.appendStep(14, 3, "Look it up.");
+      yield* profile.appendStep(17, 3, "INVALID_ARGUMENT (code 400): Bad request.");
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            ctrl.emitSessionUpdate(u.msg("⚠ Something else.")).pipe(Effect.as(END_TURN)),
+        },
+      });
+      const { terminal } = yield* agy.thread.turn("Try again.");
+      assert.equal(terminal.status, "completed");
+      const texts = agy.harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) => (turnItem.type === "assistant_message" ? [turnItem.text] : []));
+      assert.equal(texts.at(-1), "⚠ Something else.");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("shows a warning message while its prompt stays open", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-error-open-");
+      const sent = yield* Deferred.make<void>();
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: (_p, _o, ctrl) =>
+            ctrl
+              .emitSessionUpdate(u.msg("⚠ This may take a while."))
+              .pipe(
+                Effect.andThen(Deferred.succeed(sent, undefined)),
+                Effect.andThen(Effect.never),
+              ),
+        },
+      });
+      yield* agy.thread.startTurn("Go.");
+      yield* Deferred.await(sent);
+      yield* TestClock.adjust("2 seconds");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        ({ turnItem }) =>
+          turnItem.type === "assistant_message" && turnItem.text === "⚠ This may take a while.",
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter html_render pages", () => {
