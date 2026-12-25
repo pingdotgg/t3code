@@ -1,5 +1,11 @@
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
+import {
+  type AttachmentAddition,
+  insertInAddedOrder,
+} from "@t3tools/client-runtime/state/attachments";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
 
@@ -53,7 +59,11 @@ import {
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
-import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
+import {
+  assistantCitationDraftWithinLimit,
+  createComposerContextHistory,
+  referencedComposerContext,
+} from "../lib/composerContext";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
@@ -79,6 +89,8 @@ import { appAtomRegistry } from "./atom-registry";
 import {
   abortComposerDraftOperations,
   abortComposerDraftOperationsWhere,
+  hasComposerAttachmentImports,
+  moveComposerAttachmentImports,
 } from "./composerDraftOperations";
 import {
   isNewTaskDraftKey,
@@ -451,6 +463,7 @@ export function insertComposerDraftContext(
     attachments?: ReadonlyArray<DraftComposerAttachment>;
   },
   target?: ComposerDraftInsertion,
+  addition?: AttachmentAddition,
 ): boolean {
   let inserted = false;
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
@@ -465,7 +478,7 @@ export function insertComposerDraftContext(
       return current;
     const nextDraft = draftWithInsertedContext(
       draftKey,
-      { ...draft, attachments: [...draft.attachments, ...attachments] },
+      { ...draft, attachments: insertInAddedOrder(draft.attachments, attachments, addition) },
       content,
       target,
     );
@@ -1626,6 +1639,16 @@ export function setComposerDraftText(draftKey: string, value: string): void {
   scheduleUnusedComposerAttachmentCleanup(removed);
 }
 
+export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {
+  const target = captureComposerDraftInsertion(draftKey);
+  const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
+  const value = `${prefix}${serializeAssistantCitation(citation)} `;
+  const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
+  if (!assistantCitationDraftWithinLimit(text)) return false;
+  insertComposerDraftText(draftKey, value, target);
+  return true;
+}
+
 export function insertComposerDraftText(
   draftKey: string,
   value: string,
@@ -1677,6 +1700,8 @@ export function appendComposerDraftAttachments(
     readonly maxAttachments?: number | ((retained: ComposerDraft) => number);
     /** Leaves the draft unchanged unless every attachment is accepted. */
     readonly allOrNothing?: boolean;
+    /** The work that prepared them, when it took time: keeps them in the order they were added. */
+    readonly addition?: AttachmentAddition;
   },
 ): number {
   if (incoming.length === 0) {
@@ -1741,7 +1766,10 @@ export function appendComposerDraftAttachments(
     if (accepted.length === 0 || (options?.allOrNothing && rejected.length > 0)) {
       return current;
     }
-    let draft = { ...existing, attachments: [...existing.attachments, ...accepted] };
+    let draft = {
+      ...existing,
+      attachments: insertInAddedOrder(existing.attachments, accepted, options?.addition),
+    };
     const referenced = accepted.filter(needsReference);
     if (referenced.length > 0) {
       const records = referenced.map((attachment) => attachmentContextRecord(attachment));
@@ -1972,12 +2000,18 @@ export const unsentComposerDraftKeysAtom = Atom.map(composerDraftsAtom, (drafts)
  * attachment uploaded to `from`'s machine uploads again when sent from `to`.
  */
 export function moveComposerDraftContent(from: string, to: string): void {
+  const existing = getComposerDraftSnapshot(to);
+  if (
+    existing.text.length > 0 ||
+    existing.attachments.length > 0 ||
+    hasComposerAttachmentImports(to)
+  ) {
+    return;
+  }
   updateComposerDrafts((current) => {
     const source = current[from];
     const destination = normalizeDraft(current[to]);
-    if (!source || destination.text.length > 0 || destination.attachments.length > 0) {
-      return current;
-    }
+    if (!source) return current;
     const moved = withComposerDraft(current, to, {
       ...destination,
       text: source.text,
@@ -1986,6 +2020,7 @@ export function moveComposerDraftContent(from: string, to: string): void {
     });
     return clearComposerDraftContentState(moved, from);
   });
+  moveComposerAttachmentImports(from, to);
 }
 
 export function clearComposerDraftContentState(

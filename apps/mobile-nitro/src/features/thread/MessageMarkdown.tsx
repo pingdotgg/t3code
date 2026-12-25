@@ -817,6 +817,7 @@ interface InlineAssetEntry {
  * Resolves signed server URLs and rewrites those destinations before handing the markdown to native.
  */
 function InlineResolvedMarkdown(props: {
+  readonly mathScrollKey: string | undefined;
   readonly text: string;
   readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
@@ -866,6 +867,7 @@ function InlineResolvedMarkdown(props: {
       ))}
       <Markdown
         text={rewrittenText}
+        mathScrollKey={props.mathScrollKey}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}
@@ -1166,9 +1168,19 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [threadRef, mediaContext, mediaSizes, gallery, onLinkPress],
   );
 
+  const sourceItemId = props.reply?.sourceItemId;
+  const sourceThreadId = props.reply?.sourceThreadId;
+  const mathScrollKey = useMemo(
+    () =>
+      Platform.OS === "android" && sourceItemId
+        ? JSON.stringify([threadRef.environmentId, sourceThreadId, sourceItemId])
+        : undefined,
+    [threadRef.environmentId, sourceThreadId, sourceItemId],
+  );
   if (inlineAssets.length > 0) {
     return (
       <InlineResolvedMarkdown
+        mathScrollKey={mathScrollKey}
         text={videoLinks?.text ?? text}
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
@@ -1188,6 +1200,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   return (
     <Markdown
+      mathScrollKey={mathScrollKey}
       text={videoLinks?.text ?? text}
       streaming={props.streaming}
       onLinkPress={openInlineLink}

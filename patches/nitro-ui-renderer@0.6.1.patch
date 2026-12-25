@@ -826,7 +826,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..341db58136c8a3df845111afbf32a63cf906b818 100644
+index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..5cb755b2063670fc3fa5acd1815505d870942422 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,27 @@
@@ -1065,7 +1065,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..341db58136c8a3df845111afbf32a63c
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
      nativeSnapshot.appendSections([0])
      let animated: Bool
-@@ -174,30 +237,444 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -174,30 +237,445 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = renderer
        onApplied = completion
        animated = shouldAnimate
@@ -1111,9 +1111,10 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..341db58136c8a3df845111afbf32a63c
 +  private var pinnedToEnd = false
 +  public var isPinnedToEnd: Bool { anchorsToEnd && pinnedToEnd }
 +
-+  /// Tracks whether the user left the end; programmatic offsets (ours, UIKit's) don't count.
++  /// Tracks whether the user left the end; programmatic offsets (ours, UIKit's) don't count. Nor does a
++  /// finger that rests without dragging: a reply streaming in under it grows the content, not the scroll.
 +  private func updatePinnedFromScroll() {
-+    guard anchorsToEnd, isTracking || isDragging || isDecelerating else { return }
++    guard anchorsToEnd, isDragging || isDecelerating else { return }
 +    pinnedToEnd = contentOffset.y >= endOffset - 4
 +  }
 +
@@ -1520,7 +1521,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..341db58136c8a3df845111afbf32a63c
      layoutIfNeeded()
    }
  
-@@ -205,19 +682,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -205,19 +683,14 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1547,7 +1548,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..341db58136c8a3df845111afbf32a63c
      }
    }
  
-@@ -227,9 +699,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -227,9 +700,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1561,7 +1562,7 @@ index 2cff4bcb5a48e0c54830fad217fa65b1406efdaa..341db58136c8a3df845111afbf32a63c
      }
      let completion = onApplied
      onApplied = nil
-@@ -267,14 +743,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -267,14 +744,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
