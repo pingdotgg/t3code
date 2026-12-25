@@ -528,7 +528,7 @@ const launchesThread = McpToolAccess.startsThreads(
         const requestedSelection = input.modelSelection;
         const { instanceId, model } = requestedSelection;
         const registry = yield* ProviderRegistry.ProviderRegistry;
-        // The thread runs in this folder, whose own provider config can add models.
+        // The thread runs in this folder, whose own provider config can add models and options.
         const cwd =
           workspaceStrategy?.type === "existing_worktree"
             ? workspaceStrategy.worktreePath
@@ -582,7 +582,7 @@ const launchesThread = McpToolAccess.startsThreads(
           ? checked
           : checked.pipe(
               Effect.catchIf(
-                (error) => error.code === "model_unavailable",
+                (error) => error.code === "model_unavailable" || error.code === "invalid_request",
                 () =>
                   Project.ProjectService.pipe(
                     Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
