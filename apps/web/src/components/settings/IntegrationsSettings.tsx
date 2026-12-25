@@ -56,7 +56,7 @@ import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
 import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { cn, randomUUID } from "~/lib/utils";
-import { useEnvironments } from "~/state/environments";
+import { useEnvironment, useEnvironments } from "~/state/environments";
 import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { deviceEnvironment, useDeviceState } from "~/state/device";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -1200,8 +1200,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   const { environments, isReady: environmentsReady } = useEnvironments();
   // Cookie import runs on this computer: the primary, or the service sharing the app's T3 home.
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
-  const localEnvironment =
-    environments.find((environment) => environment.environmentId === localEnvironmentId) ?? null;
+  const localEnvironment = useEnvironment(localEnvironmentId);
   const messages = useMessages();
   const cookieImportDenial = managedCapabilityDenial(
     useManagedPolicy(localEnvironmentId),
