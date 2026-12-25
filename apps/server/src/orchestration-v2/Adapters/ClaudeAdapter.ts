@@ -16420,16 +16420,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     maxBytes === CLAUDE_TRANSCRIPT_SMALL_TAIL_BYTES &&
                     Option.getOrUndefined(bytes)?.length !== maxBytes
                   ) {
-                    return { lines: [], wholeFile: false };
+                    return { lines: [], wholeFile: false, endsMidLine: false };
                   }
                   const lines = (
                     Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : ""
                   ).split("\n");
                   // The last piece is empty or a line Claude is still writing; a cut tail starts
                   // mid-line.
-                  lines.pop();
+                  const endsMidLine = lines.pop() !== "";
                   if (start > 0) lines.shift();
-                  return { lines, wholeFile: start === 0 };
+                  return { lines, wholeFile: start === 0, endsMidLine };
                 }),
               );
             for (const maxBytes of [
@@ -16439,6 +16439,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ]) {
               const tail = yield* readTail(maxBytes);
               const missed = claudeTranscriptHasUnseenMessages(tail.lines, known);
+              // The line still being written can be a later message.
+              if (missed === false && tail.endsMidLine) return undefined;
               if (missed !== undefined) return missed;
               if (tail.wholeFile) break;
             }
