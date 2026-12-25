@@ -929,6 +929,8 @@
   "f35ed412353e4761": "环境未响应 PR 请求。",
   "fbd8f6c6e68baa18": "环境已被移除。",
   "d08ccb18ce9f350f": "环境 HTTP 连接尚未就绪。",
+  "50d31269a6969c91": [["label"], " 正在使用默认设置"],
+  "81ecb8b6f69dfc9a": ["T3 Code 无法使用 ", ["path"], "，在修复此文件之前无法保存更改。", ["reason"]],
   "bc5b3e98befaf0e5": ["环境 ", ["environmentId"], " 已离线。"],
   "a73d2c3ed489108b": ["环境 ", ["environmentId"], " 已被阻止。"],
   "c1600e511e771dce": ["环境 ", ["environmentId"], " 未连接。"],

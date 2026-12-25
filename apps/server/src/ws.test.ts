@@ -4672,6 +4672,8 @@ it.effect("subscribeServerConfig reports a settings.json the server rejected", (
     const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
     const services = Layer.mergeAll(
       layerServerConfigRpcServices("rejected-settings-test"),
+      // The shared sources keep settings in memory; this test needs the ones read from disk.
+      ServerSettings.layer,
       overrideService(ProviderRegistry.ProviderRegistry, {
         getProviders: Effect.succeed([]),
         streamChanges: Stream.never,
@@ -4707,6 +4709,10 @@ it.effect("subscribeServerConfig reports a settings.json the server rejected", (
     if (snapshot.type !== "snapshot") return;
     assert.isFalse(snapshot.config.settings.defaultAutoPull);
     assert.isNotEmpty(snapshot.config.issues);
+    assert.deepInclude(snapshot.config.issues[0], {
+      kind: "settings.rejected-file",
+      path: settingsPath,
+    });
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );

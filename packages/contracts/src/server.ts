@@ -57,11 +57,27 @@ const KeybindingsInvalidEntryIssue = Schema.Struct({
   index: Schema.Number,
 });
 
+const SettingsRejectedFileIssue = Schema.Struct({
+  kind: Schema.Literal("settings.rejected-file"),
+  message: TrimmedNonEmptyString,
+  path: TrimmedNonEmptyString,
+});
+
 export const ServerConfigIssue = Schema.Union([
   KeybindingsMalformedConfigIssue,
   KeybindingsInvalidEntryIssue,
+  SettingsRejectedFileIssue,
 ]);
 export type ServerConfigIssue = typeof ServerConfigIssue.Type;
+
+/** A push names the issues of its own file only, so the other file's issues stay. */
+export function replaceServerConfigIssues(
+  current: ReadonlyArray<ServerConfigIssue>,
+  file: "keybindings" | "settings",
+  next: ReadonlyArray<ServerConfigIssue>,
+): ReadonlyArray<ServerConfigIssue> {
+  return [...current.filter((issue) => !issue.kind.startsWith(`${file}.`)), ...next];
+}
 
 const ServerConfigIssues = ForwardCompatibleArray(ServerConfigIssue);
 
@@ -1398,8 +1414,12 @@ const TelemetryStatusPush = {
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
 };
 
+/** What is wrong with the settings file now. Older servers send none. */
+const SettingsIssuesPush = { issues: Schema.optionalKey(ServerConfigIssues) };
+
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettingsFullWire,
+  ...SettingsIssuesPush,
   ...TelemetryStatusPush,
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
@@ -1567,7 +1587,11 @@ export type ServerConfigStreamSettingsUpdatedEvent =
 export const ServerConfigStreamSettingsPatchedEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("settingsPatched"),
-  payload: Schema.Struct({ ...ServerSettingsWirePatch.fields, ...TelemetryStatusPush }),
+  payload: Schema.Struct({
+    ...ServerSettingsWirePatch.fields,
+    ...SettingsIssuesPush,
+    ...TelemetryStatusPush,
+  }),
 });
 export type ServerConfigStreamSettingsPatchedEvent =
   typeof ServerConfigStreamSettingsPatchedEvent.Type;

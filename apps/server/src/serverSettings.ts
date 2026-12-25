@@ -25,6 +25,7 @@ import {
   withIdleCompaction,
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import type { ServerConfigIssue } from "@t3tools/contracts/server";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -408,6 +409,9 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Why the loaded settings are defaults: empty unless the settings file was rejected. */
+    readonly getConfigIssues: Effect.Effect<ReadonlyArray<ServerConfigIssue>>;
+
     readonly updateSettings: (
       patch: ServerSettingsPatch,
       guard?: (current: ServerSettings) => boolean,
@@ -491,6 +495,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    getConfigIssues: Effect.succeed([]),
     updateSettings: (patch, guard) =>
       updateTestSettings(
         (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
@@ -594,6 +599,9 @@ type ServerSettingsFileReport =
       readonly skippedProviderInstanceIds: ReadonlyArray<string>;
     };
 
+const rejectionReason = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
 /** Report read errors, rejected settings and skipped provider instances. A missing file is normal. */
 export const readServerSettingsFileReport = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
@@ -607,11 +615,10 @@ export const readServerSettingsFileReport = Effect.gen(function* () {
   }
   const { failure, skippedProviderInstances } = decodeSettingsFile(raw.success, managed);
   if (failure !== undefined) {
-    const squashed = Cause.squash(failure);
     return Option.some<ServerSettingsFileReport>({
       _tag: "Rejected",
       settingsPath,
-      reason: squashed instanceof Error ? squashed.message : String(squashed),
+      reason: rejectionReason(Cause.squash(failure)),
     });
   }
   if (skippedProviderInstances.ids.length > 0) {
@@ -1470,6 +1477,18 @@ const make = Effect.gen(function* () {
   const getSettingsFromCache = Cache.get(settingsCache, cacheKey).pipe(
     Effect.map((loaded) => loaded.settings),
   );
+  const getConfigIssues = Cache.get(settingsCache, cacheKey).pipe(
+    Effect.map(({ parseFailure }): ReadonlyArray<ServerConfigIssue> =>
+      Option.match(parseFailure, {
+        onNone: () => [],
+        onSome: (error) => [
+          { kind: "settings.rejected-file", path: settingsPath, message: rejectionReason(error) },
+        ],
+      }),
+    ),
+    // A file that cannot be read fails `getSettings`, which reports it.
+    Effect.orElseSucceed(() => []),
+  );
   const reloadSettings = Cache.invalidate(settingsCache, cacheKey).pipe(
     Effect.andThen(Cache.get(settingsCache, cacheKey)),
   );
@@ -2012,6 +2031,7 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    getConfigIssues,
     updateSettings: (patch, guard) =>
       updateAndPersistSettings(
         patch,

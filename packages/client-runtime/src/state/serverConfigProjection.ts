@@ -5,6 +5,7 @@ import {
   applyUsageLimitSourceCheckStamps,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
+  replaceServerConfigIssues,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts/server";
@@ -192,7 +193,7 @@ export function expandServerConfigStreamEvent(
     }
     case "settingsPatched": {
       if (currentConfig === undefined) return event;
-      const { set, reset, ...telemetryStatus } = event.payload;
+      const { set, reset, ...rest } = event.payload;
       return {
         version: 1,
         type: "settingsUpdated",
@@ -201,7 +202,7 @@ export function expandServerConfigStreamEvent(
             set,
             ...(reset === undefined ? {} : { reset }),
           }),
-          ...telemetryStatus,
+          ...rest,
         },
       };
     }
@@ -253,7 +254,11 @@ export function applyServerConfigProjection(
         config: {
           ...projection.config,
           keybindings: reuseUnchanged(projection.config.keybindings, event.payload.keybindings),
-          issues: event.payload.issues,
+          issues: replaceServerConfigIssues(
+            projection.config.issues,
+            "keybindings",
+            event.payload.issues,
+          ),
         },
         latestEvent: event,
         source: "live",
@@ -277,7 +282,14 @@ export function applyServerConfigProjection(
       });
     case "settingsUpdated":
       return Option.map(current, (projection) => {
-        const { telemetry, relayTracingAllowed } = event.payload;
+        const { telemetry, relayTracingAllowed, issues: settingsIssues } = event.payload;
+        const issues =
+          settingsIssues === undefined
+            ? projection.config.issues
+            : reuseUnchanged(
+                projection.config.issues,
+                replaceServerConfigIssues(projection.config.issues, "settings", settingsIssues),
+              );
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
         // A host sends its telemetry status with the push when the status changed.
         const observability = reuseUnchanged(projection.config.observability, {
@@ -288,9 +300,10 @@ export function applyServerConfigProjection(
         return {
           config:
             settings === projection.config.settings &&
+            issues === projection.config.issues &&
             observability === projection.config.observability
               ? projection.config
-              : { ...projection.config, settings, observability },
+              : { ...projection.config, settings, issues, observability },
           latestEvent: event,
           source: "live",
         };

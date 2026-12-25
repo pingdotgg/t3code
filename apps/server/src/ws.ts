@@ -111,6 +111,7 @@ import {
   type ServerLifecycleStreamEvent,
   type ServerProvider,
   compactProviderModelCapabilities,
+  replaceServerConfigIssues,
   serverConfigSnapshotDigest,
   serverConfigSnapshotUnchangedEvent,
   serverProviderCheckStamps,
@@ -566,15 +567,22 @@ const withLateConfigDiscovery = <E, R>(
             const next = { ...current, scratchWorkspaceRoot: event.root };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
-          case "keybindingsUpdated":
-            return [{ ...current, ...event.payload }, [event]];
+          case "keybindingsUpdated": {
+            const issues = replaceServerConfigIssues(
+              current.issues,
+              "keybindings",
+              event.payload.issues,
+            );
+            return [{ ...current, ...event.payload, issues }, [event]];
+          }
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const { settings, ...telemetryStatus } = event.event.payload;
+            const { settings, issues = [], ...telemetryStatus } = event.event.payload;
             const updated = {
               ...current,
               settings,
+              issues: replaceServerConfigIssues(current.issues, "settings", issues),
               observability: { ...current.observability, ...telemetryStatus },
             };
             if (event.label === current.environment.label) return [updated, [event.event]];
@@ -2381,6 +2389,7 @@ export const layerServerConfigWsRpc = (options: {
           keybindingsConfig,
           currentProviders,
           currentSettings,
+          settingsIssues,
           environment,
           auth,
           scratchWorkspaceRoot,
@@ -2398,6 +2407,7 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
+            settingsIssues: serverSettings.getConfigIssues,
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
@@ -2451,7 +2461,7 @@ export const layerServerConfigWsRpc = (options: {
           homeDirectory: yield* HostProcess.HomeDirectory,
           keybindingsConfigPath: config.keybindingsConfigPath,
           keybindings: keybindingsConfig.keybindings,
-          issues: keybindingsConfig.issues,
+          issues: [...keybindingsConfig.issues, ...settingsIssues],
           providers,
           ...discovery,
           observability: {
@@ -2857,6 +2867,12 @@ export const layerServerConfigWsRpc = (options: {
                 ),
                 telemetryUpdates,
               ).pipe(
+                Stream.mapEffect(({ settings, extra }) =>
+                  Effect.map(serverSettings.getConfigIssues, (issues) => ({
+                    settings,
+                    extra: { ...extra, issues },
+                  })),
+                ),
                 Stream.map(({ settings, extra }) => ({
                   version: 1 as const,
                   type: "settingsUpdated" as const,

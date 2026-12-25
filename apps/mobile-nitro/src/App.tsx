@@ -22,6 +22,7 @@ import squircleDotFillIcon from "./ui/icons/pierre/squircle-dot-fill.svg";
 import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
 import { installStoreUpdateChecks } from "./features/appStore/storeUpdate.ts";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
+import { installRejectedSettingsFileNotice } from "./features/connection/rejectedSettingsFileNotice.ts";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
@@ -180,10 +181,12 @@ export function App() {
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
     const stopStoreUpdateChecks = installStoreUpdateChecks();
+    const stopRejectedSettingsFileNotice = installRejectedSettingsFileNotice();
     return () => {
       stopMovedThreadDrafts();
       stopIdleThreadPages();
       stopStoreUpdateChecks();
+      stopRejectedSettingsFileNotice();
       stopDraftFlush();
       stopAgentRowLayout();
       stopShortcuts();

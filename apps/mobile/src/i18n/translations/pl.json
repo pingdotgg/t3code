@@ -4407,6 +4407,8 @@
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
   "d08ccb18ce9f350f": "Połączenie HTTP środowiska nie jest gotowe.",
+  "50d31269a6969c91": [["label"], " używa ustawień domyślnych"],
+  "81ecb8b6f69dfc9a": ["T3 Code nie może użyć pliku ", ["path"], " ani zapisać zmian, dopóki ten plik nie zostanie naprawiony. ", ["reason"]],
   "bc5b3e98befaf0e5": ["Środowisko ", ["environmentId"], " jest offline."],
   "a73d2c3ed489108b": ["Środowisko ", ["environmentId"], " jest zablokowane."],
   "c1600e511e771dce": ["Środowisko ", ["environmentId"], " nie jest połączone."],

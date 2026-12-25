@@ -1023,6 +1023,8 @@
   "f35ed412353e4761": "El entorno no respondió a la solicitud de la PR.",
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",
   "d08ccb18ce9f350f": "La conexión HTTP del entorno no está lista.",
+  "50d31269a6969c91": [["label"], " está usando la configuración predeterminada"],
+  "81ecb8b6f69dfc9a": ["T3 Code no puede usar ", ["path"], " ni guardar cambios hasta que se corrija este archivo. ", ["reason"]],
   "bc5b3e98befaf0e5": ["El entorno ", ["environmentId"], " está sin conexión."],
   "a73d2c3ed489108b": ["El entorno ", ["environmentId"], " está bloqueado."],
   "c1600e511e771dce": ["El entorno ", ["environmentId"], " no está conectado."],

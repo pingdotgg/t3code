@@ -159,6 +159,7 @@
     "./state/thread-stream": "./src/state/threadStream.ts",
     "./state/thread-history-merge": "./src/state/threadHistoryMerge.ts",
     "./state/orchestration-v2-projection": "./src/state/orchestrationV2Projection.ts",
+    "./state/rejected-settings-files": "./src/state/rejectedSettingsFiles.ts",
     "./state/presentation": "./src/state/presentation.ts",
     "./state/device": "./src/state/device.ts",
     "./state/deviceHubAccess": "./src/state/deviceHubAccess.ts",

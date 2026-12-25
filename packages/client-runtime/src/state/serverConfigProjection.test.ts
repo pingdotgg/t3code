@@ -317,6 +317,59 @@ describe("applyServerConfigProjection compact wire events", () => {
   });
 });
 
+describe("applyServerConfigProjection issues", () => {
+  it("replaces only the issues of the file a push is about", () => {
+    const keybindingsIssue = {
+      kind: "keybindings.malformed-config" as const,
+      message: "Bad keybindings",
+    };
+    const settingsIssue = {
+      kind: "settings.rejected-file" as const,
+      message: "Bad settings",
+      path: "/data/settings.json",
+    };
+    const settings = DEFAULT_SERVER_SETTINGS;
+    const apply = (
+      current: ReturnType<typeof applyServerConfigProjection>,
+      event: ServerConfigStreamEvent,
+    ) => applyServerConfigProjection(current, event);
+    const issues = (current: ReturnType<typeof applyServerConfigProjection>) =>
+      Option.getOrThrow(current).config.issues;
+
+    const initial = apply(Option.none(), {
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { capabilities: {} },
+        keybindings: [],
+        issues: [keybindingsIssue],
+        providers: [],
+        settings,
+      } as unknown as ServerConfig,
+    });
+    const broken = apply(initial, {
+      version: 1,
+      type: "settingsPatched",
+      payload: { ...diffServerSettingsWire(settings, settings), issues: [settingsIssue] },
+    });
+    expect(issues(broken)).toEqual([keybindingsIssue, settingsIssue]);
+
+    const keybindingsFixed = apply(broken, {
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: { keybindings: [], issues: [] },
+    });
+    expect(issues(keybindingsFixed)).toEqual([settingsIssue]);
+
+    const settingsFixed = apply(keybindingsFixed, {
+      version: 1,
+      type: "settingsUpdated",
+      payload: { settings, issues: [] },
+    });
+    expect(issues(settingsFixed)).toEqual([]);
+  });
+});
+
 describe("applyServerConfigProjection discoveryUpdated", () => {
   it("merges discovery fields without disturbing unrelated config sections and clears stale reveal fields", () => {
     const providers = [{ instanceId: "claude" }] as unknown as ServerConfig["providers"];
