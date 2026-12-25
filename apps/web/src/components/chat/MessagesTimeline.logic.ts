@@ -81,7 +81,7 @@ import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentatio
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
@@ -1543,7 +1543,7 @@ function deriveTurnFolds(input: {
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
     const { resolve } = input;
-    const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
+    const duration = elapsedMs !== null ? formatWholeSecondsDuration(elapsedMs, resolve) : null;
     const label = isStoppedTurn
       ? duration
         ? resolve(msg("You stopped after {duration}", { duration }))
@@ -1589,7 +1589,9 @@ function deriveTurnFolds(input: {
         label:
           segmentMs !== null
             ? resolve(
-                msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
+                msg("Continued for {duration}", {
+                  duration: formatWholeSecondsDuration(segmentMs, resolve),
+                }),
               )
             : resolve(msg("Continued")),
       });

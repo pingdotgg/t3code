@@ -8,7 +8,7 @@ import { m } from "../../i18n/messages";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
@@ -1924,7 +1924,6 @@ function RunFoldWorking(props: {
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
   const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
-  const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
   return (
@@ -1934,10 +1933,7 @@ function RunFoldWorking(props: {
       className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
     >
       {gt("Working for {duration}", {
-        duration:
-          seconds > 0
-            ? formatDuration(seconds * 1_000, messages)
-            : gt("{seconds}s", { seconds: 0 }),
+        duration: formatWholeSecondsDuration(nowMs - Date.parse(props.startedAt), messages),
       })}
     </Text>
   );

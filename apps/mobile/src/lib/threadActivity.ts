@@ -100,7 +100,7 @@ import {
   type TurnFoldReplyEntry,
 } from "@t3tools/shared/turnFoldReplies";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
@@ -1836,7 +1836,7 @@ function deriveThreadFeedRunFolds(
             );
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
-    const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
+    const duration = elapsedMs === null ? null : formatWholeSecondsDuration(elapsedMs, resolve);
     const interrupted =
       interruptedRunIds.has(runId) ||
       (latestRunMatches &&
@@ -1868,7 +1868,9 @@ function deriveThreadFeedRunFolds(
           label:
             segmentMs !== null
               ? resolve(
-                  msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
+                  msg("Continued for {duration}", {
+                    duration: formatWholeSecondsDuration(segmentMs, resolve),
+                  }),
                 )
               : resolve(msg("Continued")),
         };

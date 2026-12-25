@@ -19,6 +19,16 @@ export function formatLiveDuration(
   return resolve(msg("{seconds}s", { seconds: format.format(tenths / 10) }));
 }
 
+export function formatWholeSecondsDuration(
+  durationMs: number,
+  resolve: MFunctionType = mFallback,
+): string {
+  const totalSeconds =
+    Number.isFinite(durationMs) && durationMs > 0 ? Math.floor(durationMs / 1_000) : 0;
+  if (totalSeconds < 60) return resolve(msg("{seconds}s", { seconds: totalSeconds }));
+  return formatDuration(totalSeconds * 1_000, resolve);
+}
+
 /** @public */
 export function formatDuration(durationMs: number, resolve: MFunctionType = mFallback): string {
   if (!Number.isFinite(durationMs) || durationMs < 0) return resolve(msg("{ms}ms", { ms: 0 }));
