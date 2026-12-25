@@ -27,6 +27,7 @@ import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -187,7 +188,14 @@ const make = Effect.gen(function* () {
         ...(issues && {
           issues: issues.map((issue) => ({ ...issue, projectId: input.projectId })),
         }),
-        ...(toolOverrides && !fenced ? { toolOverrides } : {}),
+        ...(toolOverrides && {
+          toolOverrides: fenced
+            ? {
+                mcpServers: Record.filter(toolOverrides.mcpServers ?? {}, (on) => !on),
+                skills: Record.filter(toolOverrides.skills ?? {}, (on) => !on),
+              }
+            : toolOverrides,
+        }),
         createdBy: "agent",
         creationSource: "mcp",
         id: threadId,
