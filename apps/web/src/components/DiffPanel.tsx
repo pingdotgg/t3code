@@ -1345,7 +1345,8 @@ export default function DiffPanel({
           );
       }
     } else if (value === "latest") {
-      setHeldSelection(null);
+      // The same turn stays mounted with its open comment, so that comment still needs the hold.
+      if (selectedTurn !== latestTurn) setHeldSelection(null);
       if (threadRef) {
         useDiffPanelStore.getState().selectTurnRepository(threadRef, null, repositoryFilter);
       }

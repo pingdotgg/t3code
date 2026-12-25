@@ -681,13 +681,17 @@ export function getDefaultReviewSectionId(
 /** Picked instead of a turn's own id, so the pick follows new turns. */
 export const LATEST_TURN_SECTION_ID = "latest-turn" satisfies ReviewDefaultSection;
 
+/** Sections are newest turn first, so the first turn is the latest one. */
 export function reviewDefaultSectionFor(
   sections: ReadonlyArray<ReviewSectionItem>,
   sectionId: string,
 ): ReviewDefaultSection | null {
   if (sectionId === LATEST_TURN_SECTION_ID) return sectionId;
   const section = sections.find((item) => item.id === sectionId);
-  return section?.kind === "branch-range" || section?.kind === "working-tree" ? section.kind : null;
+  if (section?.kind === "branch-range" || section?.kind === "working-tree") return section.kind;
+  return section !== undefined && section === sections.find((item) => item.kind === "turn")
+    ? "latest-turn"
+    : null;
 }
 
 /**

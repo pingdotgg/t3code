@@ -1031,18 +1031,20 @@ it("follows new turns from Latest turn, pausing while a line comment is open", a
   await completeTurn(2);
   await expect.element(scope("Latest turn")).toBeVisible();
 
-  const addedLine = screen.getByText("after", { exact: true });
-  await userEvent.hover(addedLine);
-  const gutterButton = await vi.waitFor(() => {
-    const button = screen.container
-      .querySelector("diffs-container")
-      ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-utility-button]");
-    expect(button).not.toBeNull();
-    return button!;
-  });
-  await userEvent.click(gutterButton);
   const draftBox = screen.getByRole("textbox", { name: "Draft review comment", exact: true });
-  await userEvent.fill(draftBox, "Keep this unsaved comment");
+  const startComment = async () => {
+    await userEvent.hover(screen.getByText("after", { exact: true }));
+    const gutterButton = await vi.waitFor(() => {
+      const button = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-utility-button]");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    await userEvent.click(gutterButton);
+    await userEvent.fill(draftBox, "Keep this unsaved comment");
+  };
+  await startComment();
   await completeTurn(3);
   await expect.element(scope("Turn 2")).toBeVisible();
   await expect.element(draftBox).toHaveValue("Keep this unsaved comment");
@@ -1052,6 +1054,13 @@ it("follows new turns from Latest turn, pausing while a line comment is open", a
 
   await act(() => useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run-3")));
   await expect.element(scope("Turn 3")).toBeVisible();
+  await startComment();
+  await userEvent.click(scope("Turn 3"));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "Latest turn", exact: true }));
+  await expect.element(scope("Latest turn")).toBeVisible();
+  await completeTurn(4);
+  await expect.element(scope("Turn 3")).toBeVisible();
+  await expect.element(draftBox).toHaveValue("Keep this unsaved comment");
 });
 
 it("reopens at the line it was left on in a file past the first batch", async () => {
