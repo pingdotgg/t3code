@@ -85,7 +85,6 @@ interface StreamBlockCheckpoint {
   readonly prefix: string;
   readonly finishedBlocks: ReadonlyArray<string>;
   readonly headingKeys: ReadonlySet<string>;
-  readonly hadFormattedHeading: boolean;
   readonly mayHaveHtml: boolean;
   readonly mayHaveHtmlId: boolean;
 }
@@ -171,9 +170,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   let afterBlankLine = false;
   let insightIndent: string | null = null;
   let headingKeys: Set<string> | null = null;
-  let hadFormattedHeading = base?.hadFormattedHeading ?? false;
   let checkpointStart = 0;
-  let checkpointHadFormattedHeading = hadFormattedHeading;
   // Whether a "<" sits outside code fences, where it may be raw HTML.
   let mayHaveHtml = base?.mayHaveHtml ?? false;
   let checkpointMayHaveHtml = mayHaveHtml;
@@ -187,12 +184,12 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
 
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
-    // Simple code and bold identifiers keep the same slug because it drops backticks and stars.
-    const remainingSyntax = headingText.replace(/`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g, "x");
-    if (remainingSyntax !== headingText) hadFormattedHeading = true;
-    if (/[`*_~[\]<&\\!$]|:(?!\s|$)/.test(remainingSyntax)) return true;
-    const key = githubHeadingSlug(headingText);
-    if (!key) return false;
+    // Code is literal text, and the slug drops backticks and stars, so neither changes it.
+    if (/[_~[\]<&\\!$]|:(?!\s|$)/.test(stripCodeSpans(headingText))) return true;
+    const slug = githubHeadingSlug(headingText);
+    if (!slug) return false;
+    // A code span loses its padding, so compare without the hyphens that spaces become.
+    const key = slug.replaceAll("-", "");
     if (headingKeys !== null ? headingKeys.has(key) : base?.headingKeys.has(key) === true) {
       return true;
     }
@@ -267,7 +264,6 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         blockStart = lineStart;
         checkpointStart = lineStart;
         keysSinceCheckpoint.length = 0;
-        checkpointHadFormattedHeading = hadFormattedHeading;
         checkpointMayHaveHtml = mayHaveHtml;
         checkpointMayHaveHtmlId = mayHaveHtmlId;
       }
@@ -325,8 +321,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     previousLine = line;
   }
   mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart));
-  // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
-  if (hadFormattedHeading && mayHaveHtml) return null;
+  // Raw HTML can supply its own ids, which renumber the slugs the headings were given.
   if (mayHaveHtmlId && (getClonedHeadingKeys()?.size ?? base?.headingKeys.size)) return null;
   const tail = blockStart === 0 ? source : source.slice(blockStart);
 
@@ -342,7 +337,6 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       prefix: text.slice(0, newBlockStart),
       finishedBlocks,
       headingKeys: clonedHeadingKeys ?? base?.headingKeys ?? EMPTY_HEADING_KEYS,
-      hadFormattedHeading: checkpointHadFormattedHeading,
       mayHaveHtml: checkpointMayHaveHtml,
       mayHaveHtmlId: checkpointMayHaveHtmlId,
     };
