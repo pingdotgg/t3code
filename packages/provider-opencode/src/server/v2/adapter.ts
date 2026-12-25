@@ -106,6 +106,7 @@ import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
+  PROVIDER_RETRY_BUDGET_MS,
 } from "@t3tools/provider-core/server/failure";
 import {
   makeSubagentChildThread,
@@ -1892,6 +1893,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       { attempt, error }: Pick<EventOf<"session.retry.scheduled">["data"], "attempt" | "error">,
       delayMs: number,
     ) {
+      const windowStart = turn.retry?.startedAt;
+      const startedAt = windowStart ?? (yield* DateTime.now);
       turn.retry = {
         retry: {
           // OpenCode counts the first request as attempt 1, so its first retry is attempt 2.
@@ -1905,9 +1908,45 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           class: isUsageLimit(error) ? "usage_limit" : "provider_error",
           retryable: true,
         }),
-        startedAt: turn.retry?.startedAt ?? (yield* DateTime.now),
+        startedAt,
       };
       yield* emitRetry(state, turn, "running");
+      if (windowStart === undefined) yield* watchRetryBudget(state, turn, startedAt);
+    });
+
+    const watchRetryBudget = Effect.fnUntraced(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      startedAt: DateTime.Utc,
+    ) {
+      const expire = lock.withPermit(
+        Effect.gen(function* () {
+          const retry = turn.retry;
+          if (state.active !== turn || retry?.startedAt !== startedAt) return "settled" as const;
+          // A reconnect may still reveal output, and a pending Stop keeps its interrupted outcome.
+          if (streamFailure !== undefined || turn.interrupted) return "undecided" as const;
+          // Stop the run before settling, or a queued message would find the session still busy.
+          yield* client.session
+            .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+            .pipe(Effect.timeout("2 seconds"), Effect.ignore({ log: true }));
+          if (state.active !== turn) return "settled" as const;
+          markUnsettled(state);
+          yield* finishTurn(state, {
+            status: "failed",
+            failure: { ...retry.failure, retryable: false },
+          });
+          return "settled" as const;
+        }),
+      );
+      yield* Effect.sleep(PROVIDER_RETRY_BUDGET_MS).pipe(
+        Effect.andThen(
+          Effect.repeat(expire, {
+            schedule: RECOVERY_BACKOFF,
+            while: (outcome) => outcome === "undecided",
+          }),
+        ),
+        Effect.forkIn(sessionScope),
+      );
     });
 
     // A background child's question outlives its parent's turn; keep the ingestor from dismissing it.
