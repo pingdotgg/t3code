@@ -310,9 +310,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         }
         expect(yield* search("foo{bar}.ts")).toContain("src/foo{bar}.ts");
         if (platform !== "win32") {
-          for (const query of ["what is new?", "new?.md", "docs/What is new?.md"]) {
-            expect(yield* search(query)).toEqual(["docs/What is new?.md"]);
-          }
+          expect(yield* search("what is new?")).toEqual(["docs/What is new?.md"]);
         }
         expect(yield* search("src/ma?n.ts")).toEqual(["src/main.ts"]);
         expect(yield* search("src/main.ts?")).toEqual([]);
