@@ -242,7 +242,7 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
 export function copilotFailureMessage({ reason, operation }: CopilotSdkError): string {
   switch (reason) {
     case "not_installed":
-      return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its binary path in Settings > Providers.";
+      return "GitHub Copilot CLI (`copilot`) was not found. Install it, or set its Command in Settings > Providers.";
     case "unsupported_version":
       return "This GitHub Copilot CLI version is not compatible with T3 Code. Run `copilot update`, then try again.";
     case "not_signed_in":
