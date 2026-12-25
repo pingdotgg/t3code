@@ -673,8 +673,6 @@ export const layer: Layer.Layer<
                 checkpointStore.markCheckpointScope({ cwd, checkpointRef, markRef }),
               ),
               Effect.ignore({ log: true }),
-              // The baseline's time can run out just after the refusal.
-              Effect.uninterruptible,
             );
             if (oversizedScopes.has(id)) return yield* markRefusedStart;
             if (yield* FiberMap.has(preparations, cwd)) return;
