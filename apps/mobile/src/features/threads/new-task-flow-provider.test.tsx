@@ -89,6 +89,7 @@ vi.mock("../../state/use-composer-drafts", () => ({
   useComposerDraft: mocks.drafts,
   getComposerDraftSnapshot: mocks.snapshot,
   createNewTaskDraft: mocks.createDraft,
+  isDraftTiedToMachine: () => false,
   retargetNewTaskDraft: mocks.retargetDraft,
   newWorktreeBase: () => null,
   updateComposerDraftSettings: mocks.writeSettings,
@@ -226,9 +227,10 @@ function setup() {
     write(key, { project: target });
     return key;
   });
-  mocks.retargetDraft.mockImplementation((key, target) =>
-    write(key, { project: target, workspaceSelection: undefined }),
-  );
+  mocks.retargetDraft.mockImplementation((key, target) => {
+    write(key, { project: target, workspaceSelection: undefined });
+    return true;
+  });
   mocks.writeSettings.mockImplementation(write);
   mocks.writeText.mockImplementation((key, text) => write(key, { text }));
   let current: ReturnType<typeof useNewTaskFlow>;

@@ -1,5 +1,6 @@
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import {
@@ -2363,11 +2364,28 @@ export function newWorktreeBase(selection: ComposerDraftWorkspaceSelection | und
     : null;
 }
 
+/** A saved secret's reference names a file only that machine has. While a save runs, the text does not hold it yet. */
+export function isDraftTiedToMachine(draftKey: string): boolean {
+  return (
+    appAtomRegistry.get(composerContextImportsAtom)[draftKey] === true ||
+    pastedSecretReferenceFiles(getComposerDraftSnapshot(draftKey).text).length > 0
+  );
+}
+
+/** Returns false, leaving the draft as it was, when it is tied to another machine. */
 export function retargetNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
   options?: { readonly keepPullRequestWorkspace?: boolean; readonly keepWorktreeBase?: boolean },
-): void {
+): boolean {
+  const source = getComposerDraftSnapshot(draftKey).project;
+  if (
+    source !== undefined &&
+    source.environmentId !== project.environmentId &&
+    isDraftTiedToMachine(draftKey)
+  ) {
+    return false;
+  }
   updateComposerDrafts((current) => {
     const existing = current[draftKey];
     const stamp = existing?.project;
@@ -2416,9 +2434,10 @@ export function retargetNewTaskDraft(
       },
     };
   });
+  return true;
 }
 
-/** Retargets a saved draft after loading. Returns false if absent or cancelled before the write. */
+/** Retargets a saved draft after loading. Returns false if absent, cancelled or tied to its machine. */
 export async function retargetSavedNewTaskDraft(
   draftKey: string,
   project: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
@@ -2427,8 +2446,7 @@ export async function retargetSavedNewTaskDraft(
   await waitForComposerDraftsLoaded();
   if (signal?.aborted || appAtomRegistry.get(composerDraftsAtom)[draftKey] === undefined)
     return false;
-  retargetNewTaskDraft(draftKey, project);
-  return true;
+  return retargetNewTaskDraft(draftKey, project);
 }
 
 export function findNewTaskDraftKeys(

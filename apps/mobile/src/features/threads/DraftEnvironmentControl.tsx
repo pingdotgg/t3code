@@ -13,19 +13,23 @@ export function DraftEnvironmentControl(props: {
   readonly connectionState: EnvironmentConnectionPhase;
   readonly machineKind: EnvironmentMachineKind;
   readonly disabled: boolean;
+  /** Shows the machine without offering another. */
+  readonly locked: boolean;
   readonly onChooseEnvironment: () => void;
 }) {
   const gt = useGT();
   const disconnected = props.connectionState !== "connected";
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={props.locked ? "text" : "button"}
       accessibilityLabel={
-        disconnected
-          ? gt`Choose environment, ${{ label: props.label }}, Offline`
-          : gt`Choose environment, ${{ label: props.label }}, Connected`
+        props.locked
+          ? gt`${{ label: props.label }}, ${{ status: disconnected ? gt({ context: "connection status" })`Offline` : gt({ context: "connection status" })`Connected` }}`
+          : disconnected
+            ? gt`Choose environment, ${{ label: props.label }}, Offline`
+            : gt`Choose environment, ${{ label: props.label }}, Connected`
       }
-      disabled={props.disabled}
+      disabled={props.disabled || props.locked}
       onPress={props.onChooseEnvironment}
       className="flex-row items-center gap-1.5 rounded-xl px-3 py-2 active:opacity-65"
     >
@@ -39,7 +43,9 @@ export function DraftEnvironmentControl(props: {
           on <Var>{props.label}</Var>
         </T>
       </Text>
-      <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
+      {props.locked ? null : (
+        <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
+      )}
       {disconnected ? <ConnectionStatusDot state="error" pulse={false} size={6} /> : null}
     </Pressable>
   );

@@ -1,4 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
   applyShellStreamEvent,
@@ -218,6 +219,7 @@ import {
   resetComposerDraftsLoadState,
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
+  setComposerContextImporting,
   setComposerDraftText,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
@@ -1506,6 +1508,15 @@ describe("mobile composer drafts", () => {
     });
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
+
+    // Only the machine that saved a secret has its file, also while the save is still running.
+    setComposerContextImporting(key, true);
+    expect(retargetNewTaskDraft(key, from)).toBe(false);
+    setComposerContextImporting(key, false);
+    const secret = pastedSecretReference("API_KEY", `/state/secrets/files/${"a".repeat(32)}`);
+    setComposerDraftText(key, `use ${secret}`);
+    expect(retargetNewTaskDraft(key, from)).toBe(false);
+    expect(getComposerDraftSnapshot(key).project).toEqual({ ...to, createdAt });
   });
 
   it("keeps a new worktree's base when a new-task draft switches machine", () => {
