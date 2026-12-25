@@ -1713,6 +1713,27 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     });
   });
 
+  // regression: #52213 Claude ranks an ask rule above the session allow rule an approval returns
+  it("offers no session choice for a prompt an ask rule caused", () => {
+    const present = (
+      callbackOptions: Parameters<
+        typeof ClaudeAdapter.claudeApprovalPresentation
+      >[0]["callbackOptions"],
+    ) =>
+      ClaudeAdapter.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: "Create item",
+        callbackOptions,
+      }).options?.map((option) => option.decision);
+    // Recorded from Claude Code 2.1.358: an MCP prompt carries only the reason type.
+    assert.deepEqual(present({ decisionReasonType: "rule" }), ["decline", "accept"]);
+    assert.deepEqual(present({ matchedAskRule: { source: "projectSettings", toolName: "Bash" } }), [
+      "decline",
+      "accept",
+    ]);
+    assert.isUndefined(present({ decisionReasonType: "mode" }));
+  });
+
   // regression: #15892 #27854 explicit refusals stay user_reject and preserve user feedback
   it("keeps explicit user refusals as user_reject and scopes session permission updates", () => {
     const plain = ClaudeAdapter.permissionResultFromDecision({
@@ -1807,83 +1828,6 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       },
     ]);
   });
-
-  // regression: #52213 an ask rule outranks the session allow rule an approval returns
-  const ITEM_RULE = { behavior: "ask", rule: "mcp__example__create_item" } as const;
-  it.effect.each([
-    { case: "whole-tool rules", kept: true, rules: [ITEM_RULE] },
-    {
-      case: "an input-limited rule",
-      kept: false,
-      rules: [ITEM_RULE, { behavior: "ask", rule: "mcp__example__create_item(env:prod)" }],
-    },
-    {
-      case: "an administrator's rule",
-      kept: false,
-      rules: [{ ...ITEM_RULE, source: "policySettings" }],
-    },
-    { case: "unreadable rules", kept: false, rules: "unreadable" },
-    // Recorded from Claude Code 2.1.358: Plan mode asks despite a session allow rule.
-    { case: "Plan mode", kept: false, rules: [ITEM_RULE], interactionMode: "plan" },
-  ] as const)("keeps a session approval of an ask-rule prompt with $case: $kept", (row) =>
-    Effect.gen(function* () {
-      const listPermissionRules =
-        row.rules === "unreadable"
-          ? Effect.fail(claudeRunnerError("listPermissionRules", "unsupported"))
-          : Effect.succeed(row.rules);
-      const interactionMode = "interactionMode" in row ? row.interactionMode : "default";
-      const h = yield* makeClaudeHarness({
-        runtimePolicy: { interactionMode },
-        query: { mcp: { listPermissionRules } },
-      });
-      yield* h.startTurn("Create two items.");
-      /** The card's choices, or "not asked". */
-      const ask = Effect.fn("ask")(function* (toolName: string, toolUseID: string) {
-        const decision = yield* h.claude
-          .requestToolPermission({
-            toolName,
-            toolInput: {},
-            toolUseID,
-            decisionReasonType: "rule",
-            ...(toolName === "Bash" ? {} : { mcpServer: { name: "example", source: "project" } }),
-          })
-          .pipe(Effect.forkScoped);
-        const card = yield* Effect.raceFirst(
-          h.harness
-            .awaitEventOf(
-              "turn_item.updated",
-              (e) =>
-                e.turnItem.type === "approval_request" &&
-                e.turnItem.nativeItemRef?.nativeId === toolUseID,
-            )
-            .pipe(Effect.map((e) => e.turnItem)),
-          Fiber.join(decision).pipe(Effect.as(null)),
-        );
-        if (card?.type === "approval_request") {
-          yield* h.runtime.respondToRuntimeRequest({
-            requestId: card.requestId,
-            decision: "acceptForSession",
-          });
-        }
-        assert.equal((yield* Fiber.join(decision))?.behavior, "allow");
-        if (card?.type !== "approval_request") return "not asked";
-        return card.options?.map((option) => option.decision).join("/") ?? "default choices";
-      });
-
-      const once = "decline/accept";
-      const item = "mcp__example__create_item";
-      assert.equal(yield* ask(item, "item-1"), row.kept ? "default choices" : once);
-      assert.equal(yield* ask(item, "item-2"), row.kept ? "not asked" : once);
-      const other = yield* ask("mcp__example__delete_item", "item-3");
-      assert.equal(
-        other,
-        row.rules === "unreadable" || interactionMode === "plan" ? once : "default choices",
-      );
-      for (const toolUseID of ["bash-1", "bash-2"]) {
-        assert.equal(yield* ask("Bash", toolUseID), once);
-      }
-    }).pipe(Effect.provide(layerAdapterTest)),
-  );
 
   it.effect("Auto-accept edits asks before a Bash command instead of allowing it", () =>
     Effect.gen(function* () {

@@ -154,8 +154,6 @@ export type ClaudeFlagSettings = Parameters<ClaudeQuery["applyFlagSettings"]>[0]
 export interface ClaudePermissionRule {
   readonly behavior: "allow" | "deny" | "ask";
   readonly rule: string;
-  /** Such as "projectSettings", or "policySettings" for an administrator's rule. */
-  readonly source?: string | undefined;
   readonly notInEffect?: boolean | undefined;
 }
 
