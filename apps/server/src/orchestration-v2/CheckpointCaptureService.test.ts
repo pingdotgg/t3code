@@ -12,11 +12,17 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
+import {
+  CHECKPOINT_TOO_LARGE_NOTICE,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  VcsCheckpointSizeLimitError,
+  type VcsError,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts/vcs";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -670,6 +676,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly threadId: ThreadId;
       readonly ids: IdAllocator.IdAllocatorV2["Service"];
       readonly diffs: CheckpointDiffQuery.CheckpointDiffQuery["Service"];
+      /** Folders whose captures fail, with the error. */
+      readonly failures: Map<string, VcsError>;
       /** The git commands run since the last call, each as its subcommand and arguments. */
       readonly takeGitCommands: Effect.Effect<ReadonlyArray<ReadonlyArray<string>>>;
     }) => Effect.Effect<A, E, R>,
@@ -704,12 +712,23 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       );
       const realEventSink = yield* EventSink.EventSinkV2;
       const realThreads = yield* ThreadManagement.ThreadManagementService;
+      const failures = new Map<string, VcsError>();
+      const layerFailingStore = Layer.effect(
+        CheckpointStore.CheckpointStore,
+        Effect.map(CheckpointStore.CheckpointStore, (inner) => ({
+          ...inner,
+          captureCheckpoint: (input) => {
+            const failure = failures.get(input.cwd);
+            return failure === undefined ? inner.captureCheckpoint(input) : Effect.fail(failure);
+          },
+        })),
+      ).pipe(Layer.provide(layerCheckpointStore));
       const layerCheckpointService = Layer.fresh(CheckpointService.layer).pipe(
         Layer.provide(
           Layer.mergeAll(
             IdAllocator.layer,
             layerNode,
-            layerCheckpointStore,
+            layerFailingStore,
             workspaceFoldersTestLayer({
               forThread: () =>
                 Ref.get(folders).pipe(
@@ -860,6 +879,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                 labels.set(recorded.payload.id, recorded.payload.label ?? "unlabelled");
                 return [{ type: "scope", label: recorded.payload.label ?? "unlabelled" }];
               }
+              if (
+                recorded.type === "turn-item.updated" &&
+                recorded.payload.type === "system_notice"
+              ) {
+                return [{ type: "notice", label: recorded.payload.message }];
+              }
               if (recorded.type !== "checkpoint.captured") return [];
               return [
                 {
@@ -881,6 +906,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           write,
           turn,
           capture: captureRun,
+          failures,
           commits,
           threadId: repositoryThreadId,
           ids: yield* IdAllocator.IdAllocatorV2,
@@ -1085,6 +1111,92 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         );
         assert.include(wholeThread.repositories?.[0]?.diff, "b/README.md");
         assert.include(wholeThread.repositories?.[0]?.diff, "b/src/main.ts");
+      }),
+    ),
+  );
+
+  it.effect("a thread folder over the size limit leaves its repositories' diffs and a notice", () =>
+    withTrackedRepositories("capture-oversized", (thread) =>
+      Effect.gen(function* () {
+        const { root } = thread;
+        const api = `${root}/api`;
+        const tooLarge = new VcsCheckpointSizeLimitError({
+          operation: "test.capture",
+          cwd: root,
+          limit: 1,
+          observed: 2,
+        });
+        yield* thread.initRepository(root);
+        yield* thread.initRepository(api);
+        yield* Ref.set(thread.folders, [{ name: "api", path: api, isGitRepository: true }]);
+        const editBoth = (text: string) =>
+          Effect.forEach([root, api], (cwd) => thread.write(`${cwd}/README.md`, text), {
+            discard: true,
+          });
+        const outcome = (ordinal: number, text: string) =>
+          thread.turn(ordinal, editBoth(text)).pipe(
+            Effect.map((recorded) => ({
+              saved: recorded.flatMap((entry) =>
+                entry.run === true ? [`${entry.label} ${entry.status}`] : [],
+              ),
+              notices: recorded.flatMap((entry) => (entry.type === "notice" ? [entry.label] : [])),
+            })),
+          );
+        const turnDiff = (toTurnCount: number, fromTurnCount = toTurnCount - 1) =>
+          thread.diffs.getTurnDiff({ threadId: thread.threadId, fromTurnCount, toTurnCount }).pipe(
+            Effect.map((diff) => ({
+              thread: diff.diff,
+              repositories: diff.repositories?.map(({ name }) => name),
+            })),
+          );
+
+        assert.deepEqual(yield* outcome(1, "# one\n"), {
+          saved: ["api ready", "root ready"],
+          notices: [],
+        });
+        thread.failures.set(root, tooLarge);
+        assert.deepEqual(yield* outcome(2, "# two\n"), {
+          saved: ["api ready", "root error"],
+          notices: [CHECKPOINT_TOO_LARGE_NOTICE],
+        });
+        assert.deepEqual(yield* turnDiff(2), { thread: "", repositories: ["api"] });
+        // The whole thread would be missing the folder's own changes without saying so.
+        assert.strictEqual(
+          (yield* Effect.flip(turnDiff(2, 0)))._tag,
+          "CheckpointTurnRangeUnavailableError",
+        );
+
+        // The next turn is saved, but its start was not.
+        thread.failures.clear();
+        assert.deepEqual(yield* outcome(3, "# three\n"), {
+          saved: ["api ready", "root ready"],
+          notices: [],
+        });
+        assert.deepEqual(yield* turnDiff(3), { thread: "", repositories: ["api"] });
+
+        // A repository that was refused and then starts clean has its start under the failed
+        // record's ref. The root's failure is another one now, which the notice must not claim.
+        thread.failures.set(api, tooLarge);
+        assert.deepEqual(yield* outcome(4, "# four\n"), {
+          saved: ["api error", "root ready"],
+          notices: [CHECKPOINT_TOO_LARGE_NOTICE],
+        });
+        thread.failures.clear();
+        yield* thread.git(api, "commit", "-am", "four");
+        thread.failures.set(
+          root,
+          new VcsProcessTimeoutError({
+            operation: "test.capture",
+            command: "git",
+            cwd: root,
+            timeoutMs: 1,
+          }),
+        );
+        assert.deepEqual(yield* outcome(5, "# five\n"), {
+          saved: ["api ready", "root error"],
+          notices: [],
+        });
+        assert.deepEqual(yield* turnDiff(5), { thread: "", repositories: ["api"] });
       }),
     ),
   );

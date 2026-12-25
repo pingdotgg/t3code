@@ -19,6 +19,7 @@
   "aeeabf2cdf4cabc9": "Iniciar agente",
   "c3190af064a382a4": "Parado pelo usuário",
   "0d152217ba893473": "Parado pelo provedor",
+  "fd793b0a8004397c": "Checkpoint ignorado: mais de 256 MB de dados novos em uma pasta do projeto. As alterações dela neste turno não podem ser restauradas nem exibidas como diff. Para voltar a salvar checkpoints, adicione pastas grandes de build ou cache ao .gitignore.",
   "85d9772349b69d25": "Conectando",
   "24356fad345e8d70": "Contando objetos",
   "e737c118a8c08369": "Recebendo objetos",

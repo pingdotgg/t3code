@@ -2986,6 +2986,7 @@
   "921d084f1108785b": "Machine",
   "c3190af064a382a4": "Stopped by user",
   "0d152217ba893473": "Stopped by the provider",
+  "fd793b0a8004397c": "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be restored or shown as a diff. To save checkpoints again, add large build or cache folders to .gitignore.",
   "85d9772349b69d25": "Connecting",
   "24356fad345e8d70": "Counting objects",
   "e737c118a8c08369": "Receiving objects",

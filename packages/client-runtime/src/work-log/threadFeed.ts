@@ -106,7 +106,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
-import { runStopReasonLabel } from "../contractLabels.ts";
+import { runStopReasonLabel, systemNoticeLabel } from "../contractLabels.ts";
 import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "../userMessage.ts";
 
 export type PendingApproval = ThreadPendingApproval;
@@ -743,7 +743,7 @@ function itemSummary(
   locale?: string,
 ): string {
   if (item.type === "notification") return item.summary;
-  if (item.type === "system_notice") return item.message;
+  if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
   const title =
@@ -863,7 +863,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "system_notice":
-      return item.message || null;
+      return systemNoticeLabel(item.message, resolve) || null;
     case "error":
       return providerErrorPresentation(item, resolve, locale).detail;
     case "compaction":
@@ -988,6 +988,7 @@ export function formatItemFullDetail(
       .filter(Boolean)
       .join("\n\n");
   }
+  if (item.type === "system_notice") return systemNoticeLabel(item.message, resolve);
   return JSON.stringify(
     {
       visibility: row.visibility,
@@ -1019,7 +1020,7 @@ export function formatItemCopyText(
       ? collectToolFilePaths(item).join("\n") || null
       : item.type === "notification"
         ? item.detail?.trim() || null
-        : formatItemFullDetail(row, item);
+        : formatItemFullDetail(row, item, resolve);
   return [summary, detail, fullDetail]
     .filter(
       (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,

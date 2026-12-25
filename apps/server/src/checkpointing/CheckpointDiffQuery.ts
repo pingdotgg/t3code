@@ -214,12 +214,31 @@ export const make = Effect.gen(function* () {
     }
     const changed = yield* Effect.forEach(
       input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
-      (scope) => {
+      Effect.fnUntraced(function* (scope) {
+        const recorded = input.projection.checkpoints.filter(
+          (checkpoint) => checkpoint.scopeId === scope.id,
+        );
+        // The turn after a failed snapshot can save its start under that ref; the record stays.
+        const failedStart = recorded.find(
+          (checkpoint) =>
+            checkpoint.status === "error" && checkpoint.ordinalWithinScope === input.fromTurnCount,
+        );
+        const startSaved =
+          failedStart !== undefined &&
+          (yield* checkpointStore
+            .hasCheckpointRef({ cwd: scope.cwd, checkpointRef: failedStart.ref })
+            .pipe(Effect.orElseSucceed(() => false)));
         const range = repositoryDiffRange(
-          input.projection.checkpoints.filter((checkpoint) => checkpoint.scopeId === scope.id),
+          startSaved
+            ? recorded.map((checkpoint) =>
+                checkpoint === failedStart
+                  ? { ...checkpoint, status: "ready" as const }
+                  : checkpoint,
+              )
+            : recorded,
           input,
         );
-        if (range === undefined) return Effect.succeed([]);
+        if (range === undefined) return [];
         const excludePaths = input.nested.get(scope.id);
         const comparison: Comparison = {
           cwd: scope.cwd,
@@ -229,7 +248,7 @@ export const make = Effect.gen(function* () {
           ignoreWhitespace: input.ignoreWhitespace,
           ...(excludePaths === undefined ? {} : { excludePaths }),
         };
-        return checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
+        return yield* checkpointStore.diffCheckpoints({ ...comparison, format: "numstat" }).pipe(
           Effect.map((numstat) => (numstat === "" ? [] : [{ scope, comparison }])),
           Effect.catch((cause) =>
             Effect.logWarning("checkpoint repository diff unavailable", {
@@ -238,7 +257,7 @@ export const make = Effect.gen(function* () {
             }).pipe(Effect.as([])),
           ),
         );
-      },
+      }),
       { concurrency: REPOSITORY_DIFF_CONCURRENCY },
     );
     for (const { scope, comparison } of changed.flat()) {
@@ -324,6 +343,7 @@ export const make = Effect.gen(function* () {
           )
           .map((run) => run.id),
       );
+      const isOneTurn = input.toTurnCount === input.fromTurnCount + 1;
       const hasRepositories = projection.checkpointScopes.some(
         (scope) => typeof scope.repositoryPath === "string",
       );
@@ -331,7 +351,10 @@ export const make = Effect.gen(function* () {
       // exist, for the repositories inside it and as an empty patch while none of them changed.
       const turnCheckpoints = projection.checkpoints.filter(
         (checkpoint) =>
-          (checkpoint.status === "ready" || checkpoint.status === "missing") &&
+          (checkpoint.status === "ready" ||
+            checkpoint.status === "missing" ||
+            // A failed snapshot of the thread folder leaves the turn's other repositories.
+            (checkpoint.status === "error" && hasRepositories && isOneTurn)) &&
           checkpoint.appRunOrdinal !== null &&
           checkpoint.runId !== null &&
           turnRunIds.has(checkpoint.runId),
@@ -420,12 +443,24 @@ export const make = Effect.gen(function* () {
         return turnDiff;
       });
       if (toCheckpoint.status === "missing") return yield* withRepositories("");
+      // Only for one turn, as its summary lists the same files; a longer range would look complete.
+      const repositoriesAlone = Effect.fnUntraced(function* (checkpoint: "from" | "to") {
+        const turnDiff = isOneTurn ? yield* withRepositories("") : undefined;
+        if ((turnDiff?.repositories?.length ?? 0) > 0) return turnDiff!;
+        return yield* new CheckpointRefUnavailableError({
+          operation,
+          threadId: input.threadId,
+          turnCount: checkpoint === "from" ? input.fromTurnCount : input.toTurnCount,
+          checkpoint,
+        });
+      });
+      if (toCheckpoint.status === "error") return yield* repositoriesAlone("to");
 
       const hasRef = (checkpointRef: CheckpointRef) =>
         checkpointStore
           .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef })
           .pipe(Effect.orElseSucceed(() => false));
-      const isSingleTurn = input.fromTurnCount > 0 && input.toTurnCount === input.fromTurnCount + 1;
+      const isSingleTurn = input.fromTurnCount > 0 && isOneTurn;
 
       // Capture compares against the preceding scope ordinal, even when that
       // checkpoint belongs to a stopped run, has no run, or kept a non-ready run row
@@ -498,14 +533,7 @@ export const make = Effect.gen(function* () {
           }
         }
       }
-      if (fromCheckpointRef === undefined) {
-        return yield* new CheckpointRefUnavailableError({
-          operation,
-          threadId: input.threadId,
-          turnCount: input.fromTurnCount,
-          checkpoint: "from",
-        });
-      }
+      if (fromCheckpointRef === undefined) return yield* repositoriesAlone("from");
 
       const excludePaths = nested?.get(toScope.id);
       const diff = yield* patchBetween(

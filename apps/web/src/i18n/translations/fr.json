@@ -19,6 +19,7 @@
   "aeeabf2cdf4cabc9": "Démarrer l’agent",
   "c3190af064a382a4": "Arrêté par l'utilisateur",
   "0d152217ba893473": "Arrêté par le fournisseur",
+  "fd793b0a8004397c": "Point de contrôle ignoré : plus de 256 Mo de nouvelles données dans un dossier du projet. Ses modifications pendant ce tour ne peuvent pas être restaurées ni affichées sous forme de diff. Pour enregistrer à nouveau des points de contrôle, ajoutez les gros dossiers de build ou de cache à .gitignore.",
   "85d9772349b69d25": "Connexion",
   "24356fad345e8d70": "Décompte des objets",
   "e737c118a8c08369": "Réception des objets",

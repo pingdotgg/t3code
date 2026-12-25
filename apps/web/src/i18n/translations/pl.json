@@ -19,6 +19,7 @@
   "aeeabf2cdf4cabc9": "Uruchamianie agenta",
   "c3190af064a382a4": "Zatrzymane przez użytkownika",
   "0d152217ba893473": "Zatrzymane przez dostawcę",
+  "fd793b0a8004397c": "Pominięto checkpoint: ponad 256 MB nowych danych w folderze projektu. Jego zmian z tej tury nie można przywrócić ani wyświetlić jako diff. Aby znów zapisywać checkpointy, dodaj duże foldery kompilacji lub pamięci podręcznej do .gitignore.",
   "85d9772349b69d25": "Łączenie",
   "24356fad345e8d70": "Zliczanie obiektów",
   "e737c118a8c08369": "Pobieranie obiektów",

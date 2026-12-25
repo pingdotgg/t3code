@@ -9,6 +9,7 @@ import {
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
 import {
+  CHECKPOINT_TOO_LARGE_NOTICE,
   RUN_STOPPED_BY_PROVIDER_REASON,
   RUN_STOPPED_BY_USER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
@@ -48,6 +49,17 @@ const RUN_STOP_REASON_LABELS: Readonly<Record<string, string>> = {
 export function runStopReasonLabel(reason: string, resolve: M = mSource): string {
   const label = RUN_STOP_REASON_LABELS[reason];
   return label === undefined ? reason : resolve(label);
+}
+
+/** Other notices are the server's or an agent's own words and show as written. */
+export function systemNoticeLabel(message: string, resolve: M = mSource): string {
+  return message === CHECKPOINT_TOO_LARGE_NOTICE
+    ? resolve(
+        msg(
+          "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be restored or shown as a diff. To save checkpoints again, add large build or cache folders to .gitignore.",
+        ),
+      )
+    : message;
 }
 
 const PROJECT_CLONE_STAGE_LABELS: Record<ProjectCloneStage, string | Msg> = {

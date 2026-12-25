@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2CheckpointScope } from "@t3tools/contracts/orchestrationV2";
 import {
+  VcsCheckpointSizeLimitError,
   VcsProcessExitError,
   VcsProcessTimeoutError,
   VcsUnsupportedOperationError,
@@ -123,6 +124,164 @@ it.effect(
     }),
 );
 
+it.effect(
+  "after a turn over the size limit, turns start without a snapshot and files still rewind",
+  () =>
+    Effect.gen(function* () {
+      const scope = scopeFor("oversized", "/repo/oversized");
+      const repository = scopeFor("oversized-repository", "/repo/oversized/tracked", {
+        kind: "manual",
+        ordinalWithinParent: 1,
+        advancesAppRunCount: false,
+      });
+      const oversized = yield* Ref.make(true);
+      const cleanHead = yield* Ref.make<string | null>(null);
+      const captures = yield* Ref.make<ReadonlyArray<string>>([]);
+      const headRefs = new Set<string>();
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            NodeServices.layer,
+            workspaceFoldersTestLayer({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [
+                    { name: "fresh", path: "/repo/oversized/fresh", isGitRepository: true },
+                  ],
+                  extraRoots: [],
+                }),
+              submodules: () => Effect.succeed([]),
+            }),
+            checkpointStoreTestLayer({
+              isGitRepository: () => Effect.succeed(true),
+              hasCheckpointRef: ({ checkpointRef }) =>
+                Effect.succeed(checkpointRef.endsWith("/0") || headRefs.has(checkpointRef)),
+              resolveCleanHead: () => Ref.get(cleanHead),
+              copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+              captureHeadCheckpoint: ({ checkpointRef }) =>
+                Effect.sync(() => {
+                  headRefs.add(checkpointRef);
+                }),
+              markCheckpointScope: ({ markRef }) =>
+                Effect.sync(() => {
+                  headRefs.add(markRef);
+                }),
+              saveIndex: () => Effect.succeed(Effect.void),
+              restoreCheckpoint: () => Effect.succeed(true),
+              deleteCheckpointRefs: () => Effect.void,
+              captureCheckpoint: ({ cwd, checkpointRef, anySize }) =>
+                Effect.gen(function* () {
+                  const name = checkpointRef.slice(checkpointRef.lastIndexOf("/") + 1);
+                  yield* Ref.update(captures, (seen) => [...seen, name]);
+                  if ((yield* Ref.get(oversized)) && !anySize) {
+                    return yield* new VcsCheckpointSizeLimitError({
+                      operation: "test.capture",
+                      cwd,
+                      limit: 1,
+                      observed: 2,
+                    });
+                  }
+                  return null;
+                }),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const endTurn = (ordinal: number) =>
+          checkpoints.capture({
+            scope,
+            ordinalWithinScope: ordinal,
+            runId: scope.runId!,
+            nodeId: scope.nodeId!,
+            appRunOrdinal: ordinal,
+            capturedAt: scope.createdAt,
+          });
+
+        assert.strictEqual((yield* endTurn(1)).status, "error");
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 1 });
+        assert.deepEqual(yield* Ref.get(captures), ["1"]);
+
+        const start = yield* checkpoints.materializeBaselineCheckpoint({
+          scope,
+          ordinalWithinScope: 0,
+          nodeId: scope.nodeId,
+          capturedAt: scope.createdAt,
+        });
+        yield* checkpoints.restore({ targets: [{ scope, checkpoint: start }], scopes: [scope] });
+        assert.deepEqual(yield* Ref.get(captures), ["1", "pre-rewind"]);
+
+        // A tracked repository's next turn is recorded even when it ends clean, or a rewind past it
+        // would take a later turn's start for the state before it.
+        const endRepositoryTurn = (
+          ordinalWithinScope: number,
+          scope = repository,
+          baselineRecorded = true,
+        ) =>
+          checkpoints
+            .captureRepository({
+              scope,
+              runId: repository.runId!,
+              nodeId: repository.nodeId!,
+              ordinalWithinScope,
+              capturedAt: repository.createdAt,
+              baselineCapturedAt: repository.createdAt,
+              baselineRecorded,
+            })
+            .pipe(Effect.map(Option.map(({ checkpoint }) => checkpoint.status)));
+        assert.deepEqual(yield* endRepositoryTurn(2), Option.some("error"));
+        yield* Ref.set(cleanHead, "committed");
+        assert.deepEqual(yield* endRepositoryTurn(3), Option.some("ready"));
+
+        // So is one whose first refusal in this process came at turn start, as after a restart.
+        const thread = { projectId: ProjectId.make("project:oversized"), worktreePath: null };
+        const [fresh] = yield* checkpoints.repositoryScopes({ rootScope: scope, ...thread });
+        yield* Ref.set(cleanHead, null);
+        // The thread's own folder is refused as well, which fails the call.
+        yield* Effect.flip(checkpoints.captureBaseline({ scope, ordinalWithinScope: 3, thread }));
+        yield* Ref.set(cleanHead, "committed");
+        assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
+        // The capture runs again when its events did not commit, and must record the turn again.
+        assert.deepEqual(yield* endRepositoryTurn(4, fresh, false), Option.some("ready"));
+        // A turn whose start fit has no such mark.
+        assert.deepEqual(yield* endRepositoryTurn(6, fresh, false), Option.none());
+
+        // Turn 8 became a steer and left no record, so turn 9 has only its own mark: its start was
+        // not tried again after turn 7 was refused.
+        yield* Ref.set(cleanHead, null);
+        assert.deepEqual(yield* endRepositoryTurn(7, fresh, false), Option.some("error"));
+        yield* Ref.set(captures, []);
+        yield* checkpoints
+          .captureBaseline({ scope, ordinalWithinScope: 8, thread })
+          .pipe(Effect.ignore);
+        // Only the thread's own folder tries.
+        assert.deepEqual(yield* Ref.get(captures), ["8"]);
+        yield* Ref.set(cleanHead, "committed");
+        for (const _attempt of ["first", "again"]) {
+          assert.deepEqual(yield* endRepositoryTurn(9, fresh, false), Option.some("ready"));
+        }
+
+        // After a restart a large file can also run out the baseline's time before its size is
+        // known, which leaves only the refused turn's record to go by.
+        const restarted = {
+          ...repository,
+          id: CheckpointScopeId.make("checkpoint-scope:restarted"),
+        };
+        assert.deepEqual(yield* endRepositoryTurn(3, restarted), Option.some("ready"));
+        yield* Ref.set(captures, []);
+
+        // Snapshots at turn start return once a turn fits again.
+        yield* Ref.set(oversized, false);
+        assert.strictEqual((yield* endTurn(2)).status, "ready");
+        yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 3 });
+        assert.deepEqual(yield* Ref.get(captures), ["2", "3"]);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);
+
 it.effect("a failed background preparation can retry only after a checkpoint succeeds", () =>
   Effect.gen(function* () {
     const cwd = "/repo/slow";
@@ -133,7 +292,15 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       timeoutMs: 30_000,
     });
     const attempts = yield* Ref.make(0);
-    const prepare = Ref.update(attempts, (n) => n + 1).pipe(Effect.andThen(Effect.fail(timeout)));
+    const tooLarge = new VcsCheckpointSizeLimitError({
+      operation: "test.capture",
+      cwd,
+      limit: 1,
+      observed: 2,
+    });
+    const prepare = Ref.updateAndGet(attempts, (n) => n + 1).pipe(
+      Effect.flatMap((attempt) => Effect.fail(attempt === 2 ? tooLarge : timeout)),
+    );
     let canStage = false;
     const layerTest = CheckpointService.layer.pipe(
       Layer.provide(
@@ -164,9 +331,9 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
         cwd,
         createdAt: yield* DateTime.now,
       });
-      const capture = (ordinal: number) =>
+      const capture = (ordinal: number, from = scope) =>
         checkpoints.capture({
-          scope,
+          scope: from,
           runId: scope.runId,
           nodeId: rootNodeId,
           ordinalWithinScope: ordinal,
@@ -180,6 +347,7 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       assert.strictEqual((yield* capture(2)).status, "error");
       yield* TestClock.adjust(0);
       assert.strictEqual(yield* Ref.get(attempts), 1);
+      assert.isFalse(yield* checkpoints.isOversized(scope.id));
 
       canStage = true;
       assert.strictEqual((yield* capture(3)).status, "ready");
@@ -187,6 +355,20 @@ it.effect("a failed background preparation can retry only after a checkpoint suc
       assert.strictEqual((yield* capture(4)).status, "error");
       yield* TestClock.adjust(0);
       assert.strictEqual(yield* Ref.get(attempts), 2);
+
+      // Only the preparation got to measure the folder, so its refusal explains the next timeout.
+      assert.strictEqual((yield* capture(5)).status, "error");
+      assert.isTrue(yield* checkpoints.isOversized(scope.id));
+      assert.strictEqual(yield* Ref.get(attempts), 2);
+      // Another thread in the folder may save its first checkpoint at any size, so it tries itself.
+      const other = scopeFor("slow-other", cwd);
+      assert.strictEqual((yield* capture(1, other)).status, "error");
+      yield* TestClock.adjust(0);
+      assert.isFalse(yield* checkpoints.isOversized(other.id));
+      assert.strictEqual(yield* Ref.get(attempts), 3);
+      canStage = true;
+      assert.strictEqual((yield* capture(6)).status, "ready");
+      assert.isFalse(yield* checkpoints.isOversized(scope.id));
     }).pipe(Effect.provide(layerTest));
   }),
 );
