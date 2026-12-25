@@ -702,6 +702,34 @@ export function decodeMergeRequestDetailJson(
     : Result.fail(decoded.failure);
 }
 
+/** `detailed_merge_status` values that name a rule the merge request has yet to meet. */
+const MERGE_BLOCKERS: Readonly<Record<string, string>> = {
+  ci_must_pass: "the pipeline must succeed first",
+  ci_still_running: "the pipeline is still running",
+  discussions_not_resolved: "all threads must be resolved first",
+  jira_association_missing: "the title or description must mention a Jira issue",
+  locked_lfs_files: "it changes LFS files that someone else locked",
+  locked_paths: "it changes paths that someone else locked",
+  merge_request_blocked: "another merge request must be merged first",
+  merge_time: "it is scheduled to merge later",
+  need_rebase: "it must be rebased first",
+  not_approved: "it still needs approval",
+  requested_changes: "a reviewer requested changes",
+  security_policy_pipeline_check: "the pipelines a security policy requires must succeed first",
+  security_policy_violations: "it violates a security policy",
+  status_checks_must_pass: "the external status checks must pass first",
+  title_regex: "the title does not match the project's required format",
+};
+
+/** Why GitLab won't merge it, or null when it names no rule we know. */
+export function decodeMergeBlockerJson(raw: string): Result.Result<string | null, DecodeFailure> {
+  return Result.map(
+    decodeMergeRequest(raw),
+    (mergeRequest) =>
+      MERGE_BLOCKERS[mergeRequest.detailed_merge_status?.trim().toLowerCase() ?? ""] ?? null,
+  );
+}
+
 export interface GitLabTriggerJobChecks {
   readonly checks: ReadonlyArray<PullRequestCheck>;
   readonly rawCount: number;
