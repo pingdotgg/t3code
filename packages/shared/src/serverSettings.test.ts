@@ -1,18 +1,20 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  SecretProviderId,
   SecretProviderKind,
   ServerSettings,
   ServerSettingsPatch,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
+import {
+  getBackgroundActivityPresetSettings,
+  resolveServerBackgroundActivitySettings,
+} from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
@@ -540,6 +542,23 @@ describe("serverSettings helpers", () => {
     expect(
       Duration.toMillis(resolveServerBackgroundActivitySettings(next).automaticGitFetchInterval),
     ).toBe(15_000);
+  });
+
+  it("keeps the chosen base profile when custom values match another preset", () => {
+    const { profile: _profile, ...performanceValues } =
+      getBackgroundActivityPresetSettings("performance");
+    const next = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      backgroundActivity: {
+        schemaVersion: 1,
+        profile: "custom",
+        baseProfile: "balanced",
+        overrides: performanceValues,
+      },
+    });
+
+    expect(next.backgroundActivity.profile).toBe("custom");
+    expect(next.backgroundActivity.baseProfile).toBe("balanced");
+    expect(next.backgroundActivityProfile).toBe("balanced");
   });
 
   it("preserves legacy background activity settings when applying an unrelated patch", () => {

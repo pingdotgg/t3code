@@ -3,12 +3,8 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  type EnvironmentId,
-  type OrchestrationV2PendingBackgroundTask,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts/orchestrationV2";
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
@@ -18,6 +14,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { useId, useState, type ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useChildThreadInputs, useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -127,7 +124,7 @@ function BackgroundWorkBranchRow({
         aria-hidden
         className="pointer-events-none absolute start-2.5 -top-px bottom-0 w-3 text-muted-foreground opacity-45"
       >
-        {isLast ? null : <span className="absolute inset-y-0 start-0 w-px bg-current" />}
+        {isLast ? null : <span className="absolute inset-y-0 start-0 border-s border-current" />}
         <span className="absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-md border-s border-b border-current" />
       </span>
       {children}
@@ -154,6 +151,7 @@ function PendingSubagentRow({
     childThreadId ? scopeThreadRef(environmentId, childThreadId) : null,
   )?.source;
   const status = child?.activityRunStatus ?? child?.status ?? null;
+  const displayTitle = formatSubagentDisplayTitle(title);
   return (
     <ThreadDetailsControl
       part="backgroundAgent"
@@ -163,8 +161,11 @@ function PendingSubagentRow({
           })
         : { render: <div /> })}
     >
-      <span className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground">
-        {formatSubagentDisplayTitle(title)}
+      <span
+        dir={textDirection(displayTitle)}
+        className="min-w-0 flex-1 truncate text-left text-xs font-normal text-muted-foreground transition-colors group-hover/subagent:text-foreground"
+      >
+        {displayTitle}
       </span>
       {action ?? (
         <span className="shrink-0 text-xs font-normal text-muted-foreground/70">
@@ -317,17 +318,18 @@ function BackgroundWorkDetailsContent(
             >
               {other.map(({ task, title, command, commandAsTitle, outputItemId, item }, index) => {
                 const isLast = index === other.length - 1 && watches.length === 0;
+                const waiting = item?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
                 const status = (
                   <BackgroundWorkStatus
                     label={
-                      (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task]))
+                      waiting
                         ? gt({ context: "status of background work" })`Waiting`
                         : gt({ context: "status of background work" })`Running`
                     }
                     timing={
                       item?.startedAt
                         ? {
-                            status: item.status,
+                            status: waiting && item.status === "running" ? "waiting" : item.status,
                             startedAt: DateTime.formatIso(item.startedAt),
                             completedAt: null,
                           }

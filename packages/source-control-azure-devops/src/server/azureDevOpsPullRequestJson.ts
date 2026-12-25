@@ -6,6 +6,7 @@ import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActor,
   PullRequestCheck,
@@ -14,8 +15,7 @@ import type {
   PullRequestMergeMethod,
   PullRequestMergeability,
   PullRequestState,
-} from "@t3tools/contracts";
-import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 import { azureDevOpsPullRequestWebUrl } from "./azureDevOpsPullRequests.ts";
@@ -77,6 +77,14 @@ const RawPullRequestSchema = Schema.Struct({
   ),
 });
 
+const RawPullRequestCompletionSchema = Schema.Struct({
+  lastMergeSourceCommit: Schema.optional(
+    Schema.NullOr(Schema.Struct({ commitId: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+  completionOptions: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+  repository: RawPullRequestSchema.fields.repository,
+});
+
 const RawThreadSchema = Schema.Struct({
   id: Schema.Int,
   isDeleted: Schema.optional(Schema.NullOr(Schema.Boolean)),
@@ -136,6 +144,10 @@ const RawPolicyEvaluationSchema = Schema.Struct({
           defaultDisplayName: Schema.optional(Schema.NullOr(Schema.String)),
           statusName: Schema.optional(Schema.NullOr(Schema.String)),
           manualQueueOnly: Schema.optional(Schema.NullOr(Schema.Boolean)),
+          allowNoFastForward: Schema.optional(Schema.NullOr(Schema.Boolean)),
+          allowSquash: Schema.optional(Schema.NullOr(Schema.Boolean)),
+          allowRebase: Schema.optional(Schema.NullOr(Schema.Boolean)),
+          allowRebaseMerge: Schema.optional(Schema.NullOr(Schema.Boolean)),
         }),
       ),
     ),
@@ -210,7 +222,9 @@ function toMergeability(value: string | null | undefined): PullRequestMergeabili
   }
 }
 
-function toLocation(raw: typeof RawPullRequestSchema.Type): AzureDevOpsRepositoryLocation | null {
+function toLocation(
+  raw: Pick<typeof RawPullRequestSchema.Type, "repository">,
+): AzureDevOpsRepositoryLocation | null {
   const project = trimmed(raw.repository?.project?.name);
   const repository = trimmed(raw.repository?.name);
   if (project === null || repository === null) return null;
@@ -280,6 +294,7 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): AzureDevOpsPullRe
 const decodeUnknownList = decodeJsonResult(Schema.Array(Schema.Unknown));
 const decodePullRequestEntry = Schema.decodeUnknownExit(RawPullRequestSchema);
 const decodePullRequest = decodeJsonResult(RawPullRequestSchema);
+const decodePullRequestCompletion = decodeJsonResult(RawPullRequestCompletionSchema);
 const decodeThreadPage = decodeJsonResult(RawThreadPageSchema);
 const decodeThreadEntry = Schema.decodeUnknownExit(RawThreadSchema);
 const decodeViewer = decodeJsonResult(RawViewerSchema);
@@ -325,6 +340,25 @@ export function decodePullRequestJson(
   return Result.isSuccess(decoded)
     ? Result.succeed(toPullRequest(decoded.success))
     : Result.fail(decoded.failure);
+}
+
+export interface AzureDevOpsPullRequestCompletion {
+  readonly location: AzureDevOpsRepositoryLocation | null;
+  readonly headCommit: string | null;
+  /** The options already set, which an update replaces as a whole. */
+  readonly options: Readonly<Record<string, unknown>>;
+}
+
+export function decodePullRequestCompletionJson(
+  raw: string,
+): Result.Result<AzureDevOpsPullRequestCompletion, DecodeFailure> {
+  return Result.map(decodePullRequestCompletion(raw), (pullRequest) => ({
+    location: toLocation(pullRequest),
+    headCommit: trimmed(pullRequest.lastMergeSourceCommit?.commitId),
+    options: Object.fromEntries(
+      Object.entries(pullRequest.completionOptions ?? {}).filter(([, value]) => value !== null),
+    ),
+  }));
 }
 
 export function decodeViewerJson(raw: string): Result.Result<string | null, DecodeFailure> {
@@ -396,6 +430,9 @@ const BUILD_POLICY_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
 // Other policy types wait on people or restrict pushes, so they would read as checks that never end.
 const CHECK_POLICY_TYPES = new Set([BUILD_POLICY_TYPE, STATUS_POLICY_TYPE]);
+const MERGE_STRATEGY_POLICY_TYPE = "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab";
+
+export type AzureDevOpsMergeStrategy = "noFastForward" | "squash" | "rebase" | "rebaseMerge";
 
 /** Azure reports `queued` for a build that will never start on its own, so name those apart. */
 function toPolicyCheckProgress(
@@ -463,8 +500,34 @@ function toPolicyCheck(raw: RawPolicyEvaluation, isDraft: boolean): PullRequestC
   };
 }
 
+/** Azure leaves out the settings a policy does not allow. */
+function toForbiddenMergeStrategies(
+  configuration: RawPolicyEvaluation["configuration"],
+): ReadonlyArray<AzureDevOpsMergeStrategy> {
+  if (
+    configuration.type.id.toLowerCase() !== MERGE_STRATEGY_POLICY_TYPE ||
+    configuration.isBlocking !== true ||
+    configuration.isEnabled === false ||
+    configuration.isDeleted === true
+  ) {
+    return [];
+  }
+  const settings = configuration.settings;
+  const allowed: Record<AzureDevOpsMergeStrategy, boolean> = {
+    noFastForward: settings?.allowNoFastForward === true,
+    squash: settings?.allowSquash === true,
+    rebase: settings?.allowRebase === true,
+    rebaseMerge: settings?.allowRebaseMerge === true,
+  };
+  const strategies = ["noFastForward", "squash", "rebase", "rebaseMerge"] as const;
+  const forbidden = strategies.filter((strategy) => !allowed[strategy]);
+  // A policy that allows nothing is in a form not known here, so it cannot say what it forbids.
+  return forbidden.length === strategies.length ? [] : forbidden;
+}
+
 export interface AzureDevOpsPolicyCheckPage {
   readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly forbiddenMergeStrategies: ReadonlyArray<AzureDevOpsMergeStrategy>;
   /** Evaluations of every policy type, so filtered rows cannot hide a next page. */
   readonly rawCount: number;
 }
@@ -481,6 +544,9 @@ export function decodePolicyChecksJson(
       const check = toPolicyCheck(evaluation, input.isDraft);
       return check === null ? [] : [check];
     }),
+    forbiddenMergeStrategies: decoded.success.flatMap((evaluation) =>
+      toForbiddenMergeStrategies(evaluation.configuration),
+    ),
     rawCount: decoded.success.length,
   });
 }

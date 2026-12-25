@@ -1,4 +1,4 @@
-import type { AuthClientMetadata, AuthPairingLink } from "@t3tools/contracts";
+import type { AuthClientMetadata, AuthPairingLink } from "@t3tools/contracts/auth";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -79,6 +79,15 @@ export function createApprovalPromptQueue<P extends { readonly pairingLinkId: st
         waiting.splice(index, 1);
         known.delete(prompt.pairingLinkId);
       }
+    },
+    /** Shows a prompt the user asked for: now, or right after the one on screen. */
+    open(prompt: P) {
+      if (showing?.prompt.pairingLinkId === prompt.pairingLinkId) return;
+      const index = waiting.findIndex((entry) => entry.pairingLinkId === prompt.pairingLinkId);
+      if (index >= 0) waiting.splice(index, 1);
+      known.add(prompt.pairingLinkId);
+      waiting.unshift(prompt);
+      next();
     },
     offer(prompts: ReadonlyArray<P>) {
       for (const prompt of prompts) {
