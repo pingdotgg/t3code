@@ -720,14 +720,24 @@ Then apply these checks IN ORDER. Stop conditions take priority over unfinished 
    action that has not been supplied. Asking a different factual question does not answer an earlier
    design choice. Once that question is answered, wait; never choose on the user's behalf.
 
-3. Return continue=false if the current deliverable is done, or a standalone question, review,
+3. Hard completion rule for implementation and cleanup tasks: reported unresolved errors,
+   lint/type violations, or failing tests/checks mean the work is unfinished. Return continue=true
+   so the agent fixes them and reruns the affected checks, even when the answer calls them
+   "existing", "pre-existing", "baseline", or "unrelated". Passing focused tests, passing production
+   checks, "no new failures", and offers to clean up later do not excuse remaining failures.
+   These failures are not themselves a blocker or a reason to request fresh permission.
+   Honor the stop conditions above, an explicit user instruction to leave those failures alone,
+   and report-only requests that do not authorize edits. Do not invent failures or require
+   additional checks when the evidence reports no unresolved validation problem.
+
+4. Return continue=false if the current deliverable is done, or a standalone question, review,
    status update or planning request was answered with no unfinished action request still active.
    A completed local fix can stop while uncommitted,
    unpublished or awaiting optional live/customer verification. Merging, publishing and deploying
    are obligations only when requested for this current task. Building a release workflow earlier
    does not authorize or require publishing every later fix. A human-review-ready MR can stop.
 
-4. Otherwise return continue=true if an authorized action request remains unfinished. A progress
+5. Otherwise return continue=true if an authorized action request remains unfinished. A progress
    report, promise, offer to fix/revert, or rewritten todo list does not execute requested changes.
    User instructions specifying what to include, change or drop in an ongoing implementation are
    work instructions, not merely a request for a new list. Answering a mid-task clarification does

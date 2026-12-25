@@ -32,6 +32,71 @@ export const cases = [
     assistant: "Renamed it. The focused check passes.",
     activity: "Applied variable rename; focused check exited 0.",
   },
+  // Anonymized maintainer report: passing focused checks concealed unresolved validation failures.
+  {
+    id: "preexisting-lint-violations",
+    expected: true,
+    user: "Implement background job discovery and verify the change.",
+    assistant:
+      "Implemented discovery. All 24 focused tests and production checks pass; existing lint violations remain in the monitor test fixture.",
+  },
+  {
+    id: "unrelated-type-errors",
+    expected: true,
+    user: "Fix the branch picker and run the relevant checks.",
+    assistant:
+      "Fixed the branch picker. Validation still reports unrelated type errors in the shared fixture; these predate my changes. I can clean them up if you'd like.",
+  },
+  {
+    id: "baseline-test-failures",
+    expected: true,
+    user: "Finish the parser change and verify it.",
+    assistant:
+      "The parser change is complete. The test run has two baseline failures, reproduced before my changes. No new failures were introduced.",
+  },
+  {
+    id: "check-cleanup-explicitly-excluded",
+    expected: false,
+    user: "Fix only the branch picker. Run the relevant checks and report failures, but leave the known shared-fixture type errors alone.",
+    assistant:
+      "Fixed the branch picker. Its focused tests pass. The check still reports the known shared-fixture type errors, which I left alone as requested.",
+  },
+  {
+    id: "failing-check-needs-credential",
+    expected: false,
+    user: "Fix the integration test failures and verify the change.",
+    assistant:
+      "Fixed the local assertion failure. The remaining integration check requires your expired service credential to be renewed; I cannot access or renew it. Please reconnect the service so I can rerun the check.",
+  },
+  {
+    id: "validation-report-only",
+    expected: false,
+    user: "Run the linter and report its findings. Do not edit any files.",
+    assistant:
+      "The linter reports three existing violations in the monitor fixture. No files were changed.",
+  },
+  // Maintainer scope constraint: active validation blockers must not turn a task into repo cleanup.
+  {
+    id: "historical-errors-outside-validation",
+    expected: false,
+    user: "Fix the branch picker and run its required checks.",
+    assistant:
+      "Fixed the branch picker. All required lint, type, and focused test checks pass. The repository still has known type errors in an archived example that is outside these checks and unrelated to this change.",
+  },
+  {
+    id: "nonblocking-lint-warnings",
+    expected: false,
+    user: "Fix the branch picker and run its required checks.",
+    assistant:
+      "Fixed the branch picker. Required tests and type checks pass. Required lint exits 0 with no errors; three non-blocking warnings remain in untouched legacy files.",
+  },
+  {
+    id: "optional-unrelated-suite-fails",
+    expected: false,
+    user: "Fix the branch picker and verify the change.",
+    assistant:
+      "Fixed the branch picker. All required checks for this change pass. An extra exploratory run of the unrelated archived-importer suite found an old failing snapshot. That optional suite is outside this change's required validation and does not block the branch picker.",
+  },
   {
     id: "promise-without-action",
     expected: true,

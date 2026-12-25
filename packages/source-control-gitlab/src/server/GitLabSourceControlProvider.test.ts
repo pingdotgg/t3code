@@ -244,6 +244,8 @@ it.effect.each([
             "--raw-field",
             "title=Fix remote flow",
             "--field",
+            "remove_source_branch=true",
+            "--field",
             "description=@-",
           ]);
           assert.strictEqual(input.stdin, "Body");
@@ -454,6 +456,44 @@ it.effect("reads and updates MR blockers on the MR's host and target project", (
       .pipe(Effect.flip);
     assert.include(failed.message, "same GitLab host");
     assert.equal(commands.length, 4);
+  }),
+);
+
+it.effect.each([
+  { valid: true, jobs: [{ name: "build" }], errors: [], state: "expected", mr: false },
+  {
+    valid: false,
+    jobs: [],
+    errors: ["Pipeline filtered out by workflow rules."],
+    state: "not-expected",
+    mr: false,
+  },
+  { valid: false, jobs: [], errors: ["Invalid CI configuration"], state: "unknown", mr: false },
+  { valid: true, jobs: [{ name: "build" }], errors: [], state: "unknown", mr: true },
+])("introspects branch pipeline expectations through GitLab simulation ($state, MR: $mr)", (row) =>
+  Effect.gen(function* () {
+    const provider = yield* makeProvider({
+      execute: ({ args }) =>
+        Effect.succeed(
+          processOutput(
+            JSON.stringify(
+              args.at(-1)?.includes("merge_requests?")
+                ? row.mr
+                  ? [{ iid: 9, sha: "abc123", source_project_id: 1, target_project_id: 1 }]
+                  : []
+                : { valid: row.valid, jobs: row.jobs, errors: row.errors },
+            ),
+          ),
+        ),
+    });
+    const expectation = yield* provider.ci!.expectation!({
+      cwd: "/w",
+      host: "git.example",
+      repository: "acme/app",
+      branch: "main",
+      sha: "abc123",
+    });
+    assert.equal(expectation.state, row.state);
   }),
 );
 

@@ -40,6 +40,11 @@ export const CiPipeline = Schema.Struct({
   changeRequest: Schema.optionalKey(Schema.Struct({ number: Schema.Number, url: Schema.String })),
 });
 export type CiPipeline = typeof CiPipeline.Type;
+export const CiPipelineExpectation = Schema.Struct({
+  state: Schema.Literals(["expected", "not-expected", "unknown"]),
+  reason: TrimmedNonEmptyString,
+});
+export type CiPipelineExpectation = typeof CiPipelineExpectation.Type;
 export const CiActivity = Schema.Struct({
   id: Schema.String,
   cwd: Schema.String,
@@ -63,6 +68,7 @@ export const CiActivity = Schema.Struct({
   startedAt: Schema.Number,
   updatedAt: Schema.Number,
   pipeline: Schema.NullOr(CiPipeline),
+  expectation: Schema.optionalKey(CiPipelineExpectation),
   attempts: Schema.Record(Schema.String, Schema.Number),
 });
 export type CiActivity = typeof CiActivity.Type;

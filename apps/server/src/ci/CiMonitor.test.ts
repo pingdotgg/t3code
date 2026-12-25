@@ -1,5 +1,6 @@
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -16,8 +17,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
-import * as Provider from "@t3tools/source-control-core/server/SourceControlProvider";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Sink from "effect/Sink";
+import {
+  fakeSourceControlProvider,
+  fakeDiscovery,
+} from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import * as ServerSettings from "../serverSettings.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as Providers from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as Process from "../vcs/VcsProcess.ts";
@@ -28,6 +35,7 @@ const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ci-test-" });
   yield* fs.makeDirectory(`${cwd}/.t3code`);
+  yield* fs.makeDirectory(`${cwd}/.git`);
   yield* fs.writeFileString(
     `${cwd}/.t3code/ci.json`,
     '{"recovery":{"repair":{"jobs":["test"],"match":["classify"],"action":{"type":"retry-job"},"maxAttempts":1}}}',
@@ -40,6 +48,7 @@ const fixture = Effect.gen(function* () {
     jobs: [{ id: "34", name: "test", status: "failed", url: null, allowFailure: false }],
   };
   let current = true;
+  let expectation: CiActivity["expectation"];
   let match = 0;
   let posts = 0;
   let reads = 0;
@@ -48,6 +57,10 @@ const fixture = Effect.gen(function* () {
   let ambiguousPost = false;
   let localPushes = "";
   const api = {
+    expectation: () =>
+      Effect.succeed(
+        expectation ?? { state: "unknown" as const, reason: "No prediction available." },
+      ),
     read: () =>
       Effect.sync(() => {
         reads++;
@@ -74,70 +87,79 @@ const fixture = Effect.gen(function* () {
           });
       }),
   };
-  const provider = yield* Provider.SourceControlProvider.pipe(
-    Effect.provide(
-      Layer.mock(Provider.SourceControlProvider)({
-        kind: SourceControlProviderKind.make("gitlab"),
-        ci: api,
+  const provider = fakeSourceControlProvider("gitlab", { ci: api });
+  let detected = true;
+  const output = (args: ReadonlyArray<string>) => {
+    const words = [...args];
+    while (words[0] === "-c" || words[0] === "-C") words.splice(0, 2);
+    commands.push(words);
+    if (words[0] === "reflog") return localPushes;
+    if (words[0] === "for-each-ref")
+      return "local\0origin\0refs/heads/published\0origin\0refs/heads/published\n";
+    if (words[0] === "config") return words.at(-1) === "branch.feature.pushRemote" ? "fork\n" : "";
+    if (words[0] === "remote") {
+      if (words[1] === "get-url") return "git@gitlab.example:acme/app.git";
+      if (words[1] === "-v")
+        return detected
+          ? "origin\tgit@gitlab.example:acme/app.git (fetch)\norigin\tgit@gitlab.example:acme/app.git (push)\n"
+          : "";
+      return "origin\nfork\n";
+    }
+    if (words.includes("--is-inside-work-tree")) return `true\n${cwd}\n${cwd}/.git\n`;
+    if (words.includes("--git-common-dir")) return `${cwd}/.git`;
+    if (words.includes("--symbolic-full-name")) return "refs/remotes/origin/feature\n";
+    return "a".repeat(40);
+  };
+  const spawner = ChildProcessSpawner.make((command) => {
+    if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected piped command");
+    const git = command.command === "git" || command.command.endsWith("/git");
+    const code = ChildProcessSpawner.ExitCode(git ? 0 : match);
+    const stdout = git ? output(command.args.map(String)) : "";
+    const stderr = !git && match === 2 ? "classifier broke" : "";
+    return Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(code),
+        exitStatus: Effect.succeed({ _tag: "Exited", code }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.encodeText(Stream.make(stdout)),
+        stderr: Stream.encodeText(Stream.make(stderr)),
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
       }),
-    ),
+    );
+  });
+  const processLayer = Process.layer.pipe(
+    Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
   );
-  let detectedProvider = provider;
+  const registryLayer = Layer.effect(
+    Providers.SourceControlProviderRegistry,
+    Providers.makeWithProviders([
+      { kind: provider.kind, provider, discovery: fakeDiscovery("gitlab") },
+    ]),
+  ).pipe(
+    Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(processLayer))),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(TestSourceControlHost.layer()),
+  );
   const make = Monitor.make.pipe(
     Effect.provide(
       Layer.mergeAll(
-        ServerConfig.layerTest(cwd, cwd),
-        Layer.mock(Providers.SourceControlProviderRegistry)({
-          resolve: () => Effect.succeed(detectedProvider),
-          get: () => Effect.succeed(provider),
-          resolveLink: () => undefined,
-        }),
-        Layer.mock(Process.VcsProcess)({
-          run: () =>
-            Effect.succeed({
-              exitCode: ChildProcessSpawner.ExitCode(match),
-              stdout: "",
-              stderr: match === 2 ? "classifier broke" : "",
-              stdoutTruncated: false,
-              stderrTruncated: false,
-            }),
-        }),
-        Layer.mock(Git.GitVcsDriver)({
-          resolvePushTarget: () =>
-            Effect.succeed({
-              remoteName: "fork",
-              branchName: "remote-feature",
-              viaPushRemote: true,
-            }),
-          execute: ({ args }) =>
-            Effect.sync(() => {
-              commands.push([...args]);
-              return {
-                exitCode: ChildProcessSpawner.ExitCode(0),
-                stdout:
-                  args[0] === "reflog"
-                    ? localPushes
-                    : args[0] === "for-each-ref"
-                      ? "local\0origin\0refs/heads/published\0origin\0refs/heads/published\n"
-                      : args[0] === "remote"
-                        ? args[1] === "get-url"
-                          ? "git@git.example:acme/app.git"
-                          : "origin\nfork\n"
-                        : args.includes("--git-common-dir")
-                          ? `${cwd}/.git`
-                          : "a".repeat(40),
-                stderr: "",
-                stdoutTruncated: false,
-                stderrTruncated: false,
-              };
-            }),
-        }),
-      ),
+        registryLayer,
+        processLayer,
+        Git.layer.pipe(
+          Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+        ),
+      ).pipe(Layer.provideMerge(ServerConfig.layerTest(cwd, cwd)), Layer.provide(NodeCrypto.layer)),
     ),
   );
   const input = {
     cwd,
-    host: "git.example",
+    host: "gitlab.example",
     repository: "acme/app",
     branch: "feature",
     sha: "a".repeat(40),
@@ -152,15 +174,17 @@ const fixture = Effect.gen(function* () {
     input,
     snapshots,
     setUnknownProvider: () => {
-      const { ci: _ci, ...withoutCi } = provider;
-      detectedProvider = { ...withoutCi, kind: SourceControlProviderKind.make("unknown") };
+      detected = false;
     },
     restoreProvider: () => {
-      detectedProvider = provider;
+      detected = true;
     },
     pipeline: () => pipeline,
     setPipeline: (value: CiPipeline | null) => {
       pipeline = value;
+    },
+    setExpectation: (value: NonNullable<CiActivity["expectation"]>) => {
+      expectation = value;
     },
     setCurrent: (value: boolean) => {
       current = value;
@@ -183,6 +207,78 @@ const fixture = Effect.gen(function* () {
   };
 });
 it.layer(NodeServices.layer)("background CI", (it) => {
+  it.effect(
+    "finishes absent pipelines without a failure wake and can discover late CI on refresh",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        yield* f.fs.writeFileString(
+          `${f.cwd}/.t3code/ci.json`,
+          '{"onUnresolvedFailure":{"action":"resume-originating-thread","instructions":"Diagnose"}}',
+        );
+        const pipeline = f.pipeline()!;
+        f.setPipeline(null);
+        const notifications: string[] = [];
+        const wake = (activity: CiActivity) =>
+          Effect.sync(() => {
+            notifications.push(activity.sha);
+            return true;
+          });
+        const service = yield* f.make;
+        yield* service.register(f.input);
+        yield* service.start(wake);
+        yield* service.sweep;
+        expect((yield* f.snapshots(service))[0]?.state).toBe("waiting");
+        yield* TestClock.adjust("119 seconds");
+        yield* service.sweep;
+        expect((yield* f.snapshots(service))[0]?.state).toBe("waiting");
+        yield* TestClock.adjust("1 second");
+        yield* service.sweep;
+        expect((yield* f.snapshots(service))[0]).toMatchObject({
+          state: "skipped",
+          label: "No pipeline found for this push",
+          pipeline: null,
+        });
+        const reads = f.reads();
+        yield* service.sweep;
+        expect(f.reads()).toBe(reads);
+        const restarted = yield* f.make;
+        yield* restarted.start(wake);
+        yield* restarted.sweep;
+        expect((yield* f.snapshots(restarted))[0]?.state).toBe("skipped");
+        expect(notifications).toEqual([]);
+        f.setPipeline({
+          ...pipeline,
+          status: "running",
+          jobs: [{ ...pipeline.jobs[0]!, status: "running" }],
+        });
+        yield* restarted.refresh;
+        yield* TestClock.adjust("2 minutes");
+        yield* restarted.sweep;
+        expect((yield* f.snapshots(restarted))[0]?.state).toBe("running");
+        f.setPipeline(null);
+        yield* restarted.sweep;
+        expect((yield* f.snapshots(restarted))[0]?.state).toBe("running");
+        expect(notifications).toEqual([]);
+        f.setPipeline(pipeline);
+        yield* restarted.sweep;
+        expect(notifications).toEqual([f.input.sha]);
+        expect(f.posts()).toBe(0);
+        f.setPipeline(null);
+        f.setExpectation({ state: "not-expected", reason: "CI rules exclude this branch." });
+        yield* restarted.register({ ...f.input, branch: "docs-only" });
+        yield* restarted.sweep;
+        expect(
+          (yield* f.snapshots(restarted)).find((item) => item.branch === "docs-only"),
+        ).toMatchObject({
+          state: "skipped",
+          label: "CI rules exclude this branch.",
+          expectation: { state: "not-expected", reason: "CI rules exclude this branch." },
+        });
+        expect(notifications).toEqual([f.input.sha]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps a confirmed CI provider across detection changes and restarts", () =>
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -215,6 +311,7 @@ it.layer(NodeServices.layer)("background CI", (it) => {
       });
       expect(f.posts()).toBe(0);
       f.restoreProvider();
+      yield* TestClock.adjust("5 seconds");
       f.setPipeline({ ...f.pipeline()!, status: "running" });
       yield* service.sweep;
       expect((yield* f.snapshots(service))[0]?.state).toBe("running");
@@ -360,9 +457,9 @@ it.layer(NodeServices.layer)("background CI", (it) => {
       yield* service.recordPush({ cwd: f.cwd, branch: "feature", threadId: f.input.threadId });
       const activity = (yield* f.snapshots(service))[0];
       expect(activity).toMatchObject({
-        branch: "remote-feature",
+        branch: "feature",
         localBranch: "feature",
-        host: "git.example",
+        host: "gitlab.example",
         repository: "acme/app",
         sha: f.input.sha,
       });
@@ -658,10 +755,18 @@ it.live("reads actual push reflogs after a checkout switch and ignores a fetched
     const service = yield* Monitor.make.pipe(
       Effect.provide(
         Layer.mergeAll(
-          ServerConfig.layerTest(cwd, directory),
-          Layer.mock(Providers.SourceControlProviderRegistry)({ resolveLink: () => undefined }),
-          Layer.mock(Process.VcsProcess)({}),
-          Layer.mock(Git.GitVcsDriver)({ execute: (input) => host.git.execute(input) }),
+          Layer.effect(
+            Providers.SourceControlProviderRegistry,
+            Providers.makeWithProviders([]),
+          ).pipe(
+            Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(Process.layer))),
+            Layer.provide(ServerSettings.layerTest()),
+          ),
+          Process.layer,
+          Git.layer,
+        ).pipe(
+          Layer.provideMerge(ServerConfig.layerTest(cwd, directory)),
+          Layer.provide(NodeCrypto.layer),
         ),
       ),
     );

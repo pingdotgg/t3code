@@ -246,6 +246,16 @@ push actions. Pushes made before the server starts are not discovered retrospect
 
 Use **Refresh CI** to recheck visible pipelines after retrying jobs. Failed or cancelled
 entries resume tracking if the pipeline is running again; recovery allowances are preserved.
+If no pipeline appears within two minutes of a push, tracking ends with **No pipeline found**,
+without starting an automatic repair turn. This also covers pushes excluded by CI rules or path
+filters. Use **Refresh CI** if a pipeline appears later. Pipelines that have already started are
+tracked until they finish, regardless of how long they run.
+T3 also checks whether CI is expected. GitLab uses a read-only pipeline simulation for branch
+pushes; merge request contexts remain unknown. GitHub inspects workflow triggers at the pushed
+revision, including exact branch exclusions and workflows that only run manually. Confirmed
+exclusions finish immediately with their reason. Complex filters, unavailable configuration, or
+insufficient permissions remain unknown and use the discovery window; no jobs are started by
+these checks.
 
 Successful activities disappear automatically. A newer push to the same repository and branch
 replaces the previous revision's entry, including failed or cancelled CI. Older entries stay hidden

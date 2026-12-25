@@ -2,6 +2,7 @@ import {
   SourceControlProviderError,
   SourceControlProviderKind,
   type CiJob,
+  type CiPipelineExpectation,
 } from "@t3tools/contracts";
 import type * as Provider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Effect from "effect/Effect";
@@ -10,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
+import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 const Run = Schema.Struct({
   id: Schema.Number,
@@ -39,6 +41,77 @@ const decodeBranch = Schema.decodeEffect(
 const decodeRuns = Schema.decodeEffect(Schema.fromJsonString(RunsPage));
 const decodeJobs = Schema.decodeEffect(Schema.fromJsonString(JobsPage));
 const isProviderError = Schema.is(SourceControlProviderError);
+const decodeWorkflowFiles = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ path: Schema.String, type: Schema.String }))),
+);
+const decodeWorkflowContent = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ content: Schema.String, encoding: Schema.Literal("base64") }),
+  ),
+);
+const WorkflowTrigger = Schema.Union([
+  Schema.String,
+  Schema.Array(Schema.String),
+  Schema.Record(Schema.String, Schema.Unknown),
+]);
+const decodeWorkflow = Schema.decodeEffect(fromYaml(Schema.Struct({ on: WorkflowTrigger })));
+const isStringArray = Schema.is(Schema.Array(Schema.String));
+const decodePushFilters = Schema.decodeUnknownOption(
+  Schema.Struct({
+    branches: Schema.optionalKey(Schema.Array(Schema.String)),
+    "branches-ignore": Schema.optionalKey(Schema.Array(Schema.String)),
+    tags: Schema.optionalKey(Schema.Array(Schema.String)),
+    "tags-ignore": Schema.optionalKey(Schema.Array(Schema.String)),
+    paths: Schema.optionalKey(Schema.Array(Schema.String)),
+    "paths-ignore": Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
+);
+
+function pushExpectation(
+  trigger: typeof WorkflowTrigger.Type,
+  branch: string,
+): CiPipelineExpectation["state"] {
+  if (typeof trigger === "string")
+    return trigger === "push"
+      ? "expected"
+      : ["pull_request", "pull_request_target", "workflow_run"].includes(trigger)
+        ? "unknown"
+        : "not-expected";
+  if (isStringArray(trigger))
+    return trigger.includes("push")
+      ? "expected"
+      : trigger.some((event) =>
+            ["pull_request", "pull_request_target", "workflow_run"].includes(event),
+          )
+        ? "unknown"
+        : "not-expected";
+  if (!("push" in trigger))
+    return ["pull_request", "pull_request_target", "workflow_run"].some((event) => event in trigger)
+      ? "unknown"
+      : "not-expected";
+  if (trigger.push === null) return "expected";
+  const parsed = decodePushFilters(trigger.push);
+  if (Option.isNone(parsed)) return "unknown";
+  const filters = parsed.value;
+  const excluded = ["pull_request", "pull_request_target", "workflow_run"].some(
+    (event) => event in trigger,
+  )
+    ? "unknown"
+    : "not-expected";
+  const literal = (pattern: string) => !/[!*?+[\]\\]/u.test(pattern);
+  if (filters.branches && filters.branches.every(literal) && !filters.branches.includes(branch))
+    return excluded;
+  if (filters["branches-ignore"]?.some((pattern) => literal(pattern) && pattern === branch))
+    return excluded;
+  if ((filters.tags || filters["tags-ignore"]) && !filters.branches && !filters["branches-ignore"])
+    return excluded;
+  return filters.paths ||
+    filters["paths-ignore"] ||
+    filters.branches?.some((pattern) => !literal(pattern)) ||
+    filters["branches-ignore"]?.some((pattern) => !literal(pattern))
+    ? "unknown"
+    : "expected";
+}
 
 const status = (item: { status: string; conclusion: string | null }) =>
   item.status !== "completed"
@@ -106,6 +179,61 @@ export const make = Effect.gen(function* () {
     return response;
   });
   const operations: NonNullable<Provider.SourceControlProvider["Service"]["ci"]> = {
+    expectation: Effect.fn("GitHubCi.expectation")(
+      function* (input): Effect.fn.Return<CiPipelineExpectation> {
+        const unknown: CiPipelineExpectation = {
+          state: "unknown",
+          reason:
+            "GitHub workflow filters or unavailable configuration prevent a reliable prediction.",
+        };
+        return yield* Effect.gen(function* () {
+          const listing = yield* request(
+            input,
+            `contents/.github/workflows?ref=${encodeURIComponent(input.sha)}`,
+          ).pipe(
+            Effect.flatMap((response) => decodeWorkflowFiles(response.body)),
+            Effect.catchTags({ GitHubApiNotFoundError: () => Effect.succeed([]) }),
+          );
+          if (listing.length >= 1000) return unknown;
+          const workflows = listing.filter(
+            (file) => file.type === "file" && /\.ya?ml$/u.test(file.path),
+          );
+          if (workflows.length > 20) return unknown;
+          if (workflows.length === 0)
+            return {
+              state: "not-expected",
+              reason: "No GitHub Actions workflow is configured at this revision.",
+            } as const;
+          const states = yield* Effect.forEach(
+            workflows,
+            (file) =>
+              Effect.gen(function* () {
+                const response = yield* request(
+                  input,
+                  `contents/${file.path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(input.sha)}`,
+                );
+                const content = yield* decodeWorkflowContent(response.body);
+                const workflow = yield* decodeWorkflow(
+                  Buffer.from(content.content, "base64").toString("utf8"),
+                );
+                return pushExpectation(workflow.on, input.branch);
+              }),
+            { concurrency: 2 },
+          );
+          if (states.includes("expected"))
+            return {
+              state: "expected",
+              reason: "A GitHub Actions workflow is configured for pushes to this branch.",
+            } as const;
+          if (states.every((state) => state === "not-expected"))
+            return {
+              state: "not-expected",
+              reason: "GitHub Actions workflows do not run automatically for this push.",
+            } as const;
+          return unknown;
+        }).pipe(Effect.orElseSucceed(() => unknown));
+      },
+    ),
     read: Effect.fn("GitHubCi.read")(
       function* (input) {
         const branch = yield* request(input, `branches/${encodeURIComponent(input.branch)}`).pipe(

@@ -32,6 +32,38 @@ const run = (id: number, status: string, conclusion: string | null) => ({
   run_attempt: 2,
 });
 
+it.effect.each([
+  { yaml: "on: workflow_dispatch", state: "not-expected" },
+  { yaml: "on: push", state: "expected" },
+  { yaml: "on:\n  push:\n    branches: [main]", state: "expected" },
+  { yaml: "on:\n  push:\n    branches: [release]", state: "not-expected" },
+  { yaml: "on:\n  push:\n    paths: ['src/**']", state: "unknown" },
+  { yaml: "on: pull_request", state: "unknown" },
+  { yaml: "on:\n  push:\n    branches: [release]\n  pull_request:", state: "unknown" },
+  { yaml: "on: [", state: "unknown" },
+])("introspects workflow triggers conservatively ($state: $yaml)", ({ yaml, state }) =>
+  Effect.gen(function* () {
+    const service = yield* GitHubCi.make.pipe(
+      Effect.provide(
+        apiLayer(({ path }) =>
+          Effect.succeed({
+            status: 200,
+            headers: {},
+            truncated: false,
+            invalidUtf8: false,
+            body: JSON.stringify(
+              path.includes("ci.yml")
+                ? { encoding: "base64", content: Buffer.from(yaml).toString("base64") }
+                : [{ type: "file", path: ".github/workflows/ci.yml" }],
+            ),
+          }),
+        ),
+      ),
+    );
+    expect((yield* service.expectation!(input)).state).toBe(state);
+  }),
+);
+
 it.effect(
   "tracks all workflow runs for a main push, waits for discovery, and rejects superseded heads",
   () =>

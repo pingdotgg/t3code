@@ -2,6 +2,7 @@ import {
   SourceControlProviderError,
   SourceControlProviderKind,
   VcsProcessExitError,
+  type CiPipelineExpectation,
 } from "@t3tools/contracts";
 import type * as Provider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Effect from "effect/Effect";
@@ -54,6 +55,13 @@ const decodeGraphPage = Schema.decodeUnknownEffect(PipelineGraphPage);
 const decodePipeline = Schema.decodeUnknownEffect(Pipeline);
 const decodeJobs = Schema.decodeUnknownEffect(Schema.Array(Job));
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeLint = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    valid: Schema.Boolean,
+    errors: Schema.Array(Schema.String),
+    jobs: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  }),
+);
 const Mr = Schema.Struct({
   iid: Schema.Number,
   sha: Schema.String,
@@ -129,6 +137,46 @@ export const make = Effect.gen(function* () {
     );
   });
   const operations: NonNullable<Provider.SourceControlProvider["Service"]["ci"]> = {
+    expectation: Effect.fn("GitLabCi.expectation")(
+      function* (input): Effect.fn.Return<CiPipelineExpectation> {
+        const unknown: CiPipelineExpectation = {
+          state: "unknown",
+          reason: "GitLab could not determine whether this push should create CI.",
+        };
+        return yield* Effect.gen(function* () {
+          const mrs = yield* json(
+            input,
+            `merge_requests?state=opened&source_branch=${encodeURIComponent(input.branch)}&per_page=100`,
+          ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Mr))));
+          if (mrs.length >= 100 || mrs.some((mr) => mr.sha === input.sha)) return unknown;
+          const lint = yield* json(
+            input,
+            `ci/lint?content_ref=${encodeURIComponent(input.sha)}&dry_run=true&dry_run_ref=${encodeURIComponent(input.branch)}&include_jobs=true`,
+          ).pipe(Effect.flatMap(decodeLint));
+          if (lint.valid && (lint.jobs?.length ?? 0) > 0)
+            return {
+              state: "expected",
+              reason: "GitLab's CI simulation includes jobs for this branch.",
+            } as const;
+          if (
+            (!lint.valid &&
+              lint.errors.length > 0 &&
+              lint.errors.every((error) =>
+                /^(?:Pipeline filtered out by workflow rules\.|The resulting pipeline would have been empty\.)/u.test(
+                  error,
+                ),
+              )) ||
+            (lint.valid && lint.jobs?.length === 0)
+          ) {
+            return {
+              state: "not-expected",
+              reason: "GitLab's CI simulation excludes this push.",
+            } as const;
+          }
+          return unknown;
+        }).pipe(Effect.orElseSucceed(() => unknown));
+      },
+    ),
     read: Effect.fn("GitLabCi.read")(
       function* (input) {
         const branch = yield* json(

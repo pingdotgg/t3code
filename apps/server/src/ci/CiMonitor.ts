@@ -214,6 +214,8 @@ export const make = Effect.gen(function* () {
       activity.state === record.activity.state &&
       activity.label === record.activity.label &&
       activity.attempts === record.activity.attempts &&
+      activity.expectation?.state === record.activity.expectation?.state &&
+      activity.expectation?.reason === record.activity.expectation?.reason &&
       samePipeline(activity.pipeline, record.activity.pipeline)
     )
       return record;
@@ -255,14 +257,36 @@ export const make = Effect.gen(function* () {
     record = { ...record, readFailures: 0 };
     const pipeline = read.pipeline;
     if (!pipeline) {
-      if ((yield* Clock.currentTimeMillis) - activity.startedAt > 30 * 60_000)
-        return yield* update(record, {
-          state: "failed",
-          label: "No pipeline appeared for the pushed revision within 30 minutes.",
+      if (activity.pipeline !== null)
+        return yield* new SourceControlProviderError({
+          provider: provider.kind,
+          cwd: activity.cwd,
+          operation: "ci",
+          detail: "The previously tracked pipeline is temporarily unavailable.",
         });
-      return yield* update(record, { state: "waiting", label: "Waiting for pipeline..." });
+      const expectation =
+        activity.expectation ?? (api.expectation ? yield* api.expectation(activity) : undefined);
+      if (expectation?.state === "not-expected")
+        return yield* update(record, { state: "skipped", expectation, label: expectation.reason });
+      if ((yield* Clock.currentTimeMillis) - activity.startedAt >= 2 * 60_000)
+        return yield* update(record, {
+          state: "skipped",
+          label: "No pipeline found for this push",
+          ...(expectation === undefined ? {} : { expectation }),
+        });
+      return yield* update(record, {
+        state: "waiting",
+        label: "Waiting for pipeline...",
+        ...(expectation === undefined ? {} : { expectation }),
+      });
     }
-    record = yield* update(record, { pipeline });
+    record = yield* update(record, {
+      pipeline,
+      expectation: {
+        state: "expected",
+        reason: "A pipeline has been reported for this pushed revision.",
+      },
+    });
     if (pipeline.status === "canceled")
       return yield* update(record, { state: "cancelled", label: "Pipeline cancelled" });
     if (pipeline.status === "skipped")

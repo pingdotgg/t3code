@@ -11,6 +11,7 @@ import type {
   SourceControlRepositoryCloneUrls,
   SourceControlRepositoryVisibility,
   CiPipeline,
+  CiPipelineExpectation,
 } from "@t3tools/contracts";
 
 export interface SourceControlLinkSubject {
@@ -134,6 +135,13 @@ export class SourceControlProvider extends Context.Service<
   {
     readonly kind: SourceControlProviderKind;
     readonly ci?: {
+      readonly expectation?: (input: {
+        readonly cwd: string;
+        readonly host: string;
+        readonly repository: string;
+        readonly branch: string;
+        readonly sha: string;
+      }) => Effect.Effect<CiPipelineExpectation>;
       readonly read: (input: {
         readonly cwd: string;
         readonly host: string;
