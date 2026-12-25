@@ -17243,13 +17243,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const openQuery = (...args: Parameters<typeof openQueryUnlocked>) =>
           openQueryLock.withPermits(1)(openQueryUnlocked(...args));
 
+        const hasLiveQuery = Effect.map(
+          Ref.get(queryContext),
+          (live) => live !== null && !hasClaudeQueryEnded(live),
+        );
         let sessionClosed = false;
         const openForMcpApp: NonNullable<ProviderAdapter.ProviderAdapterMcpApps["open"]> =
           Effect.fn("ClaudeAdapter.openForMcpApp")(
             function* (openInput) {
-              const live = yield* Ref.get(queryContext);
               const nativeId = openInput.providerThread.nativeThreadRef?.nativeId;
-              if ((live !== null && !hasClaudeQueryEnded(live)) || nativeId == null) return;
+              if (nativeId == null || (yield* hasLiveQuery)) return;
               const opened = yield* openQueryUnlocked(
                 // Only a turn shows an app, so the conversation already exists.
                 { ...openInput, nativeThreadHasTurns: true },
@@ -18990,6 +18993,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           reportsSteerAcceptance: true,
           steerTurn,
           mcpApps: {
+            isOpen: hasLiveQuery,
             open: openForMcpApp,
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({
               providerThread,

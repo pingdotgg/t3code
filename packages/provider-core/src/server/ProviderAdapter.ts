@@ -842,6 +842,8 @@ export interface ProviderAdapterMcpCallToolResult {
 }
 
 export interface ProviderAdapterMcpApps {
+  /** Whether a process is running, so callers prepare `open` only when it has work to do. */
+  readonly isOpen?: Effect.Effect<boolean>;
   /**
    * Starts the thread's agent process without a turn when none runs, so an app works after an idle
    * release. For adapters whose other calls here need a running process.

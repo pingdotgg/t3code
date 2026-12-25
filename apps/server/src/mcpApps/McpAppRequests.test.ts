@@ -252,6 +252,17 @@ describe("McpAppRequests", () => {
   // regression: #64712 an app must keep working after its session was released while idle
   it.effect("reopens a released session for an app's request, but not for showing the app", () => {
     const { calls, mcpApps } = makeMcpApps();
+    let running = false;
+    let starts = 0;
+    const startable: ProviderAdapter.ProviderAdapterMcpApps = {
+      ...mcpApps,
+      isOpen: Effect.sync(() => running),
+      open: () =>
+        Effect.sync(() => {
+          running = true;
+          starts += 1;
+        }),
+    };
     return Effect.gen(function* () {
       yield* seedAppThread();
       const requests = yield* McpAppRequests.McpAppRequests;
@@ -261,12 +272,18 @@ describe("McpAppRequests", () => {
 
       assert.equal(yield* reason(requests.toolInfo(refresh, { reopen: false })), "session-stopped");
       assert.isFalse(yield* providerSessions.isLive(providerSessionId));
+      assert.equal(starts, 0);
 
       assert.isTrue((yield* requests.toolInfo(refresh, { reopen: true })).callable);
-      yield* providerSessions.close(providerSessionId);
       yield* requests.callTool({ ...refresh, arguments: {} });
-      assert.deepEqual(calls, [{ server: "weather", tool: "refresh" }]);
-    }).pipe(Effect.provide(makeLayer({ mcpApps })));
+      assert.equal(starts, 1);
+
+      // The process ended, but its session is still open.
+      running = false;
+      yield* requests.callTool({ ...refresh, arguments: {} });
+      assert.equal(starts, 2);
+      assert.lengthOf(calls, 2);
+    }).pipe(Effect.provide(makeLayer({ mcpApps: startable })));
   });
 
   it.effect("refuses tools hidden from apps or missing from the server", () => {
