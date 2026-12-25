@@ -628,7 +628,13 @@ export const make = Effect.gen(function* () {
             reactionId: String(comment.id),
           })),
           ...reviews.items
-            .filter((review) => review.state !== "PENDING" && review.state !== "REQUEST_REVIEW")
+            .filter(
+              (review) =>
+                review.state !== "PENDING" &&
+                review.state !== "REQUEST_REVIEW" &&
+                // Bodiless COMMENT reviews only hold line comments read separately.
+                (review.state !== "COMMENT" || review.body.trim().length > 0),
+            )
             .map((review) => ({
               comment: forgejoReview(review),
               reactionId: reviewCommentId(review),

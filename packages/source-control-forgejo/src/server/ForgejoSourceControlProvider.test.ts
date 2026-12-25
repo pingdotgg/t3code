@@ -688,7 +688,9 @@ it.effect(
     const responses: Record<string, unknown> = {
       user,
       "repos/maria/project/issues/2/comments": [comment],
-      "repos/maria/project/pulls/2/reviews": [review],
+      // Forgejo files a single line comment as its own review without a body.
+      "repos/maria/project/pulls/2/reviews": [review, { ...review, id: 10, body: "" }],
+      "repos/maria/project/pulls/2/reviews/10/comments": [],
       "repos/maria/project/pulls/2/reviews/8": review,
       "repos/maria/project/pulls/2/reviews/9": { ...review, id: 9, html_url: "" },
       "repos/maria/project/pulls/2/commits": [],
