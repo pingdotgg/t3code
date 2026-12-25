@@ -13,6 +13,10 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
+import {
+  readComposerDraftSelection,
+  saveComposerDraftSelection,
+} from "@t3tools/client-runtime/composer-editor/draft-selection";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
@@ -774,6 +778,7 @@ export const Composer = memo(function Composer(props: {
 
   const track = (text: string, range: Selection | null) => {
     selection.current = range;
+    if (range !== null) saveComposerDraftSelection(draftKey, text, range);
     const previous =
       trackedTrigger.current?.draftKey === draftKey ? trackedTrigger.current.snapshot : null;
     const next = triggerAt(text, range, previous);
@@ -882,7 +887,9 @@ export const Composer = memo(function Composer(props: {
   useLayoutEffect(() => {
     if (shownDraftKey.current === draftKey) return;
     shownDraftKey.current = draftKey;
-    latestReplaceDraft.current(readComposerDraft(draftKey).text);
+    const { text } = readComposerDraft(draftKey);
+    const saved = readComposerDraftSelection(draftKey, text);
+    latestReplaceDraft.current(text, saved?.start, saved?.end);
   }, [draftKey]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
@@ -2084,6 +2091,7 @@ export const Composer = memo(function Composer(props: {
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
+                  selection.current ??= readComposerDraftSelection(draftKey, text);
                   handle.setDocument(
                     {
                       text,
