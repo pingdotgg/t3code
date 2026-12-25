@@ -1694,6 +1694,11 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
                           },
                         }),
                       });
+                case "RequestedSideChatOf":
+                  return AppMessage.RequestedOpenSideChat({
+                    thread: event.thread,
+                    parentThreadId: event.parentThreadId,
+                  });
                 case "RequestedOpenRoute":
                   return AppMessage.RequestedRoute({ route: event.route });
                 case "RequestedEnvironment":
