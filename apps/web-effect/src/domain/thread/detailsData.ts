@@ -45,6 +45,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  canStopNativeSubagent,
   isOrchestrationV2WorkActive,
   OrchestrationV2TurnItemStatus,
   type OrchestrationV2Subagent,
@@ -169,12 +170,7 @@ function stopOf(agent: OrchestrationV2Subagent | undefined) {
   if (agent === undefined || agent.startedAt === null || !ACTIVE_AGENT.has(agent.status)) {
     return null;
   }
-  const stoppable =
-    agent.origin === "app_owned" ||
-    (agent.driver === "claudeAgent" &&
-      agent.runId !== null &&
-      agent.nativeTaskRef?.strength === "strong" &&
-      agent.nativeTaskRef.nativeId !== null);
+  const stoppable = agent.origin === "app_owned" || canStopNativeSubagent(agent);
   return stoppable ? { threadId: agent.threadId, subagentId: agent.id } : null;
 }
 
