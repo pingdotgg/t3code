@@ -424,6 +424,8 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
 }
 
 export interface ChatComposerHandle {
+  /** Focuses the editor where its caret or selection already is. */
+  focus: () => void;
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
@@ -1964,9 +1966,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (typeof nextCustomAnswer !== "string") {
       if (lastSyncedPendingInputRef.current !== null) {
         promptRef.current = prompt;
-        const { cursor, trigger } = composerStateAtPromptEnd(prompt);
-        setComposerCursor(cursor);
-        resetComposerTrigger(trigger);
       }
       lastSyncedPendingInputRef.current = null;
       return;
@@ -2004,9 +2003,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ]);
 
   const composerSessionKey = `${draftId ?? ""}:${activeThreadId ?? ""}:${isLiteralPendingAnswer}`;
-  const [shownComposerSessionKey, setShownComposerSessionKey] = useState(composerSessionKey);
-  if (shownComposerSessionKey !== composerSessionKey) {
-    setShownComposerSessionKey(composerSessionKey);
+  const shownTextKey = `${composerSessionKey}:${answeringPendingQuestion}`;
+  const [previousShownTextKey, setPreviousShownTextKey] = useState(shownTextKey);
+  if (previousShownTextKey !== shownTextKey) {
+    setPreviousShownTextKey(shownTextKey);
     setComposerHighlightedItemId(null);
     setComposerHighlightedSearchKey(null);
     setComposerSubmissionError(null);
@@ -4598,6 +4598,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useImperativeHandle(
     composerRef,
     () => ({
+      focus: () => {
+        composerEditorRef.current?.focus();
+      },
       focusAtEnd: () => {
         composerEditorRef.current?.focusAtEnd();
       },

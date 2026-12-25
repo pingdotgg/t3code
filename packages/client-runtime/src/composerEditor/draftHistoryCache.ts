@@ -17,6 +17,41 @@ export interface CachedComposerDraftEntry {
 
 export const draftHistoryByKey = new Map<string, CachedComposerDraftEntry>();
 
+interface ComposerDraftSelection {
+  readonly value: string;
+  readonly anchor: number;
+  readonly head: number;
+}
+
+// Apart from the bounded history entries, so remembering a caret never evicts another draft's undo.
+const draftSelectionByKey = new Map<string, ComposerDraftSelection>();
+const MAX_DRAFT_SELECTIONS = 100;
+
+/** Remembers where the caret was in a draft that is no longer shown; the end is the default. */
+export function saveComposerDraftSelection(
+  draftKey: string,
+  selection: ComposerDraftSelection,
+): void {
+  const { value, anchor, head } = selection;
+  draftSelectionByKey.delete(draftKey);
+  if (anchor === value.length && head === value.length) return;
+  draftSelectionByKey.set(draftKey, selection);
+  if (draftSelectionByKey.size <= MAX_DRAFT_SELECTIONS) return;
+  for (const oldestKey of draftSelectionByKey.keys()) {
+    draftSelectionByKey.delete(oldestKey);
+    return;
+  }
+}
+
+/** Null once the draft's text changed, since the offsets no longer point at the same place. */
+export function readComposerDraftSelection(
+  draftKey: string,
+  value: string,
+): ComposerDraftSelection | null {
+  const selection = draftSelectionByKey.get(draftKey);
+  return selection?.value === value ? selection : null;
+}
+
 export function touchEntry(key: string, entry: CachedComposerDraftEntry): void {
   draftHistoryByKey.delete(key);
   draftHistoryByKey.set(key, entry);
@@ -73,6 +108,7 @@ export function deleteEntry(key: string): void {
 }
 
 export function clearComposerDraftHistory(draftKey: string): void {
+  draftSelectionByKey.delete(draftKey);
   deleteEntry(draftKey);
 }
 
@@ -81,6 +117,7 @@ export function clearComposerDraftHistory(draftKey: string): void {
  * mounted editor keeps its live history and can still undo the clear.
  */
 export function forgetComposerDraftEditorState(draftKey: string): void {
+  draftSelectionByKey.delete(draftKey);
   const entry = draftHistoryByKey.get(draftKey);
   if (!entry) return;
   entry.editorState = null;
@@ -91,6 +128,9 @@ export function clearComposerDraftHistoryWhere(matches: (draftKey: string) => bo
   for (const key of draftHistoryByKey.keys()) {
     if (matches(key)) deleteEntry(key);
   }
+  for (const key of draftSelectionByKey.keys()) {
+    if (matches(key)) draftSelectionByKey.delete(key);
+  }
 }
 
 export function clearAllComposerDraftHistory(): void {
@@ -98,4 +138,5 @@ export function clearAllComposerDraftHistory(): void {
     entry.retained?.clear();
   }
   draftHistoryByKey.clear();
+  draftSelectionByKey.clear();
 }

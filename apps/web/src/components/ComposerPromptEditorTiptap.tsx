@@ -160,7 +160,11 @@ import {
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
 } from "@t3tools/client-runtime/composer-editor/draft-history";
-import type { ComposerEditorMode } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
+import {
+  type ComposerEditorMode,
+  readComposerDraftSelection,
+  saveComposerDraftSelection,
+} from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import {
   getTimelinePageScrollKey,
@@ -2293,20 +2297,28 @@ function ComposerPromptEditorTiptapInner(
     ) {
       return;
     }
+    const previousRange = selectionRangeRef.current;
     const requested = requestedRangeRef.current;
     requestedRangeRef.current = null;
     const range = !draftChanged && requested?.value === value ? requested : null;
-    const start =
+    const saved =
+      initialSelection && isPersistentDraftKey(draftKey)
+        ? readComposerDraftSelection(draftKey, value)
+        : null;
+    const anchor =
+      saved?.anchor ??
       range?.start ??
       (initialSelection ? initialExpandedCursor : expandEditorCursor(value, cursor));
-    const end = range?.end ?? start;
+    const head = saved?.head ?? range?.end ?? anchor;
+    const start = Math.min(anchor, head);
+    const shownCursor = saved ? collapseExpandedComposerCursor(value, start, literalText) : cursor;
     snapshotRef.current = {
       value,
-      cursor,
+      cursor: shownCursor,
       expandedCursor: start,
       contextIds: collectInlineContextIds(value),
     };
-    selectionRangeRef.current = { start, end };
+    selectionRangeRef.current = { start, end: Math.max(anchor, head) };
     setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
     const isFocused = rootElement.ownerDocument.activeElement === rootElement;
@@ -2359,6 +2371,10 @@ function ComposerPromptEditorTiptapInner(
       );
       if (isPersistentDraftKey(previousDraftKey)) {
         saveComposerDraftEditorState(previousDraftKey, outgoingState, editorMode);
+        saveComposerDraftSelection(
+          previousDraftKey,
+          selectionOffsets(outgoingState, previousSnapshot.value, previousRange),
+        );
       } else if (keepsLocalSetAside) {
         draftSetAsideRef.current = { key: previousDraftKey, state: outgoingState };
       }
@@ -2407,7 +2423,7 @@ function ComposerPromptEditorTiptapInner(
         },
       );
     }
-    selectMarkdownOffset(editor, value, start, end);
+    selectMarkdownOffset(editor, value, anchor, head);
     const map = serializeEditorDoc(editor.state.doc);
     if (isFocused) scrollTiptapCaretIntoView(editor);
     // A redraw later in this commit drops the editor's scroll offset, so reveal on the next frame.
@@ -2441,6 +2457,10 @@ function ComposerPromptEditorTiptapInner(
     queueMicrotask(() => {
       isApplyingControlledUpdateRef.current = false;
     });
+    if (shownCursor !== cursor) {
+      const { contextIds } = snapshotRef.current;
+      readCallbacks().onChange(value, shownCursor, start, literalText, contextIds, false);
+    }
   }, [
     cursor,
     draftKey,
@@ -2449,6 +2469,7 @@ function ComposerPromptEditorTiptapInner(
     expandEditorCursor,
     initialExpandedCursor,
     literalText,
+    readCallbacks,
     richText,
     skillLabelFor,
     isKnownModel,
@@ -2479,6 +2500,10 @@ function ComposerPromptEditorTiptapInner(
     );
     if (isPersistentDraftKey(outgoingKey)) {
       saveComposerDraftEditorState(outgoingKey, outgoingState, editorMode);
+      saveComposerDraftSelection(
+        outgoingKey,
+        selectionOffsets(outgoingState, snapshotRef.current.value, selectionRangeRef.current),
+      );
     }
   });
 
@@ -2526,7 +2551,7 @@ function ComposerPromptEditorTiptapInner(
     };
   }, [editor, restoreFocusRef]);
 
-  const focusAt = (nextCursor: number, exactExpandedCursor?: number) => {
+  const focusAt = (nextCursor: number, exact?: { anchor: number; head: number }) => {
     if (!editor) return;
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
@@ -2536,9 +2561,15 @@ function ComposerPromptEditorTiptapInner(
       nextCursor,
       literalText,
     );
-    const expandedCursor =
-      exactExpandedCursor ?? expandEditorCursor(snapshotRef.current.value, boundedCursor);
-    selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor);
+    const expandedCursor = exact
+      ? Math.min(exact.anchor, exact.head)
+      : expandEditorCursor(snapshotRef.current.value, boundedCursor);
+    selectMarkdownOffset(
+      editor,
+      snapshotRef.current.value,
+      exact?.anchor ?? expandedCursor,
+      exact?.head,
+    );
     scrollTiptapCaretIntoView(editor);
     if (boundedCursor === snapshotRef.current.cursor) return;
     snapshotRef.current = {
@@ -2565,9 +2596,13 @@ function ComposerPromptEditorTiptapInner(
     editorRef,
     () => ({
       focus: () => {
+        if (!editor) return;
         // The collapsed cursor cannot say where inside `$name` text a caret
-        // sits, so restoring the caret passes along its exact offset.
-        focusAt(snapshotRef.current.cursor, snapshotRef.current.expandedCursor);
+        // sits, so restoring the selection passes along its exact offsets.
+        focusAt(
+          snapshotRef.current.cursor,
+          selectionOffsets(editor.state, snapshotRef.current.value, selectionRangeRef.current),
+        );
       },
       focusAt: (cursor) => focusAt(cursor),
       focusAtEnd: () => {
@@ -2829,6 +2864,25 @@ function indentListItems(node: JSONContent, indent: string): JSONContent {
       ? { content: node.content.map((child) => indentListItems(child, indent)) }
       : {}),
   };
+}
+
+/**
+ * The selection as Markdown offsets. While unfocused, a controlled caret move reaches only the
+ * recorded range, so that wins when they differ; the live selection knows its direction.
+ */
+function selectionOffsets(
+  { doc, selection }: EditorState,
+  recordedValue: string,
+  recorded: { start: number; end: number },
+) {
+  const map = serializeEditorDoc(doc);
+  const offset = (position: number) => flatToMarkdown(map, pmToFlat(map, position));
+  const anchor = offset(selection.anchor);
+  const head = offset(selection.head);
+  if (map.value === recordedValue && Math.min(anchor, head) !== recorded.start) {
+    return { value: map.value, anchor: recorded.start, head: recorded.end };
+  }
+  return { value: map.value, anchor, head };
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
