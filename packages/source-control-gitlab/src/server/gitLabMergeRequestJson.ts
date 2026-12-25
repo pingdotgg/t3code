@@ -251,6 +251,7 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly viewerCanMerge: boolean;
   /** GitLab is still working out whether this conflicts, so a later read can answer it. */
   readonly mergeabilityPending?: boolean;
+  readonly unresolvedThreadsBlockMerge?: boolean;
   /** Read only for a closed or merged merge request; absent on an open one. */
   readonly viewerCanDeleteBranch?: boolean;
   /** Set by the detail read, which asks GraphQL; REST carries no label permission. */
@@ -611,6 +612,9 @@ function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDet
     listItem.mergeability === "unknown" &&
     PENDING_MERGE_STATUSES.has(raw.merge_status?.trim().toLowerCase() ?? "")
       ? { mergeabilityPending: true }
+      : {}),
+    ...(raw.detailed_merge_status?.trim().toLowerCase() === "discussions_not_resolved"
+      ? { unresolvedThreadsBlockMerge: true }
       : {}),
     reviewerIds: (raw.reviewers ?? []).flatMap((reviewer) =>
       reviewer.id === undefined ? [] : [reviewer.id],

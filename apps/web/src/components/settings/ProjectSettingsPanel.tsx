@@ -7,7 +7,7 @@ import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useProjectGroupUpdate, type ProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
 import { useRemoveProjectMembers } from "../../hooks/useRemoveProjectMembers";
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { Navigate, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -259,6 +259,10 @@ function ProjectDetail({
 }) {
   const gt = useGT();
   const navigate = useNavigate({ from: "/settings" });
+  const router = useRouter();
+  const isViewingGroup = () =>
+    router.state.location.pathname === "/settings/projects" &&
+    router.state.location.search.project === group.projectKey;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const environmentById = new Map(
@@ -341,7 +345,7 @@ function ProjectDetail({
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
-    if (await removeProjectMembers(members, group, allMembers)) {
+    if ((await removeProjectMembers(members, group, allMembers)) && isViewingGroup()) {
       void navigate({
         to: "/settings/projects",
         search: ({ machine }) => ({ project: undefined, machine, checkout: undefined }),

@@ -89,11 +89,13 @@ const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
 // ping timeout would otherwise leave stalled for 15 seconds or more.
 const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
-// Off the LAN one lost packet can stall a live socket for a second, so a remote
-// socket must stay silent this long, except after a long resume. It must end
-// before QUICK_CONNECTION_PROBE_TIMEOUT so a resume replaces a silent socket
-// instead of timing out.
-const REMOTE_SILENT_SOCKET_AFTER = "2500 millis";
+// Off the LAN one lost packet can stall a live socket for a second plus some
+// round trips, so a remote socket must stay silent that long, except after a
+// long resume. The limit must end before QUICK_CONNECTION_PROBE_TIMEOUT so a
+// resume replaces a silent socket instead of timing out.
+const REMOTE_SILENT_SOCKET_MIN_NANOS = Duration.toNanosUnsafe("1 second");
+const REMOTE_SILENT_SOCKET_HOST_CHECKS = 5n;
+const REMOTE_SILENT_SOCKET_MAX_NANOS = Duration.toNanosUnsafe("2500 millis");
 const BACKOFF_RESET_AFTER_MS = 30_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
 // Each check of a dead route can wait out the full probe timeout, so a route
@@ -1282,12 +1284,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
     const hostAnswersWhileSilent = Effect.gen(function* () {
       // A radio still waking up or a stale pooled connection can fail one check.
+      let checkedAt = yield* Clock.monotonicTimeNanos;
       while ((yield* driver.checkHost(lease.prepared)) !== "answered") {
         yield* Effect.sleep(SILENT_SOCKET_RECHECK_EVERY);
+        checkedAt = yield* Clock.monotonicTimeNanos;
       }
       if (!answersQuickly(routeKind) && !longResume) {
-        const silentFor = (yield* Clock.monotonicTimeNanos) - startedAt;
-        const remaining = Duration.toNanosUnsafe(REMOTE_SILENT_SOCKET_AFTER) - silentFor;
+        const answeredAt = yield* Clock.monotonicTimeNanos;
+        const scaled =
+          REMOTE_SILENT_SOCKET_MIN_NANOS +
+          REMOTE_SILENT_SOCKET_HOST_CHECKS * (answeredAt - checkedAt);
+        const silentAfter =
+          scaled < REMOTE_SILENT_SOCKET_MAX_NANOS ? scaled : REMOTE_SILENT_SOCKET_MAX_NANOS;
+        const remaining = silentAfter - (answeredAt - startedAt);
         if (remaining > 0n) yield* Effect.sleep(Duration.nanos(remaining));
       }
       return (yield* socketSilent) ? ("silent" as const) : ("alive" as const);

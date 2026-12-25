@@ -1,4 +1,5 @@
-import type { CommandId, OrchestrationV2LimitRecovery } from "@t3tools/contracts";
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2LimitRecovery } from "@t3tools/contracts/orchestrationV2";
 
 export const LIMIT_RECOVERY_ARM_ID_PREFIX = "limit-arm:";
 export const LIMIT_RECOVERY_RECONCILE_ID_PREFIX = "command:runtime-reconcile:";
