@@ -777,6 +777,17 @@ it.effect(
         });
         expect(encryptedPrimary.urls).toEqual([b.url, `http://localhost:${port}`]);
 
+        // Renewing ends the old session without offering its token to an alternate.
+        yield* Ref.set(asleepEncrypted.probes, 0);
+        yield* a.links.link({
+          url: b.url,
+          alternateUrls: [asleepEncrypted.url],
+          pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+          access: "auto",
+        });
+        expect(yield* Ref.get(asleepEncrypted.probes)).toBe(0);
+        expect((yield* linkedSessions(b)).length).toBe(1);
+
         // An encrypted alternate is used even when the LAN address typed first is offline.
         yield* a.links.unlink(box.environmentId);
         const typed = yield* a.links.link({
