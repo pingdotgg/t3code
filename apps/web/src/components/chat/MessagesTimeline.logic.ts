@@ -37,6 +37,7 @@ import {
   liveActivityToolStatus,
   normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
+  splitActiveWorkDurations,
   summarizeToolGroup,
   toolGroupAction,
   workEntryFileAction,
@@ -533,13 +534,6 @@ export function resolveTimelineMinimapHitStrip(measuredSideGutter: number) {
 
 export function resolveTimelineMinimapNavigationInteractive(collapsedWidth: number): boolean {
   return collapsedWidth >= TIMELINE_MINIMAP_NAVIGATION_REACH;
-}
-
-function computeElapsedMs(startIso: string, endIso: string): number | null {
-  const start = Date.parse(startIso);
-  const end = Date.parse(endIso);
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
-  return Math.max(0, end - start);
 }
 
 function maxIsoTimestamp(a: string | null, b: string | null): string | null {
@@ -1553,40 +1547,48 @@ function deriveTurnFolds(input: {
         start: group.entries[segment.startIndex]?.createdAt ?? firstEntry.createdAt,
       })),
     ];
-    const elapsedMs = runSpans.reduce<number | null>((total, span, index) => {
+    const activeSpans = runSpans.map((span, index) => {
       const latestRun = input.latestRun;
       const nextStartIndex = runSpans[index + 1]?.startIndex;
-      const spanMs =
-        latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
-          ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-          : computeElapsedMs(
-              span.start,
-              nextStartIndex === undefined
-                ? turnEnd
-                : (group.entries
-                    .slice(span.startIndex, nextStartIndex)
-                    .filter((entry) => !lateSubagentIds.has(entry.id))
-                    .map(timelineEntryEnd)
-                    .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
-            );
-      return total === null || spanMs === null ? null : total + spanMs;
-    }, 0);
+      if (latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt) {
+        return { start: Date.parse(latestRun.startedAt), end: Date.parse(latestRun.completedAt) };
+      }
+      const end =
+        nextStartIndex === undefined
+          ? turnEnd
+          : (group.entries
+              .slice(span.startIndex, nextStartIndex)
+              .filter((entry) => !lateSubagentIds.has(entry.id))
+              .map(timelineEntryEnd)
+              .reduce<string | null>(maxIsoTimestamp, null) ?? span.start);
+      return { start: Date.parse(span.start), end: Date.parse(end) };
+    });
+    const firstSteer = group.steerSegments[0];
+    const continuedSegments = group.steerSegments.flatMap(({ startIndex, steer }, index) => {
+      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
+      const anchorEntry = entries[0];
+      return anchorEntry && hidesNonCompactionWork(entries)
+        ? [{ steer, entries, anchorEntry }]
+        : [];
+    });
+    const [elapsedMs = null, ...continuedDurations] = splitActiveWorkDurations(
+      activeSpans,
+      continuedSegments.map(({ steer }) => steer.createdAt),
+    );
     const { resolve } = input;
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
-    const label = isStoppedTurn
-      ? duration
-        ? resolve(msg`You stopped after ${{ duration }}`)
-        : resolve(msg("You stopped this response"))
-      : duration
-        ? resolve(msg`Worked for ${{ duration }}`)
-        : resolve(msg("Worked"));
+    const label =
+      isStoppedTurn && continuedSegments.length === 0
+        ? duration
+          ? resolve(msg`You stopped after ${{ duration }}`)
+          : resolve(msg("You stopped this response"))
+        : duration
+          ? resolve(msg`Worked for ${{ duration }}`)
+          : resolve(msg("Worked"));
 
-    // The top row keeps the whole turn's time, steers included. Work after a
-    // steer folds under its own row below that steer, keyed apart from the run
-    // so each segment opens on its own.
     const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
       new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
-    const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
+    const firstSegment = group.entries.slice(0, firstSteer?.startIndex);
     foldsByAnchorEntryId.set(group.anchorEntryId, {
       runId,
       anchorEntryId: group.anchorEntryId,
@@ -1595,20 +1597,13 @@ function deriveTurnFolds(input: {
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
       label,
     });
-    for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
-      const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
-      const anchorEntry = entries[0];
-      if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
-      const segmentMs = computeElapsedMs(
-        steer.createdAt,
-        entries
-          .filter((entry) => !lateSubagentIds.has(entry.id))
-          .map(timelineEntryEnd)
-          .reduce<string | null>(
-            maxIsoTimestamp,
-            index === group.steerSegments.length - 1 ? stoppedAt : null,
-          ) ?? steer.createdAt,
-      );
+    for (const [index, { steer, entries, anchorEntry }] of continuedSegments.entries()) {
+      const nextSegment = continuedSegments[index + 1];
+      const segmentMs = continuedDurations[index] ?? null;
+      const continuationLabel =
+        segmentMs !== null
+          ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
+          : resolve(msg("Continued"));
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
         anchorEntryId: anchorEntry.id,
@@ -1616,9 +1611,9 @@ function deriveTurnFolds(input: {
         hiddenEntryIds: segmentHiddenIds(entries),
         entryIds: new Set(entries.map((entry) => entry.id)),
         label:
-          segmentMs !== null
-            ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
-            : resolve(msg("Continued")),
+          isStoppedTurn && nextSegment === undefined
+            ? `${continuationLabel} · ${resolve(msg("You stopped this response"))}`
+            : continuationLabel,
       });
     }
   }

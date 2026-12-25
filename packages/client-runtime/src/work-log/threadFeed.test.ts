@@ -416,11 +416,15 @@ it("folds settled subagent wakes into the response that launched them", () => {
       outcome: "completed",
       summary: "Subagent finished",
     });
-  const feedFor = (intervening: OrchestrationV2TurnItem[] = []) =>
+  const feedFor = (
+    intervening: OrchestrationV2TurnItem[] = [],
+    steers: OrchestrationV2TurnItem[] = [],
+  ) =>
     buildThreadFeed(
       [
         userMessage(at(1)),
         command(at(2)),
+        ...steers,
         ...["wake-a", "wake-b"].map((id, index): OrchestrationV2TurnItem => ({
           ...base(`child-${id}`, at(2), index + 2),
           type: "subagent",
@@ -475,6 +479,23 @@ it("folds settled subagent wakes into the response that launched them", () => {
       (entry) => entry.id === "run-fold:run-1",
     ),
   ).toMatchObject({ label: "Worked for 4s" });
+  const steered = feedFor(
+    [],
+    [
+      {
+        ...userMessage(at(2)),
+        id: TurnItemId.make("item-steer"),
+        messageId: MessageId.make("message-steer"),
+        inputIntent: "steer",
+      },
+      { ...command(at(2)), id: TurnItemId.make("item-after-steer") },
+    ],
+  );
+  expect(
+    deriveThreadFeedPresentation(steered, latestRun("completed"), new Set())
+      .filter((entry) => entry.type === "run-fold")
+      .map((fold) => fold.label),
+  ).toEqual(["Worked for 1s", "Continued for 3s"]);
   // Expanded, the fold shows every row it hid.
   const expanded = rowIds("completed", new Set([runId]));
   for (const shown of ["launched", "ack-a", "wake-a", "wake-b", "final"]) {
@@ -1526,16 +1547,72 @@ describe("buildThreadFeed", () => {
       ].map((item, position) => projected(item, position)),
     );
 
-    expect(
-      deriveThreadFeedPresentation(feed, null, new Set()).map((entry) =>
-        entry.type === "message" ? entry.id : entry.type,
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(presented.map((entry) => (entry.type === "message" ? entry.id : entry.type))).toEqual([
+      "message-user",
+      "run-fold",
+      "message-steer",
+      "run-fold",
+      "message-assistant",
+    ]);
+    expect(presented[1]).toMatchObject({ label: "Worked for 3s" });
+    expect(presented[3]).toMatchObject({ label: "Continued for 5s" });
+    const withoutContinuation = buildThreadFeed(
+      [userMessage(), command(), steer, assistantMessage("2026-06-20T00:00:09.000Z")].map(
+        (item, position) => projected(item, position),
       ),
-    ).toEqual(["message-user", "run-fold", "message-steer", "run-fold", "message-assistant"]);
-    const foldRunId = messageFoldRunId(
-      feed,
-      "message-progress",
-      deriveThreadFeedPresentation(feed, null, new Set()),
     );
+    expect(
+      deriveThreadFeedPresentation(withoutContinuation, null, new Set())
+        .filter((entry) => entry.type === "run-fold")
+        .map((fold) => fold.label),
+    ).toEqual(["Worked for 8s"]);
+    const retainedReply = {
+      ...assistantMessage("2026-06-20T00:00:02.000Z"),
+      id: TurnItemId.make("item-retained"),
+      messageId: MessageId.make("message-retained"),
+      text: "The first check passed. The client and server agree on the wire format, and the existing test suite covers decoding the older payload.",
+    };
+    const continuationOnly = buildThreadFeed(
+      [
+        userMessage(),
+        retainedReply,
+        steer,
+        after,
+        assistantMessage("2026-06-20T00:00:09.000Z"),
+      ].map((item, position) => projected(item, position)),
+    );
+    const continuationRows = deriveThreadFeedPresentation(continuationOnly, null, new Set());
+    expect(continuationRows.map((entry) => entry.id)).toContain("message-retained");
+    expect(
+      continuationRows.filter((entry) => entry.type === "run-fold").map((fold) => fold.label),
+    ).toEqual(["Continued for 5s"]);
+    const interruptedFeed = buildThreadFeed(
+      [
+        userMessage(),
+        command(),
+        steer,
+        after,
+        {
+          ...base("interrupt-result", "2026-06-20T00:00:09.000Z", 4),
+          type: "run_interrupt_result" as const,
+          status: "interrupted" as const,
+          message: "Stopped by user",
+        },
+      ].map((item, position) => projected(item, position)),
+    );
+    const newerRun = {
+      runId: RunId.make("run-2"),
+      status: "completed" as const,
+      startedAt: "2026-06-20T00:00:10.000Z",
+      completedAt: "2026-06-20T00:00:13.000Z",
+    };
+    expect(
+      deriveThreadFeedPresentation(interruptedFeed, newerRun, new Set())
+        .filter((entry) => entry.type === "run-fold")
+        .map((fold) => fold.label),
+    ).toEqual(["Worked for 3s", "Continued for 5s · You stopped this response"]);
+    const foldRunId = messageFoldRunId(feed, "message-progress", presented);
     expect(
       deriveThreadFeedPresentation(feed, null, new Set([foldRunId!])).map((entry) =>
         entry.type === "message" ? entry.id : entry.type,
