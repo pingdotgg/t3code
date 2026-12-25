@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveThreadQueueWorkflowState,
+  isQueuedCommand,
   queuedRunMoves,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -12,7 +13,6 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -21,7 +21,6 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment as ContractChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
-import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
@@ -334,9 +333,12 @@ export function QueuedRunsControl({
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
-          // The server decides on the agent's text, and a goal command can stop the turn.
-          const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
-          const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
+          const movesCommandFirst =
+            isQueuedCommand({
+              text: item.message?.text ?? item.text,
+              attachments: item.attachments,
+            }) ||
+            (item.serverIndex !== null && queued[item.serverIndex]!.movesFirst);
           return (
             <li
               key={item.key}

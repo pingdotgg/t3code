@@ -130,7 +130,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
     m,
   );
-  const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // Closes the native sheet once the server-side queue empties after it had runs.
@@ -249,12 +248,11 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
-        const canSteer =
-          !workspaceMissing &&
-          (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
-        const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
+        const offersRowSend =
+          workflow?.canSendNow === true ||
+          (workflow?.canPromoteToSteer === true &&
+            (!startsOwnTurn || workflow.promoteSkipsCompaction));
+        const canSend = !busy && !workspaceMissing && offersRowSend && !isEditing;
         const canEdit =
           !busy &&
           !savingEdit &&
@@ -317,7 +315,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 <MenuOverlay
                   accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
                   items={[
-                    ...(offersSend
+                    ...(offersRowSend
                       ? [
                           {
                             id: "steer",
@@ -358,7 +356,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   onPress={() => void act(run.id, "edit")}
                 />
               </Pressable>
-              {offersSend ? (
+              {offersRowSend ? (
                 <Pressable
                   onPress={() => {
                     if (canSend) void act(run.id, "steer");
