@@ -501,7 +501,8 @@ function ComposerNotice(props: {
 function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
   const theme = useTheme();
   const summary = useModelSummary(props.threadRef);
-  const title = summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label;
+  const detail = [summary.nameQualifier, summary.effortLabel].filter(Boolean).join(" · ");
+  const title = detail ? `${summary.label} · ${detail}` : summary.label;
   return (
     <Pressable
       onPress={() => openModelPicker(props.threadRef)}
@@ -530,7 +531,19 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
           ellipsizeMode="tail"
           layout={{ flexShrink: 1 }}
         >
-          {title}
+          {summary.nameQualifier === null ? title : summary.label}
+        </Text>
+      )}
+      {/* Its own text, because a long name loses its end. */}
+      {props.compact || summary.nameQualifier === null ? null : (
+        <Text
+          fontSize={13}
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          layout={{ flexShrink: 0 }}
+        >
+          {detail}
         </Text>
       )}
       <Icon name="chevron.down" size={10} color={theme.secondary} />

@@ -16,6 +16,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { environmentThreadDetails } from "../../state/threads";
+import { qualifyModelLabel } from "@t3tools/client-runtime/provider-clients";
 import {
   EMPTY_SERVER_PROVIDERS,
   providersIgnoringCheckedAtAtom,
@@ -906,7 +907,11 @@ function HandoffEndpoint(props: {
       : entry?.models.find((candidate) => candidate.slug === model);
   const label =
     providerModel !== undefined
-      ? getTriggerDisplayModelName(providerModel, entry?.driverKind)
+      ? qualifyModelLabel(
+          getTriggerDisplayModelName(providerModel, entry?.driverKind),
+          providerModel,
+          entry?.models,
+        )
       : model !== undefined && model.length > 0
         ? model
         : (entry?.displayName ?? props.instanceId);

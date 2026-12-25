@@ -1,4 +1,5 @@
 import { isProviderDriverKind, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
@@ -87,4 +88,36 @@ export function resolveModelShortName(
   if (model.shortName) return model.shortName;
   const families = driverKind ? providerClients.get(driverKind)?.modelFamilies : undefined;
   return modelShortName(model.name, families ?? []);
+}
+
+type CatalogModels = ReadonlyArray<Pick<ServerProviderModel, "name">>;
+
+// Composers ask on every render, and a snapshot replaces its model array instead of changing it.
+const sharedModelNames = new WeakMap<CatalogModels, ReadonlySet<string>>();
+
+/** The model's sub-provider, when its provider lists another model with the same name. */
+export function resolveModelNameQualifier(
+  model: { readonly name: string; readonly subProvider?: string | undefined },
+  catalog: CatalogModels | undefined,
+): string | undefined {
+  if (!model.subProvider || !catalog) return undefined;
+  let shared = sharedModelNames.get(catalog);
+  if (!shared) {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const { name } of catalog) (seen.has(name) ? repeated : seen).add(name);
+    shared = repeated;
+    sharedModelNames.set(catalog, shared);
+  }
+  return shared.has(model.name) ? model.subProvider : undefined;
+}
+
+/** `label`, with the sub-provider added when the model's name alone is ambiguous. */
+export function qualifyModelLabel(
+  label: string,
+  model: Parameters<typeof resolveModelNameQualifier>[0],
+  catalog: CatalogModels | undefined,
+): string {
+  const qualifier = resolveModelNameQualifier(model, catalog);
+  return qualifier ? `${label} (${qualifier})` : label;
 }

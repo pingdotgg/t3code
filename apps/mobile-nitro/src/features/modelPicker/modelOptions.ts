@@ -1,4 +1,8 @@
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import {
+  qualifyModelLabel,
+  resolveModelNameQualifier,
+  resolveModelShortName,
+} from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
@@ -14,6 +18,8 @@ export type ModelOption = {
   readonly key: string;
   readonly label: string;
   readonly shortName: string;
+  /** The sub-provider, when another model of this provider has the same name. `label` includes it. */
+  readonly nameQualifier: string | undefined;
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly providerIconUrl: string | null;
@@ -152,12 +158,13 @@ function computeModelOptions(
       const key = `${provider.instanceId}:${model.slug}`;
       options.set(key, {
         key,
-        label: model.name,
+        label: qualifyModelLabel(model.name, model, provider.models),
         shortName:
           resolveModelShortName(
             model,
             isProviderDriverKind(provider.driver) ? provider.driver : null,
           ) ?? model.name,
+        nameQualifier: resolveModelNameQualifier(model, provider.models),
         providerKey: provider.instanceId,
         providerLabel,
         providerIconUrl: provider.iconUrl ?? null,

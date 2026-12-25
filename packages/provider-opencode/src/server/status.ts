@@ -534,13 +534,14 @@ export interface OpenCode2Model extends OpenCodeRelease {
   readonly isDefault?: boolean | undefined;
 }
 
-// Sub-provider names distinguish overlapping catalog entries.
-function subProviderLabelFor(input: {
-  readonly providerID: string;
-  readonly providerName?: string;
-}): string | undefined {
+// Sub-provider names distinguish overlapping catalog entries. OpenCode's own gateway needs no tag
+// unless another provider, such as OpenCode Go, lists a model with the same name.
+function subProviderLabelFor(
+  input: { readonly providerID: string; readonly providerName?: string },
+  sharesName: boolean,
+): string | undefined {
   const label = nonEmptyTrimmed(input.providerName) ?? input.providerID;
-  return label.toLowerCase() === OPENCODE_PRESENTATION.displayName.toLowerCase()
+  return !sharesName && label.toLowerCase() === OPENCODE_PRESENTATION.displayName.toLowerCase()
     ? undefined
     : label;
 }
@@ -929,10 +930,12 @@ export function openCode2ProviderModels(
   // OpenCode lists newest first and falls back to its first text model, so without its answer
   // the listed order beats the name sort below, which would put any "B..." model first.
   const defaultModel = catalog.find((model) => model.isDefault) ?? catalog[0];
+  const nameCounts = new Map<string, number>();
+  for (const { name } of catalog) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
   return providerModelsFromSettings(
     markOpenCodeLegacy(
       catalog.map((model) => {
-        const subProvider = subProviderLabelFor(model);
+        const subProvider = subProviderLabelFor(model, (nameCounts.get(model.name) ?? 0) > 1);
         return {
           model: {
             slug: `${model.providerID}/${model.id}`,

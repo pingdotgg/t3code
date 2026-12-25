@@ -587,7 +587,9 @@ function ThreadSettingsSessionProvider(
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: props.selectedModel,
-    currentModelLabel: appliedModel?.shortName ?? props.selectedModel?.model,
+    currentModelLabel: appliedModel?.nameQualifier
+      ? `${appliedModel.shortName ?? appliedModel.label} (${appliedModel.nameQualifier})`
+      : (appliedModel?.shortName ?? props.selectedModel?.model),
     reportedModelSelection: props.reportedModelSelection ?? null,
     favoriteKeys,
     favoritesLoaded,

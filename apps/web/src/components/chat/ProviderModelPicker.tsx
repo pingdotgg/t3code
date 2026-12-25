@@ -2,6 +2,10 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  qualifyModelLabel,
+  resolveModelNameQualifier,
+} from "@t3tools/client-runtime/provider-clients";
 import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
 import {
@@ -188,8 +192,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       : props.model || gt`Choose model`;
   const withUnavailable = (model: string, isUnavailable: boolean | undefined) =>
     isUnavailable ? gt`${{ model }} (Unavailable)` : model;
+  const triggerQualifier = selectedModel
+    ? resolveModelNameQualifier(selectedModel, activeEntry?.models)
+    : undefined;
   const triggerLabel = selectedModel
-    ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
+    ? withUnavailable(
+        qualifyModelLabel(getDisplayModelName(selectedModel), selectedModel, activeEntry?.models),
+        selectedModel.isUnavailable,
+      )
     : triggerTitle;
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
@@ -262,10 +272,20 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ...selection,
       entry,
       label: model
-        ? withUnavailable(getTriggerDisplayModelName(model, entry?.driverKind), model.isUnavailable)
+        ? withUnavailable(
+            qualifyModelLabel(
+              getTriggerDisplayModelName(model, entry?.driverKind),
+              model,
+              entry?.models,
+            ),
+            model.isUnavailable,
+          )
         : selection.model,
       fullLabel: model
-        ? withUnavailable(getDisplayModelName(model), model.isUnavailable)
+        ? withUnavailable(
+            qualifyModelLabel(getDisplayModelName(model), model, entry?.models),
+            model.isUnavailable,
+          )
         : selection.model,
     };
   });
@@ -472,6 +492,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               {triggerText}
             </SharedTooltipTrigger>
           )}
+          {/* Outside the label, whose end is what a long name loses. */}
+          {triggerQualifier && !selectedEntries && props.triggerLabel === undefined ? (
+            <span className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">
+              {triggerQualifier}
+            </span>
+          ) : null}
           {props.triggerSuffix}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">

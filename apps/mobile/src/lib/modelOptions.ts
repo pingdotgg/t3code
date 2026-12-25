@@ -16,7 +16,10 @@ import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import {
+  resolveModelNameQualifier,
+  resolveModelShortName,
+} from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
@@ -32,6 +35,8 @@ export type ModelOption = {
   readonly slug: string;
   readonly label: string;
   readonly shortName?: string;
+  /** The sub-provider, when another model of this provider has the same name. */
+  readonly nameQualifier?: string;
   readonly subtitle: string;
   readonly providerKey: string;
   readonly providerLabel: string;
@@ -480,11 +485,13 @@ function computeModelOptions(
     for (const model of models) {
       const key = `${provider.instanceId}:${model.slug}`;
       const shortName = resolveModelShortName(model, provider.driver);
+      const nameQualifier = resolveModelNameQualifier(model, provider.models);
       options.set(key, {
         key,
         slug: model.slug,
         label: model.name,
         ...(shortName ? { shortName } : {}),
+        ...(nameQualifier ? { nameQualifier } : {}),
         subtitle: model.subProvider ?? "",
         providerKey: provider.instanceId,
         providerLabel,
@@ -548,11 +555,13 @@ function computeModelOptions(
       const shortName = model
         ? resolveModelShortName(model, isProviderDriverKind(providerDriver) ? providerDriver : null)
         : undefined;
+      const nameQualifier = model && resolveModelNameQualifier(model, provider?.models);
       options.set(key, {
         key,
         slug,
         label: model?.name ?? fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
+        ...(nameQualifier ? { nameQualifier } : {}),
         subtitle: model?.subProvider ?? "",
         providerKey: fallbackModelSelection.instanceId,
         providerLabel,

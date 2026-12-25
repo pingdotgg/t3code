@@ -594,7 +594,15 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
             providerID: "opencode-go",
             id: "deepseek-v4.1-flash",
             name: "DeepSeek V4.1 Flash",
+            providerName: "OpenCode Go",
             variants: [{ id: "low" }, { id: "high" }, { id: "max" }],
+          },
+          {
+            providerID: "opencode",
+            id: "deepseek-v4.1-flash",
+            name: "DeepSeek V4.1 Flash",
+            providerName: "OpenCode",
+            variants: [],
           },
         ]),
       );
@@ -614,8 +622,13 @@ it.layer(layerTest)("checkOpenCodeProviderStatus", (it) => {
         ["compact"],
       );
       NodeAssert.deepEqual(
-        snapshot.models.map((model) => model.slug),
-        ["opencode/big-pickle", "opencode-go/deepseek-v4.1-flash", "opencode/space-bunny-free"],
+        snapshot.models.map((model) => [model.slug, model.subProvider]),
+        [
+          ["opencode/big-pickle", undefined],
+          ["opencode-go/deepseek-v4.1-flash", "OpenCode Go"],
+          ["opencode/deepseek-v4.1-flash", "OpenCode"],
+          ["opencode/space-bunny-free", undefined],
+        ],
       );
       const variant = snapshot.models.find((model) => model.slug === "opencode/space-bunny-free")
         ?.capabilities?.optionDescriptors?.[0];

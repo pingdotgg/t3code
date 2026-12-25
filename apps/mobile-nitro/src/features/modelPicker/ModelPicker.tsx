@@ -177,6 +177,7 @@ export function useModelSummary(ref: ThreadRef) {
     driver: current?.driver ?? null,
     iconUrl: current?.providerIconUrl ?? null,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
+    nameQualifier: current?.nameQualifier ?? null,
     effortLabel: getProviderOptionCurrentLabel(effort, selection),
   };
 }
@@ -897,7 +898,9 @@ function ModelPickerContent() {
     selection,
     runtimeMode,
     runtimeModes,
-    currentModelLabel: current?.shortName ?? selection?.model ?? null,
+    currentModelLabel: current?.nameQualifier
+      ? `${current.shortName} (${current.nameQualifier})`
+      : (current?.shortName ?? selection?.model ?? null),
     showModelSubtitle: !currentInVisibleRail,
   };
 

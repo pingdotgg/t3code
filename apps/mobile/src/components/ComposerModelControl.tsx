@@ -52,12 +52,15 @@ export function ComposerModelControl(props: {
         showBadge: badge.showBadge,
       })
     : null;
-  const shortLabel = props.modelOption?.shortName ?? label;
+  const nameQualifier = props.modelOption?.nameQualifier;
+  const shortName = props.modelOption?.shortName ?? label;
+  const shortLabel = nameQualifier ? `${shortName} (${nameQualifier})` : shortName;
   return (
     <ComposerInlineControl
       accessibilityLabel={[
         gt`Model and reasoning settings`,
         label,
+        nameQualifier,
         badge?.showBadge ? badge.displayName : null,
         summary,
       ]
@@ -87,7 +90,7 @@ export function ComposerModelControl(props: {
         )
       }
       label={providerNameLabel ?? shortLabel}
-      labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
+      labelEllipsizeMode={providerNameLabel || nameQualifier ? "middle" : undefined}
       iconOnly={props.iconOnly}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
@@ -99,6 +102,7 @@ export function ComposerModelControl(props: {
                 : "text-xs text-foreground-muted"
             }
             numberOfLines={1}
+            ellipsizeMode={nameQualifier ? "middle" : undefined}
           >
             {shortLabel}
             {summary ? ` · ${summary}` : ""}
