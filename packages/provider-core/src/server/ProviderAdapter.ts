@@ -847,6 +847,23 @@ export interface ProviderAdapterMcpCallToolResult {
 }
 
 export interface ProviderAdapterMcpApps {
+  /** Whether a process is running, so callers prepare `open` only when it has work to do. */
+  readonly isOpen?: Effect.Effect<boolean>;
+  /**
+   * Starts the thread's agent process without a turn when none runs, so an app works after an idle
+   * release. For adapters whose other calls here need a running process.
+   */
+  readonly open?: (
+    input: Pick<
+      ProviderAdapterTurnInput,
+      | "agentFeedback"
+      | "appThread"
+      | "threadId"
+      | "providerThread"
+      | "modelSelection"
+      | "runtimePolicy"
+    >,
+  ) => Effect.Effect<void, ProviderAdapterError>;
   readonly listTools: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;

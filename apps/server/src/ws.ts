@@ -4226,10 +4226,19 @@ const layerWsRpc = (
             };
           }),
           [WS_METHODS.mcpAppsCallTool]: (input) => mcpAppRequests.callTool(input),
-          [WS_METHODS.mcpAppsToolInfo]: (input) => mcpAppRequests.toolInfo(input),
+          // Reopening a session starts an agent process, which a read-only client must not do.
+          [WS_METHODS.mcpAppsToolInfo]: (input) =>
+            mcpAppRequests.toolInfo(input, {
+              reopen:
+                input.forCall === true &&
+                currentSession.scopes.includes(AuthOrchestrationOperateScope),
+            }),
           [WS_METHODS.mcpAppsUpdateModelContext]: (input) =>
             mcpAppRequests.updateModelContext(input),
-          [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
+          [WS_METHODS.mcpAppsReadResource]: (input) =>
+            mcpAppRequests.readResource(input, {
+              reopen: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+            }),
           [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
           [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
           [WS_METHODS.mcpGatewayServers]: (input) => mcpSignIn.gatewayServers(input),

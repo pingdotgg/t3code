@@ -336,7 +336,7 @@ export function McpAppFrame(props: {
         const { environmentId, input } = scope();
         const info = await run(mcpAppEnvironment.toolInfo, {
           environmentId,
-          input: { ...input, name },
+          input: { ...input, name, forCall: true },
         });
         requireCurrentDocument();
         if (!info.callable) {

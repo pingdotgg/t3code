@@ -5213,6 +5213,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
   ) {
     const mcpRequests: Array<unknown> = [];
     const h = yield* makeClaudeHarness({
+      environment: yield* savedClaudeHome(NATIVE_SESSION),
       query: {
         mcp: {
           mcpServerStatus: Effect.sync(() => {
@@ -5493,6 +5494,48 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         arguments: {},
       });
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #64712 an app must keep working after an idle release ended its Claude process
+  it.effect("opens Claude for an app without a turn, and the next turn keeps that process", () =>
+    Effect.gen(function* () {
+      const { h } = yield* runMcpAppTurn();
+      const target = { threadId: h.threadId, modelSelection: CLAUDE_TEST_MODEL_SELECTION };
+      const session = yield* h.adapter.openSession({
+        ...target,
+        providerSessionId: ProviderSessionId.make("provider-session-mcp-app-reopened"),
+        runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      });
+      const providerThread = h.lastProviderThread();
+      const turnInput = yield* h.buildTurnInput("And tomorrow?", {
+        providerThread,
+        nativeThreadHasTurns: true,
+      });
+      const mcpApps = session.mcpApps!;
+      const app = { providerThread, server: "probe.server" };
+      assert.equal(
+        (yield* Effect.flip(mcpApps.listTools(app)))._tag,
+        "ProviderAdapterSessionStoppedError",
+      );
+
+      const open = mcpApps.open!({
+        ...target,
+        appThread: turnInput.appThread,
+        providerThread,
+        runtimePolicy: turnInput.runtimePolicy,
+      });
+      yield* Effect.all([open, open], { concurrency: "unbounded", discard: true });
+      assert.equal(h.claude.processCount(), 2);
+      assert.isDefined(h.claude.openedInputs()[1]?.options.resume);
+      assert.lengthOf(yield* mcpApps.listTools(app), 2);
+      assert.deepEqual(
+        yield* mcpApps.callTool({ ...app, tool: "refresh_weather", arguments: {} }),
+        { content: [{ type: "text", text: "refreshed" }] },
+      );
+
+      yield* session.startTurn(turnInput);
+      assert.equal(h.claude.processCount(), 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("keeps a plain MCP tool row on ui:// read failure, forged app output, or timeout", () =>

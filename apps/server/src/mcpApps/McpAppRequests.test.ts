@@ -96,7 +96,7 @@ const makeAdapter = (
       }),
       events: Stream.never,
       ensureThread: unsupported,
-      resumeThread: unsupported,
+      resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
       startTurn: unsupported,
       steerTurn: unsupported,
       interruptTurn: unsupported,
@@ -147,7 +147,12 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const putThread = (thread: OrchestrationV2AppThread) =>
     projections.apply(threadCreatedEvent(`event:thread:${thread.id}`, thread));
-  yield* putThread(makeAppThread(threadId, { activeProviderThreadId: providerThreadId }));
+  yield* putThread(
+    makeAppThread(threadId, {
+      activeProviderThreadId: providerThreadId,
+      worktreePath: process.cwd(),
+    }),
+  );
   yield* projections.apply(providerThreadUpdatedEvent("event:provider-thread", appProviderThread));
   yield* projections.apply(turnItemUpdatedEvent("event:turn-item", appItem));
   if (options.live !== false) {
@@ -228,15 +233,11 @@ describe("McpAppRequests", () => {
     return Effect.gen(function* () {
       yield* seedAppThread();
       const requests = yield* McpAppRequests.McpAppRequests;
-      const result = yield* requests.callTool({
-        threadId,
-        itemId,
-        name: "refresh",
-        arguments: {},
-      });
+      const refresh = { threadId, itemId, name: "refresh" };
+      const result = yield* requests.callTool({ ...refresh, arguments: {} });
       assert.deepEqual(result, { content: [{ type: "text", text: "ok" }] });
       assert.deepEqual(calls.at(-1), { server: "weather", tool: "refresh" });
-      assert.deepEqual(yield* requests.toolInfo({ threadId, itemId, name: "refresh" }), {
+      assert.deepEqual(yield* requests.toolInfo(refresh, { reopen: false }), {
         callable: true,
         readOnly: true,
         tool: {
@@ -246,6 +247,43 @@ describe("McpAppRequests", () => {
         },
       });
     }).pipe(Effect.provide(makeLayer({ mcpApps })));
+  });
+
+  // regression: #64712 an app must keep working after its session was released while idle
+  it.effect("reopens a released session for an app's request, but not for showing the app", () => {
+    const { calls, mcpApps } = makeMcpApps();
+    let running = false;
+    let starts = 0;
+    const startable: ProviderAdapter.ProviderAdapterMcpApps = {
+      ...mcpApps,
+      isOpen: Effect.sync(() => running),
+      open: () =>
+        Effect.sync(() => {
+          running = true;
+          starts += 1;
+        }),
+    };
+    return Effect.gen(function* () {
+      yield* seedAppThread();
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const refresh = { threadId, itemId, name: "refresh" };
+      yield* providerSessions.close(providerSessionId);
+
+      assert.equal(yield* reason(requests.toolInfo(refresh, { reopen: false })), "session-stopped");
+      assert.isFalse(yield* providerSessions.isLive(providerSessionId));
+      assert.equal(starts, 0);
+
+      assert.isTrue((yield* requests.toolInfo(refresh, { reopen: true })).callable);
+      yield* requests.callTool({ ...refresh, arguments: {} });
+      assert.equal(starts, 1);
+
+      // The process ended, but its session is still open.
+      running = false;
+      yield* requests.callTool({ ...refresh, arguments: {} });
+      assert.equal(starts, 2);
+      assert.lengthOf(calls, 2);
+    }).pipe(Effect.provide(makeLayer({ mcpApps: startable })));
   });
 
   it.effect("refuses tools hidden from apps or missing from the server", () => {

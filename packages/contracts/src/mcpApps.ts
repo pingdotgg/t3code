@@ -26,6 +26,8 @@ export type McpAppCallToolResult = typeof McpAppCallToolResult.Type;
 export const McpAppToolInfoInput = Schema.Struct({
   ...McpAppTarget,
   name: TrimmedNonEmptyString,
+  /** The app is about to call the tool, so a session released while idle is reopened. */
+  forCall: Schema.optional(Schema.Boolean),
 });
 export type McpAppToolInfoInput = typeof McpAppToolInfoInput.Type;
 

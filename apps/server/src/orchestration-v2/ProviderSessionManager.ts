@@ -3242,6 +3242,19 @@ export const layerWithOptions = (
                 }),
               ),
             ),
+          ...(runtime.mcpApps?.open === undefined
+            ? {}
+            : {
+                mcpApps: {
+                  ...runtime.mcpApps,
+                  open: (input) =>
+                    agentFeedbackMode.pipe(
+                      Effect.flatMap((agentFeedback) =>
+                        runtime.mcpApps!.open!({ ...input, agentFeedback }),
+                      ),
+                    ),
+                },
+              }),
           startTurn: (input) =>
             busyTurn(input, () =>
               prepareTextCache(input.message.attachments).pipe(
