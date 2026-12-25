@@ -120,7 +120,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ProviderSessions":
     case "ProviderVariable":
     case "UsageSource":
-    case "AddUsageSource":
+    case "UsageSourceForm":
     case "TextGenerator":
     case "TextGeneratorForm":
     case "TextGeneratorModels":
@@ -433,6 +433,7 @@ function settingsSections(input: {
             "claude",
             "cursor",
             "opencode",
+            "copilot",
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
             msg({ context: "settings search keyword" })`environment variables`,
