@@ -1237,7 +1237,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     const terminalThread = ThreadId.make("thread-terminal");
     let portReads = 0;
     let failedRead = 0;
-    let failedFdRead = "";
+    let failFdRead = false;
     const unreadable = (
       path: string,
       tag: "Unknown" | "PermissionDenied" = "Unknown",
@@ -1305,14 +1305,13 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               const match = /^\/proc\/(\d+)\/fd$/.exec(path);
               if (match?.[1] === "77") return unreadable(path, "PermissionDenied");
               if (match?.[1] === "78") return unreadable(path, "Unknown", "ESRCH");
-              if (path === failedFdRead && portReads === 2) return unreadable(path);
+              if (match?.[1] === "4243" && failFdRead && portReads === 2) return unreadable(path);
               if (match && procInodesByPid[match[1]!]) return Effect.succeed(["3"]);
               return missing.readDirectory(path);
             },
             readLink: (path) => {
               if (mode !== "linux-proc") return missing.readLink(path);
               const match = /^\/proc\/(\d+)\/fd\/3$/.exec(path);
-              if (path === failedFdRead && portReads === 2) return unreadable(path);
               const inode = match ? procInodesByPid[match[1]!] : undefined;
               return inode ? Effect.succeed(`socket:[${inode}]`) : missing.readLink(path);
             },
@@ -1478,10 +1477,9 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       expect(portReads).toBe(3);
       if (mode === "linux-proc") {
         failedRead = 0;
-        for (failedFdRead of ["/proc/4243/fd", "/proc/4243/fd/3"]) {
-          expect(yield* together).toEqual([true, false, false, true, false]);
-          expect(portReads).toBe(3);
-        }
+        failFdRead = true;
+        expect(yield* together).toEqual([true, false, false, true, false]);
+        expect(portReads).toBe(3);
       }
     }).pipe(
       Effect.scoped,

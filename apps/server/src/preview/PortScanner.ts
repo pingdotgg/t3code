@@ -1362,7 +1362,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   interface ListenerScan {
     readonly listeners: ReadonlyArray<DiscoveredLocalServer>;
     readonly owners: ReadonlyMap<number, ServerOwner>;
-    readonly failed?: boolean;
+    readonly failed: boolean;
   }
   const failedScanResult = (): ListenerScan => ({ listeners: [], owners: new Map(), failed: true });
 
@@ -1506,7 +1506,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                     ? Effect.succeed(failedScanResult())
                     : resolveOwners([
                         ...new Set(listeners.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
-                      ]).pipe(Effect.map((owners) => ({ listeners: [], owners }))),
+                      ]).pipe(Effect.map((owners) => ({ listeners: [], owners, failed: false }))),
                 ),
               )
             : yield* scanUnixListeners(resolveOwners);
