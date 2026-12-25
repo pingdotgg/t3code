@@ -33,10 +33,11 @@ const SCHEMA_PIPES = new Set([
   "effect/http-api/HttpApiSchema.asFormUrlEncoded",
 ]);
 
+// Only TypeScript: a JSDoc tag can give a JavaScript declaration another type.
 const sources = new Map<string, ts.SourceFile | undefined>();
 const parse = (file: string) => {
   if (!sources.has(file)) {
-    const text = ts.sys.readFile(file);
+    const text = /\.[cm]?tsx?$/.test(file) ? ts.sys.readFile(file) : undefined;
     sources.set(
       file,
       text === undefined
@@ -49,28 +50,6 @@ const parse = (file: string) => {
   }
   return sources.get(file);
 };
-
-// Answers each question once. A name that leads back to itself is not settled by
-// syntax, so it reads as false and goes to the type checker.
-const answers = new Map<string, boolean>();
-const once = (key: string, answer: () => boolean) => {
-  const known = answers.get(key);
-  if (known !== undefined) return known;
-  answers.set(key, false);
-  const result = answer();
-  answers.set(key, result);
-  return result;
-};
-
-const resolveModule = (specifier: ts.Expression, source: ts.SourceFile) =>
-  ts.isStringLiteral(specifier)
-    ? ts.resolveModuleName(
-        specifier.text,
-        source.fileName,
-        { moduleResolution: ts.ModuleResolutionKind.Bundler, allowImportingTsExtensions: true },
-        ts.sys,
-      ).resolvedModule?.resolvedFileName
-    : undefined;
 
 // The module a file imports as this namespace.
 const namespaceModule = (source: ts.SourceFile, name: string) => {
@@ -100,26 +79,6 @@ const schemaMember = (source: ts.SourceFile, node: ts.Expression) => {
   return member.startsWith("effect/Schema.") ? member.slice("effect/Schema.".length) : undefined;
 };
 
-const isSchemaExpression = (source: ts.SourceFile, node: ts.Expression): boolean => {
-  if (ts.isIdentifier(node)) return isSchemaBinding(source, node.text);
-  const value = schemaMember(source, node);
-  if (value !== undefined) return SCHEMA_VALUES.has(value);
-  // An explicit type argument can replace the inferred schema type.
-  if (!ts.isCallExpression(node) || node.typeArguments) return false;
-  const constructor = schemaMember(source, node.expression);
-  if (constructor !== undefined) return SCHEMA_CONSTRUCTORS.has(constructor);
-  if (!ts.isPropertyAccessExpression(node.expression)) return false;
-  const method = node.expression.name.text;
-  const keepsSchema =
-    method === "pipe"
-      ? node.arguments.every(
-          (step) =>
-            ts.isCallExpression(step) && SCHEMA_PIPES.has(namespaceMember(source, step.expression)),
-        )
-      : SCHEMA_METHODS.has(method);
-  return keepsSchema && isSchemaExpression(source, node.expression.expression);
-};
-
 const isSchemaClass = (source: ts.SourceFile, node: ts.ClassDeclaration) => {
   // `class A extends Schema.TaggedError<A>()("A", {})`: the member is below the calls.
   let base = node.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)
@@ -136,61 +95,135 @@ const isCodecType = (source: ts.SourceFile, type: ts.TypeNode) =>
   type.typeName.right.text === "Codec" &&
   namespaceModule(source, type.typeName.left.text) === "effect/Schema";
 
-// Whether a name declared in or imported by this module is a schema. With
-// `exported`, only a declaration that is itself exported counts: `export *` can
-// supply another module's value under the name of a private one.
-const isSchemaBinding = (source: ts.SourceFile, name: string, exported = false): boolean =>
-  once(`${source.fileName}\0${name}\0${exported}`, () => {
-    for (const statement of source.statements) {
-      if (ts.isVariableStatement(statement)) {
-        const found = statement.declarationList.declarations.find(
-          (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name,
-        );
-        if (!found) continue;
-        if (exported && !isExported(statement)) return false;
-        return found.type
-          ? isCodecType(source, found.type)
-          : !!found.initializer && isSchemaExpression(source, found.initializer);
-      }
-      if (ts.isClassDeclaration(statement) && statement.name?.text === name) {
-        return (!exported || isExported(statement)) && isSchemaClass(source, statement);
-      }
-      if (ts.isImportDeclaration(statement) && !exported) {
-        const bindings = statement.importClause?.namedBindings;
-        const found =
-          bindings && ts.isNamedImports(bindings)
-            ? bindings.elements.find((element) => element.name.text === name)
-            : undefined;
-        if (!found) continue;
-        return isSchemaExport(
-          resolveModule(statement.moduleSpecifier, source),
-          (found.propertyName ?? found.name).text,
-        );
-      }
-    }
-    return false;
-  });
+const isNamedExport = (statement: ts.VariableStatement | ts.ClassDeclaration) => {
+  const kinds = statement.modifiers?.map(({ kind }) => kind) ?? [];
+  return (
+    kinds.includes(ts.SyntaxKind.ExportKeyword) && !kinds.includes(ts.SyntaxKind.DefaultKeyword)
+  );
+};
 
-const isExported = (statement: ts.VariableStatement | ts.ClassDeclaration) =>
-  !!statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword);
+// Other top-level statements can narrow the type a name has after them.
+const hasOnlyDeclarations = (source: ts.SourceFile) =>
+  source.statements.every(
+    (statement) =>
+      ts.isImportDeclaration(statement) ||
+      ts.isExportDeclaration(statement) ||
+      ts.isVariableStatement(statement) ||
+      ts.isDeclarationStatement(statement),
+  );
 
-// Whether a module's export is a schema, following named re-exports.
-const isSchemaExport = (file: string | undefined, name: string): boolean => {
-  const source = file === undefined ? undefined : parse(file);
-  if (!source) return false;
-  return once(`${source.fileName}\0${name}`, () => {
-    for (const statement of source.statements) {
-      if (!ts.isExportDeclaration(statement)) continue;
-      if (!statement.exportClause || !ts.isNamedExports(statement.exportClause)) continue;
-      const found = statement.exportClause.elements.find((element) => element.name.text === name);
-      if (!found) continue;
-      const original = (found.propertyName ?? found.name).text;
-      return statement.moduleSpecifier
-        ? isSchemaExport(resolveModule(statement.moduleSpecifier, source), original)
-        : isSchemaBinding(source, original);
+// A class can override or merge the methods it inherits, so calls on one are the
+// type checker's to read.
+type SchemaKind = "class" | "value" | undefined;
+
+// Reads which exports are schemas from syntax, resolving imports as the project
+// does. Undefined means "not certain": the type checker decides.
+const makeSchemaReader = (options: ts.CompilerOptions) => {
+  // Answers each question once. A name that leads back to itself stays undefined.
+  const answers = new Map<string, SchemaKind>();
+  const once = (key: string, answer: () => SchemaKind) => {
+    if (answers.has(key)) return answers.get(key);
+    answers.set(key, undefined);
+    const result = answer();
+    answers.set(key, result);
+    return result;
+  };
+
+  const resolveModule = (specifier: ts.Expression, { fileName }: ts.SourceFile) =>
+    ts.isStringLiteral(specifier)
+      ? ts.resolveModuleName(
+          specifier.text,
+          fileName,
+          options,
+          ts.sys,
+          undefined,
+          undefined,
+          ts.getImpliedNodeFormatForFile(fileName, undefined, ts.sys, options),
+        ).resolvedModule?.resolvedFileName
+      : undefined;
+
+  const readExpression = (source: ts.SourceFile, node: ts.Expression): SchemaKind => {
+    if (ts.isIdentifier(node)) {
+      return hasOnlyDeclarations(source) ? readBinding(source, node.text) : undefined;
     }
-    return isSchemaBinding(source, name, true);
-  });
+    const value = schemaMember(source, node);
+    if (value !== undefined) return SCHEMA_VALUES.has(value) ? "value" : undefined;
+    // An explicit type argument can replace the inferred schema type.
+    if (!ts.isCallExpression(node) || node.typeArguments) return undefined;
+    const constructor = schemaMember(source, node.expression);
+    if (constructor !== undefined) {
+      return SCHEMA_CONSTRUCTORS.has(constructor) ? "value" : undefined;
+    }
+    if (!ts.isPropertyAccessExpression(node.expression)) return undefined;
+    const method = node.expression.name.text;
+    const keepsSchema =
+      method === "pipe"
+        ? node.arguments.every(
+            (step) =>
+              ts.isCallExpression(step) &&
+              SCHEMA_PIPES.has(namespaceMember(source, step.expression)),
+          )
+        : SCHEMA_METHODS.has(method);
+    return keepsSchema && readExpression(source, node.expression.expression) === "value"
+      ? "value"
+      : undefined;
+  };
+
+  // A name declared in or imported by this module. With `exported`, only a
+  // declaration exported under that name counts: `export *` can supply another
+  // module's value under the name of a private one.
+  const readBinding = (source: ts.SourceFile, name: string, exported = false): SchemaKind =>
+    once(`${source.fileName}\0${name}\0${exported}`, () => {
+      for (const statement of source.statements) {
+        if (ts.isVariableStatement(statement)) {
+          const found = statement.declarationList.declarations.find(
+            (declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name,
+          );
+          if (!found) continue;
+          if (exported && !isNamedExport(statement)) return undefined;
+          if (found.type) return isCodecType(source, found.type) ? "value" : undefined;
+          return found.initializer && readExpression(source, found.initializer);
+        }
+        if (ts.isClassDeclaration(statement) && statement.name?.text === name) {
+          if (exported && !isNamedExport(statement)) return undefined;
+          return isSchemaClass(source, statement) ? "class" : undefined;
+        }
+        if (ts.isImportDeclaration(statement) && !exported) {
+          const bindings = statement.importClause?.namedBindings;
+          const found =
+            bindings && ts.isNamedImports(bindings)
+              ? bindings.elements.find((element) => element.name.text === name)
+              : undefined;
+          if (!found) continue;
+          return readExport(
+            resolveModule(statement.moduleSpecifier, source),
+            (found.propertyName ?? found.name).text,
+          );
+        }
+      }
+      return undefined;
+    });
+
+  // A module's export, following named re-exports.
+  const readExport = (file: string | undefined, name: string): SchemaKind => {
+    const source = file === undefined ? undefined : parse(file);
+    if (!source) return undefined;
+    return once(`${source.fileName}\0${name}`, () => {
+      for (const statement of source.statements) {
+        if (!ts.isExportDeclaration(statement)) continue;
+        if (!statement.exportClause || !ts.isNamedExports(statement.exportClause)) continue;
+        const found = statement.exportClause.elements.find((element) => element.name.text === name);
+        if (!found) continue;
+        const original = (found.propertyName ?? found.name).text;
+        return statement.moduleSpecifier
+          ? readExport(resolveModule(statement.moduleSpecifier, source), original)
+          : readBinding(source, original);
+      }
+      return readBinding(source, name, true);
+    });
+  };
+
+  return (file: string, name: string) => readExport(file, name) !== undefined;
 };
 
 // One tsconfig's files, each with the export names its issues mention. Only
@@ -209,6 +242,25 @@ const registry = ts.createDocumentRegistry();
 // Repo-relative with "/" on every platform.
 const repoPath = (cwd: string, file: string) =>
   NodePath.relative(cwd, NodePath.resolve(cwd, file)).split(NodePath.sep).join("/");
+
+const compilerOptions = (config: ts.ParsedCommandLine | undefined): ts.CompilerOptions => ({
+  module: ts.ModuleKind.NodeNext,
+  allowJs: true,
+  ...config?.options,
+  noEmit: true,
+});
+
+// A tsconfig's options without listing its files, which takes most of the time.
+const readOptions = (configPath: string | undefined) =>
+  compilerOptions(
+    configPath
+      ? ts.getParsedCommandLineOfConfigFile(
+          configPath,
+          {},
+          { ...ts.sys, readDirectory: () => [], onUnRecoverableConfigFileDiagnostic: () => {} },
+        )
+      : undefined,
+  );
 
 // Returns each file with those of its names whose type is an Effect schema.
 function findSchemas({ cwd, configPath, files }: Project) {
@@ -231,12 +283,7 @@ function findSchemas({ cwd, configPath, files }: Project) {
         .join("\n"),
     );
   }
-  const options: ts.CompilerOptions = {
-    module: ts.ModuleKind.NodeNext,
-    allowJs: true,
-    ...config?.options,
-    noEmit: true,
-  };
+  const options = compilerOptions(config);
   const host = ts.createCompilerHost(options);
   const key = registry.getKeyForCompilationSettings(options);
   host.getSourceFile = (fileName, languageVersionOrOptions) => {
@@ -393,6 +440,7 @@ const dropSchemas = Effect.fn("knipSchemas.dropSchemas")(function* (
 
   const schemas = new Map<string, Set<string>>();
   for (const [configPath, files] of projects) {
+    const isSchemaExport = makeSchemaReader(readOptions(configPath));
     for (const [filePath, names] of files) {
       const source = NodePath.resolve(options.cwd, filePath);
       const found = new Set([...names].filter((name) => isSchemaExport(source, name)));
