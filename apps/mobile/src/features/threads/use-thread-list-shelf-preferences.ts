@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { setAllProjectFoldersCollapsed as updateAllProjectFoldersCollapsed } from "@t3tools/client-runtime/state/home-project-scopes";
 import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadListGroupHeading } from "@t3tools/client-runtime/state/thread-list";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -67,18 +66,6 @@ export function useThreadListShelfPreferences() {
       },
     });
   };
-  const setAllProjectFoldersCollapsed = (folderKeys: ReadonlyArray<string>, collapsed: boolean) => {
-    if (!loaded || folderKeys.length === 0) return;
-    void savePreferences({
-      transform: (current) => ({
-        threadListCollapsedProjectFolders: updateAllProjectFoldersCollapsed(
-          folderKeys,
-          current.threadListCollapsedProjectFolders ?? [],
-          collapsed,
-        ),
-      }),
-    });
-  };
 
   const toggleThreadGroup = ({ section, group }: ThreadListGroupHeading) => {
     if (!loaded) return;
@@ -108,6 +95,5 @@ export function useThreadListShelfPreferences() {
     toggleSnoozedShelf,
     toggleWorkingShelf,
     toggleProjectFolder,
-    setAllProjectFoldersCollapsed,
   } as const;
 }

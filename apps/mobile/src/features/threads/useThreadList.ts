@@ -1,18 +1,10 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { foldSearchText } from "@t3tools/shared/path";
 import {
-  areAllProjectFoldersCollapsed,
   buildBoringProjectFolderScopes,
-  canPinHomeProjectScope,
   resolveProjectFolderNewThreadProject,
   toProjectFolderGroups,
-  toggleHomeProjectScopePin,
   type HomeProjectScope,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -29,18 +21,13 @@ import {
   type ThreadListMessageMatches,
   type ThreadListProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { useGT, useLocale, useMessages } from "gt-react-native";
+import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
-import { useStableCallback } from "../../lib/useStableCallback";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
-import type { projectEnvironment } from "../../state/projects";
-import type { ThreadRowPermissions } from "../../state/thread-row-permissions";
-import { useAtomCommand } from "../../state/use-atom-command";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
@@ -467,7 +454,7 @@ export function useThreadListProjectFolders(input: {
     };
   }, [enabled, projectScopes, threads, filterScope, collapsedKeys, showAllKeys, multiline]);
   const selectedThread =
-    !enabled || selectedThreadKey === null
+    selectedThreadKey === null
       ? undefined
       : threads.find((t) => scopedThreadKey(t.environmentId, t.id) === selectedThreadKey);
   const preferredProjectRef = selectedThread
@@ -491,104 +478,5 @@ export function useThreadListProjectFolders(input: {
       canOperate: (environmentId: EnvironmentId) => boolean,
     ): EnvironmentProject | undefined =>
       resolveProjectFolderNewThreadProject({ scope, preferredProjectRef, canOperate }),
-  };
-}
-
-const EMPTY_FOLDER_KEYS: ReadonlyArray<string> = [];
-
-export function useThreadListProjectFolderActions(input: {
-  readonly enabled: boolean;
-  readonly projectFolders: ReadonlyArray<{ readonly key: string }> | null | undefined;
-  readonly collapsedKeys: ReadonlySet<string>;
-  readonly setAllProjectFoldersCollapsed: (
-    folderKeys: ReadonlyArray<string>,
-    collapsed: boolean,
-  ) => void;
-  readonly projectPinningEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly rowPermissionsByEnvironmentId: ReadonlyMap<EnvironmentId, ThreadRowPermissions>;
-  readonly updateProjectCommand: typeof projectEnvironment.update;
-  readonly readEnvironmentScope: (
-    environmentId: EnvironmentId,
-    scope: AuthEnvironmentScope,
-  ) => boolean;
-  readonly alert: (title: string, message?: string) => void;
-}) {
-  const {
-    enabled,
-    projectFolders,
-    collapsedKeys,
-    setAllProjectFoldersCollapsed,
-    projectPinningEnvironmentIds,
-    rowPermissionsByEnvironmentId,
-    updateProjectCommand,
-    readEnvironmentScope,
-    alert,
-  } = input;
-  const gt = useGT();
-  const messages = useMessages();
-  const updateProject = useAtomCommand(updateProjectCommand, {
-    label: "project update",
-    reportFailure: true,
-  });
-  const folderKeys = useMemo(
-    () =>
-      enabled && projectFolders != null && projectFolders.length > 0
-        ? projectFolders.map((folder) => folder.key)
-        : EMPTY_FOLDER_KEYS,
-    [enabled, projectFolders],
-  );
-  const canToggleAllFolders = folderKeys.length > 1;
-  const allFoldersCollapsed =
-    folderKeys.length > 0 && areAllProjectFoldersCollapsed(folderKeys, collapsedKeys);
-  const handleToggleAllFolders = useStableCallback((collapsed: boolean) => {
-    if (folderKeys.length === 0) return;
-    setAllProjectFoldersCollapsed(folderKeys, collapsed);
-  });
-  const readProjectPinningCapability = useStableCallback((environmentId: EnvironmentId) =>
-    projectPinningEnvironmentIds.has(environmentId),
-  );
-  const canPinProject = (scope: HomeProjectScope) =>
-    canPinHomeProjectScope({
-      scope,
-      canPinEnvironment: (environmentId) =>
-        projectPinningEnvironmentIds.has(environmentId) &&
-        rowPermissionsByEnvironmentId.get(environmentId)?.canOperateThread === true,
-    });
-  const togglePinProject = (scope: HomeProjectScope) => {
-    const pinned = !scope.pinned;
-    const failureTitle = pinned ? gt`Could not pin project` : gt`Could not unpin project`;
-    void toggleHomeProjectScopePin({
-      scope,
-      canPinEnvironment: (environmentId) =>
-        readProjectPinningCapability(environmentId) &&
-        readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
-      updateProject: async ({ environmentId, projectId, pinned: nextPinned }) => {
-        const result = await updateProject({
-          environmentId,
-          input: { projectId, pinned: nextPinned },
-        });
-        if (result._tag === "Success") return { _tag: "updated" };
-        if (isAtomCommandInterrupted(result)) return { _tag: "interrupted" };
-        return { _tag: "failed", error: squashAtomCommandFailure(result) };
-      },
-    }).then((outcome) => {
-      if (outcome._tag === "permission-lost") {
-        alert(failureTitle, gt`This connection can no longer change it.`);
-      } else if (outcome._tag === "failed") {
-        alert(
-          failureTitle,
-          outcome.error instanceof Error
-            ? (errorDisplayMessage(outcome.error, messages) ?? outcome.error.message)
-            : gt`An error occurred.`,
-        );
-      }
-    });
-  };
-  return {
-    canToggleAllFolders,
-    allFoldersCollapsed,
-    handleToggleAllFolders,
-    canPinProject,
-    togglePinProject,
   };
 }

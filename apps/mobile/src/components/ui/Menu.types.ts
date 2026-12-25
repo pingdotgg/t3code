@@ -9,7 +9,6 @@ export type MenuProps = Omit<ComponentProps<typeof MenuView>, "children" | "them
     | "accessibilityActions"
     | "accessibilityLabel"
     | "accessibilityRole"
-    | "accessibilityState"
     | "onAccessibilityAction"
   > & {
     readonly children: ReactNode;

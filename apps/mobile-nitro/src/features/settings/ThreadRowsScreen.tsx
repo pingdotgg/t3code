@@ -4,7 +4,6 @@ import {
   changeThreadSwipe,
   hasDefaultThreadSwipes,
   DEFAULT_THREAD_SWIPES,
-  resolveProjectFolderDot,
   THREAD_SWIPE_ACTIONS,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
@@ -12,7 +11,6 @@ import { resolveThreadProviderInstance } from "@t3tools/client-runtime/state/thr
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   findSidebarRowToken,
-  folderMultilineRowLayout,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   MOBILE_DEFAULT_STORED_LAYOUT,
@@ -33,13 +31,11 @@ import {
 import {
   previewThreads,
   seededPreviewRandom,
-  type PreviewThread,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { msg } from "gt-i18n";
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -50,11 +46,9 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { FOLDER_DOT_COLOR } from "../home/ThreadListParts.tsx";
-import { SingleLineFolderPreviewRow, threadCardLines } from "../home/ThreadListRow.tsx";
-import { SettingsPage, ToggleRow } from "./controls.tsx";
+import { threadCardLines } from "../home/ThreadListRow.tsx";
+import { SettingsPage } from "./controls.tsx";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
 const FALLBACK_PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
@@ -183,56 +177,6 @@ function HeightChoiceCard(props: {
   );
 }
 
-function PreviewTogglePills<Value extends string | boolean>(props: {
-  readonly options: ReadonlyArray<{ readonly value: Value; readonly label: string }>;
-  readonly value: Value;
-  readonly onChange: (value: Value) => void;
-}) {
-  const m = useMessages();
-  const theme = useTheme();
-  const selectedWord = m(msg("Selected"));
-  return (
-    <View layout={{ flexDirection: "row", gap: 8 }}>
-      {props.options.map((option) => {
-        const active = props.value === option.value;
-        return (
-          <Pressable
-            key={String(option.value)}
-            onPress={() => props.onChange(option.value)}
-            accessibilityTitle={active ? `${option.label}, ${selectedWord}` : option.label}
-            layout={{
-              flex: 1,
-              alignItems: "center",
-              justifyContent: "center",
-              minHeight: Platform.OS === "android" ? 48 : 44,
-              paddingLeft: 12,
-              paddingRight: 12,
-              paddingTop: 6,
-              paddingBottom: 6,
-              borderWidth: 1,
-            }}
-            style={{
-              background: theme.groupedCard,
-              cornerRadius: 16,
-              borderColor: active ? theme.primary : theme.screenClear,
-            }}
-          >
-            <Text
-              fontSize={13}
-              fontWeight={active ? "bold" : "medium"}
-              color={active ? theme.foreground : theme.muted}
-              numberOfLines={2}
-              textAlign="center"
-            >
-              {option.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
 function tokenShortLabel(token: SidebarRowToken, m: MessageResolver): string {
   const entry = SIDEBAR_ROW_ITEMS.find((item) => item.id === token.id);
   const base = m(entry?.label ?? SIDEBAR_ROW_ITEMS[0].label);
@@ -245,8 +189,6 @@ export function ThreadRowsScreen() {
   const m = useMessages();
   const theme = useTheme();
   const preferences = useAtomValue(preferencesAtom);
-  const boringSidebarEnabled = preferences.boringSidebarEnabled;
-  const boringSidebarMultilineRows = preferences.boringSidebarMultilineRows;
   const swipes = preferences.threadSwipes;
   const swipeLabels = {
     settle: m(msg({ context: "verb, thread action" })`Settle`),
@@ -263,12 +205,8 @@ export function ThreadRowsScreen() {
       choices: THREAD_SWIPE_ACTIONS.filter((id) => id !== swipes.full),
     },
   ] as const;
-  const layout = useMemo(
-    () => resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
-    [preferences.threadRowLayout],
-  );
-  const rowLayout = useMemo(() => withoutSidebarRowItem(layout, "terminals"), [layout]);
-  const folderRowLayout = useMemo(() => folderMultilineRowLayout(rowLayout), [rowLayout]);
+  const layout = resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
+  const rowLayout = withoutSidebarRowItem(layout, "terminals");
   const isDefault = isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT);
   const sameHeight = layout.keepLines.length > 0;
 
@@ -301,12 +239,9 @@ export function ThreadRowsScreen() {
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const [several, setSeveral] = useState<boolean | null>(null);
-  const [previewModeChoice, setPreviewModeChoice] = useState<"folders" | "cards" | null>(null);
-  const [folderCollapsed, setFolderCollapsed] = useState(false);
   const [seed, setSeed] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewNow] = useState(() => Date.now());
-  const previewMode = boringSidebarEnabled ? (previewModeChoice ?? "folders") : "cards";
   const primaryEnvironment = environments[0];
   const primaryProviders =
     primaryEnvironment === undefined
@@ -342,75 +277,7 @@ export function ThreadRowsScreen() {
       }),
     [previewProviderInstanceId, m, previewNow, seed],
   );
-  const sampleFolderProject = samples[0]?.project;
-  const folderSamples =
-    sampleFolderProject === undefined
-      ? samples
-      : samples.filter((sample) => sample.project.title === sampleFolderProject.title);
-  const previewFolderSamples = folderSamples.length > 0 ? folderSamples : samples;
-  const folderProject = previewFolderSamples[0]?.project ?? sampleFolderProject;
-  const previewingFolders = previewMode === "folders" && folderProject !== undefined;
-  const folderDot = resolveProjectFolderDot(previewFolderSamples.map((sample) => sample.thread));
   const randomizeLabel = m(msg({ context: "make a new random set of sample threads" })`Randomize`);
-  const sampleTimeLabel = (sample: PreviewThread) =>
-    formatCompactRelativeTime(
-      resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-      m,
-      previewNow,
-    );
-
-  const renderPreviewCard = (sample: PreviewThread, kind: "folder" | "card") => {
-    const selected = sample.thread.id === selectedId;
-    return (
-      <Pressable
-        key={sample.thread.id}
-        onPress={() => setSelectedId(selected ? null : sample.thread.id)}
-        layout={
-          kind === "folder"
-            ? {
-                minHeight: Platform.OS === "android" ? 48 : 44,
-                justifyContent: "center",
-                paddingLeft: 48,
-                paddingRight: 20,
-                paddingTop: 6,
-                paddingBottom: 6,
-              }
-            : { paddingLeft: 18, paddingRight: 18, paddingTop: 10, paddingBottom: 10 }
-        }
-        style={{ background: selected ? theme.splitSelection : theme.groupedCard }}
-      >
-        {threadCardLines(
-          {
-            thread: sample.thread,
-            wokeAt: sample.wokeAt,
-            pinned: sample.pinned,
-            hasQueuedMessages: false,
-            timeLabel: sampleTimeLabel(sample),
-            context: {
-              project: sample.project,
-              projectDisplayName: sample.project.title,
-              projectIconFallbacks: undefined,
-              environmentLabel: showsEnvironments
-                ? sample.remote
-                  ? remoteLabel
-                  : localLabel
-                : null,
-              machine: showsEnvironments && sample.remote ? "laptop" : localMachine,
-              providers: previewProviders,
-              providerInstance: resolveThreadProviderInstance(previewProviders, sample.thread),
-              searchMatch: undefined,
-              searchQuery: "",
-              titleQuery: "",
-              rowLayout: kind === "folder" ? folderRowLayout : rowLayout,
-              selected,
-            },
-          },
-          theme,
-          m,
-        )}
-      </Pressable>
-    );
-  };
 
   const chipMenuItems = (
     line: SidebarRowLine,
@@ -489,159 +356,115 @@ export function ThreadRowsScreen() {
 
   return (
     <SettingsPage>
-      <View layout={{ gap: 12 }}>
-        <View layout={{ gap: 8 }}>
-          <View
-            layout={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              paddingLeft: 20,
-              paddingRight: 12,
-            }}
+      <View layout={{ gap: 8 }}>
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            paddingLeft: 20,
+            paddingRight: 12,
+          }}
+        >
+          <Text fontSize={15} color={theme.secondary}>
+            {m(msg({ context: "sample of how thread rows look" })`Preview`)}
+          </Text>
+          <Pressable
+            onPress={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 4, padding: 8 }}
           >
-            <Text fontSize={15} color={theme.secondary}>
-              {m(msg({ context: "sample of how thread rows look" })`Preview`)}
+            <Icon name="arrow.clockwise" size={13} color={theme.primaryText} />
+            <Text fontSize={14} fontWeight="medium" color={theme.primaryText}>
+              {randomizeLabel}
             </Text>
-            <Pressable
-              onPress={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
-              layout={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 4,
-                minHeight: Platform.OS === "android" ? 48 : 44,
-                padding: 8,
-              }}
-            >
-              <Icon name="arrow.clockwise" size={13} color={theme.primaryText} />
-              <Text fontSize={14} fontWeight="medium" color={theme.primaryText}>
-                {randomizeLabel}
-              </Text>
-            </Pressable>
-          </View>
-          {boringSidebarEnabled ? (
-            <PreviewTogglePills
-              options={[
-                { value: "folders" as const, label: m(msg("Project folders")) },
-                { value: "cards" as const, label: m(msg("Thread cards")) },
-              ]}
-              value={previewMode}
-              onChange={setPreviewModeChoice}
-            />
-          ) : null}
-          {!previewingFolders || boringSidebarMultilineRows ? (
-            <PreviewTogglePills
-              options={[
-                { value: false, label: m(msg("One environment")) },
-                { value: true, label: m(msg("Multiple environments")) },
-              ]}
-              value={showsEnvironments}
-              onChange={setSeveral}
-            />
-          ) : null}
-          <GroupedSection>
-            {previewingFolders ? (
-              <>
-                <Pressable
-                  key="folder-header"
-                  onPress={() => setFolderCollapsed((collapsed) => !collapsed)}
-                  accessibilityTitle={
-                    folderCollapsed
-                      ? m(msg`${{ title: folderProject.title }}, collapsed`)
-                      : m(msg`${{ title: folderProject.title }}, expanded`)
-                  }
-                  layout={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 8,
-                    minHeight: Platform.OS === "android" ? 48 : 44,
-                    paddingLeft: 18,
-                    paddingRight: 16,
-                    paddingTop: 4,
-                    paddingBottom: 4,
-                  }}
-                >
-                  <ProjectFavicon
-                    environmentId={SAMPLE_ENVIRONMENT_ID}
-                    projectTitle={folderProject.title}
-                    workspaceRoot={folderProject.workspaceRoot}
-                    faviconPath={folderProject.faviconPath}
-                    projectIcon={folderProject.projectIcon}
-                    size={20}
-                  />
-                  <Text
-                    fontSize={16}
-                    fontWeight="medium"
-                    color={theme.foreground}
-                    numberOfLines={1}
-                    iosRenderer="label"
-                    layout={{ flex: 1 }}
-                  >
-                    {folderProject.title}
-                  </Text>
-                  {folderCollapsed && folderDot !== null ? (
-                    <View
-                      layout={{ width: 6, height: 6 }}
-                      style={{ background: FOLDER_DOT_COLOR[folderDot](theme), cornerRadius: 3 }}
-                    />
-                  ) : null}
-                  {folderCollapsed ? (
-                    <Text fontSize={12} color={theme.muted}>
-                      {String(previewFolderSamples.length)}
-                    </Text>
-                  ) : null}
-                  <Icon
-                    name={folderCollapsed ? "chevron.right" : "chevron.down"}
-                    size={12}
-                    color={theme.muted}
-                  />
-                </Pressable>
-                {folderCollapsed
-                  ? null
-                  : previewFolderSamples.map((sample) => {
-                      if (!boringSidebarMultilineRows) {
-                        const selected = sample.thread.id === selectedId;
-                        return (
-                          <SingleLineFolderPreviewRow
-                            key={sample.thread.id}
-                            thread={sample.thread}
-                            wokeAt={sample.wokeAt}
-                            timeLabel={sampleTimeLabel(sample)}
-                            rowLayout={rowLayout}
-                            selected={selected}
-                            onPress={() => setSelectedId(selected ? null : sample.thread.id)}
-                          />
-                        );
-                      }
-                      return renderPreviewCard(sample, "folder");
-                    })}
-              </>
-            ) : (
-              samples.map((sample) => renderPreviewCard(sample, "card"))
-            )}
-          </GroupedSection>
+          </Pressable>
         </View>
-        {boringSidebarEnabled ? (
-          <GroupedSection>
-            <ToggleRow
-              icon="list.bullet.indent"
-              title={m(msg("Two-line folder rows"))}
-              description={m(
-                msg(
-                  "Show folder threads on two lines: the title, then the items you place in Thread rows.",
-                ),
-              )}
-              value={boringSidebarMultilineRows}
-              onChange={(value) => {
-                if (previewModeChoice === "cards") setPreviewModeChoice("folders");
-                setFolderCollapsed(false);
-                void savePreferences({ boringSidebarMultilineRows: value });
-              }}
-            />
-          </GroupedSection>
-        ) : null}
+        <View layout={{ flexDirection: "row", gap: 8 }}>
+          {([false, true] as const).map((value) => {
+            const active = showsEnvironments === value;
+            return (
+              <Pressable
+                key={String(value)}
+                onPress={() => setSeveral(value)}
+                layout={{
+                  flex: 1,
+                  alignItems: "center",
+                  paddingLeft: 12,
+                  paddingRight: 12,
+                  paddingTop: 6,
+                  paddingBottom: 6,
+                  borderWidth: 1,
+                }}
+                style={{
+                  background: theme.groupedCard,
+                  cornerRadius: 16,
+                  borderColor: active ? theme.primary : theme.screenClear,
+                }}
+              >
+                <Text
+                  fontSize={13}
+                  fontWeight={active ? "bold" : "medium"}
+                  color={active ? theme.foreground : theme.muted}
+                  numberOfLines={1}
+                  iosRenderer="core-text"
+                >
+                  {value ? m(msg("Multiple environments")) : m(msg("One environment"))}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <GroupedSection>
+          {samples.map((sample) => {
+            const selected = sample.thread.id === selectedId;
+            return (
+              <Pressable
+                key={sample.thread.id}
+                onPress={() => setSelectedId(selected ? null : sample.thread.id)}
+                layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 10, paddingBottom: 10 }}
+                style={{ background: selected ? theme.splitSelection : theme.groupedCard }}
+              >
+                {threadCardLines(
+                  {
+                    thread: sample.thread,
+                    wokeAt: sample.wokeAt,
+                    pinned: sample.pinned,
+                    hasQueuedMessages: false,
+                    timeLabel: formatCompactRelativeTime(
+                      resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
+                      m,
+                      previewNow,
+                    ),
+                    context: {
+                      project: sample.project,
+                      projectDisplayName: sample.project.title,
+                      projectIconFallbacks: undefined,
+                      environmentLabel: showsEnvironments
+                        ? sample.remote
+                          ? remoteLabel
+                          : localLabel
+                        : null,
+                      machine: showsEnvironments && sample.remote ? "laptop" : localMachine,
+                      providers: previewProviders,
+                      providerInstance: resolveThreadProviderInstance(
+                        previewProviders,
+                        sample.thread,
+                      ),
+                      searchMatch: undefined,
+                      searchQuery: "",
+                      titleQuery: "",
+                      rowLayout,
+                      selected,
+                    },
+                  },
+                  theme,
+                  m,
+                )}
+              </Pressable>
+            );
+          })}
+        </GroupedSection>
       </View>
       {belowFoldReady ? (
         <>
@@ -689,45 +512,41 @@ export function ThreadRowsScreen() {
                           : m(msg({ context: "empty thread row line" })`Empty`)}
                       </Text>
                     ) : (
-                      tokens.map((token) => {
-                        const chipLabel = tokenShortLabel(token, m);
-                        return (
-                          <View
-                            key={token.key}
-                            layout={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 4,
-                              paddingLeft: 10,
-                              paddingRight: 8,
-                              paddingTop: 5,
-                              paddingBottom: 5,
-                              borderWidth: 1,
-                            }}
-                            style={{
-                              background: line === "hidden" ? theme.screen : theme.subtle,
-                              cornerRadius: 10,
-                              borderColor: theme.borderSubtle,
-                            }}
+                      tokens.map((token) => (
+                        <View
+                          key={token.key}
+                          layout={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 4,
+                            paddingLeft: 10,
+                            paddingRight: 8,
+                            paddingTop: 5,
+                            paddingBottom: 5,
+                            borderWidth: 1,
+                          }}
+                          style={{
+                            background: line === "hidden" ? theme.screen : theme.subtle,
+                            cornerRadius: 10,
+                            borderColor: theme.borderSubtle,
+                          }}
+                        >
+                          <Text
+                            fontSize={13}
+                            fontWeight="medium"
+                            color={line === "hidden" ? theme.secondary : theme.foreground}
+                            numberOfLines={1}
+                            iosRenderer="core-text"
                           >
-                            <Text
-                              fontSize={13}
-                              fontWeight="medium"
-                              color={line === "hidden" ? theme.secondary : theme.foreground}
-                              numberOfLines={1}
-                              iosRenderer="core-text"
-                            >
-                              {chipLabel}
-                            </Text>
-                            <Icon name="chevron.up.chevron.down" size={10} color={theme.tertiary} />
-                            <MenuOverlay
-                              accessibilityTitle={`${lineLabels[line]}: ${chipLabel}`}
-                              items={chipMenuItems(line, token, tokens)}
-                              onSelect={(id) => handleChipAction(line, token, id)}
-                            />
-                          </View>
-                        );
-                      })
+                            {tokenShortLabel(token, m)}
+                          </Text>
+                          <Icon name="chevron.up.chevron.down" size={10} color={theme.tertiary} />
+                          <MenuOverlay
+                            items={chipMenuItems(line, token, tokens)}
+                            onSelect={(id) => handleChipAction(line, token, id)}
+                          />
+                        </View>
+                      ))
                     )}
                   </View>
                 </View>

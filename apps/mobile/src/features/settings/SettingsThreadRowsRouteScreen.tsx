@@ -38,7 +38,6 @@ import { useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -61,7 +60,6 @@ import {
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
@@ -77,55 +75,9 @@ const FALLBACK_PROVIDER: ThreadListProvider = {
   iconUrl: undefined,
 };
 const FALLBACK_PROVIDERS: ReadonlyArray<ThreadListProvider> = [FALLBACK_PROVIDER];
-const PREVIEW_MODE_CHOICES = ["folders", "cards"] as const;
-const ENVIRONMENT_COUNT_CHOICES = [false, true] as const;
 
 const noop = () => {};
 const noopAsync = async () => false;
-
-function PreviewTogglePills<T extends string | boolean>({
-  choices,
-  selected,
-  labelFor,
-  onSelect,
-}: {
-  readonly choices: ReadonlyArray<T>;
-  readonly selected: T;
-  readonly labelFor: (choice: T) => string;
-  readonly onSelect: (choice: T) => void;
-}) {
-  return (
-    <View accessibilityRole="radiogroup" className="flex-row gap-2 px-0.5">
-      {choices.map((choice) => {
-        const active = selected === choice;
-        const label = labelFor(choice);
-        return (
-          <Pressable
-            key={String(choice)}
-            accessibilityRole="radio"
-            accessibilityLabel={label}
-            accessibilityState={{ checked: active }}
-            onPress={() => onSelect(choice)}
-            className={cn(
-              "min-h-[44px] android:min-h-[48px] flex-1 items-center justify-center rounded-2xl border px-3 py-1.5 active:opacity-70",
-              active ? "border-primary bg-grouped-card" : "border-transparent bg-grouped-card/60",
-            )}
-          >
-            <Text
-              numberOfLines={2}
-              className={cn(
-                "text-center text-xs",
-                active ? "font-t3-bold text-foreground" : "font-t3-medium text-foreground-muted",
-              )}
-            >
-              {label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
 
 /** Sample item content for the lane chips and the item-form sheet. */
 function useSampleChipContent(): ThreadRowItemContent {
@@ -281,7 +233,6 @@ export function SettingsThreadRowsRouteScreen() {
   const [dragging, setDragging] = useState(false);
   const [formKey, setFormKey] = useState<string | null>(null);
   const [several, setSeveral] = useState<boolean | null>(null);
-  const [previewModeChoice, setPreviewModeChoice] = useState<"folders" | "cards" | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewNow] = useState(() => Date.now());
@@ -309,27 +260,6 @@ export function SettingsThreadRowsRouteScreen() {
     random: seed === null ? null : seededPreviewRandom(seed),
   });
 
-  const boringSidebarEnabled =
-    AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarEnabled === true;
-  const boringSidebarMultilineRows =
-    AsyncResult.isSuccess(preferences) && preferences.value.boringSidebarMultilineRows === true;
-  const previewingFolders = boringSidebarEnabled && (previewModeChoice ?? "folders") === "folders";
-  const previewVariant = previewingFolders
-    ? boringSidebarMultilineRows
-      ? "folder-multiline"
-      : "folder"
-    : "card";
-  const sampleFolderProject = previewingFolders
-    ? (samples[0]?.project ?? sampleChipContent.project)
-    : null;
-  const folderSamples =
-    !previewingFolders || sampleFolderProject === null
-      ? null
-      : samples.filter((sample) => sample.project.title === sampleFolderProject.title);
-  const previewSamples = folderSamples && folderSamples.length > 0 ? folderSamples : samples;
-  const handleSelectPreviewThread = (selectedThread: { readonly id: string }) => {
-    setSelectedId((current) => (current === selectedThread.id ? null : selectedThread.id));
-  };
   const swipes = (ready ? preferences.value.threadSwipes : undefined) ?? DEFAULT_THREAD_SWIPES;
   const swipeLabels = {
     settle: gt({ context: "verb, thread action" })`Settle`,
@@ -393,7 +323,7 @@ export function SettingsThreadRowsRouteScreen() {
                 context: "make a new random set of sample threads",
               })`Randomize`}
               onPress={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
-              className="-my-3 min-h-[44px] android:min-h-[48px] flex-row items-center gap-1 px-2 py-3 active:opacity-60"
+              className="-my-3 flex-row items-center gap-1 px-2 py-3 active:opacity-60"
             >
               <SymbolView
                 name="arrow.clockwise"
@@ -405,22 +335,39 @@ export function SettingsThreadRowsRouteScreen() {
               </Text>
             </Pressable>
           </View>
-          {boringSidebarEnabled ? (
-            <PreviewTogglePills
-              choices={PREVIEW_MODE_CHOICES}
-              selected={previewingFolders ? "folders" : "cards"}
-              labelFor={(mode) => (mode === "folders" ? gt`Project folders` : gt`Thread cards`)}
-              onSelect={setPreviewModeChoice}
-            />
-          ) : null}
-          {!previewingFolders || boringSidebarMultilineRows ? (
-            <PreviewTogglePills
-              choices={ENVIRONMENT_COUNT_CHOICES}
-              selected={showsEnvironments}
-              labelFor={(value) => (value ? gt`Multiple environments` : gt`One environment`)}
-              onSelect={setSeveral}
-            />
-          ) : null}
+          <View className="flex-row gap-2 px-0.5">
+            {([false, true] as const).map((value) => {
+              const active = showsEnvironments === value;
+              const label = value ? gt`Multiple environments` : gt`One environment`;
+              return (
+                <Pressable
+                  key={String(value)}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setSeveral(value)}
+                  className={cn(
+                    "flex-1 items-center rounded-full border px-3 py-1.5 active:opacity-70",
+                    active
+                      ? "border-primary bg-grouped-card"
+                      : "border-transparent bg-grouped-card/60",
+                  )}
+                >
+                  <Text
+                    numberOfLines={1}
+                    className={cn(
+                      "text-xs",
+                      active
+                        ? "font-t3-bold text-foreground"
+                        : "font-t3-medium text-foreground-muted",
+                    )}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <SettingsSection>
             <ScrollView
               nestedScrollEnabled
@@ -429,40 +376,12 @@ export function SettingsThreadRowsRouteScreen() {
               style={{ maxHeight: 320 }}
               showsVerticalScrollIndicator
             >
-              {previewingFolders && sampleFolderProject ? (
-                <View className="flex-row items-center gap-2 bg-screen px-5 pt-2.5 pb-1">
-                  <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                    <ProjectFavicon
-                      environmentId={SAMPLE_ENVIRONMENT_ID}
-                      faviconPath={sampleFolderProject.faviconPath}
-                      projectIcon={sampleFolderProject.projectIcon}
-                      size={20}
-                      projectTitle={sampleFolderProject.title}
-                      workspaceRoot={sampleFolderProject.workspaceRoot}
-                    />
-                  </View>
-                  <Text
-                    className="min-w-0 flex-1 text-base font-t3-medium text-foreground"
-                    numberOfLines={1}
-                  >
-                    {sampleFolderProject.title}
-                  </Text>
-                  <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-                    <SymbolView
-                      name="chevron.down"
-                      size={12}
-                      tintColorClassName="accent-foreground-muted"
-                      type="monochrome"
-                    />
-                  </View>
-                </View>
-              ) : null}
-              {previewSamples.map((sample, index) => (
+              {samples.map((sample, index) => (
                 <ThreadListRow
                   key={sample.thread.id}
                   preview
                   thread={sample.thread}
-                  variant={previewVariant}
+                  variant="card"
                   pinned={sample.pinned}
                   wokeAt={sample.wokeAt}
                   timeLabel={formatCompactRelativeTime(
@@ -483,8 +402,12 @@ export function SettingsThreadRowsRouteScreen() {
                   environmentMachine={showsEnvironments && sample.remote ? "laptop" : localMachine}
                   rowLayout={rowLayout}
                   selected={sample.thread.id === selectedId}
-                  showTrailingDivider={index < previewSamples.length - 1}
-                  onSelectThread={handleSelectPreviewThread}
+                  showTrailingDivider={index < samples.length - 1}
+                  onSelectThread={(selectedThread) =>
+                    setSelectedId((current) =>
+                      current === selectedThread.id ? null : selectedThread.id,
+                    )
+                  }
                   onOpenThreadPullRequests={noop}
                   onDeleteThread={noop}
                   onNewThreadOnBranch={noop}
@@ -514,23 +437,6 @@ export function SettingsThreadRowsRouteScreen() {
               ))}
             </ScrollView>
           </SettingsSection>
-          {boringSidebarEnabled ? (
-            <SettingsSection>
-              <SettingsSwitchRow
-                icon="list.bullet.indent"
-                label={gt`Two-line folder rows`}
-                subtitle={gt`Show folder threads on two lines: the title, then the items you place in Thread rows.`}
-                disabled={!ready}
-                value={boringSidebarMultilineRows}
-                onValueChange={(value) => {
-                  if (!previewingFolders) {
-                    setPreviewModeChoice("folders");
-                  }
-                  void save({ boringSidebarMultilineRows: value });
-                }}
-              />
-            </SettingsSection>
-          ) : null}
         </View>
         <SettingsSection
           title={gt({ context: "arrangement of items in a thread row" })`Layout`}

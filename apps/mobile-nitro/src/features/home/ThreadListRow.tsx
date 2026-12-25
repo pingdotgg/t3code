@@ -370,7 +370,6 @@ function buildThemeRowStyles(theme: Theme) {
   return {
     screenBg: { background: theme.screen },
     selectedBg: { background: theme.splitSelection },
-    groupedCardBg: { background: theme.groupedCard },
     dividerBg: { background: theme.borderSubtle },
     // A fill with a corner radius and no clipping, so a row costs no offscreen pass.
     sidebarBg: { background: theme.drawer, cornerRadius: SIDEBAR_ROW_RADIUS },
@@ -594,11 +593,7 @@ type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
 function threadCardStatus(
   thread: StatusThread,
   wokeAt: string | null,
-  {
-    selected,
-    syncing = false,
-    multiSelected,
-  }: Pick<CardContext, "selected" | "syncing" | "multiSelected">,
+  { selected, syncing = false, multiSelected }: CardContext,
 ) {
   const status = resolveThreadListRowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
@@ -1055,63 +1050,6 @@ function renderStatusControl(input: {
           />
         </View>
       ) : null}
-    </Pressable>
-  );
-}
-
-/** Single-line folder row for the Thread rows preview, sharing status, timer, issues, and metrics. */
-export function SingleLineFolderPreviewRow(props: {
-  readonly thread: EnvironmentThreadShell;
-  readonly wokeAt: string | null;
-  readonly timeLabel: string;
-  readonly selected: boolean;
-  readonly rowLayout?: SidebarRowLayout;
-  readonly onPress: () => void;
-}) {
-  const theme = useTheme();
-  const rowStyles = themeRowStyles(theme);
-  const m = useMessages();
-  const { thread, selected } = props;
-  const tone = rowStyles.screenTone;
-  preloadRowIcons(theme, tone);
-  const card = threadCardStatus(thread, props.wokeAt, { selected });
-  const showsIssues =
-    thread.issues !== undefined &&
-    thread.issues.length > 0 &&
-    (props.rowLayout === undefined ||
-      !props.rowLayout.hidden.some((token) => token.id === "issues"));
-  return (
-    <Pressable
-      onPress={props.onPress}
-      layout={FOLDER_ROW_LAYOUT}
-      style={selected ? rowStyles.selectedBg : rowStyles.groupedCardBg}
-    >
-      <Text
-        fontSize={16}
-        lineHeight={TITLE_LINE_HEIGHT}
-        fontWeight={card.recede ? "regular" : "medium"}
-        color={card.muteTitle ? tone.muted : tone.foreground}
-        numberOfLines={1}
-        iosRenderer="core-text"
-        ellipsizeMode="tail"
-        layout={FLEX_ONE_LAYOUT}
-        style={
-          card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
-        }
-      >
-        {thread.title}
-      </Text>
-      {showsIssues
-        ? renderThreadRowToken(SLIM_ISSUES_TOKEN, slimIssuesContent(thread, undefined, tone), theme)
-        : null}
-      {renderStatusControl({
-        card,
-        environmentId: thread.environmentId,
-        timeLabel: props.timeLabel,
-        tone,
-        theme,
-        m,
-      })}
     </Pressable>
   );
 }

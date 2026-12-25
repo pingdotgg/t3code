@@ -72,7 +72,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  I18nManager,
   Platform,
   Pressable,
   Text as RNText,
@@ -91,7 +90,6 @@ import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import { canFilterHomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import type {
   ProjectFolderDot,
@@ -600,24 +598,6 @@ const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   working: "bg-adaptive-sky-600-400",
 };
 
-const FOLDER_MENU_ACTION_IDS = {
-  newThread: "folder:new-thread",
-  filter: "folder:filter",
-  toggle: "folder:toggle",
-  toggleAll: "folder:toggle-all",
-  pin: "folder:pin",
-} as const;
-
-const FOLDER_MENU_STYLE = { minWidth: 0, flex: 1 } as const;
-const FOLDER_CHEVRON_COLLAPSED_STYLE = { transform: [{ rotate: "-90deg" }] } as const;
-const FOLDER_CHEVRON_COLLAPSED_RTL_STYLE = { transform: [{ rotate: "90deg" }] } as const;
-const FOLDER_CHEVRON_EXPANDED_STYLE = { transform: [{ rotate: "0deg" }] } as const;
-const FOLDER_DISABLED_MENU_ATTRS = { disabled: true } as const;
-const PRESSED_OPACITY_STYLE = { opacity: 0.6 } as const;
-const IDLE_OPACITY_STYLE = { opacity: 1 } as const;
-const pressableOpacityStyle = ({ pressed }: { readonly pressed: boolean }) =>
-  pressed ? PRESSED_OPACITY_STYLE : IDLE_OPACITY_STYLE;
-
 const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeader(props: {
   readonly scope: HomeProjectScope;
   readonly collapsed: boolean;
@@ -628,196 +608,86 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
   readonly onToggle: (folderKey: string) => void;
   readonly targetProject?: EnvironmentProject | undefined;
   readonly onNewThreadInProject?: ((project: EnvironmentProject) => void) | undefined;
-  readonly filteredToProject?: boolean;
-  readonly onFilterToProject?: ((folderKey: string | null) => void) | undefined;
-  readonly canToggleAllFolders?: boolean;
-  readonly allFoldersCollapsed?: boolean;
-  readonly onToggleAllFolders?: ((collapsed: boolean) => void) | undefined;
-  readonly onTogglePinProject?: ((scope: HomeProjectScope) => void) | undefined;
 }) {
   const gt = useGT();
-  const {
-    scope,
-    collapsed,
-    hiddenCount,
-    dot,
-    disabled,
-    pane,
-    onToggle,
-    targetProject,
-    onNewThreadInProject,
-    filteredToProject,
-    onFilterToProject,
-    canToggleAllFolders,
-    allFoldersCollapsed,
-    onToggleAllFolders,
-    onTogglePinProject,
-  } = props;
+  const { scope, targetProject, onNewThreadInProject } = props;
   const project = scope.representative;
-  const sidebarPane = pane === "sidebar";
+  const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
   const folderLabel =
-    dot === "attention"
+    props.dot === "attention"
       ? gt`${{ project: scope.title }}, needs you`
-      : dot === "failed"
+      : props.dot === "failed"
         ? gt`${{ project: scope.title }}, failed`
-        : dot === "unread"
+        : props.dot === "unread"
           ? gt`${{ project: scope.title }}, done`
-          : dot === "working"
+          : props.dot === "working"
             ? gt`${{ project: scope.title }}, working`
             : scope.title;
-  const canFilter =
-    onFilterToProject !== undefined && canFilterHomeProjectScope(scope, Boolean(filteredToProject));
-  const menuActions: MenuAction[] = [];
-  if (targetProject && onNewThreadInProject) {
-    menuActions.push({
-      id: FOLDER_MENU_ACTION_IDS.newThread,
-      title: gt`New thread`,
-      image: "plus",
-    });
-  }
-  if (canFilter) {
-    menuActions.push({
-      id: FOLDER_MENU_ACTION_IDS.filter,
-      title: filteredToProject ? gt`Show all projects` : gt`Filter to project`,
-      image: filteredToProject
-        ? "line.3.horizontal.decrease.circle.fill"
-        : "line.3.horizontal.decrease",
-    });
-  }
-  menuActions.push({
-    id: FOLDER_MENU_ACTION_IDS.toggle,
-    title: collapsed ? gt`Expand folder` : gt`Collapse folder`,
-    image: collapsed ? "chevron.down" : "chevron.up",
-    ...(disabled ? { attributes: FOLDER_DISABLED_MENU_ATTRS } : {}),
-  });
-  if (canToggleAllFolders && onToggleAllFolders) {
-    menuActions.push({
-      id: FOLDER_MENU_ACTION_IDS.toggleAll,
-      title: allFoldersCollapsed ? gt`Expand all folders` : gt`Collapse all folders`,
-      image: allFoldersCollapsed
-        ? "arrow.up.left.and.arrow.down.right"
-        : "arrow.down.right.and.arrow.up.left",
-      ...(disabled ? { attributes: FOLDER_DISABLED_MENU_ATTRS } : {}),
-    });
-  }
-  if (onTogglePinProject) {
-    menuActions.push({
-      id: FOLDER_MENU_ACTION_IDS.pin,
-      title: scope.pinned ? gt`Unpin project` : gt`Pin project`,
-      image: scope.pinned ? "pin.slash" : "pin",
-    });
-  }
-  const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
-    switch (nativeEvent.event) {
-      case FOLDER_MENU_ACTION_IDS.newThread:
-        if (targetProject && onNewThreadInProject) onNewThreadInProject(targetProject);
-        break;
-      case FOLDER_MENU_ACTION_IDS.filter:
-        if (onFilterToProject && canFilter) {
-          onFilterToProject(filteredToProject ? null : scope.key);
-        }
-        break;
-      case FOLDER_MENU_ACTION_IDS.toggle:
-        if (!disabled) onToggle(scope.key);
-        break;
-      case FOLDER_MENU_ACTION_IDS.toggleAll:
-        if (!disabled && canToggleAllFolders && onToggleAllFolders) {
-          onToggleAllFolders(!allFoldersCollapsed);
-        }
-        break;
-      case FOLDER_MENU_ACTION_IDS.pin:
-        onTogglePinProject?.(scope);
-        break;
-    }
-  };
-  const handleToggle = () => onToggle(scope.key);
-  const accessibilityState = { disabled, expanded: !collapsed };
   return (
     <View className={cn("mt-2 flex-row items-center", sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3")}>
-      <Menu
+      <Pressable
         accessibilityLabel={folderLabel}
         accessibilityRole="button"
-        accessibilityState={accessibilityState}
-        actions={menuActions}
-        style={FOLDER_MENU_STYLE}
-        onPressAction={onMenuAction}
-        shouldOpenOnLongPress
+        accessibilityState={{ disabled: props.disabled, expanded: !props.collapsed }}
+        className="min-h-10 flex-1 flex-row items-center gap-2 pr-2"
+        disabled={props.disabled}
+        onPress={() => props.onToggle(scope.key)}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
-        <Pressable
-          accessibilityLabel={folderLabel}
-          accessibilityRole="button"
-          accessibilityState={accessibilityState}
-          className="min-h-[44px] flex-row items-center gap-2 pr-2 android:min-h-[48px]"
-          disabled={disabled}
-          onPress={handleToggle}
-          style={pressableOpacityStyle}
+        <ProjectFavicon
+          environmentId={project.environmentId}
+          faviconPath={project.faviconPath}
+          projectIcon={project.projectIcon}
+          size={20}
+          projectTitle={project.title}
+          workspaceRoot={project.workspaceRoot}
+          fallbackProjects={groupIconFallbacks(scope.projects, project)}
+        />
+        <Text
+          className={cn(
+            "min-w-0 flex-1 text-base font-t3-medium",
+            sidebarPane ? "text-drawer-foreground" : "text-foreground",
+          )}
+          numberOfLines={1}
         >
-          <ProjectFavicon
-            environmentId={project.environmentId}
-            faviconPath={project.faviconPath}
-            projectIcon={project.projectIcon}
-            size={20}
-            projectTitle={project.title}
-            workspaceRoot={project.workspaceRoot}
-            fallbackProjects={groupIconFallbacks(scope.projects, project)}
-          />
-          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-            <Text
-              className={cn(
-                "min-w-0 shrink text-base font-t3-medium",
-                sidebarPane ? "text-drawer-foreground" : "text-foreground",
-              )}
-              numberOfLines={1}
-            >
-              {scope.title}
-            </Text>
-            {scope.pinned ? (
-              <View className="shrink-0">
-                <SymbolView name="pin" size={11} tintColorClassName={mutedTint} type="monochrome" />
-              </View>
-            ) : null}
-          </View>
-          {dot ? (
-            <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[dot])} />
-          ) : null}
-          {collapsed && hiddenCount > 0 ? (
-            <Text className={cn("shrink-0 text-xs tabular-nums", mutedText)}>{hiddenCount}</Text>
-          ) : null}
-        </Pressable>
-      </Menu>
+          {scope.title}
+        </Text>
+        {props.dot ? (
+          <View className={cn("h-1.5 w-1.5 rounded-full", FOLDER_DOT_CLASS_NAME[props.dot])} />
+        ) : null}
+        {props.collapsed && props.hiddenCount > 0 ? (
+          <Text className={cn("shrink-0 text-xs tabular-nums", mutedText)}>
+            {props.hiddenCount}
+          </Text>
+        ) : null}
+      </Pressable>
       {targetProject && onNewThreadInProject ? (
         <Pressable
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
           accessibilityRole="button"
-          className="h-[44px] w-[44px] items-center justify-center android:h-[48px] android:w-[48px]"
+          className="h-10 w-8 items-center justify-center"
           onPress={() => onNewThreadInProject(targetProject)}
-          style={pressableOpacityStyle}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
           <SymbolView name="plus" size={14} tintColorClassName={mutedTint} type="monochrome" />
         </Pressable>
       ) : null}
       <Pressable
         accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        className="h-[44px] w-8 items-center justify-center android:h-[48px]"
-        disabled={disabled}
-        onPress={handleToggle}
-        style={pressableOpacityStyle}
+        importantForAccessibility="no"
+        className="h-10 w-7 items-center justify-center"
+        disabled={props.disabled}
+        onPress={() => props.onToggle(scope.key)}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
         <SymbolView
           name="chevron.down"
           size={12}
           tintColorClassName={mutedTint}
           type="monochrome"
-          style={
-            collapsed
-              ? I18nManager.isRTL
-                ? FOLDER_CHEVRON_COLLAPSED_RTL_STYLE
-                : FOLDER_CHEVRON_COLLAPSED_STYLE
-              : FOLDER_CHEVRON_EXPANDED_STYLE
-          }
+          style={{ transform: [{ rotate: props.collapsed ? "-90deg" : "0deg" }] }}
         />
       </Pressable>
     </View>
@@ -1215,13 +1085,6 @@ export function renderThreadListProjectFolderRow(input: {
   readonly onToggle: (folderKey: string) => void;
   readonly onToggleShowAll: (folderKey: string) => void;
   readonly pane: "screen" | "sidebar";
-  readonly filteredToProject?: boolean;
-  readonly onFilterToProject?: ((folderKey: string | null) => void) | undefined;
-  readonly canToggleAllFolders?: boolean;
-  readonly allFoldersCollapsed?: boolean;
-  readonly onToggleAllFolders?: ((collapsed: boolean) => void) | undefined;
-  readonly canPinProject?: ((scope: HomeProjectScope) => boolean) | undefined;
-  readonly onTogglePinProject?: ((scope: HomeProjectScope) => void) | undefined;
 }) {
   if (input.item.type === "list-project-folder-more") {
     return (
@@ -1236,10 +1099,6 @@ export function renderThreadListProjectFolderRow(input: {
   const scope = input.scopeByKey.get(input.item.folderKey);
   if (scope === undefined) return null;
   const targetProject = input.resolveNewThreadProject(scope);
-  const onTogglePinProject =
-    input.onTogglePinProject && (input.canPinProject?.(scope) ?? true)
-      ? input.onTogglePinProject
-      : undefined;
   return (
     <ThreadListProjectFolderHeader
       scope={scope}
@@ -1250,12 +1109,6 @@ export function renderThreadListProjectFolderRow(input: {
       onToggle={input.onToggle}
       targetProject={targetProject}
       onNewThreadInProject={input.onNewThreadInProject}
-      filteredToProject={input.filteredToProject}
-      onFilterToProject={input.onFilterToProject}
-      canToggleAllFolders={input.canToggleAllFolders}
-      allFoldersCollapsed={input.allFoldersCollapsed}
-      onToggleAllFolders={input.onToggleAllFolders}
-      onTogglePinProject={onTogglePinProject}
       pane={input.pane}
     />
   );
