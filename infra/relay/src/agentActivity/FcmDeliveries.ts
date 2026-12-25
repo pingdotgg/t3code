@@ -24,20 +24,13 @@ import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
 import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
-import {
-  aggregateRowForState,
-  makeAggregateState,
-  statusForPhase,
-} from "./agentActivityAggregate.ts";
-import {
-  isExpiredAgentActivityState,
-  notificationForActivity,
-  sanitizeAgentActivityAggregateRow,
-} from "./agentActivityPayloads.ts";
+import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
   alertForActivityRows,
   androidAlertBaseline,
   androidAlertDelivery,
+  androidAlertRow,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
 
@@ -67,6 +60,10 @@ export class FcmDeliveryError extends Schema.TaggedError<FcmDeliveryError>()("Fc
   }
 }
 
+function androidAlertKey(row: RelayAgentActivityState | RelayAgentActivityAggregateRow) {
+  return [row.environmentId, row.threadId, row.phase, row.runCompletedAt ?? row.updatedAt];
+}
+
 export function androidAlertForState(
   state: RelayAgentActivityState,
   preferences: RelayAgentAwarenessPreferences,
@@ -75,7 +72,7 @@ export function androidAlertForState(
   if (!shouldAlertForActivity({ ...state, preferences, nowMs })) return null;
   const notification = notificationForActivity({ ...state, status: statusForPhase(state.phase) });
   return {
-    alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
+    alert_id: JSON.stringify(androidAlertKey(state)),
     alert_group: JSON.stringify([state.environmentId, state.threadId]),
     alert_title: notification.title,
     alert_body: notification.body,
@@ -90,7 +87,7 @@ function androidAlertForRows(activities: ReadonlyArray<RelayAgentActivityAggrega
   if (activities.length === 1) {
     const notification = notificationForActivity(first);
     return {
-      alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
+      alert_id: JSON.stringify(androidAlertKey(first)),
       alert_group: JSON.stringify([first.environmentId, first.threadId]),
       alert_title: notification.title,
       alert_body: notification.body,
@@ -101,7 +98,7 @@ function androidAlertForRows(activities: ReadonlyArray<RelayAgentActivityAggrega
     // Stable group IDs let the native handler deduplicate across jobs, retries, and row orders.
     alert_id: JSON.stringify(
       activities
-        .map((row) => [row.environmentId, row.threadId, row.phase, row.updatedAt])
+        .map(androidAlertKey)
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     ),
     alert_title: alert.title,
@@ -206,16 +203,16 @@ const make = Effect.gen(function* () {
         terminalState: null,
         nowMs: now.epochMilliseconds,
       });
-      const aggregate =
-        displayedAggregate &&
-        androidAlertBaseline(displayedAggregate, states, now.epochMilliseconds);
       // A cleared card still has a delivery timestamp. Compare all queued threads against
       // an empty card so the first job cannot silently acknowledge another thread's alert.
       const previousAggregate = target.last_aggregate_json
         ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
-        : target.last_live_activity_delivery_at && aggregate
+        : target.last_live_activity_delivery_at && displayedAggregate
           ? { activities: [] }
           : null;
+      const aggregate =
+        displayedAggregate &&
+        androidAlertBaseline(displayedAggregate, states, now.epochMilliseconds, previousAggregate);
       let baseline = aggregate;
       let alertedRows: ReadonlyArray<RelayAgentActivityAggregateRow> = [];
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForRows> = null;
@@ -286,7 +283,7 @@ const make = Effect.gen(function* () {
         ) {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
           if (alert && aggregate) {
-            alertedRows = [sanitizeAgentActivityAggregateRow(aggregateRowForState(state))];
+            alertedRows = [androidAlertRow(state)];
           }
         }
       }

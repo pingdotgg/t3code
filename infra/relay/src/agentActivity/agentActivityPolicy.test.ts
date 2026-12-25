@@ -5,6 +5,7 @@ import { makeAggregateState } from "./agentActivityAggregate.ts";
 import {
   androidAlertBaseline,
   androidAlertDelivery,
+  androidAlertRow,
   attentionTransitionRows,
   reconcileAndroidAlerts,
   terminalTransitionRows,
@@ -119,29 +120,36 @@ describe("shared agent activity policy", () => {
       threadId: ThreadId.make(`waiting-${i}`),
       phase: "waiting_for_input" as const,
     }));
-    const first = { ...state, phase: "completed" as const };
+    const first = { ...state, phase: "completed" as const, runCompletedAt: state.updatedAt };
     const restarted = { ...state, updatedAt: "1970-01-01T00:00:01.000Z" };
-    const second = { ...first, updatedAt: "1970-01-01T00:00:02.000Z" };
-    const baseline = (thread: RelayAgentActivityState) => {
+    const secondAt = "1970-01-01T00:00:02.000Z";
+    const second = { ...first, updatedAt: secondAt, runCompletedAt: secondAt };
+    const renamed = { ...first, threadTitle: "Renamed", updatedAt: restarted.updatedAt };
+    const baseline = (thread: RelayAgentActivityState, previous?: ReturnType<typeof aggregate>) => {
       const states = [...waiting, thread];
-      return androidAlertBaseline(aggregate(states), states, 2000);
+      return androidAlertBaseline(aggregate(states), states, 2000, previous);
     };
     const current = baseline(restarted);
     expect(current.activities).toHaveLength(5);
-    const reconciled = reconcileAndroidAlerts(current, aggregate([first]).activities);
+    const reconciled = reconcileAndroidAlerts(current, [androidAlertRow(first)]);
     const deliver = (previousAggregate: typeof current, result: RelayAgentActivityState) =>
       androidAlertDelivery({
         previousAggregate,
-        nextAggregate: baseline(result),
+        nextAggregate: baseline(result, previousAggregate),
         preferences,
         nowMs: 2000,
         allowedEnvironments: new Set([state.environmentId]),
       });
     expect(deliver(reconciled, first).rows).toEqual([]);
+    expect(deliver(reconciled, renamed).rows).toEqual([]);
+    const legacy = { ...state, phase: "completed" as const };
+    expect(deliver(baseline(legacy), { ...legacy, updatedAt: renamed.updatedAt }).rows).toEqual([]);
     const next = deliver(reconciled, second);
     expect(next.rows).toMatchObject([{ threadId: state.threadId, updatedAt: second.updatedAt }]);
     expect(deliver(next.baseline, second).rows).toEqual([]);
-    expect(deliver(next.baseline, first).rows).toEqual([]);
+    const delayed = deliver(next.baseline, first);
+    expect(delayed.rows).toEqual([]);
+    expect(deliver(delayed.baseline, second).rows).toEqual([]);
   });
 
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {

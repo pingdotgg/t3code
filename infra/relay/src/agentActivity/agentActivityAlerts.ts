@@ -8,11 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 import { aggregateRowForState } from "./agentActivityAggregate.ts";
-import {
-  isTerminalPhase,
-  MAX_ACTIVITY_ROWS,
-  sanitizeAgentActivityAggregateRow,
-} from "./agentActivityPayloads.ts";
+import { isTerminalPhase, sanitizeAgentActivityAggregateRow } from "./agentActivityPayloads.ts";
 
 export interface AgentActivityAlert {
   readonly title: string;
@@ -28,30 +24,36 @@ function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean 
   );
 }
 
-// The card can be full of running threads. Keep fresh results in the Android
-// delivery baseline so they alert once, even if they later move onto the card.
+// Keep result times in Android delivery history, outside the five-row display payload.
+export function androidAlertRow(state: RelayAgentActivityState): RelayAgentActivityAggregateRow {
+  return sanitizeAgentActivityAggregateRow({
+    ...aggregateRowForState(state),
+    runCompletedAt: state.runCompletedAt,
+  });
+}
+
 export function androidAlertBaseline(
   card: RelayAgentActivityAggregateState,
   states: ReadonlyArray<RelayAgentActivityState>,
   nowMs: number,
+  previousAggregate: TransitionInput["previousAggregate"] = null,
 ): RelayAgentActivityAggregateState {
-  if (card.activities.length < MAX_ACTIVITY_ROWS) return card;
-  const hidden = states.filter(
-    (state) =>
-      isTerminalPhase(state) &&
-      isFreshTerminalNotification(state.updatedAt, nowMs) &&
-      !card.activities.some(
-        (row) => row.environmentId === state.environmentId && row.threadId === state.threadId,
-      ),
-  );
-  if (hidden.length === 0) return card;
-  return {
-    ...card,
-    activities: [
-      ...card.activities,
-      ...hidden.map((state) => sanitizeAgentActivityAggregateRow(aggregateRowForState(state))),
-    ],
-  };
+  const rows = new Map(card.activities.map((row) => [rowKey(row), row]));
+  const previous = new Map(previousAggregate?.activities.map((row) => [rowKey(row), row]));
+  for (const state of states) {
+    if (!isTerminalPhase(state)) continue;
+    const key = rowKey(state);
+    if (!rows.has(key) && !isFreshTerminalNotification(state.updatedAt, nowMs)) continue;
+    // A delayed older result must not roll back the acknowledgement of a later run.
+    const prior = previous.get(key);
+    rows.set(
+      key,
+      prior?.runCompletedAt && state.runCompletedAt && prior.runCompletedAt > state.runCompletedAt
+        ? prior
+        : androidAlertRow(state),
+    );
+  }
+  return { ...card, activities: [...rows.values()] };
 }
 
 type TransitionInput = {
@@ -60,7 +62,7 @@ type TransitionInput = {
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
 
-function rowKey(row: RelayAgentActivityAggregateRow): string {
+function rowKey(row: Pick<RelayAgentActivityAggregateRow, "environmentId" | "threadId">): string {
   return JSON.stringify([row.environmentId, row.threadId]);
 }
 
@@ -74,6 +76,10 @@ export function reconcileAndroidAlerts(
   for (const row of alertedRows) {
     const key = rowKey(row);
     const previous = rows.get(key);
+    if (previous?.runCompletedAt && row.runCompletedAt) {
+      if (previous.runCompletedAt < row.runCompletedAt) rows.set(key, row);
+      continue;
+    }
     if (previous && previous.updatedAt > row.updatedAt) continue;
     if (
       previous?.updatedAt === row.updatedAt &&
@@ -147,7 +153,13 @@ export function terminalTransitionRows(
     const previous = previousRows.get(rowKey(row));
     if (!previous && !input.includeUnobserved) return false;
     if (previous?.phase === "completed" || previous?.phase === "failed") {
-      if (!input.includeNewerResults || row.updatedAt <= previous.updatedAt) return false;
+      // Older hosts have no stable result time. Keep phase-only deduplication for them.
+      if (
+        !input.includeNewerResults ||
+        !row.runCompletedAt ||
+        row.runCompletedAt <= (previous.runCompletedAt ?? previous.updatedAt)
+      )
+        return false;
     }
     return (
       alertAllowedForPhase(input.preferences, row.phase) &&

@@ -153,6 +153,22 @@ describe("projectThreadAwarenessV2", () => {
     expect(finishedChild(false)).toBeNull();
   });
 
+  it.each(["completed", "failed"] as const)("keeps the %s run time across a rename", (status) => {
+    const renamedAt = DateTime.add(updatedAt, { seconds: 10 });
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: {
+          ...v2Thread({ status }),
+          title: "Renamed",
+          latestRunCompletedAt: updatedAt,
+          updatedAt: renamedAt,
+        },
+      }),
+    ).toMatchObject({ runCompletedAt: NOW, updatedAt: DateTime.formatIso(renamedAt) });
+  });
+
   it("still reports outcomes for threads stored with a null delegatedFrom", () => {
     expect(
       projectThreadAwarenessV2({
