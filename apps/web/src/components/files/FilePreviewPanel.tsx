@@ -734,11 +734,14 @@ interface FileRevealState {
   scrollTop: number;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
-  /** Where CodeView settled on the revealed line, while the view is still there. */
+  /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
 
-const codeScrollPositions = createPositionMemory<number>();
+const codeScrollPositions = createPositionMemory<{
+  scrollTop: number;
+  handledRequestId: number | null;
+}>();
 
 function useFileLineReveal(
   relativePath: string | null,
@@ -753,12 +756,13 @@ function useFileLineReveal(
 
     const stateKey = positionKey ?? relativePath;
     const existingState = revealStatesByPath.get(stateKey);
+    const saved = existingState ? undefined : codeScrollPositions.get(positionKey);
     const state: FileRevealState = existingState ?? {
       frameId: null,
       cancelGuard: null,
-      handledRequestId: null,
-      latestRequestId: null,
-      scrollTop: codeScrollPositions.get(positionKey) ?? 0,
+      handledRequestId: saved?.handledRequestId ?? null,
+      latestRequestId: saved?.handledRequestId ?? null,
+      scrollTop: saved?.scrollTop ?? 0,
       scrollContainer: null,
       restoreFrameId: null,
       revealedScrollTop: null,
@@ -784,12 +788,15 @@ function useFileLineReveal(
       const restorePending = state.restoreFrameId !== null;
       cancelPendingReveal();
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-      codeScrollPositions.set(positionKey, state.scrollTop);
-      // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
+      // A rebuilt view estimates its line heights again, so a saved offset no longer points at
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
       if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
         state.handledRequestId = null;
       }
+      codeScrollPositions.set(positionKey, {
+        scrollTop: state.scrollTop,
+        handledRequestId: state.handledRequestId,
+      });
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;
@@ -924,7 +931,7 @@ function useFileLineReveal(
         ) {
           scrollContainer.scrollTop = targetTop;
         }
-        if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
+        state.revealedScrollTop = scrollContainer.scrollTop;
         guardFrameId = requestAnimationFrame(holdTarget);
       };
       guardFrameId = requestAnimationFrame(holdTarget);
@@ -962,6 +969,7 @@ function useFileLineReveal(
           return;
         }
         scrollContainer.scrollTop = targetTop;
+        state.revealedScrollTop = scrollContainer.scrollTop;
         guardScrollTarget(line);
       });
     };
