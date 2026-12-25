@@ -12011,6 +12011,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         for (const remote of remotes) {
           assert.equal(yield* git(remote, ["--git-dir=.", "for-each-ref", "refs/heads/topic"]), "");
         }
+        // Level with its local upstream, but on no remote.
+        yield* git(cwd, ["checkout", "-b", "stacked", "--track", "topic"]);
+        const stacked = yield* driver.pushCurrentBranch(cwd, null).pipe(Effect.flip);
+        assert.include(stacked.detail, "git push -u <remote> stacked");
+        yield* git(cwd, ["checkout", "topic"]);
         yield* git(cwd, ["config", "remote.pushDefault", "fork"]);
         const pushed = yield* driver.pushCurrentBranch(cwd, null);
         assert.equal(pushed.upstreamBranch, "fork/topic");

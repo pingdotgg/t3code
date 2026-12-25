@@ -6802,8 +6802,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
     const upToDate = hasNoLocalDelta && details.hasUpstream;
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream).pipe(
-      // With nothing to push, an unclear destination is no error.
-      Effect.catch((error) => (upToDate ? Effect.succeed(null) : Effect.fail(error))),
+      // Level with a branch on a remote, there is nothing to push, so an unclear destination is no
+      // error. Level with a local branch, the commits may be on no remote yet.
+      Effect.catch((error) =>
+        readConfigValue(cwd, `branch.${branch}.remote`).pipe(
+          Effect.flatMap((remote) =>
+            upToDate && remote !== "." ? Effect.succeed(null) : Effect.fail(error),
+          ),
+        ),
+      ),
     );
     if (upToDate) {
       if (!destination?.pushRemote) {
