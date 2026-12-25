@@ -164,6 +164,10 @@ const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Optio
     up: yield* command("up"),
     upNoLan: yield* command("up", ["--no-lan"]),
     connect: yield* command("connect"),
+    service: {
+      install: yield* command("service install"),
+      restart: yield* command("service restart"),
+    },
   };
 });
 type Hints = Effect.Success<ReturnType<typeof resolveHints>>;
@@ -213,6 +217,10 @@ const formatSetup = (setup: Setup, hints: Hints) => {
     ],
   ];
   const notes = [
+    // The version above is the installed one, not the one still running.
+    ...(service.problems?.includes("restart-pending")
+      ? [BootService.formatBootServiceProblem("restart-pending", hints.service)]
+      : []),
     ...(setup.host === undefined && setup.lan
       ? ["Anyone on your LAN or tailnet can reach the port. A pairing code is the only lock."]
       : []),
@@ -580,6 +588,7 @@ const setupJson = (setup: Setup) =>
         supported: setup.service.supported,
         installed: setup.service.installed,
         installedVersion: setup.service.installedVersion ?? null,
+        restartPending: setup.service.problems?.includes("restart-pending") ?? false,
         otherBaseDir: setup.service.otherBaseDir ?? null,
       },
       connect:
