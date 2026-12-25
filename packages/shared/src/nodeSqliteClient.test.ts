@@ -191,7 +191,7 @@ it.effect("tells whether repeatable reads would still return the same rows", () 
         const [first] = yield* sql<{ name: string }>`SELECT name FROM entries ORDER BY rowid`;
         return yield* sql<{
           size: number;
-        }>`SELECT length(${first!.name}) AS size, COUNT(*) FROM entries`;
+        }>`SELECT length(${first!.name}) AS size, COUNT(*) FROM entries WHERE rowid > ${0n}`;
       });
       const { value, unchanged } = yield* sql
         .withTransaction(SqliteClient.repeatable(sql, reads))

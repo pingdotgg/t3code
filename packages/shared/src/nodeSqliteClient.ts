@@ -286,7 +286,9 @@ const prepare = (sql, cached) => {
   return entry;
 };
 // Digests cover the statement, so one value stands for both the read and its rows.
-const digestOf = (query) => createHash("sha256").update(JSON.stringify([query.sql, query.params]));
+const taggedBigint = (_, value) => (typeof value === "bigint" ? { bigint: String(value) } : value);
+const digestOf = (query) =>
+  createHash("sha256").update(JSON.stringify([query.sql, query.params], taggedBigint));
 const confirmed = new Map();
 const isSame = (reads, canceled) => {
   const key = reads.map((read) => read.digest).join();
