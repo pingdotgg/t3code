@@ -9796,6 +9796,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("removes a worktree on a disk with no room for a new folder", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "finished");
+        const files = [".git", "README.md", "src/index.ts"];
+        for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
+        const fs = process.getBuiltinModule("node:fs");
+        const { mkdirSync, mkdtempSync } = fs;
+        // A new folder needs a free block, and there is none until a file is gone.
+        const needBlock = () => {
+          if (files.every((file) => fs.existsSync(pathService.join(worktreePath, file))))
+            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        };
+        const mkdir = vi.spyOn(fs, "mkdirSync").mockImplementation((path, options) => {
+          needBlock();
+          return mkdirSync(path, options);
+        });
+        const mkdtemp = vi.spyOn(fs, "mkdtempSync").mockImplementation((prefix) => {
+          needBlock();
+          return mkdtempSync(prefix);
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            mkdir.mockRestore();
+            mkdtemp.mockRestore();
+          }),
+        );
+
+        removeWorktreeContents(worktreePath);
+
+        assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), []);
+      }),
+    );
+
     it.effect("removes a worktree when called from inside it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
