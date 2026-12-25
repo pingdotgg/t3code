@@ -428,6 +428,58 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect.each([
+    { asked: "only the first follow-up", first: { required: ["built"] }, second: undefined },
+    { asked: "only the second follow-up", first: undefined, second: { required: ["note"] } },
+  ])(
+    "[#65222] a cut command's rerun owes its own follow-up's result when $asked asked for one",
+    ({ first, second }) => {
+      const parent = Thread.ref("cut-schema-parent");
+      const child = Thread.ref("cut-schema-child");
+      return autoContinueStory(
+        Story.runningTurn(parent, "delegate the build"),
+        Story.when(Thread.delegate(parent, "get ready", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /get ready/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "READY")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /READY/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(
+          Thread.send(child, "build and wait", first === undefined ? {} : { outputSchema: first }),
+        ),
+        Story.turnStarts(child, /build and wait/),
+        Story.emit(
+          Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
+        ),
+        Story.emit(Provider.assistantMessage(child, "INTERIM")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.when(
+          Thread.send(child, "one more note", second === undefined ? {} : { outputSchema: second }),
+        ),
+        Story.turnStarts(child, /one more note/),
+        Story.emit(Provider.assistantMessage(child, "NOTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /NOTED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.reconcile("startup"),
+        Story.turnStarts(child, /build/),
+        Story.projection(child, (p) => {
+          const rerun = p.runs.find((run) => run.restartContinuationOfRunId !== undefined);
+          assert.isDefined(rerun);
+          assert.deepEqual(rerun.outputSchema, first);
+        }),
+        Story.emit(Provider.assistantMessage(child, "FINAL")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /FINAL/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
+
   it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");
     const child = Thread.ref("no-cont-child-worker");
