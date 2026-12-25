@@ -10,6 +10,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   linkOriginIsFenced,
+  usesLocalProjectMemory,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -33,6 +34,9 @@ import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ServerConfig from "../../../config.ts";
+import * as ProjectMemory from "../../../project/ProjectMemory.ts";
+import * as ProjectOverview from "../../../project/ProjectOverview.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -673,6 +677,20 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      const delegation = scope.client?.linked ? input.delegatedFrom : undefined;
+      const origin = delegation?.origin;
+      const originatingProject =
+        origin && input.message && origin.length <= input.message.length
+          ? {
+              environmentId: origin.environmentId,
+              projectId: origin.projectId,
+              snapshot: input.message.slice(0, origin.length),
+            }
+          : caller?.linkOrigin
+            ? (yield* context.threads
+                .getThreadRecords(caller.id, [])
+                .pipe(Effect.mapError(unavailable))).thread.originatingProject
+            : undefined;
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -707,7 +725,16 @@ const launchesThread = McpToolAccess.startsThreads(
         creationSource: "mcp",
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
-        ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        ...(delegation
+          ? {
+              delegatedFrom: {
+                environmentId: delegation.environmentId,
+                threadId: delegation.threadId,
+                title: delegation.title,
+              },
+            }
+          : {}),
+        ...(originatingProject ? { originatingProject } : {}),
         ...(launchedFrom === undefined ? {} : { launchedFrom }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
         ...(linkOrigin === undefined || input.workflowRun === undefined
@@ -767,7 +794,54 @@ const launchesThread = McpToolAccess.startsThreads(
   "stamped",
 );
 
+const contextFailure = ({ message }: { readonly message: string }) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+const callerProject = Effect.gen(function* () {
+  const { caller, threads } = yield* readCaller();
+  if (!caller)
+    return yield* contextFailure({ message: "Project memory requires a calling thread." });
+  // The origin snapshot stays off shells. Its link survives every generation of local children.
+  if (!usesLocalProjectMemory(caller))
+    return yield* contextFailure({
+      message:
+        "Linked workers have read-only project context. Ask the originating coordinator for topics or edits.",
+    });
+  const projects = yield* Project.ProjectService;
+  const project = yield* projects.getShell(caller.projectId).pipe(Effect.mapError(unavailable));
+  if (Option.isNone(project) || !project.value.coordinator)
+    return yield* contextFailure({ message: "No project coordinator configured." });
+  return { projectId: caller.projectId, threads, coordinator: project.value.coordinator };
+});
+
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
+  t3_project_memory_read: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const { projectId } = yield* callerProject;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      return yield* ProjectMemory.read(stateDir, { ...input, projectId }).pipe(
+        Effect.mapError(contextFailure),
+      );
+    }),
+  ),
+  t3_project_memory_write: McpToolAccess.writes((input) =>
+    Effect.gen(function* () {
+      const { projectId } = yield* callerProject;
+      if (input.name === "INSTRUCTIONS.md")
+        return yield* contextFailure({ message: "Standing instructions are user-authored." });
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      return yield* ProjectMemory.write(stateDir, { ...input, projectId }).pipe(
+        Effect.mapError(contextFailure),
+      );
+    }),
+  ),
+  t3_project_workers: McpToolAccess.readsAsCaller((query) =>
+    Effect.gen(function* () {
+      const { projectId, threads, coordinator } = yield* callerProject;
+      return yield* ProjectOverview.workers(threads, projectId, coordinator.threadId, query).pipe(
+        Effect.mapError(contextFailure),
+      );
+    }),
+  ),
   t3_thread_launch: McpToolAccess.afterForwarding(
     launchesThread,
     (input, environmentId, launched) =>

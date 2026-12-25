@@ -90,6 +90,7 @@ import {
   ProjectSearchEntriesError,
   ProjectWriteFileError,
   ProjectMutationError,
+  ProjectContextError,
 } from "@t3tools/contracts/project";
 import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -312,6 +313,8 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as ProjectMemory from "./project/ProjectMemory.ts";
+import * as ProjectOverview from "./project/ProjectOverview.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -3730,6 +3733,21 @@ const layerWsRpc = (
           ),
         );
 
+        const contextProject = Effect.fn("ws.projects.contextProject")(function* (
+          projectId: ProjectStore.ProjectRow["projectId"],
+        ) {
+          const project = yield* projectStore
+            .get(projectId)
+            .pipe(
+              Effect.mapError(
+                (cause) => new ProjectContextError({ message: "Cannot load project.", cause }),
+              ),
+            );
+          if (Option.isNone(project))
+            return yield* new ProjectContextError({ message: "Project not found." });
+          return project.value;
+        });
+
         const mutateProject = Effect.fn("ws.projects.mutate")(function* (
           mutation: ProjectMutation,
         ) {
@@ -4788,6 +4806,28 @@ const layerWsRpc = (
                     ...projectFileFailureContext(cause),
                     cause,
                   }),
+              ),
+            ),
+          [WS_METHODS.projectsReadMemory]: (input) =>
+            contextProject(input.projectId).pipe(
+              Effect.andThen(ProjectMemory.read(config.stateDir, input)),
+            ),
+          [WS_METHODS.projectsWriteMemory]: (input) =>
+            contextProject(input.projectId).pipe(
+              Effect.andThen(ProjectMemory.write(config.stateDir, input)),
+            ),
+          [WS_METHODS.projectsWorkers]: ({ projectId, coordinatorId, ...query }) =>
+            contextProject(projectId).pipe(
+              Effect.flatMap(({ coordinator }) =>
+                coordinator &&
+                (coordinatorId === undefined || coordinator.threadId === coordinatorId)
+                  ? ProjectOverview.workers(
+                      threadManagement,
+                      projectId,
+                      coordinator.threadId,
+                      query,
+                    )
+                  : Effect.succeed({ workers: [], nextCursor: null }),
               ),
             ),
           [WS_METHODS.projectsMutate]: (mutation) =>

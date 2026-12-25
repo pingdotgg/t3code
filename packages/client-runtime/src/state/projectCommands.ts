@@ -236,6 +236,40 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    readMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:read-memory",
+      tag: WS_METHODS.projectsReadMemory,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => `${environmentId}:${input.projectId}:${input.name}`,
+      },
+    }),
+    writeMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:write-memory",
+      tag: WS_METHODS.projectsWriteMemory,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => `${environmentId}:${input.projectId}:${input.name}`,
+      },
+    }),
+    workers: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:workers",
+      tag: WS_METHODS.projectsWorkers,
+      scheduler: fileScheduler,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
+      },
+      // The revision scopes in-flight reads on this client. The server always reads live membership.
+      execute: ({
+        projectRevision: _revision,
+        ...query
+      }: EnvironmentRpcInput<typeof WS_METHODS.projectsWorkers> & {
+        readonly projectRevision: EnvironmentProject["updatedAt"];
+      }) => requestGuarded(WS_METHODS.projectsWorkers, query),
+    }),
     createNew: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-new",
       tag: WS_METHODS.projectsCreateNew,

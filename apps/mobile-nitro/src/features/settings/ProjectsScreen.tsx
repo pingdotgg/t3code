@@ -5,7 +5,11 @@ import {
   pickableProjectGroups,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import {
+  planProjectRemoval,
+  overviewKey,
+  supportsProjectCoordinator,
+} from "@t3tools/client-runtime/state/projects";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -45,6 +49,7 @@ import {
   ToggleRow,
 } from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
+import { ProjectOverviewSection } from "./ProjectOverviewSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
 
@@ -391,6 +396,11 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
             : []),
         ])}
       </GroupedSection>
+      {members.map((member) =>
+        supportsProjectCoordinator(presentations.get(member.environmentId)?.serverConfig) ? (
+          <ProjectOverviewSection key={overviewKey(member)} member={member} />
+        ) : null,
+      )}
       {members.map((member) => (
         <ProjectRepositoriesSection
           key={`${member.environmentId}:${member.id}`}

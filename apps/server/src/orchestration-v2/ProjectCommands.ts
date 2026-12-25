@@ -6,6 +6,8 @@ import { MAX_SCRIPT_ID_LENGTH, SCRIPT_RUN_COMMAND_PATTERN } from "@t3tools/contr
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   ProjectIconOverride,
+  ProjectCoordinator,
+  ProjectWorkerLink,
   ProjectScript,
   ProjectTrackedFolder,
 } from "@t3tools/contracts/project";
@@ -37,6 +39,8 @@ export interface ProjectMetaUpdateCommand {
   readonly defaultModelSelection?: ModelSelection | null;
   readonly defaultThreadEnvMode?: ThreadEnvMode | null;
   readonly autoPull?: boolean;
+  readonly coordinator?: ProjectCoordinator | null;
+  readonly worker?: ProjectWorkerLink;
   readonly faviconPath?: string | null;
   readonly projectIcon?: ProjectIconOverride | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
@@ -226,6 +230,8 @@ export function planProjectCommand(input: {
             ? {}
             : { defaultThreadEnvMode: command.defaultThreadEnvMode }),
           ...(command.autoPull === undefined ? {} : { autoPull: command.autoPull }),
+          ...(command.coordinator === undefined ? {} : { coordinator: command.coordinator }),
+          ...(command.worker === undefined ? {} : { worker: command.worker }),
           ...(command.faviconPath === undefined ? {} : { faviconPath: command.faviconPath }),
           ...(command.projectIcon === undefined ? {} : { projectIcon: command.projectIcon }),
           ...(command.scripts === undefined ? {} : { scripts: command.scripts }),

@@ -19,6 +19,7 @@ import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  OriginatingProject,
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2LinkOrigin,
   OrchestrationV2LinkedSender,
@@ -150,6 +151,7 @@ export interface ThreadLaunchInput {
   readonly linkOrigin?: OrchestrationV2LinkOrigin;
   /** The parent there, when that environment's agent delegated this as a task. */
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
+  readonly originatingProject?: OriginatingProject;
   /** The thread whose agent asked for this launch. */
   readonly launchedFrom?: OrchestrationV2ThreadReference;
   /** The workflow run this thread is an agent step of. */
@@ -1757,6 +1759,7 @@ const make = Effect.gen(function* () {
                 : { importedNativeThread: input.importedNativeThread }),
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+              ...(input.originatingProject ? { originatingProject: input.originatingProject } : {}),
               ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
               ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
               createdBy: input.createdBy,

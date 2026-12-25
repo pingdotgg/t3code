@@ -15,7 +15,13 @@ import {
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import type { OrchestrationV2StoredEvent } from "./orchestrationV2.ts";
-import { ProjectScript, ProjectTrackedFolders, StoredProjectIcon } from "./project.ts";
+import {
+  ProjectCoordinator,
+  ProjectWorkerLink,
+  ProjectScript,
+  ProjectTrackedFolders,
+  StoredProjectIcon,
+} from "./project.ts";
 
 export const OrchestrationClientOrigin = Schema.Struct({
   surface: Schema.optional(ClientSurface),
@@ -59,6 +65,8 @@ export const ApplicationProjectMetaUpdatedPayload = Schema.Struct({
   // Absent = leave unchanged; null = clear the override.
   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
   autoPull: Schema.optional(Schema.Boolean),
+  coordinator: Schema.optional(Schema.NullOr(ProjectCoordinator)),
+  worker: Schema.optional(ProjectWorkerLink),
   faviconPath: Schema.optional(Schema.NullOr(NonBlankString)),
   projectIcon: Schema.optional(Schema.NullOr(StoredProjectIcon)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),

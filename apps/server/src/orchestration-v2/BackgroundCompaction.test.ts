@@ -3,6 +3,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -21,10 +22,12 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 
 import {
@@ -39,6 +42,7 @@ import {
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import { ProjectStoreV2, make as makeProjectStore } from "./ProjectStore.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 
 const now = DateTime.makeUnsafe(Date.parse("2026-12-10T12:00:00.000Z"));
@@ -481,12 +485,16 @@ describe("BackgroundCompactionService", () => {
       let reads = 0;
       let gets = 0;
       const service = yield* BackgroundCompactionService.make.pipe(
+        Effect.provideService(ProjectStoreV2, {
+          get: () => Effect.succeedNone,
+        } as never),
         Effect.provideService(ProjectionStoreV2, {
           getThreadRecords: (appThreadId: string) =>
             Effect.sync(() => {
               reads++;
               const i = appThreadId.slice(1);
               return {
+                thread: { projectId: "project" },
                 providerThreads: [
                   {
                     appThreadId,
@@ -542,7 +550,7 @@ describe("BackgroundCompactionService", () => {
     }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
   );
 
-  it.effect("skips repeated checks while the head stays pinned and retries once it unpins", () =>
+  it.effect("skips pinned heads and configured coordinators, then retries when unlinked", () =>
     Effect.gen(function* () {
       const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
       const attempt = RunAttemptId.make("attempt-2");
@@ -554,7 +562,49 @@ describe("BackgroundCompactionService", () => {
           ? { ...providerThread.nativeThreadRef!, nativeId: "earlier-head" }
           : null,
       });
+      const projects = yield* makeProjectStore;
+      const projectId = ProjectId.make("project");
+      const timestamp = DateTime.formatIso(now);
+      const base = {
+        aggregateKind: "project" as const,
+        aggregateId: projectId,
+        occurredAt: timestamp,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+      };
+      yield* projects.apply({
+        ...base,
+        type: "project.created",
+        sequence: 1,
+        eventId: EventId.make("create"),
+        payload: {
+          projectId,
+          title: "Project",
+          workspaceRoot: "/project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      });
+      const link = (enabled: boolean) =>
+        projects.apply({
+          ...base,
+          type: "project.meta-updated",
+          sequence: enabled ? 2 : 3,
+          eventId: EventId.make(enabled ? "link" : "unlink"),
+          payload: {
+            projectId,
+            coordinator: enabled
+              ? { threadId, tokenThreshold: 100000, rolloverOnCacheExpiry: false }
+              : null,
+            updatedAt: timestamp,
+          },
+        });
       const service = yield* BackgroundCompactionService.make.pipe(
+        Effect.provideService(ProjectStoreV2, projects),
         Effect.provideService(ProjectionStoreV2, {
           getRun: (_t: ThreadId, id: RunId) =>
             Effect.sync(
@@ -564,7 +614,9 @@ describe("BackgroundCompactionService", () => {
               ),
             ),
           getThreadRecords: () =>
-            Effect.sync(() => (counts.threadReads++, { providerThreads: [current()] })),
+            Effect.sync(
+              () => (counts.threadReads++, { thread: { projectId }, providerThreads: [current()] }),
+            ),
         } as never),
         Effect.provideService(ProviderSessionManagerV2, {
           get: () =>
@@ -623,9 +675,16 @@ describe("BackgroundCompactionService", () => {
       yield* setPinned(true);
       yield* sendUsage(70_010);
       expect(counts).toEqual({ runReads: 1, threadReads: 2, sessionGets: 2, prepares: 0 });
+      yield* link(true);
       yield* setPinned(false);
       yield* sendUsage(70_020);
-      expect(counts).toEqual({ runReads: 2, threadReads: 4, sessionGets: 4, prepares: 1 });
-    }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
+      expect(counts).toEqual({ runReads: 2, threadReads: 4, sessionGets: 3, prepares: 0 });
+      yield* link(false);
+      yield* sendUsage(70_030);
+      expect(counts).toEqual({ runReads: 3, threadReads: 5, sessionGets: 5, prepares: 1 });
+    }).pipe(
+      Effect.provide(Layer.merge(BackgroundCompactionService.layer, SqlitePersistence.layerMemory)),
+      Effect.scoped,
+    ),
   );
 });

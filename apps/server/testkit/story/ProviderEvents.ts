@@ -180,13 +180,25 @@ const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`)
 
 /** Native provider events for `Story.emit`, aimed at the latest turn of a thread. */
 export const ProviderEvents = {
-  turnRunning: (threadId: ThreadId, usedTokens?: number) =>
-    builder(threadId, "turn running", (turn) =>
-      Effect.succeed({
-        events: [providerTurn(turn, "running", null, usedTokens)],
+  turnRunning: (threadId: ThreadId, usedTokens?: number, promptCacheExpiresAt?: string) =>
+    builder(threadId, "turn running", (turn) => {
+      const event = providerTurn(turn, "running", null, usedTokens);
+      const usage = event.providerTurn.tokenUsage;
+      return Effect.succeed({
+        events: [
+          usage && promptCacheExpiresAt
+            ? {
+                ...event,
+                providerTurn: {
+                  ...event.providerTurn,
+                  tokenUsage: { ...usage, promptCacheExpiresAt },
+                },
+              }
+            : event,
+        ],
         ingested: providerTurnIs(turn, "running"),
-      }),
-    ),
+      });
+    }),
 
   /** Running snapshots of one turn whose usage climbs from `from`, against a known compaction point. */
   usageTicks: (threadId: ThreadId, from: number, count: number, autoCompactThreshold: number) =>
@@ -500,14 +512,20 @@ export const ProviderEvents = {
 
   contextUsage: (
     threadId: ThreadId,
-    usage: { readonly usedTokens: number; readonly maxTokens: number },
+    usage: { readonly usedTokens: number; readonly maxTokens?: number | undefined },
+    source: "report" | "cached" | "after-terminal" = "report",
   ) =>
     builder(
       threadId,
       `contextUsage (${usage.usedTokens}/${usage.maxTokens})`,
       Effect.fn("Story.Provider.contextUsage")(function* (turn, ctx) {
-        const { providerThreads } = yield* projectionOf(ctx.orchestrator, turn.threadId);
-        const providerThread = providerThreads.find((pt) => pt.id === turn.providerThreadId);
+        // Late ACP events use the adapter's pre-settlement copy, even after the server commits the turn.
+        const late = source === "after-terminal";
+        const providerThread = late
+          ? turn.providerThread
+          : (yield* projectionOf(ctx.orchestrator, turn.threadId)).providerThreads.find(
+              (pt) => pt.id === turn.providerThreadId,
+            );
         if (providerThread === undefined) {
           return yield* new StepFailed({
             message: `Provider.contextUsage: no provider thread ${turn.providerThreadId}`,
@@ -519,9 +537,18 @@ export const ProviderEvents = {
             {
               type: "provider_thread.updated",
               driver: turn.driver,
+              ...(late ? { sessionScoped: true } : {}),
               providerThread: {
                 ...providerThread,
-                contextUsage: { ...usage, updatedAt: now },
+                ...(late ? { status: "idle" as const } : {}),
+                contextUsage:
+                  source === "cached"
+                    ? usage
+                    : {
+                        ...usage,
+                        reportedAt: DateTime.formatIso(now),
+                        reportedForAttemptId: turn.attemptId,
+                      },
                 updatedAt: now,
               },
             },

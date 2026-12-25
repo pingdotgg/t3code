@@ -32,6 +32,7 @@ export interface StoryProviderConfig {
     readonly threads?: Partial<OrchestrationV2ProviderCapabilities["threads"]>;
     readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
   };
+  readonly modelContextWindow?: number;
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
@@ -56,6 +57,7 @@ export interface StubTurn {
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;
   readonly providerThreadId: ProviderThreadId;
+  readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
   readonly runId: RunId;
   readonly attemptId: ProviderAdapter.ProviderAdapterTurnInput["attemptId"];
@@ -92,6 +94,7 @@ export const make = (input: {
   const instanceId = ProviderInstanceId.make(input.key);
   const driver = ProviderDriverKind.make(input.config.driver ?? input.key);
   const capabilities = capabilitiesOf(input.config);
+  const allocations = new Map<ThreadId, number>();
   const providerThreadIdOf = (threadId: ThreadId) =>
     ProviderThreadId.make(`provider-thread:${instanceId}:${threadId}`);
 
@@ -124,7 +127,6 @@ export const make = (input: {
         threadId: providerThread.appThreadId ?? session.threadId,
         providerThreadId: providerThread.id,
       });
-      let freshThreads = 0;
       const newProviderThread = (
         threadId: ThreadId,
         at: DateTime.Utc,
@@ -157,6 +159,7 @@ export const make = (input: {
           driver,
           providerSessionId: session.providerSessionId,
           providerThreadId: turn.providerThread.id,
+          providerThread: turn.providerThread,
           providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
           runId: turn.runId,
           attemptId: turn.attemptId,
@@ -182,6 +185,7 @@ export const make = (input: {
           model: session.modelSelection.model,
           capabilities,
         }),
+        getModelContextWindow: () => input.config.modelContextWindow,
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
@@ -209,12 +213,14 @@ export const make = (input: {
             yield* calls.suspend("ensureThread", { ...base, threadId });
           }
           const thread = newProviderThread(threadId, now, null);
+          const prior = allocations.get(threadId) ?? 0;
+          allocations.set(threadId, prior + 1);
           return forceNewNativeThread === true && thread.nativeThreadRef !== null
             ? {
                 ...thread,
                 nativeThreadRef: {
                   ...thread.nativeThreadRef,
-                  nativeId: `${thread.nativeThreadRef.nativeId}:fresh-${++freshThreads}`,
+                  nativeId: `${thread.nativeThreadRef.nativeId}:fresh-${prior + 1}`,
                 },
               }
             : thread;

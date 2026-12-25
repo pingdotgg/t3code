@@ -8,23 +8,19 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { isSlashCommand, quoteSlashCommands } from "@t3tools/shared/composerTrigger";
 import {
   historyCost,
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 
-// A first word with a second slash is a path, not a command.
-const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
-// agy runs a known command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
-const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
-const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
-
 /** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
 export const isSlashCommandMessage = (message: {
   readonly role: string;
   readonly text: string;
-}): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+}): boolean => message.role === "user" && isSlashCommand(message);
 
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
@@ -60,6 +56,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly runId?: RunId;
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
+    readonly optionalHistory?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
       history: ProviderAdapter.ProviderAdapterHistoricalContext,
@@ -89,6 +86,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const strategies = Array.from(new Set(pending.map((handoff) => handoff.strategy)));
       coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
     }
+    // A crowded rollover leaves its stored record untouched for the next ordinary prompt.
+    if (input.optionalHistory && historyCost([], coverage) > budget) return NOTHING_INLINE;
     const seen = new Set(input.alreadyDeliveredItemIds);
     const messages = pending
       .flatMap((handoff) => handoff.history?.messages ?? [])
@@ -124,7 +123,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       budget,
     });
     if (historyCost(selected.messages, selected.context) > budget) {
-      if (input.deferInline) return NOTHING_INLINE;
+      if (input.deferInline || input.optionalHistory) return NOTHING_INLINE;
       return yield* new ContextHandoffBudgetError();
     }
     const omittedItemIds = new Set(selected.omittedItemIds);

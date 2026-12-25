@@ -594,6 +594,126 @@ const layerIsolatedMcpEnvironment = (options: {
 };
 
 it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
+  it.effect(
+    "returns a terminal task result when the project read fails after acknowledging delivery",
+    () =>
+      Effect.gen(function* () {
+        const parentThreadId = ThreadId.make("thread:mcp-present-parent");
+        const childThreadId = ThreadId.make("thread:mcp-present-child");
+        const childRunId = RunId.make("run:mcp-present-child");
+        const taskId = NodeId.make("node:mcp-present-task");
+        const projectId = ProjectId.make("project:mcp-present");
+        const summary = "```\nHIDDEN_LOG\n```\n" + "WARN retry\n".repeat(80) + "FINAL_RESULT";
+        const completedTask = makeSubagent({
+          id: taskId,
+          threadId: parentThreadId,
+          childThreadId,
+          title: "Review",
+          status: "completed",
+          result: summary,
+          completionDelivery: { state: "pending", observedByRunId: null },
+        });
+        const parentProjection = makeThreadProjection(parentThreadId, {
+          thread: { projectId },
+          subagents: [completedTask],
+        });
+        const childProjection = makeThreadProjection(childThreadId, {
+          thread: { title: "Child" },
+          runs: [
+            makeRun({
+              id: childRunId,
+              threadId: childThreadId,
+              ordinal: 1,
+              status: "completed",
+              startedAt: DateTime.makeUnsafe("2026-10-03T10:00:00Z"),
+              completedAt: DateTime.makeUnsafe("2026-10-03T10:10:00Z"),
+            }),
+          ],
+        });
+        const acknowledgements = yield* Ref.make(0);
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:mcp-present"),
+          requestNamespace: "provider-session:mcp-present",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:mcp-present",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        const wrapThreads = (real: ThreadManagementService.ThreadManagementService["Service"]) =>
+          ThreadManagementService.ThreadManagementService.of({
+            ...real,
+            getThreadRecords: (threadId) =>
+              Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
+            delegatedTaskResultPending: () => Effect.succeed(false),
+            findAppOwnedTaskThreadId: () => Effect.succeed(null),
+            dispatch: (command) =>
+              (command.type === "delegated_task.completion-delivery.acknowledge"
+                ? Ref.update(acknowledgements, (count) => count + 1)
+                : Effect.void
+              ).pipe(Effect.as(emptyDispatchResult)),
+          });
+
+        // The coordinator reads a distilled summary while the project is readable.
+        const distilled = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.taskStatus(scope, taskId);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              wrapThreads,
+              wrapProjects: (real) =>
+                ProjectService.ProjectService.of({
+                  ...real,
+                  getShell: () =>
+                    Effect.succeedSome({
+                      ...makeProject({ id: projectId, workspaceRoot: "/work/present" }),
+                      coordinator: {
+                        threadId: parentThreadId,
+                        tokenThreshold: 1000,
+                        rolloverOnCacheExpiry: false,
+                      },
+                    } as never),
+                }),
+            }),
+          ),
+        );
+        assert.equal(distilled.status, "completed");
+        assert.notEqual(distilled.summary, summary);
+        assert.include(distilled.summary ?? "", "FINAL_RESULT");
+
+        // A failed project read after the acknowledgement committed still returns the result.
+        const presented = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.taskStatus(scope, taskId);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              wrapThreads,
+              wrapProjects: (real) =>
+                ProjectService.ProjectService.of({
+                  ...real,
+                  getShell: () =>
+                    Effect.fail(
+                      new ProjectService.ProjectOperationError({
+                        operation: "read-project",
+                        projectId,
+                        cause: new Error("simulated project read failure"),
+                      }),
+                    ),
+                }),
+            }),
+          ),
+        );
+        assert.equal(presented.status, "completed");
+        assert.equal(presented.summary, summary);
+        assert.equal(yield* Ref.get(acknowledgements), 2);
+      }),
+  );
+
   it.effect("retries terminal acknowledgement with a fresh command id", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-ack-parent");
@@ -3179,10 +3299,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const settings = yield* ServerSettings.ServerSettingsService;
+          const originatingProject = {
+            projectId: ProjectId.make("project:source"),
+            environmentId: EnvironmentId.make("source"),
+            snapshot: "ORIGIN_RULES",
+          };
+          const linkOrigin = { sessionId: "peer", label: "Laptop", access: "auto" as const };
           yield* orchestrator.dispatch({
             type: "thread.create",
-            createdBy: "user",
-            creationSource: "web",
+            createdBy: "agent",
+            creationSource: "mcp",
+            linkOrigin,
+            originatingProject,
+            delegatedFrom: {
+              threadId: ThreadId.make("thread:source"),
+              environmentId: originatingProject.environmentId,
+              title: "Coordinator",
+            },
             commandId: CommandId.make("parent:create"),
             threadId: parentThreadId,
             projectId,
@@ -3228,6 +3361,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           const before = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(before.runs[0]?.modelSelection, selection);
           assert.deepEqual(before.thread.launchedFrom, { threadId: scope.thread!.threadId });
+          assert.deepEqual(before.thread.linkOrigin, linkOrigin);
+          assert.deepEqual(before.thread.originatingProject, originatingProject);
           assert.equal(before.messages.length, 1);
           const empty = yield* service.createThreads(scope, {
             ...request,

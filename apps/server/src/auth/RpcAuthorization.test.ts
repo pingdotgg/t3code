@@ -175,6 +175,69 @@ describe("RPC scope middleware", () => {
   );
 });
 
+it.effect("lets readers see workers but restricts linking and unlinking to operators", () =>
+  Effect.gen(function* () {
+    const tested = [WS_METHODS.projectsWorkers, WS_METHODS.projectsMutate] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const projectId = ProjectId.make("project");
+    const coordinatorId = ThreadId.make("coordinator");
+    const threadId = ThreadId.make("worker");
+    const changes: boolean[] = [];
+    const handlers = Layer.mergeAll(
+      group.toLayerHandler(WS_METHODS.projectsWorkers, () =>
+        Effect.succeed({ workers: [], nextCursor: null }),
+      ),
+      group.toLayerHandler(WS_METHODS.projectsMutate, (mutation) =>
+        Effect.sync(() => {
+          if (mutation.type === "project.update" && mutation.worker)
+            changes.push(mutation.worker.linked);
+          return {
+            id: projectId,
+            title: "Project",
+            workspaceRoot: "/project",
+            scripts: [],
+            defaultModelSelection: null,
+            createdAt: "2026-06-01T00:00:00.000Z",
+            updatedAt: "2026-06-01T00:00:00.000Z",
+            deletedAt: null,
+          };
+        }),
+      ),
+    );
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+      ),
+    );
+    expect(yield* reader[WS_METHODS.projectsWorkers]({ projectId, coordinatorId })).toEqual({
+      workers: [],
+      nextCursor: null,
+    });
+    for (const linked of [true, false]) {
+      const mutation = {
+        type: "project.update" as const,
+        commandId: CommandId.make("change-" + linked),
+        projectId,
+        worker: { coordinatorId, threadId, linked },
+      };
+      expect(yield* reader[WS_METHODS.projectsMutate](mutation).pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
+      });
+      yield* operator[WS_METHODS.projectsMutate](mutation);
+    }
+    expect(changes).toEqual([true, false]);
+  }),
+);
+
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {
     const tested = [WS_METHODS.issuesList, WS_METHODS.issuesComment] as const;

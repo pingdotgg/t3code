@@ -30,6 +30,7 @@ import {
 } from "./BackgroundCompaction.ts";
 import type { OrchestratorV2Shape } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 type Owner = Pick<
@@ -204,6 +205,7 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
  */
 export const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projects = yield* ProjectStore.ProjectStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const compactions = yield* BackgroundCompactions;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -240,11 +242,16 @@ export const make = Effect.gen(function* () {
         run.providerThreadId !== input.providerThreadId
       )
         return;
-      const { providerThreads } = yield* projections.getThreadRecords(
+      const { thread, providerThreads } = yield* projections.getThreadRecords(
         input.threadId,
         ["providerThreads"],
         { providerThreadIds: [input.providerThreadId] },
       );
+      if (
+        Option.getOrUndefined(yield* projects.get(thread.projectId))?.coordinator?.threadId ===
+        input.threadId
+      )
+        return;
       const providerThread = providerThreads.find(
         (candidate) => candidate.id === input.providerThreadId,
       );

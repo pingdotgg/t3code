@@ -1,4 +1,11 @@
-import { CommandId, MessageId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ProjectCoordinator } from "@t3tools/contracts/project";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   OrchestrationV2DomainEvent,
@@ -21,6 +28,9 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../src/persistence/Sqlite.ts";
+import { ServerConfig } from "../../src/config.ts";
+import * as ProjectStore from "../../src/orchestration-v2/ProjectStore.ts";
+import * as ProjectMemory from "../../src/project/ProjectMemory.ts";
 import * as PreviewAgentActivity from "../../src/preview/PreviewAgentActivity.ts";
 import * as EffectWorker from "../../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
@@ -47,12 +57,16 @@ const QUIET_TURNS = 16;
 
 export interface StoryOptions extends Pick<
   ProviderReplayHarness.ProviderReplayLayerOptions,
+  | "databaseLayer"
   | "threadGroupsEnabled"
   | "continueThreadsAfterServerUpdate"
   | "responseStreamingMode"
   | "wrapProjectionStore"
 > {
   readonly name?: string;
+  readonly coordinator?: ProjectCoordinator;
+  readonly projectInstructions?: string;
+  readonly projectMemory?: string;
   readonly defaultModel?: ModelSelection;
   readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
 }
@@ -76,6 +90,9 @@ const run = Effect.fn("Story.run")(function* (
   {
     name,
     defaultModel,
+    coordinator,
+    projectInstructions,
+    projectMemory,
     providers,
     settings,
     ...harnessOptions
@@ -100,10 +117,13 @@ const run = Effect.fn("Story.run")(function* (
       )
     : undefined;
 
-  const layerDatabase = SqlitePersistence.layerMemory;
+  const layerDatabase = harnessOptions.databaseLayer ?? SqlitePersistence.layerMemory;
+  const configLayer = ProviderReplayHarness.replayConfigLayer(storyName);
   const runtime = yield* Layer.build(
-    Layer.merge(
+    Layer.mergeAll(
       layerDatabase,
+      configLayer,
+      ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
       ProviderReplayHarness.layerWithRegistry(
         { name: storyName },
         ProviderAdapterRegistry.layerFromAdapters(
@@ -113,6 +133,7 @@ const run = Effect.fn("Story.run")(function* (
         // Stories drive the effect worker one claim at a time instead of running its daemon.
         {
           ...harnessOptions,
+          configLayer,
           databaseLayer: layerDatabase,
           runEffectWorker: false,
           settings: {
@@ -173,6 +194,56 @@ const run = Effect.fn("Story.run")(function* (
     nextMessageId: (prefix) => MessageId.make(`${storyName}:${prefix}:${++messageSeq}`),
   };
 
+  if (coordinator) {
+    const projectId = commandContext.defaultProjectId;
+    const store = Context.get(runtime, ProjectStore.ProjectStoreV2);
+    const { stateDir } = Context.get(runtime, ServerConfig);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const base = {
+      aggregateKind: "project" as const,
+      aggregateId: projectId,
+      occurredAt: now,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+    };
+    yield* store
+      .apply({
+        ...base,
+        type: "project.created",
+        sequence: 1,
+        eventId: EventId.make("project-created"),
+        payload: {
+          projectId,
+          title: storyName,
+          workspaceRoot: stateDir,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      })
+      .pipe(Effect.orDie);
+    yield* store
+      .apply({
+        ...base,
+        type: "project.meta-updated",
+        sequence: 2,
+        eventId: EventId.make("project-linked"),
+        payload: { projectId, coordinator, updatedAt: now },
+      })
+      .pipe(Effect.orDie);
+    for (const [name, content] of [
+      ["INSTRUCTIONS.md", projectInstructions ?? "VERIFY_FIRST"],
+      ["MEMORY.md", projectMemory ?? "PROJECT_MAP"],
+      ["private-topic.md", "ON_DEMAND_ONLY"],
+    ] as const) {
+      yield* ProjectMemory.write(stateDir, { projectId, name, content, revision: null }).pipe(
+        Effect.orDie,
+      );
+    }
+  }
   const workers = yield* FiberSet.make<void, never>();
   let workerFailure: string | undefined;
   const startWorker = Effect.suspend(() => {

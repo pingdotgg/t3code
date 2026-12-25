@@ -746,6 +746,12 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly loadWorktreeHandoffTool?: (
     providerTurnId: ProviderTurnId,
   ) => Effect.Effect<WorktreeHandoffTool | undefined>;
+  readonly acceptedProjectContext?: () =>
+    | Pick<
+        OrchestrationV2ProviderThread,
+        "projectContextRevision" | "projectContextPreviewRevision"
+      >
+    | undefined;
   /** Restores inline context handoffs if the provider drops this turn's prompt before persisting it. */
   readonly loadDroppedInlineHandoffs?: () => Effect.Effect<
     ReadonlyArray<OrchestrationV2ContextHandoff>,
@@ -866,6 +872,7 @@ export const layer: Layer.Layer<
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
+        readonly acceptedProjectContext?: RunExecutionServiceV2StartRootRunInput["acceptedProjectContext"];
         readonly run: OrchestrationV2Run;
         readonly rootNode: OrchestrationV2ExecutionNode;
         readonly checkpointScope: OrchestrationV2CheckpointScope;
@@ -1047,7 +1054,11 @@ export const layer: Layer.Layer<
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
         // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
+        const accepted = input.terminal.promptDropped
+          ? undefined
+          : input.acceptedProjectContext?.();
         const finalization = {
+          projectContextUpdate: accepted && { id: finalizedProviderThread.id, ...accepted },
           // Stored usage is never older than this run's snapshot, and a report that arrived
           // after the turn settled may only be in the store.
           keepStoredContextUsage: true,
@@ -1231,8 +1242,7 @@ export const layer: Layer.Layer<
                   },
                 }
               : {}),
-            events: finalization.events,
-            effects: finalization.effects,
+            ...finalization,
             // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
             ...(persistedStatus === "failed"
               ? {
@@ -1242,7 +1252,6 @@ export const layer: Layer.Layer<
                   },
                 }
               : {}),
-            keepStoredContextUsage: true,
           });
           if (!result.committed) {
             if (restoredHandoffEvents.length > 0) {
@@ -1538,6 +1547,7 @@ export const layer: Layer.Layer<
                 rootNode: input.rootNode,
                 checkpointScope: input.checkpointScope,
                 providerThread,
+                acceptedProjectContext: input.acceptedProjectContext,
                 attempt: input.attempt,
                 ...(input.shouldFinalizeRun === undefined
                   ? {}

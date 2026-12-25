@@ -43,6 +43,8 @@ import {
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
+import { overviewKey, supportsProjectCoordinator } from "@t3tools/client-runtime/state/projects";
+import { ProjectOverview } from "./ProjectOverview";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
 import {
   defaultProjectIcon,
@@ -619,6 +621,11 @@ function ProjectDetail({
             </>
           ) : null}
         </SettingsSection>
+        {group.memberProjects.map((member) =>
+          supportsProjectCoordinator(environmentById.get(member.environmentId)?.serverConfig) ? (
+            <ProjectOverview key={overviewKey(member)} member={member} />
+          ) : null,
+        )}
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />
         <ProjectRepositoriesSettings members={group.memberProjects} />

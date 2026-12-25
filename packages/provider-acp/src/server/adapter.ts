@@ -41,7 +41,7 @@ import {
   type RuntimeMode,
   isRuntimeModeAbove,
 } from "@t3tools/contracts/providerPolicy";
-import type { ThreadTokenUsageSnapshot, TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
@@ -2056,6 +2056,8 @@ interface PendingPromptSteer {
   released: boolean;
 }
 
+type AcpContextUsage = NonNullable<OrchestrationV2ProviderThread["contextUsage"]>;
+
 interface ActiveAcpTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
@@ -2083,7 +2085,7 @@ interface ActiveAcpTurn {
         readonly itemOrdinal: number;
       }
     | undefined;
-  contextUsage: ThreadTokenUsageSnapshot | null;
+  contextUsage: AcpContextUsage | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
@@ -3059,9 +3061,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const unreadToolCalls = makeAcpUnreadToolCalls();
         // session/load replays history before activeSessionId names the loaded session.
         const loadingSessionId = yield* Ref.make<string | null>(null);
-        const contextUsageBySessionId = yield* Ref.make(
-          new Map<string, ThreadTokenUsageSnapshot>(),
-        );
+        const contextUsageBySessionId = yield* Ref.make(new Map<string, AcpContextUsage>());
         const nativeMetadataBySessionId = yield* Ref.make(
           new Map<string, OrchestrationV2ProviderThreadNativeMetadata>(),
         );
@@ -7805,6 +7805,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const handleSessionUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
+          replayingWake = false,
         ) {
           const context = yield* Ref.get(activeTurn);
           const update = notification.update;
@@ -7870,11 +7871,21 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
+              // Buffered replies also replay their end marker. Only the live report owns a sample.
+              if (replayingWake) return;
+              const reportingTurn = context ?? (yield* Ref.get(lastPromptedTurn));
+              const usage = {
+                ...stateEvent.usage,
+                reportedAt: DateTime.formatIso(yield* DateTime.now),
+                ...(reportingTurn?.nativeThreadId === notification.sessionId
+                  ? { reportedForAttemptId: reportingTurn.input.attemptId }
+                  : {}),
+              };
               yield* Ref.update(contextUsageBySessionId, (current) =>
-                new Map(current).set(notification.sessionId, stateEvent.usage),
+                new Map(current).set(notification.sessionId, usage),
               );
               if (context?.nativeThreadId === notification.sessionId) {
-                context.contextUsage = stateEvent.usage;
+                context.contextUsage = usage;
               }
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
@@ -12352,9 +12363,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Effect.gen(function* () {
                     const liveWork = agentWork;
                     const liveBackgroundWork = agentBackgroundWork;
-                    yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
-                      discard: true,
-                    });
+                    yield* Effect.forEach(
+                      yield* takeWakeBuffer,
+                      (notification) => handleSessionUpdate(notification, true),
+                      {
+                        discard: true,
+                      },
+                    );
                     agentWork = liveWork;
                     agentBackgroundWork = liveBackgroundWork;
                     context.workAccepted = true;
@@ -12365,10 +12380,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               const drainedWakeCount = yield* takeWakeBuffer.pipe(
                 Effect.tap((drained) =>
-                  Effect.forEach(drained, handleSessionUpdate, {
-                    concurrency: 1,
-                    discard: true,
-                  }),
+                  Effect.forEach(
+                    drained,
+                    (notification) => handleSessionUpdate(notification, true),
+                    {
+                      concurrency: 1,
+                      discard: true,
+                    },
+                  ),
                 ),
                 Effect.map((drained) => drained.length),
               );

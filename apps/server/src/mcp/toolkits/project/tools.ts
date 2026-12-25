@@ -11,6 +11,7 @@ import {
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   OrchestrationV2DelegatedFrom,
+  OriginatingProject,
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
 } from "@t3tools/contracts/orchestrationV2";
@@ -27,6 +28,11 @@ import {
   PROJECT_TRACKED_FOLDERS_MAX,
   Project,
   ProjectCreatePayload,
+  ProjectMemoryFile,
+  ProjectMemoryRead,
+  ProjectMemoryWrite,
+  ProjectWorkersQuery,
+  ProjectWorkerPage,
   ProjectUpdatePayload,
 } from "@t3tools/contracts/project";
 import { RepositoryIdentity } from "@t3tools/contracts/environment";
@@ -93,7 +99,7 @@ const ProjectListRow = Schema.Struct({
 export type ProjectListRow = typeof ProjectListRow.Type;
 const ProjectListTool = Tool.make("t3_project_list", {
   ...shared,
-  description: "List projects. Pages can shift.",
+  description: "List projects. Pages shift.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     cursor: Schema.optional(NonNegativeInt),
@@ -108,7 +114,7 @@ const ProjectListTool = Tool.make("t3_project_list", {
   .annotate(Tool.Destructive, false);
 const ProjectReadTool = Tool.make("t3_project_read", {
   ...shared,
-  description: "Read one project: workspace and saved scripts.",
+  description: "Workspace and scripts.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
@@ -116,10 +122,43 @@ const ProjectReadTool = Tool.make("t3_project_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+const ProjectMemoryReadTool = Tool.make("t3_project_memory_read", {
+  ...shared,
+  dependencies: [...shared.dependencies, ServerConfig.ServerConfig],
+  description: "MEMORY.md, INSTRUCTIONS.md or topic, revision and topic list.",
+  parameters: Schema.Struct({ name: ProjectMemoryRead.fields.name }),
+  success: ProjectMemoryFile,
+})
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const ProjectMemoryWriteTool = Tool.make("t3_project_memory_write", {
+  ...shared,
+  dependencies: [...shared.dependencies, ServerConfig.ServerConfig],
+  description:
+    "Save MEMORY.md (200 lines, 16 KiB) or topic.md. Use read revision, null to create. No secrets.",
+  parameters: Schema.Struct({
+    name: ProjectMemoryWrite.fields.name,
+    revision: ProjectMemoryWrite.fields.revision,
+    content: ProjectMemoryWrite.fields.content,
+  }),
+  success: ProjectMemoryFile,
+})
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
+  .annotate(Tool.Destructive, true);
+const ProjectWorkersTool = Tool.make("t3_project_workers", {
+  ...shared,
+  description: "Workers, decisions and results.",
+  parameters: ProjectWorkersQuery,
+  success: ProjectWorkerPage,
+})
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients)
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
 const ProjectCreateTool = Tool.make("t3_project_create", {
   ...shared,
   description:
-    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `t3_project_clone` if needed.",
+    "Register folder. Omit workspaceRoot for a new git repo with initial commit (check commitError). Clone via t3_project_clone.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProjectCreatePayload.fields,
@@ -131,17 +170,18 @@ const ProjectCreateTool = Tool.make("t3_project_create", {
 }).annotate(Tool.Destructive, true);
 const ProjectUpdateTool = Tool.make("t3_project_update", {
   ...shared,
-  description: "Update one project's settings. Omitted fields are unchanged.",
+  description: "Patch settings. coordinator=null clears. worker links/unlinks a thread.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
     ...ProjectUpdatePayload.fields,
+    coordinator: ProjectUpdatePayload.fields.coordinator.annotateKey({ advertiseNull: true }),
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
   }),
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("t3_project_delete", {
   ...shared,
-  description: "Delete one project. Nonempty needs `force: true`. Folder on disk stays.",
+  description: "Keep files. Nonempty projects need force=true.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
@@ -155,8 +195,7 @@ const ProjectDeleteTool = Tool.make("t3_project_delete", {
 }).annotate(Tool.Destructive, true);
 const ProjectCloneTool = Tool.make("t3_project_clone", {
   ...shared,
-  description:
-    "Clone a repository (`destinationPath` new or empty). Register after with `t3_project_create`, with the same `environmentId`.",
+  description: "Clone into new/empty path, then t3_project_create there.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...SourceControlCloneRepositoryInput.fields,
@@ -188,7 +227,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
       Schema.Array(Schema.Struct({ path: NonBlankString }))
         .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
         .annotate({
-          description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
+          description: "Tracked folders. Default all, none above 8.",
         }),
     ),
   }),
@@ -196,19 +235,18 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. Cite `link`.",
+    "Start top-level thread. Inherits project, model and mode ceiling. Outside threads pass projectId or scratch. Reuse clientRequestId on retry. Follow via t3_thread_read/wait. Cite link.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
-        description:
-          "No project: a new Scratch folder. Not with `projectId` or `workspaceStrategy`.",
+        description: "New folder. Excludes projectId/workspaceStrategy.",
       }),
     ),
     reviewPullRequest: Schema.optional(
       Schema.String.annotate({
-        description: "Dedicated review thread's PR URL; it settles on merge.",
+        description: "PR URL. Settles on merge.",
       }),
     ),
     title: TrimmedNonEmptyString,
@@ -219,29 +257,40 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     workspaceStrategy: Schema.optional(
       ThreadLaunchWorkspaceStrategy.annotate({
         description:
-          "worktree: from baseRef. Honor a requested base; else independent work: remote/branch (e.g. origin/main), startFromOrigin true; no remote: local default. Stacked/unpublished: local base, startFromOrigin false. existing_worktree: bind worktreePath. root (default): project checkout, not yours. Uncommitted edits not copied.",
+          "Default root: project checkout. existing_worktree needs worktreePath. worktree copies no edits, uses baseRef or remote/branch (local without remote). Stacked/unpublished: local base, startFromOrigin false.",
       }),
     ),
     message: Schema.optional(
       Schema.String.check(Schema.isMaxLength(120000)).annotate({
-        description: "First prompt. Omit it and `attachments` for idle.",
+        description: "Omit message and attachments for idle.",
       }),
     ),
     attachments: Schema.optional(Schema.Array(McpAttachmentInput).check(Schema.isMaxLength(8))),
     outputSchema: Schema.optional(
       Schema.Record(Schema.String, Schema.Json).annotate({
-        description: "As in `t3_thread_send`. Needs `message`.",
+        description: "As t3_thread_send. Needs message.",
       }),
     ),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     notifyOnCompletion: Schema.optional(
       Schema.Boolean.annotate({
-        description:
-          "Wake you once when its first run ends, only to act on its result. Best effort.",
+        description: "Best-effort wake to act on first result.",
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
-    delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    delegatedFrom: Schema.optionalKey(
+      Schema.Struct({
+        ...OrchestrationV2DelegatedFrom.fields,
+        // The prefix stays in message for older peers. Do not send the snapshot twice.
+        origin: Schema.optional(
+          Schema.Struct({
+            environmentId: OriginatingProject.fields.environmentId,
+            projectId: OriginatingProject.fields.projectId,
+            length: NonNegativeInt.check(Schema.isBetween({ minimum: 1, maximum: 120000 })),
+          }),
+        ).annotateKey({ peerOnly: true }),
+      }),
+    ),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   }),
@@ -295,6 +344,9 @@ export const ProjectToolkit = Toolkit.make(
   ThreadImportTool,
   ProjectListTool,
   ProjectReadTool,
+  ProjectMemoryReadTool,
+  ProjectMemoryWriteTool,
+  ProjectWorkersTool,
   ProjectCreateTool,
   ProjectUpdateTool,
   ProjectDeleteTool,

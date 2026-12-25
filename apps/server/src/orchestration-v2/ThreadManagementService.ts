@@ -10,7 +10,6 @@ import {
   type ScheduledTaskId,
   type TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -43,6 +42,8 @@ import {
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
 } from "@t3tools/contracts/orchestrationV2";
+import type { RemoteActionOwner, RemoteDecision } from "@t3tools/contracts/project";
+import { backgroundAction, decisionCursor, decisionPreview } from "../project/ProjectOverview.ts";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type {
@@ -146,6 +147,7 @@ export function withCreationProvenance(
       const {
         linkOrigin: _linkOrigin,
         delegatedFrom: _delegatedFrom,
+        originatingProject: _originatingProject,
         launchedFrom: _launchedFrom,
         initialMessage: _initialMessage,
         reviewPullRequest: _reviewPullRequest,
@@ -259,6 +261,9 @@ export interface ThreadManagementWaitInput {
 }
 
 export interface ThreadManagementWaitResult {
+  readonly pendingDecisions?: ReadonlyArray<RemoteDecision>;
+  readonly pendingUserAction?: string | undefined;
+  readonly pendingUserActionOwner?: RemoteActionOwner | undefined;
   readonly pendingQuestionRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
@@ -519,6 +524,7 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2GetTurnItemResult, Orchestrator.OrchestratorV2Error>;
+  readonly getProjectWorkerPage: Orchestrator.OrchestratorV2["Service"]["getProjectWorkerPage"];
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
   readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
@@ -1624,7 +1630,13 @@ const make = Effect.gen(function* () {
         return { resultRun: latestRun(records), runs: records.runs };
       }
       if (progress.state !== "result_available" || progress.resultRun === undefined)
-        return { resultRun: undefined, runs: records.runs };
+        return {
+          resultRun: undefined,
+          runs: records.runs,
+          pendingUserAction: backgroundAction(
+            records.providerThreads.flatMap((thread) => thread.pendingBackgroundTasks ?? []),
+          ),
+        };
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
       const resultRun = progress.resultRun;
@@ -1659,35 +1671,8 @@ const make = Effect.gen(function* () {
         runs: records.runs,
       };
     });
-    const blockingQuestions = Effect.fnUntraced(function* (
-      runs: ReadonlyArray<OrchestrationV2Run>,
-    ) {
-      const active = runs.filter(
-        (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
-      );
-      if (active.length === 0) return [];
-      const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
-        runtimeRequestStatuses: ["pending"],
-      });
-      const questions = runtimeRequests.filter(
-        (request) => request.kind === "user_input" && request.responseCapability.type === "live",
-      );
-      const ids: RuntimeRequestId[] = [];
-      if (questions.length > 0) {
-        const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
-          nodeIds: questions.map((question) => question.nodeId),
-        });
-        const activeNodes = new Set(
-          nodes
-            .filter((node) => active.some((run) => run.id === node.runId))
-            .map((node) => node.id),
-        );
-        for (const question of questions) {
-          if (activeNodes.has(question.nodeId)) ids.push(question.id);
-        }
-      }
-      return ids.toSorted();
-    });
+    const watched = new Set([input.threadId]);
+    const descendants = yield* Queue.unbounded<{ threadId: ThreadId; afterSequence: number }>();
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
     ) {
@@ -1698,11 +1683,90 @@ const make = Effect.gen(function* () {
           ? yield* delegatedWorkResult(current.run)
           : undefined;
       if (input.questionCursor !== undefined && !current.held) {
-        const pendingQuestionRequestIds = yield* blockingQuestions(
-          delegated?.runs ?? [current.run],
-        );
-        if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
-          return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
+        const {
+          threadIds,
+          decisions,
+          remoteDecisions,
+          pendingUserAction: descendantAction,
+          afterSequence: decisionSequence,
+        } = yield* orchestrator
+          .getDecisionSources(
+            input.projectId,
+            input.threadId,
+            (delegated?.runs ?? [current.run]).map((run) => run.id),
+            untilDelegatedWorkSettled,
+          )
+          .pipe(Effect.mapError(loadError));
+        for (const id of threadIds) {
+          if (watched.has(id)) continue;
+          watched.add(id);
+          Queue.offerUnsafe(descendants, { threadId: id, afterSequence: decisionSequence });
+        }
+        const pendingQuestionRequestIds = [...decisions, ...remoteDecisions]
+          .map((decision) => decision.requestId)
+          .toSorted();
+        let pendingUserAction = delegated?.pendingUserAction;
+        if (
+          untilDelegatedWorkSettled &&
+          !current.settled &&
+          current.run.status !== "queued" &&
+          current.run.providerThreadId !== null
+        ) {
+          const { providerThreads } = yield* getProjectThreadRecords(input, ["providerThreads"], {
+            providerThreadIds: [current.run.providerThreadId],
+          });
+          pendingUserAction = backgroundAction(
+            providerThreads[0]?.pendingBackgroundTasks?.filter(
+              (task) => task.awaited && (task.runId === undefined || task.runId === current.run.id),
+            ),
+          );
+        }
+        const pendingUserActionOwner = pendingUserAction ? undefined : descendantAction?.owner;
+        pendingUserAction ??= descendantAction?.description;
+        if (
+          decisionCursor(pendingQuestionRequestIds, pendingUserAction, pendingUserActionOwner) !==
+          input.questionCursor
+        ) {
+          const previews = new Map<RuntimeRequestId, string | undefined>();
+          for (const [threadId, requests] of Map.groupBy(
+            decisions,
+            (decision) => decision.threadId,
+          )) {
+            const { turnItems } = yield* getProjectThreadRecords(
+              { ...input, threadId },
+              ["turnItems"],
+              {
+                turnItemRequestIds: requests.map((decision) => decision.requestId),
+                turnItemTypes: ["user_input_request", "approval_request"],
+              },
+            );
+            for (const item of turnItems) {
+              if (item.type === "user_input_request" || item.type === "approval_request")
+                previews.set(item.requestId, decisionPreview(item));
+            }
+          }
+          const pendingDecisions = decisions.map(({ threadId, ...decision }) => ({
+            ...decision,
+            ...(threadId === input.threadId ? {} : { threadId }),
+            preview:
+              previews.get(decision.requestId) ??
+              (decision.kind === "user_input"
+                ? "Awaiting an answer"
+                : `Awaiting ${decision.kind} approval`),
+          }));
+          return {
+            ...current,
+            settled: true,
+            resultRun: undefined,
+            pendingQuestionRequestIds,
+            pendingDecisions: [...pendingDecisions, ...remoteDecisions],
+            pendingUserAction,
+            pendingUserActionOwner,
+          };
+        }
+        // A known question still holds a linked task open after its foreground run ends.
+        if (untilDelegatedWorkSettled && (pendingQuestionRequestIds.length || pendingUserAction)) {
+          return { ...current, settled: false, resultRun: undefined };
         }
       }
       if (!delegated) return { ...current, resultRun: undefined };
@@ -1717,7 +1781,12 @@ const make = Effect.gen(function* () {
       run: current.run,
       timedOut: !current.settled,
       ...("pendingQuestionRequestIds" in current
-        ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
+        ? {
+            pendingQuestionRequestIds: current.pendingQuestionRequestIds,
+            pendingDecisions: current.pendingDecisions,
+            pendingUserAction: current.pendingUserAction,
+            pendingUserActionOwner: current.pendingUserActionOwner,
+          }
         : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
@@ -1798,6 +1867,27 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(
       Stream.merge(steerDeliverySettled),
+      // A child can ask or resolve a question without changing its parent's run.
+      // Replay from the decision snapshot, not the parent's possibly much older last event.
+      Stream.merge(
+        Stream.fromQueue(descendants).pipe(
+          Stream.flatMap(
+            (cursor) =>
+              orchestrator.streamStoredEventsFrom(cursor).pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "runtime-request.updated" ||
+                    event.type === "provider-thread.updated" ||
+                    event.type === "subagent.updated" ||
+                    event.type === "run.updated" ||
+                    event.type === "thread.deleted",
+                ),
+                Stream.mapError(loadError),
+              ),
+            { concurrency: "unbounded" },
+          ),
+        ),
+      ),
       Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
       Stream.filter((current) => current.settled),
       Stream.runHead,
@@ -2680,6 +2770,7 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
+    getProjectWorkerPage: orchestrator.getProjectWorkerPage,
     getThreadRecords: Effect.fn("ThreadManagementService.getThreadRecords")(
       function (threadId, fields, filter) {
         return ensureProjectionTranscript(threadId).pipe(

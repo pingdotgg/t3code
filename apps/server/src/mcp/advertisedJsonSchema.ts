@@ -1,4 +1,5 @@
 import * as Predicate from "effect/Predicate";
+import type * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as Tool from "effect/ai/Tool";
 
@@ -7,6 +8,8 @@ declare module "effect/Schema" {
     interface Annotations {
       /** On an optional tool parameter: `null` means something other than omitting it, so advertise it. */
       readonly advertiseNull?: boolean | undefined;
+      /** Supplied by a peer server when forwarding, never by an agent. */
+      readonly peerOnly?: boolean | undefined;
     }
   }
 }
@@ -104,7 +107,7 @@ const preferObjectMapOverItemArray = (branches: ReadonlyArray<Json>): JsonObject
 const compact = (
   schema: Json,
   optional: boolean,
-  keepsNull: ReadonlySet<string> = new Set(),
+  annotations: ReadonlyMap<string, ParameterAnnotation> = new Map(),
   path = "",
 ): Json => {
   if (Array.isArray(schema)) return schema.map((item) => compact(item, false));
@@ -118,15 +121,17 @@ const compact = (
     result[key] =
       key === "properties" && Predicate.isObject(value)
         ? Object.fromEntries(
-            Object.entries(value).map(([name, property]) => [
-              name,
-              compact(
-                property,
-                !required.has(name) && !keepsNull.has(`${path}/${name}`),
-                keepsNull,
-                `${path}/${name}`,
-              ),
-            ]),
+            Object.entries(value)
+              .filter(([name]) => !annotations.get(`${path}/${name}`)?.peerOnly)
+              .map(([name, property]) => [
+                name,
+                compact(
+                  property,
+                  !required.has(name) && !annotations.get(`${path}/${name}`)?.advertiseNull,
+                  annotations,
+                  `${path}/${name}`,
+                ),
+              ]),
           )
         : compact(value, false);
   }
@@ -148,15 +153,22 @@ const compact = (
   return result;
 };
 
-/** Paths of the properties annotated `advertiseNull`, through objects nested directly in objects. */
-const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string> => {
+type ParameterAnnotation = Pick<Schema.Annotations.Annotations, "advertiseNull" | "peerOnly">;
+
+const parameterAnnotations = (
+  ast: SchemaAST.AST,
+  path = "",
+): ReadonlyArray<readonly [string, ParameterAnnotation]> => {
   const encoded = SchemaAST.toEncoded(ast);
   if (!SchemaAST.isObjects(encoded)) return [];
   return encoded.propertySignatures.flatMap(({ name, type }) => {
     const propertyPath = `${path}/${String(name)}`;
+    const annotations = type.context?.annotations;
     return [
-      ...(type.context?.annotations?.advertiseNull === true ? [propertyPath] : []),
-      ...advertiseNullPaths(type, propertyPath),
+      ...(annotations?.advertiseNull || annotations?.peerOnly
+        ? [[propertyPath, annotations] as const]
+        : []),
+      ...parameterAnnotations(type, propertyPath),
     ];
   });
 };
@@ -167,8 +179,8 @@ const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string
  * object, array-or-object maps the object map. Decoding still uses the full schema.
  */
 export const advertisedJsonSchema = (tool: Tool.Any) => {
-  const keepsNull = new Set(advertiseNullPaths(tool.parametersSchema.ast));
-  return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
+  const annotations = new Map(parameterAnnotations(tool.parametersSchema.ast));
+  return compact(Tool.getJsonSchema(tool), false, annotations) as ReturnType<
     typeof Tool.getJsonSchema
   >;
 };

@@ -92,7 +92,12 @@ import {
 } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
-import { PROJECT_TRACKED_FOLDERS_MAX, ProjectIconOverride } from "./project.ts";
+import {
+  PROJECT_TRACKED_FOLDERS_MAX,
+  ProjectIconOverride,
+  RemoteActionOwner,
+  RemoteDecision,
+} from "./project.ts";
 import {
   TurnTokenUsage,
   ToolActivitySurface,
@@ -610,6 +615,14 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+// Stays with the delegation tree, independently of each thread's immediate parent.
+export const OriginatingProject = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  snapshot: Schema.String.check(Schema.isMaxLength(120000)),
+});
+export type OriginatingProject = typeof OriginatingProject.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -630,6 +643,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  originatingProject: Schema.optional(OriginatingProject),
   /** The thread whose agent launched this one as a thread of its own. Not on shells. */
   launchedFrom: Schema.optional(OrchestrationV2ThreadReference),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
@@ -729,11 +743,40 @@ export function applyOrchestrationV2ThreadVisit<Thread extends OrchestrationV2Ap
 }
 
 /** A thread another agent drives: a local subagent or a task delegated from a linked environment. */
-export const isDelegatedAppThread = (
-  thread: Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">,
-): boolean =>
+export const isDelegatedAppThread = (thread: {
+  readonly lineage: OrchestrationV2AppThreadLineage;
+  readonly delegatedFrom?: OrchestrationV2DelegatedFrom | null | undefined;
+}): boolean =>
   // MCP-launched threads store `delegatedFrom: null` at runtime, so check both absent shapes.
   thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+
+// Adoption lifts the peer fence but keeps the origin stamp. Linked descendants
+// can carry another project's read-only snapshot, which is deliberately off shells.
+export function usesLocalProjectMemory(thread: {
+  readonly linkOrigin?: OrchestrationV2LinkOrigin | null | undefined;
+  readonly delegatedFrom?: OrchestrationV2DelegatedFrom | null | undefined;
+}) {
+  return thread.linkOrigin == null && thread.delegatedFrom == null;
+}
+
+export function isProjectCoordinatorCandidate(
+  thread: Parameters<typeof isDelegatedAppThread>[0] & {
+    readonly linkOrigin?: OrchestrationV2LinkOrigin | null | undefined;
+    readonly projectId: ProjectId;
+    readonly archivedAt: DateTime.Utc | string | null;
+    readonly deletedAt: DateTime.Utc | string | null;
+  },
+  projectId: ProjectId,
+) {
+  return (
+    thread.projectId === projectId &&
+    thread.archivedAt === null &&
+    thread.deletedAt === null &&
+    isListedThreadLineage(thread.lineage) &&
+    usesLocalProjectMemory(thread) &&
+    !isDelegatedAppThread(thread)
+  );
+}
 
 /** Provider-native children cannot receive messages; T3 delegate_task children can. */
 export function isProviderNativeSubagentThread(thread: {
@@ -1006,6 +1049,17 @@ export const OrchestrationV2Run = Schema.Struct({
     }),
   ),
   delegatedCompletion: Schema.optional(OrchestrationV2DelegatedCompletionCohort),
+  deferredRolloverNativeId: Schema.optional(Schema.String),
+  /** The completed root that established eligibility, even if a later wake failed. */
+  deferredRolloverRunId: Schema.optional(RunId),
+  deferredRolloverUsage: Schema.optional(
+    Schema.Struct({
+      usedTokens: NonNegativeInt,
+      maxTokens: Schema.optional(PositiveInt),
+      promptCacheExpiresAt: Schema.optional(Schema.String),
+    }),
+  ),
+  deferredRolloverNeedsWake: Schema.optional(Schema.Literal(true)),
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
@@ -1168,6 +1222,7 @@ const DedupedBodyMarker = Schema.optionalKey(Schema.Literal(true));
  * as there. Such a task has no `childThreadId`.
  */
 export const OrchestrationV2RemoteTaskChild = Schema.Struct({
+  pullRequest: Schema.optional(Schema.String),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   label: Schema.String,
@@ -1191,6 +1246,9 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
 export const OrchestrationV2Subagent = Schema.Struct({
+  pendingDecision: Schema.optional(RemoteDecision),
+  pendingUserAction: Schema.optional(Schema.String.check(Schema.isMaxLength(240))),
+  pendingUserActionOwner: Schema.optional(RemoteActionOwner),
   id: NodeId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -1462,6 +1520,12 @@ export const OrchestrationV2ProviderGoal = Schema.Struct({
 });
 export type OrchestrationV2ProviderGoal = typeof OrchestrationV2ProviderGoal.Type;
 
+export const ProviderContextUsage = Schema.Struct({
+  ...ThreadTokenUsageSnapshot.fields,
+  reportedAt: Schema.optional(IsoDateTime),
+  reportedForAttemptId: Schema.optional(RunAttemptId),
+});
+
 export const OrchestrationV2ProviderThread = Schema.Struct({
   id: ProviderThreadId,
   driver: ProviderDriverKind,
@@ -1475,6 +1539,10 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   firstRunOrdinal: Schema.NullOr(PositiveInt),
   lastRunOrdinal: Schema.NullOr(PositiveInt),
   handoffIds: Schema.Array(ContextHandoffId),
+  projectContextRevision: Schema.optional(Schema.String),
+  projectContextPreviewRevision: Schema.optional(Schema.String),
+  coordinatorRollover: Schema.optional(Schema.Literal(true)),
+  rolloverContextWindow: Schema.optional(PositiveInt),
   forkedFrom: Schema.NullOr(
     Schema.Struct({
       providerThreadId: ProviderThreadId,
@@ -1485,7 +1553,7 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
-  contextUsage: Schema.optional(Schema.NullOr(ThreadTokenUsageSnapshot)).pipe(
+  contextUsage: Schema.optional(Schema.NullOr(ProviderContextUsage)).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   nativeMetadata: Schema.optional(Schema.NullOr(OrchestrationV2ProviderThreadNativeMetadata)).pipe(
@@ -1821,6 +1889,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
       parentRunId: RunId,
       generation: PositiveInt,
       taskIds: Schema.Array(NodeId),
+      concise: Schema.optional(Schema.Literal(true)),
     }),
   ),
   /** The fresh scheduled session whose question this message answers, which it continues. */
@@ -2869,6 +2938,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   ),
   /** Active subagents currently running on this thread, including during an active run. Absent when 0 with no pending subagent tasks, or from older servers. */
   runningSubagentCount: Schema.optional(NonNegativeInt),
+  /** A remote task can ask for a decision without changing its delegator's activity or counts. */
+  remoteTaskRevision: Schema.optional(Schema.String),
   providerInstanceHistory: Schema.optional(Schema.Array(ProviderInstanceId)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2963,6 +3034,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   ),
   pendingBackgroundTasks: Schema.optionalKey(Schema.Array(OrchestrationV2PendingBackgroundTask)),
   runningSubagentCount: OrchestrationV2ThreadShell.fields.runningSubagentCount,
+  remoteTaskRevision: OrchestrationV2ThreadShell.fields.remoteTaskRevision,
   providerInstanceHistory: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   goal: OrchestrationV2ThreadShell.fields.goal,
   itemCount: Schema.optionalKey(OrchestrationV2ThreadShell.fields.itemCount),
@@ -3679,6 +3751,7 @@ export const OrchestrationV2Command = Schema.Union([
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    originatingProject: Schema.optional(OriginatingProject),
     /** Only the server sets this, for a thread another thread's agent launched. */
     launchedFrom: Schema.optional(OrchestrationV2ThreadReference),
     /** Only the server sets this, for a thread that is a workflow run's agent step. */
@@ -4371,6 +4444,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
   /** The queued run there of a pending remote task started: the task runs. */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.start"),
+    pullRequest: Schema.optional(Schema.String),
+    pendingDecision: Schema.optional(Schema.NullOr(RemoteDecision)),
+    pendingUserAction: Schema.optional(Schema.String.check(Schema.isMaxLength(240))),
+    pendingUserActionOwner: Schema.optional(RemoteActionOwner),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,
@@ -4383,6 +4460,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.complete"),
+    pullRequest: Schema.optional(Schema.String),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,

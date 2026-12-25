@@ -190,6 +190,7 @@ export const enabledInstanceSettings = (variant: {
 });
 
 export interface ProviderReplayLayerOptions {
+  readonly configLayer?: Layer.Layer<ServerConfig.ServerConfig>;
   readonly databaseLayer?: Layer.Layer<
     SqlClient.SqlClient,
     Migrator.MigrationError | PlatformError.PlatformError | SqlError.SqlError
@@ -279,6 +280,13 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   return layerWithRegistry(scenario, layerRegistry, options);
 }
 
+export function replayConfigLayer(name: string) {
+  return Layer.effect(
+    ServerConfig.ServerConfig,
+    makeReplayServerConfig(name).pipe(Effect.orDie),
+  ).pipe(Layer.provide(NodeServices.layer));
+}
+
 export function layerWithRegistry<Error>(
   scenario: Pick<OrchestratorV2ProviderReplayScenario, "name" | "runtimePolicyOverride">,
   registryLayer: Layer.Layer<
@@ -288,10 +296,7 @@ export function layerWithRegistry<Error>(
   >,
   options: ProviderReplayLayerOptions = {},
 ) {
-  const layerServerConfig = Layer.effect(
-    ServerConfig.ServerConfig,
-    makeReplayServerConfig(scenario.name).pipe(Effect.orDie),
-  ).pipe(Layer.provide(NodeServices.layer));
+  const layerServerConfig = options.configLayer ?? replayConfigLayer(scenario.name);
   // A thread without a worktree would otherwise fall back to process.cwd(), so checkpoints
   // would run git against the checkout running the tests and race its other users.
   const layerScenarioWorkspacePolicy = Layer.effect(
@@ -449,9 +454,9 @@ export function layerWithRegistry<Error>(
         layerMcpProviderSessions,
         McpSessionRegistryTestkit.layer,
         layerServerSettings,
-        layerServerConfig,
       ),
     ),
+    Layer.provide(layerServerConfig),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );

@@ -17,6 +17,7 @@ import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isDelegatedAppThread,
+  usesLocalProjectMemory,
   isDeliveredProviderTurn,
   parseGoalCommand,
   type OrchestrationV2DomainEvent,
@@ -32,6 +33,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import { quoteSlashCommands } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -59,6 +61,8 @@ import { withTurnStartLeases, withTurnStartReservation } from "../workspace/work
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectMemory from "../project/ProjectMemory.ts";
+import * as ProjectOverview from "../project/ProjectOverview.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -71,7 +75,11 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import {
+  delegatedCompletionText,
+  threadMessageReference,
+  withMessageReferences,
+} from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -88,6 +96,7 @@ import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
   handoffBudget,
+  handoffSpace,
   attachmentTokenAllowance,
   estimateTextTokens,
   contextUsageForHandoff,
@@ -111,6 +120,7 @@ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2M
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
+  ContextHandoffBudgetError,
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
@@ -495,6 +505,7 @@ export const layer: Layer.Layer<
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const path = yield* Path.Path;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const { stateDir } = yield* ServerConfig.ServerConfig;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     // Optional so the orchestration core keeps running without the provider registry in tests.
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
@@ -1144,6 +1155,16 @@ export const layer: Layer.Layer<
         )
           ? firstHandoff
           : undefined;
+      const rolloverRunId = providerThread?.coordinatorRollover
+        ? projection.runs.find((source) => source.ordinal === providerThread.firstRunOrdinal)?.id
+        : undefined;
+      const isRolloverHandoff = (handoff: OrchestrationV2ContextHandoff) =>
+        rolloverRunId !== undefined &&
+        handoff.targetRunId === rolloverRunId &&
+        handoff.toProviderThreadId === providerThread?.id &&
+        handoff.strategy === "full_thread_summary";
+      const onlyRolloverHistory = (items: readonly OrchestrationV2ContextHandoff[]) =>
+        items.length === 1 && isRolloverHandoff(items[0]!);
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
@@ -1170,8 +1191,9 @@ export const layer: Layer.Layer<
                   )) ||
                   (source.status === "completed" &&
                     handoff.delivery === undefined &&
-                    // Slash command turns defer history to the next turn.
-                    slashCommandMessageIds.has(source.userMessageId))),
+                    // A crowded rollover, like a slash command, can finish without taking history.
+                    (slashCommandMessageIds.has(source.userMessageId) ||
+                      isRolloverHandoff(handoff)))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
@@ -1800,7 +1822,21 @@ export const layer: Layer.Layer<
           runId: run.id,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
+          projectContextUpdate: { id: providerThread.id },
           events: [
+            ...(providerThread.projectContextRevision === undefined &&
+            providerThread.projectContextPreviewRevision === undefined
+              ? []
+              : [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "provider-thread.updated" as const,
+                    threadId: projection.thread.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt,
+                    payload: { ...providerThread, updatedAt: occurredAt },
+                  },
+                ]),
             ...(yield* Effect.forEach(droppedCutTurns, (dropped) =>
               Effect.map(allocateEventId(), (id) => ({
                 id,
@@ -1849,7 +1885,38 @@ export const layer: Layer.Layer<
           ? projectionStore.getThreadRecords(threadId, ["runs", "attempts", "providerTurns"])
           : Effect.succeed(projection),
       );
+      const project = Option.getOrUndefined(yield* projects.get(projection.thread.projectId));
+      const origin = projection.thread.originatingProject;
+      const coordinator =
+        origin || !usesLocalProjectMemory(projection.thread) ? undefined : project?.coordinator;
+      const isCoordinator = coordinator?.threadId === projection.thread.id;
+      // The opening assignment is prose, even when its first word is a root-level path.
+      // Direct user commands can also name extensions missing from the provider catalog.
+      const followUp = resumeSource ?? run;
+      const delegatedTask =
+        (projection.thread.lineage.relationshipToParent === "subagent" ||
+          projection.thread.delegatedFrom !== undefined ||
+          origin !== undefined) &&
+        (followUp.ordinal === 1 ||
+          providerMessage.senderThreadId !== undefined ||
+          providerMessage.linkedSender !== undefined);
+      let slashCommand = isSlashCommandMessage(providerMessage);
+      if (slashCommand && delegatedTask && !isProviderCommand(providerMessage)) {
+        const name = providerMessage.text.trimStart().slice(1).split(/\s/, 1)[0];
+        const provider = Option.isSome(providerRegistry)
+          ? (yield* providerRegistry.value.getProviders).find(
+              (entry) => entry.instanceId === run.providerInstanceId,
+            )
+          : undefined;
+        const workspace = provider?.workspaceSnapshots?.find(
+          (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
+        );
+        slashCommand = (workspace?.slashCommands ?? provider?.slashCommands ?? []).some(
+          (command) => command.name === name,
+        );
+      }
       const preparedCompaction =
+        isCoordinator ||
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
         abandonedTurn !== undefined ||
@@ -1880,7 +1947,7 @@ export const layer: Layer.Layer<
           ),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"
-            : isSlashCommandMessage(providerMessage)
+            : slashCommand
               ? "other_slash"
               : "normal",
           run,
@@ -1913,19 +1980,23 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
-      const followUp = resumeSource ?? run;
       const opensThread =
         followUp.ordinal === 1 &&
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      // Older receivers need the snapshot in the launch message. Remove only that
+      // envelope before composer expansion and the agent sender note change its prefix.
+      const taskMessage =
+        origin && providerMessage.text.startsWith(`${origin.snapshot}\n\nDelegated task:\n\n`)
+          ? { ...providerMessage, text: providerMessage.text.slice(origin.snapshot.length + 2) }
+          : providerMessage;
+      const promptMessage = withMessageReferences(taskMessage, session, opensThread);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
@@ -1947,10 +2018,11 @@ export const layer: Layer.Layer<
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
+      const outputSuffix =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? promptText
-          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+          ? ""
+          : `\n\n${outputInstructions(run.outputSchema)}`;
+      const userText = promptText + outputSuffix;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
@@ -2087,6 +2159,68 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      const receivesProjectContext =
+        !slashCommand &&
+        !goalCommand &&
+        !isProviderCommand(providerMessage) &&
+        (origin !== undefined ||
+          (coordinator != null &&
+            (isCoordinator ||
+              projection.thread.lineage.relationshipToParent === "subagent" ||
+              projection.thread.createdBy === "agent" ||
+              (yield* projects.isLinkedWorker(
+                projection.thread.projectId,
+                coordinator.threadId,
+                threadId,
+              )))));
+      const standing = (
+        !receivesProjectContext
+          ? []
+          : origin
+            ? ProjectMemory.snapshotSections(origin.snapshot)
+            : yield* ProjectMemory.bootstrapSections(stateDir, projection.thread.projectId)
+      ).map(quoteSlashCommands);
+      const revisionFor = (target: OrchestrationV2ProviderThread) =>
+        receivesProjectContext && target.nativeThreadRef?.nativeId != null
+          ? ProjectMemory.revisionOf(
+              JSON.stringify([
+                origin?.projectId ?? projection.thread.projectId,
+                origin?.environmentId ?? coordinator?.threadId,
+                target.nativeThreadRef.nativeId,
+                standing,
+              ]),
+            )
+          : undefined;
+      const supplemental = yield* Effect.cached(
+        Effect.gen(function* () {
+          if (origin) return [];
+          return [
+            isCoordinator
+              ? `You are the project coordinator. Delegate isolated work where useful. Report decisions and results, not tool logs. Use t3_thread_read for earlier history of thread ${threadId}.`
+              : "",
+            "Use t3_project_memory_read and t3_project_memory_write for shared notes and topics.",
+            isCoordinator
+              ? ProjectOverview.workerContext(
+                  (yield* ProjectOverview.workers(
+                    projectionStore,
+                    projection.thread.projectId,
+                    threadId,
+                    { limit: 16 },
+                  )).workers,
+                )
+              : "",
+          ]
+            .filter(Boolean)
+            .map(quoteSlashCommands);
+        }),
+      );
+      const needsBootstrap = (target: OrchestrationV2ProviderThread) =>
+        receivesProjectContext &&
+        (!target.nativeThreadRef ||
+          providerThread.projectContextRevision !== revisionFor(target) ||
+          (handoffs.length > 0 && !onlyRolloverHistory(handoffs)));
+      const needsProjectContext = (target: OrchestrationV2ProviderThread) =>
+        receivesProjectContext && (handoffs.length > 0 || needsBootstrap(target));
       const turnContext = [
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
@@ -2242,6 +2376,7 @@ export const layer: Layer.Layer<
           (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
         const budgetProviderThread = {
           ...loadedProviderThread,
+          rolloverContextWindow: sameSelection ? providerThread.rolloverContextWindow : undefined,
           contextUsage: handoffUsage,
         };
         const missedRuns = projection.runs.filter(
@@ -2257,23 +2392,103 @@ export const layer: Layer.Layer<
         return {
           sameNativeThread,
           handoffUsage,
+          rolloverContextWindow: budgetProviderThread.rolloverContextWindow,
           deliveredItemIds,
           isCovered,
           acceptedAttempts,
           missedRuns,
           missedRunIds,
-          budget: Effect.gen(function* () {
-            return handoffBudget({
+          promptBudget: Effect.gen(function* () {
+            const base = {
               tokenCap,
               modelContextWindow,
-              userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
                 budgetProviderThread.contextUsage?.usedTokens === undefined
                   ? yield* nativeContextEstimate
                   : 0,
-            });
+            };
+            const bootstrap = needsBootstrap(loadedProviderThread);
+            const revision = revisionFor(loadedProviderThread);
+            const preview =
+              bootstrap && revision && (handoffs.length === 0 || onlyRolloverHistory(handoffs))
+                ? providerThread.projectContextPreviewRevision
+                : undefined;
+            // The files and worker report can fit on separate turns. Old unprefixed
+            // previews don't say which part arrived intact.
+            const filesDelivered = preview === `files:${revision}`;
+            const guidanceDelivered = preview === `guidance:${revision}`;
+            const previewed =
+              filesDelivered ||
+              guidanceDelivered ||
+              (preview !== undefined && preview === revision);
+            const history = effectiveHandoffs.length > 0 || missedRuns.length > 0;
+            const optionalHistory =
+              onlyRolloverHistory(effectiveHandoffs) && missedRuns.length === 0;
+            // Account for the inline label and separators before splitting the prompt.
+            const spaceFor = (text: string) =>
+              Math.max(
+                0,
+                handoffSpace({
+                  ...base,
+                  userText: [turnContext, text].filter(Boolean).join("\n\n"),
+                }) - 32,
+              );
+            const requiredHistory = history && !optionalHistory ? 1536 : 0;
+            const files = bootstrap && !filesDelivered ? standing : [];
+            const guidance = bootstrap && !guidanceDelivered ? yield* supplemental : [];
+            let requestText = userText;
+            if (bootstrap && !previewed && (isCoordinator || files.length)) {
+              const sections = isCoordinator ? [...files, ...guidance] : files;
+              const fit = (text: string) =>
+                ProjectMemory.fitRequest(
+                  text,
+                  sections,
+                  spaceFor(outputSuffix) - requiredHistory,
+                  threadMessageReference(providerMessage),
+                );
+              let request = fit(promptText);
+              // A large wake can name every result by ID instead of clipping a batch mid-title.
+              if (
+                request !== promptText &&
+                providerMessage.delegatedCompletion &&
+                promptText === providerMessage.text
+              ) {
+                request = fit(delegatedCompletionText(providerMessage.delegatedCompletion.taskIds));
+              }
+              if (request === undefined) return yield* new ContextHandoffBudgetError();
+              requestText = request + outputSuffix;
+            }
+            const space = spaceFor(requestText);
+            const reserve = history ? Math.min(16_000, Math.max(1536, Math.ceil(space / 4))) : 0;
+            const available =
+              optionalHistory && space < reserve * 2 ? space : Math.max(0, space - reserve);
+            let projectContext = ProjectMemory.fitBootstrap(files, guidance, available);
+            // Rollover history can wait a turn when its reservation would clip a complete bootstrap.
+            if (optionalHistory && !projectContext.complete && available < space) {
+              const full = ProjectMemory.fitBootstrap(files, guidance, space);
+              if (full.complete) projectContext = full;
+            }
+            // Retry a preview only when it would finish at least one more group.
+            if (
+              previewed &&
+              !projectContext.complete &&
+              (filesDelivered || guidanceDelivered || !projectContext.completedPart)
+            ) {
+              projectContext = ProjectMemory.fitBootstrap([], [], 0);
+            }
+            if (!projectContext.represented) return yield* new ContextHandoffBudgetError();
+            return {
+              projectContext,
+              requestText,
+              budget: handoffBudget({
+                ...base,
+                userText: [projectContext.text, turnContext, requestText]
+                  .filter(Boolean)
+                  .join("\n\n"),
+              }),
+            };
           }),
         };
       };
@@ -2728,6 +2943,7 @@ export const layer: Layer.Layer<
               runtimePolicy: resolvedRuntimePolicy,
               providerSessionId,
               existingProviderThread: providerThread,
+              ...(providerThread.coordinatorRollover ? { forceNewNativeThread: true } : {}),
             }),
           );
         }
@@ -2885,14 +3101,16 @@ export const layer: Layer.Layer<
         }
         if (resumed._tag === "Success") {
           const context = handoffContextForThread(resumed.success);
-          context.budget = yield* Effect.cached(context.budget);
+          context.promptBudget = yield* Effect.cached(context.promptBudget);
           resumedHandoffContext = context;
           resumedRetryHandoff = yield* prepareRetryHandoff(context);
           const fits = yield* deliverContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff.handoffs],
             providerThread: { ...resumed.success, id: providerThread.id },
-            budget: context.budget,
+            budget: Effect.map(context.promptBudget, (plan) => plan.budget),
             deferInline: slashCommand,
+            optionalHistory:
+              resumedRetryHandoff.handoffs.length === 0 && onlyRolloverHistory(handoffs),
             alreadyDeliveredItemIds: context.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -2906,7 +3124,7 @@ export const layer: Layer.Layer<
           const fitsFresh = yield* deliverContextHandoffs({
             handoffs: withRecoveryHandoff(handoff),
             providerThread: freshThread,
-            budget: freshContext.budget,
+            budget: Effect.map(freshContext.promptBudget, (plan) => plan.budget),
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
             persist: () => Effect.void,
           }).pipe(
@@ -3040,7 +3258,7 @@ export const layer: Layer.Layer<
       }
       const now = yield* DateTime.now;
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
-      const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts, budget } =
+      const { sameNativeThread, handoffUsage, deliveredItemIds, acceptedAttempts, promptBudget } =
         handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       // A provider switch hands history over as text only, so files from a request another
@@ -3123,6 +3341,7 @@ export const layer: Layer.Layer<
         retryHandoff.handoffs.length > 0 ||
         pendingAttachments(retryHandoff).length > 0 ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
+        needsProjectContext(loadedProviderThread) ||
         turnContext !== "" ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
@@ -3144,6 +3363,14 @@ export const layer: Layer.Layer<
       }
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
+        coordinatorRollover: providerThread.coordinatorRollover,
+        rolloverContextWindow: handoffContext.rolloverContextWindow,
+        projectContextRevision: sameNativeThread
+          ? providerThread.projectContextRevision
+          : undefined,
+        projectContextPreviewRevision: sameNativeThread
+          ? providerThread.projectContextPreviewRevision
+          : undefined,
         contextUsage: handoffUsage,
         id: providerThread.id,
         driver: session.driver,
@@ -3370,11 +3597,17 @@ export const layer: Layer.Layer<
       });
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
+      let acceptedContext:
+        | Pick<
+            OrchestrationV2ProviderThread,
+            "projectContextRevision" | "projectContextPreviewRevision"
+          >
+        | undefined;
       const inlineDeliveryLock = yield* Semaphore.make(1);
       // A turn recovered in a fresh native session delivers to that session instead.
       let deliveryTarget = {
         providerThread: runningProviderThread,
-        budget,
+        promptBudget,
         deliveredItemIds,
         retryHandoff,
       };
@@ -3384,12 +3617,15 @@ export const layer: Layer.Layer<
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff; every other one is already stored.
           const unstoredHandoffIds = new Set(retryHandoffIds);
+          const plan = yield* Effect.cached(deliveryTarget.promptBudget);
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
+            optionalHistory:
+              retryHandoff.handoffs.length === 0 && onlyRolloverHistory(effectiveHandoffs),
             providerThread: targetThread,
             runId: run.id,
-            budget: deliveryTarget.budget,
+            budget: Effect.map(plan, (value) => value.budget),
             alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
             ...(session.injectHistory === undefined
               ? {}
@@ -3435,7 +3671,14 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, turnContext]
+          const planned = needsProjectContext(targetThread) ? yield* plan : undefined;
+          const projectContext = planned?.projectContext;
+          const context = [
+            projectContext?.text ?? "",
+            delivery.context,
+            sideChatContext,
+            turnContext,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3453,7 +3696,9 @@ export const layer: Layer.Layer<
           const prompted = context !== "" || missedAttachments.length > 0;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
-            turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
+            turnInput.resume && prompted && userText === ""
+              ? RESUME_PROMPT
+              : (planned?.requestText ?? userText);
           const text = slashCommand ? userText : withInlineContext(context, requestText);
           let offerRecorded = false;
           const onPromptOffer = Effect.suspend(() => {
@@ -3499,9 +3744,9 @@ export const layer: Layer.Layer<
                       ? {}
                       : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
                   },
-                  ...(text === userText
+                  ...(text === requestText
                     ? {}
-                    : { inlineContextLength: text.length - userText.length }),
+                    : { inlineContextLength: text.length - requestText.length }),
                   ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
                 });
           yield* operation.pipe(
@@ -3530,6 +3775,18 @@ export const layer: Layer.Layer<
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {
               if (promptDroppedOnTerminal) return;
+              if (projectContext?.text && needsBootstrap(targetThread)) {
+                const revision = revisionFor(targetThread);
+                acceptedContext = {
+                  projectContextRevision: projectContext.complete ? revision : undefined,
+                  projectContextPreviewRevision:
+                    projectContext.complete || !revision
+                      ? undefined
+                      : projectContext.completedPart
+                        ? `${projectContext.completedPart}:${revision}`
+                        : revision,
+                };
+              }
               // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
               yield* Effect.forEach(
@@ -3622,6 +3879,8 @@ export const layer: Layer.Layer<
           const { nativeMetadata: _lostMetadata, ...running } = turnInput.providerThread;
           const recoveredThread: OrchestrationV2ProviderThread = {
             ...running,
+            projectContextRevision: undefined,
+            projectContextPreviewRevision: undefined,
             ...(replacement.nativeMetadata === undefined
               ? {}
               : { nativeMetadata: replacement.nativeMetadata }),
@@ -3674,7 +3933,7 @@ export const layer: Layer.Layer<
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
             providerThread: recoveredThread,
-            budget: freshContext.budget,
+            promptBudget: freshContext.promptBudget,
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
@@ -3747,6 +4006,7 @@ export const layer: Layer.Layer<
         loadRunInterruptReason: runControls.loadRunInterruptReason,
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
         loadWorktreeHandoffTool: runControls.loadWorktreeHandoffTool,
+        acceptedProjectContext: () => acceptedContext,
         loadDroppedInlineHandoffs: () =>
           inlineDeliveryLock.withPermits(1)(
             Effect.sync(() => {

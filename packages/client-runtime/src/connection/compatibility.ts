@@ -11,6 +11,15 @@ import {
 
 import { ConnectionBlockedError } from "./model.ts";
 
+export function supportsProjectCoordinator(
+  config:
+    | { readonly environment: Pick<ExecutionEnvironmentDescriptor, "capabilities"> }
+    | null
+    | undefined,
+) {
+  return config?.environment.capabilities.projectCoordinator === true;
+}
+
 export function orchestrationProtocolCompatibilityError(
   descriptor: ExecutionEnvironmentDescriptor,
 ): ConnectionBlockedError | null {

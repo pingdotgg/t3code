@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 
+import { supportsProjectCoordinator } from "../connection/compatibility.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -263,7 +264,31 @@ export const requestGuarded = Effect.fnUntraced(function* <TTag extends Environm
   tag: TTag,
   input: EnvironmentRpcInput<TTag>,
 ) {
-  return yield* requestInSession(yield* currentSession(), tag, input);
+  const session = yield* currentSession();
+  // Check the exact socket used for the request. A reconnect can replace a
+  // capable host with one whose project.update decoder silently drops the field.
+  if (
+    tag === WS_METHODS.projectsReadMemory ||
+    tag === WS_METHODS.projectsWriteMemory ||
+    tag === WS_METHODS.projectsWorkers ||
+    (tag === WS_METHODS.projectsMutate &&
+      typeof input === "object" &&
+      input !== null &&
+      (("coordinator" in input && input.coordinator !== undefined) ||
+        ("worker" in input && input.worker !== undefined)))
+  ) {
+    const config = yield* session.initialConfig.pipe(Effect.orElseSucceed(() => null));
+    if (!supportsProjectCoordinator(config)) {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      return yield* new EnvironmentRpcUnavailableError({
+        environmentId: supervisor.target.environmentId,
+        ...translatableMessage(
+          msg("This environment does not support this setting. Update T3 Code on it."),
+        ),
+      });
+    }
+  }
+  return yield* requestInSession(session, tag, input);
 });
 
 export function runStreamGuarded<TTag extends EnvironmentStreamCommandRpcTag>(

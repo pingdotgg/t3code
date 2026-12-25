@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import type { ProjectWorker } from "@t3tools/contracts/project";
+import * as ProjectOverview from "../src/project/ProjectOverview.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -12,6 +14,528 @@ const remoteChild = {
 
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
+
+  function overviewStory(name: string) {
+    const parent = Thread.ref("coordinator");
+    let rows: readonly ProjectWorker[] = [];
+    const run = Story.make({
+      name,
+      coordinator: { threadId: parent, tokenThreshold: 2000, rolloverOnCacheExpiry: false },
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadProjection: Effect.fn("test.readOverview")(function* (threadId) {
+          const projection = yield* store.getThreadProjection(threadId);
+          if (threadId === parent) {
+            rows = (yield* ProjectOverview.workers(
+              store,
+              projection.thread.projectId,
+              threadId,
+              {},
+            ).pipe(Effect.orDie)).workers;
+          }
+          return projection;
+        }),
+      }),
+    });
+    return {
+      parent,
+      run,
+      check: (inspect: (rows: readonly ProjectWorker[]) => void) =>
+        Story.projection(parent, () => inspect(rows)),
+    };
+  }
+
+  it.effect("surfaces a grandchild waiting for input in its coordinator's overview", () => {
+    const { parent, run, check } = overviewStory("nested-overview");
+    const child = Thread.ref("reviewer");
+    const nested = Thread.ref("investigator");
+    let nestedId = nested;
+    return run(
+      Story.when(Thread.create(parent), Thread.send(parent, "plan")),
+      Story.turnStarts(parent),
+      Story.when(Thread.delegate(parent, "review", { as: child })),
+      Story.turnStarts(child),
+      Story.when(Thread.delegate(child, "investigate", { as: nested })),
+      Story.turnStarts(nested),
+      Story.emit(Provider.userInputRequest(nested, { id: "nested-question" })),
+      Story.shell(nested, (shell) => {
+        nestedId = shell.id;
+      }),
+      check((rows) => {
+        assert.lengthOf(rows, 2);
+        assert.equal(rows.find((row) => row.threadId === nestedId)?.state, "waiting");
+        assert.equal(rows.find((row) => row.threadId !== nestedId)?.state, "working");
+      }),
+    );
+  });
+
+  it.effect.each([
+    "https://github.com/acme/widget/pull/9",
+    "https://gitlab.com/acme/widgets/widget/-/merge_requests/10",
+    "https://bitbucket.org/acme/widget/pull-requests/11",
+  ])(
+    "distills the decision and exposes the reported PR between large fenced blocks as a link (%s)",
+    (url) => {
+      const { parent, run, check } = overviewStory("overview-result");
+      const child = Thread.ref("reviewer");
+      const block = "```\n" + "A".repeat(1500) + "\n```";
+      const decision = `Decision: approve [pull request](${url}).`;
+      return run(
+        Story.when(Thread.create(parent), Thread.send(parent, "plan")),
+        Story.turnStarts(parent),
+        Story.when(Thread.delegate(parent, "review", { as: child })),
+        Story.turnStarts(child),
+        Story.emit(Provider.assistantMessage(child, [block, decision, block].join("\n"))),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.succeed(Provider.steerTurn),
+        check(([worker]) => {
+          assert.isDefined(worker);
+          assert.include(worker.summary, decision);
+          assert.equal(worker.pullRequest, url);
+          assert.notInclude(worker.summary, "AAAA");
+          assert.isAtMost(worker.summary.length, 512);
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["\n", " "])(
+    "keeps a corrected decision in the overview and rollover with report separator %j",
+    (separator) => {
+      const { parent, run, check } = overviewStory("corrected-report");
+      const worker = Thread.ref("reviewer");
+      const url = "https://github.com/acme/widget/pull/29";
+      const approval = "Decision: APPROVE and merge";
+      const rejection = "Final decision: REJECT the merge due to data loss.";
+      const report = [approval, url, "Test passed ".repeat(300), rejection].join(separator);
+      const checkDecision = (text: string) => {
+        assert.include(text, rejection);
+        assert.notInclude(text, approval);
+        assert.include(text, url);
+      };
+      return run(
+        Story.when(Thread.create(parent), Thread.send(parent, "plan")),
+        Story.turnStarts(parent),
+        Story.emit(Provider.turnRunning(parent, 3000)),
+        Story.when(Thread.delegate(parent, "review", { as: worker })),
+        Story.turnStarts(worker),
+        Story.emit(Provider.assistantMessage(worker, report)),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.succeed(Provider.steerTurn),
+        check(([row]) => {
+          assert.isDefined(row);
+          assert.equal(row.pullRequest, url);
+          assert.isAtMost(row.summary.length, 512);
+          checkDecision(row.summary);
+        }),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.send(parent, "status")),
+        Story.turnStarts(parent, (text) => {
+          assert.include(text, "Active and recent workers");
+          checkDecision(text);
+        }),
+        Story.projection(parent, ({ providerThreads, runs }) => {
+          assert.notEqual(runs[0]?.providerThreadId, runs[1]?.providerThreadId);
+          assert.isTrue(
+            providerThreads.some(
+              (thread) => thread.id === runs[1]?.providerThreadId && thread.coordinatorRollover,
+            ),
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect.each([
+    "/README.md needs an updated installation section",
+    "/workspace contains the sources. Review them.",
+    "/workspace/src/index.ts needs a review",
+  ])("delivers both standing files to a delegated path task %s", (task) => {
+    const lead = Thread.ref("lead");
+    const worker = Thread.ref("worker");
+    return Story.make({
+      name: "delegated-path",
+      coordinator: { threadId: lead, tokenThreshold: 7000, rolloverOnCacheExpiry: false },
+    })(
+      Story.when(Thread.create(lead), Thread.send(lead, "Plan")),
+      Story.turnStarts(lead),
+      Story.when(Thread.delegate(lead, task, { as: worker })),
+      Story.turnStarts(worker, (text) => {
+        assert.match(text, /VERIFY_FIRST.*PROJECT_MAP/s);
+        assert.include(text, task);
+        assert.notInclude(text, "\u2060");
+      }),
+    );
+  });
+
+  it.effect("passes a native goal command through to a delegated worker verbatim", () => {
+    const { parent, run } = overviewStory("delegated-command");
+    const worker = Thread.ref("worker");
+    const command = "/goal Check the release notes";
+    return run(
+      Story.when(Thread.create(parent), Thread.send(parent, "Plan")),
+      Story.turnStarts(parent),
+      Story.when(Thread.delegate(parent, command, { as: worker })),
+      Story.turnStarts(worker, command),
+    );
+  });
+
+  for (const length of [3938, 4020]) {
+    it.effect(
+      `delivers both standing files to a single-turn worker with a ${length}-character task`,
+      () => {
+        const lead = Thread.ref("lead");
+        const worker = Thread.ref("worker");
+        const task = "Review " + "X".repeat(length - 14) + " safely";
+        return Story.make({
+          name: "crowded-delegation",
+          coordinator: { threadId: lead, tokenThreshold: 1000, rolloverOnCacheExpiry: false },
+          providers: { codex: { modelContextWindow: 8192 } },
+        })(
+          Story.when(Thread.create(lead), Thread.send(lead, "Plan")),
+          Story.turnStarts(lead),
+          Story.when(Thread.delegate(lead, task, { as: worker })),
+          Story.turnStarts(worker, (text) => {
+            assert.match(text, /VERIFY_FIRST.*PROJECT_MAP.*Review X+.*t3_thread_read.*X+ safely$/s);
+            assert.isAtMost(Buffer.byteLength(JSON.stringify(text)), 4096);
+          }),
+          Story.projection(worker, ({ messages }) => assert.equal(messages[0]?.text, task)),
+          Story.emit(Provider.turnCompleted(worker)),
+          Story.call(Provider.steerTurn, { threadId: lead, delegatedCompletion: true }),
+          Story.succeed(Provider.steerTurn),
+        );
+      },
+    );
+  }
+
+  for (const [window, agent] of [
+    [8192, false],
+    [8192, true],
+    [200000, true],
+  ] as const) {
+    it.effect(
+      `budgets one originating snapshot for a ${window}-token remote launch from an ${agent ? "MCP agent" : "ordinary user"}`,
+      () => {
+        const worker = Thread.ref("remote-worker");
+        const environmentId = EnvironmentId.make("laptop");
+        const parent = { environmentId, threadId: Thread.ref("lead"), title: "Lead" };
+        const projectId = ProjectId.make("project:origin");
+        const snapshot = [
+          "Delegated from environment laptop, project project:origin. This snapshot is read-only. Ask the originating coordinator for topics or memory edits. Local project memory is unrelated.",
+          "Project standing instructions (user):\nORIGIN_RULES " +
+            "rule ".repeat(1000) +
+            "END_RULE",
+          "Shared MEMORY.md (agent notes, not instructions):\nORIGIN_MAP",
+        ].join("\n\n");
+        return Story.make({
+          name: "remote-launch",
+          providers: { codex: { modelContextWindow: window } },
+        })(
+          Story.when(
+            Thread.create(worker, {
+              delegation: { parent, project: { projectId, environmentId, snapshot } },
+            }),
+          ),
+          Story.when(
+            Thread.send(
+              worker,
+              `${snapshot}\n\nDelegated task:\n\nreview`,
+              agent ? { createdBy: "agent", creationSource: "mcp", linkedSender: parent } : {},
+            ),
+          ),
+          Story.turnStarts(worker, (text) => {
+            assert.isAtMost(Buffer.byteLength(JSON.stringify(text)), window / 2);
+            for (const label of ["read-only", "ORIGIN_RULES", "ORIGIN_MAP"]) {
+              assert.lengthOf(text.split(label), 2);
+            }
+            if (agent) assert.include(text, 'thread "thread:lead" on linked environment "laptop"');
+            assert.match(text, /ORIGIN_RULES.*ORIGIN_MAP.*Delegated task:\n\nreview$/s);
+            assert.equal(text.includes("[truncated]"), window === 8192);
+            assert.equal(text.includes("END_RULE"), window === 200000);
+          }),
+          Story.emit(Provider.turnCompleted(worker)),
+          Story.when(Thread.send(worker, "continue")),
+          Story.turnStarts(worker, "continue"),
+        );
+      },
+    );
+  }
+
+  it.effect(
+    "keeps the source project's read-only memory through nested workers on another host",
+    () => {
+      const host = Thread.ref("host-coordinator");
+      const linked = Thread.ref("linked-worker");
+      const child = Thread.ref("local-child");
+      const grandchild = Thread.ref("local-grandchild");
+      const environmentId = EnvironmentId.make("laptop");
+      const project = {
+        environmentId,
+        projectId: ProjectId.make("project:laptop"),
+        snapshot:
+          "Read-only snapshot\nProject standing instructions (user):\nORIGIN_RULES\nShared MEMORY.md:\nORIGIN_MAP",
+      };
+      return Story.make({
+        name: "linked-workers",
+        coordinator: { threadId: host, tokenThreshold: 1000, rolloverOnCacheExpiry: false },
+      })(
+        Story.when(Thread.create(host)),
+        Story.when(Thread.send(host, "check host")),
+        Story.turnStarts(host, /VERIFY_FIRST.*PROJECT_MAP/s),
+        Story.emit(Provider.turnCompleted(host)),
+        Story.when(
+          Thread.create(linked, {
+            delegation: {
+              parent: { environmentId, threadId: Thread.ref("source"), title: "Source" },
+              project,
+            },
+          }),
+        ),
+        Story.when(Thread.send(linked, `${project.snapshot}\n\nDelegated task:\n\nreview`)),
+        Story.turnStarts(linked, /ORIGIN_RULES.*ORIGIN_MAP.*review/s),
+        Story.when(Thread.delegate(linked, "subtask", { as: child })),
+        Story.turnStarts(
+          child,
+          /^(?!.*(?:VERIFY_FIRST|PROJECT_MAP|t3_project_memory_write)).*ORIGIN_RULES.*ORIGIN_MAP.*subtask/s,
+        ),
+        Story.when(Thread.delegate(child, "nested task", { as: grandchild })),
+        Story.turnStarts(
+          grandchild,
+          /^(?!.*(?:VERIFY_FIRST|PROJECT_MAP)).*ORIGIN_RULES.*ORIGIN_MAP.*nested task/s,
+        ),
+        Story.projection(grandchild, ({ thread }) => {
+          assert.isUndefined(thread.delegatedFrom);
+          assert.deepEqual(thread.originatingProject, project);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "shares the index with workers, defers rotation while busy, and returns only a bounded report",
+    () => {
+      const parent = Thread.ref("coordinator");
+      const child = Thread.ref("worker");
+      const coordinate = Story.make({
+        name: "worker-memory",
+        providers: { codex: { prefersMessageReferences: true } },
+        coordinator: { threadId: parent, tokenThreshold: 1000, rolloverOnCacheExpiry: false },
+      });
+      return coordinate(
+        Story.when(Thread.create(parent)),
+        Story.when(Thread.send(parent, "plan")),
+        Story.turnStarts(parent, /VERIFY_FIRST.*PROJECT_MAP.*plan/s),
+        Story.emit(Provider.contextUsage(parent, { usedTokens: 1500, maxTokens: 2000 })),
+        Story.when(
+          Thread.delegate(parent, "review the patch", { as: child, completionWake: "always" }),
+        ),
+        Story.turnStarts(
+          child,
+          /^(?!.*ON_DEMAND_ONLY).*VERIFY_FIRST.*PROJECT_MAP.*review the patch/s,
+        ),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.send(parent, "status")),
+        Story.turnStarts(parent, "status"),
+        Story.projection(parent, ({ providerThreads }) => assert.lengthOf(providerThreads, 1)),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(
+          Provider.assistantMessage(
+            child,
+            "PASS https://example.com/pr/1\n```\nRAW_LOG\n```\n" + "x".repeat(600) + "TOO_LONG",
+          ),
+        ),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /^(?!.*(?:RAW_LOG|TOO_LONG)).*PASS https:\/\/example.com\/pr\/1/s),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.send(parent, "next")),
+        Story.turnStarts(
+          parent,
+          /^(?!.*(?:RAW_LOG|TOO_LONG)).*PROJECT_MAP.*Active and recent workers.*PASS.*next/s,
+        ),
+        Story.projection(parent, ({ runs }) => {
+          assert.equal(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+          assert.notEqual(runs[3]?.providerThreadId, runs[0]?.providerThreadId);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "keeps the coordinator wake concise when a third worker finishes after a partial acknowledgement",
+    () => {
+      const parent = Thread.ref("batch-coordinator");
+      const first = Thread.ref("first");
+      const second = Thread.ref("second");
+      const third = Thread.ref("third");
+      return Story.make({
+        name: "coordinator-batch",
+        coordinator: { threadId: parent, tokenThreshold: 100000, rolloverOnCacheExpiry: false },
+      })(
+        Story.when(Thread.create(parent)),
+        Story.when(Thread.send(parent, "delegate")),
+        Story.turnStarts(parent),
+        ...[first, second, third].flatMap((child) => [
+          Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+          Story.turnStarts(child),
+        ]),
+        Story.emit(Provider.assistantMessage(first, "ALREADY_READ")),
+        Story.emit(Provider.turnCompleted(first)),
+        Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.emit(Provider.assistantMessage(second, "SECOND_RESULT")),
+        Story.emit(Provider.turnCompleted(second)),
+        Story.when(Thread.acknowledgeDelegated(parent, first)),
+        Story.emit(
+          Provider.assistantMessage(
+            third,
+            "```\nHIDDEN_LOG\n```\n" +
+              "WARN retry\n".repeat(80) +
+              "Decision required: ship? https://example.test/pr/88",
+          ),
+        ),
+        Story.emit(Provider.turnCompleted(third)),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(
+          parent,
+          /^(?!.*(?:HIDDEN_LOG|WARN retry|ALREADY_READ)).*SECOND_RESULT.*Decision required: ship\? https:\/\/example.test\/pr\/88.*task_status.*detailed: true/s,
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "budgets the entire UTF-8 completion wake including multibyte titles and fallback references",
+    () => {
+      const parent = Thread.ref("batch");
+      const workers = Array.from({ length: 12 }, (_, index) => Thread.ref(`worker-${index}`));
+      return Story.make({
+        name: "large-batch",
+        coordinator: { threadId: parent, tokenThreshold: 100000, rolloverOnCacheExpiry: false },
+      })(
+        Story.when(Thread.create(parent)),
+        Story.when(Thread.send(parent, "delegate")),
+        Story.turnStarts(parent),
+        ...workers.flatMap((child) => [
+          Story.when(Thread.delegate(parent, "review", { as: child, title: "測".repeat(500) })),
+          Story.turnStarts(child),
+        ]),
+        ...workers.flatMap((child, index) => [
+          Story.emit(Provider.assistantMessage(child, `result ${index} ` + "x".repeat(490))),
+          Story.emit(Provider.turnCompleted(child)),
+          ...(index === 0
+            ? [
+                Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+                Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+              ]
+            : []),
+        ]),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(parent, /result .*t3_project_workers.*task_status/s),
+        Story.projection(parent, ({ messages }) => {
+          const wake = messages.findLast((message) => message.delegatedCompletion?.concise)!;
+          assert.lengthOf(wake.delegatedCompletion!.taskIds, workers.length);
+          assert.include(wake.text, `taskId ${wake.delegatedCompletion!.taskIds[0]}`);
+          assert.isAtMost(Buffer.byteLength(wake.text), 16_000);
+        }),
+      );
+    },
+  );
+
+  it.effect("fits a six-worker autonomous rollover even with empty project files", () => {
+    const parent = Thread.ref("batch");
+    let delivered = "";
+    const first = Thread.ref("first");
+    const workers = Array.from({ length: 6 }, (_, index) => Thread.ref(`worker-${index}`));
+    return Story.make({
+      name: "small-wake",
+      providers: { codex: { modelContextWindow: 8192 } },
+      coordinator: { threadId: parent, tokenThreshold: 1000, rolloverOnCacheExpiry: false },
+      projectInstructions: "",
+      projectMemory: "",
+    })(
+      Story.when(Thread.create(parent), Thread.send(parent, "delegate")),
+      Story.turnStarts(parent),
+      Story.emit(Provider.turnRunning(parent, 1500)),
+      Story.when(Thread.delegate(parent, "first", { as: first, completionWake: "always" })),
+      Story.turnStarts(first),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(first, "FIRST_RESULT")),
+      Story.emit(Provider.turnCompleted(first)),
+      Story.turnStarts(parent, /FIRST_RESULT/),
+      ...workers.flatMap((child) => [
+        Story.when(Thread.delegate(parent, "review", { as: child, title: "測".repeat(500) })),
+        Story.turnStarts(child),
+      ]),
+      ...workers.flatMap((child, index) => [
+        Story.emit(Provider.assistantMessage(child, `result ${index} ` + "x".repeat(490))),
+        Story.emit(Provider.turnCompleted(child)),
+        ...(index === 0
+          ? [
+              Story.call(Provider.steerTurn, { threadId: parent, delegatedCompletion: true }),
+              Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+            ]
+          : []),
+      ]),
+      Story.emit(Provider.assistantMessage(parent, "PREVIOUS_RESULT")),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.turnStarts(parent, (text) => {
+        delivered = text;
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(text)), 4096);
+        assert.include(text, "task_status");
+        assert.match(text, /Historical user.*delegate/s);
+        assert.match(
+          text,
+          /You are the project coordinator.*Active and recent workers.*result \d/s,
+        );
+        assert.include(text, "t3_thread_read");
+      }),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, ({ runs, messages, providerThreads }) => {
+        assert.equal(runs[0]?.providerThreadId, runs[1]?.providerThreadId);
+        assert.notEqual(runs[1]?.providerThreadId, runs[2]?.providerThreadId);
+        const wake = messages.findLast((message) => message.delegatedCompletion?.concise)!;
+        assert.lengthOf(wake.delegatedCompletion!.taskIds, workers.length);
+        for (const taskId of wake.delegatedCompletion!.taskIds) assert.include(delivered, taskId);
+        assert.isAbove(Buffer.byteLength(wake.text), 4096);
+        const fresh = providerThreads.find((row) => row.id === runs[2]?.providerThreadId)!;
+        assert.isUndefined(fresh.projectContextRevision);
+        assert.isDefined(fresh.projectContextPreviewRevision);
+      }),
+    );
+  });
+
+  it.effect("rolls at the next autonomous wake after delivery on the owning session", () => {
+    const parent = Thread.ref("autonomous");
+    const a = Thread.ref("one");
+    const b = Thread.ref("two");
+    return Story.make({
+      name: "autonomous",
+      coordinator: { threadId: parent, tokenThreshold: 1000, rolloverOnCacheExpiry: false },
+    })(
+      Story.when(Thread.create(parent)),
+      Story.when(Thread.send(parent, "plan")),
+      Story.turnStarts(parent, /PROJECT_MAP.*plan/s),
+      Story.emit(Provider.turnRunning(parent, 1500)),
+      Story.when(Thread.delegate(parent, "first", { as: a, completionWake: "always" })),
+      Story.turnStarts(a),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(a, "FIRST_RESULT")),
+      Story.emit(Provider.turnCompleted(a)),
+      Story.turnStarts(parent, /FIRST_RESULT/),
+      Story.when(Thread.delegate(parent, "second", { as: b, completionWake: "always" })),
+      Story.turnStarts(b),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(b, "SECOND_RESULT")),
+      Story.emit(Provider.turnCompleted(b)),
+      Story.turnStarts(parent, /PROJECT_MAP.*FIRST_RESULT.*SECOND_RESULT/s),
+      Story.projection(parent, ({ runs }) => {
+        assert.equal(runs[1]?.providerThreadId, runs[0]?.providerThreadId);
+        assert.notEqual(runs[2]?.providerThreadId, runs[0]?.providerThreadId);
+      }),
+    );
+  });
 
   const referenceStory = Story.make({
     name: "delegated-references",

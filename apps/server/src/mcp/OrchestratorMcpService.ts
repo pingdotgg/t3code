@@ -154,6 +154,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
+import { distill, workerPullRequest } from "../project/ProjectOverview.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -245,6 +246,7 @@ export interface OrchestratorMcpServiceShape {
   readonly taskStatus: (
     scope: McpInvocationScope,
     taskId: NodeId,
+    detailed?: boolean,
   ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
   readonly cancelTask: (
     scope: McpInvocationScope,
@@ -1097,6 +1099,7 @@ function threadBackgroundWork(
         ? {}
         : { description: backgroundTaskDescription(task.description) }),
       ...(task.awaited === undefined ? {} : { awaited: task.awaited }),
+      ...(task.needsUserAction ? { needsUserAction: true as const } : {}),
       ...(task.kind === "subagent" && task.childThreadId !== undefined
         ? { childThreadId: task.childThreadId }
         : {}),
@@ -2316,9 +2319,28 @@ const make = Effect.gen(function* () {
     waitTimedOut = false,
     acknowledgeTerminal = false,
     acknowledgementOperation = "task-status-acknowledge",
+    detailed = false,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     yield* requireCapability(scope);
-    const task = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
+    const { thread, subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
+      subagentIds: [taskId],
+    });
+    const present = Effect.fnUntraced(function* (result: OrchestratorMcpDelegateTaskResult) {
+      if (detailed || (!result.summary && !result.latestTerminalSummary)) return result;
+      const project = yield* projects.getShell(thread.projectId).pipe(
+        // The completion acknowledgement may already be committed, so a failed project read
+        // returns the result as stored instead of failing the delivery.
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      if (Option.getOrUndefined(project)?.coordinator?.threadId !== thread.id) return result;
+      return {
+        ...result,
+        summary: result.summary === null ? null : distill(result.summary),
+        latestTerminalSummary:
+          result.latestTerminalSummary == null ? null : distill(result.latestTerminalSummary),
+      };
+    });
+    const task = subagents.find(
       (candidate) =>
         candidate.id === taskId &&
         candidate.origin === "app_owned" &&
@@ -2328,7 +2350,7 @@ const make = Effect.gen(function* () {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
-      return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
+      return yield* present(yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal));
     }
     const childControls = yield* threadManagement
       .getThreadRecords(
@@ -2555,7 +2577,7 @@ const make = Effect.gen(function* () {
         );
     }
     if (resultRunIds.length > 0) observe?.("taskResultLookup", resultRecords.turnItems);
-    return response;
+    return yield* present(response);
   });
 
   /**
@@ -2629,18 +2651,25 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     acknowledgeTerminal: boolean,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+    const decision = task.result === null ? task.pendingDecision : undefined;
+    const approval =
+      decision?.kind && isApprovalRequestKind(decision.kind) && decision.runId
+        ? { requestId: decision.requestId, kind: decision.kind, runId: decision.runId }
+        : null;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
-      task.result === null
-        ? workingTaskStatus(
-            (yield* remoteDelegation.runStatus(scope, task)) ??
-              (task.status === "pending" ? "queued" : "running"),
-          )
-        : task.status === "completed" ||
-            task.status === "failed" ||
-            task.status === "cancelled" ||
-            task.status === "interrupted"
-          ? task.status
-          : "completed";
+      decision || task.pendingUserAction
+        ? "waiting"
+        : task.result === null
+          ? workingTaskStatus(
+              (yield* remoteDelegation.runStatus(scope, task)) ??
+                (task.status === "pending" ? "queued" : "running"),
+            )
+          : task.status === "completed" ||
+              task.status === "failed" ||
+              task.status === "cancelled" ||
+              task.status === "interrupted"
+            ? task.status
+            : "completed";
     const terminal = isTerminalTaskStatus(status);
     if (
       acknowledgeTerminal &&
@@ -2693,7 +2722,7 @@ const make = Effect.gen(function* () {
       model: task.model,
       executedModel: task.executedModel ?? null,
       options: task.modelSelection?.options ?? [],
-      summary: task.result,
+      summary: task.result ?? task.pendingUserAction ?? null,
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal
@@ -2702,8 +2731,10 @@ const make = Effect.gen(function* () {
       latestTerminalSummary: null,
       latestTerminalResultContextTransferId: null,
       // Its questions and approvals are answered in the environment it runs in.
-      hasPendingQuestion: false,
-      pendingApproval: null,
+      ...(decision ? { pendingDecision: decision } : {}),
+      hasPendingQuestion:
+        decision !== undefined && (decision.kind ?? "user_input") === "user_input",
+      pendingApproval: approval,
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
   });
@@ -3688,10 +3719,12 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
-    taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
-      const scope = yield* requireThreadScope(callerScope, "task_status");
-      return yield* readTask(scope, taskId, false, true);
-    }),
+    taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(
+      function* (callerScope, taskId, detailed) {
+        const scope = yield* requireThreadScope(callerScope, "task_status");
+        return yield* readTask(scope, taskId, false, true, undefined, detailed);
+      },
+    ),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
       const current = yield* readTask(scope, input.taskId);
@@ -4023,7 +4056,10 @@ const make = Effect.gen(function* () {
                     : { toolOverrides: parent.thread.toolOverrides }),
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
-                    : { linkOrigin: parent.thread.linkOrigin }),
+                    : {
+                        linkOrigin: parent.thread.linkOrigin,
+                        originatingProject: parent.thread.originatingProject,
+                      }),
                   launchedFrom: { threadId: scope.thread.threadId },
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
@@ -4572,7 +4608,20 @@ const make = Effect.gen(function* () {
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      const status = result.run === null ? "idle" : runOutcome(result.run);
+      // Links may change while the peer is waiting for a report.
+      const worker =
+        scope.questionCursor !== undefined && result.run?.status !== "queued"
+          ? yield* threadManagement
+              .getThreadShell(input.threadId)
+              .pipe(Effect.mapError(threadManagementFailure))
+          : null;
+      const pullRequest = worker ? workerPullRequest(worker) : undefined;
+      const status =
+        result.pendingUserAction || result.pendingDecisions?.length
+          ? "waiting"
+          : result.run === null
+            ? "idle"
+            : runOutcome(result.run);
       // A task's first run carries no task id; the child's untagged runs continue that task
       // until it has a result.
       const taskId =
@@ -4606,6 +4655,12 @@ const make = Effect.gen(function* () {
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
       return {
+        ...(pullRequest ? { pullRequest } : {}),
+        ...(result.pendingDecisions ? { pendingDecisions: result.pendingDecisions } : {}),
+        ...(result.pendingUserAction ? { pendingUserAction: result.pendingUserAction } : {}),
+        ...(result.pendingUserActionOwner
+          ? { pendingUserActionOwner: result.pendingUserActionOwner }
+          : {}),
         threadId: input.threadId,
         runId: result.run?.id ?? null,
         status,

@@ -29,6 +29,7 @@ import {
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
+import { RemoteActionOwner, RemoteDecision } from "./project.ts";
 import { PullRequestState } from "./pullRequest.ts";
 import {
   ThreadLinkedPullRequest,
@@ -204,23 +205,23 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:
-        "'shared' (default): parent checkout. 'worktree': new prepared checkout from the parent commit, for a separate checkout or PR per child. Uncommitted edits stay out.",
+        "'shared' uses parent checkout (default). 'worktree' starts at parent commit without uncommitted edits. Use for separate PRs.",
     }),
   ),
   mode: Schema.optional(
     Schema.Literals(["async", "wait"]).annotate({
       description:
-        "Default 'async'. 'wait' only if this turn needs the result. A question or approval ends the wait.",
+        "'async' by default. 'wait' only if needed now. Questions and approvals end waits.",
     }),
   ),
   timeoutMs: Schema.optional(Schema.Finite).annotate({
-    description: "Mode 'wait' only. At most 45 s. A timeout does not cancel the child.",
+    description: "'wait' only, up to 45 s. Timeout keeps child running.",
   }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   runtimeMode: Schema.optional(
     OrchestratorMcpRuntimeMode.annotate({
       description:
-        "Omit unless the user asks for a supervised child. Narrow modes pause for human approval, not read-only. Above yours is rejected.",
+        "Only for requested supervision. Narrow modes require approvals and allow edits. Cannot exceed yours.",
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
@@ -325,6 +326,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     description:
       "A question blocks the child and ends a wait. Answer via `t3_pending_request` on `childThreadId`, or the user does.",
   }),
+  pendingDecision: Schema.optional(RemoteDecision),
   pendingApproval: Schema.NullOr(
     Schema.Struct({ requestId: RuntimeRequestId, kind: ProviderRequestKind, runId: RunId }),
   ).annotate({
@@ -339,6 +341,7 @@ export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTa
 
 export const OrchestratorMcpTaskStatusInput = Schema.Struct({
   taskId: NodeId,
+  detailed: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpTaskStatusInput = typeof OrchestratorMcpTaskStatusInput.Type;
 
@@ -475,6 +478,7 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
   description: Schema.optional(TrimmedNonEmptyString),
   /** The agent waits on this command or monitor. Other kinds always hold the thread. */
   awaited: Schema.optional(Schema.Literal(true)),
+  needsUserAction: Schema.optional(Schema.Literal(true)),
   childThreadId: Schema.optional(ThreadId),
 });
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;
@@ -724,19 +728,22 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   untilDelegatedWorkSettled: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "Also wait for its delegated and background tasks and their completions to settle. `resultRun` then names the run with its final answer.",
+        "Wait through delegation and background work. resultRun identifies the final answer.",
     }),
   ),
   untilOutput: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "Also wait for the `output` the run was asked for, which a later turn may submit.",
+      description: "Wait for requested output even from a later turn.",
     }),
   ),
 });
 export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInput.Type;
 
 export const OrchestratorMcpThreadWaitResult = Schema.Struct({
+  pullRequest: Schema.optional(Schema.String),
+  pendingUserAction: Schema.optional(Schema.String.check(Schema.isMaxLength(240))),
+  pendingUserActionOwner: Schema.optional(RemoteActionOwner),
+  pendingDecisions: Schema.optional(Schema.Array(RemoteDecision)),
   pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),

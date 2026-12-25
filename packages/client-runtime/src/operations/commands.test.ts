@@ -44,7 +44,7 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { isLostTransportCause } from "../rpc/client.ts";
+import { isLostTransportCause, requestGuarded } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
@@ -58,6 +58,7 @@ import {
   resumeThreadQueue,
   startThreadTurn,
   stopThreadSession,
+  updateProject,
 } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
@@ -88,6 +89,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projectionRequests?: ThreadId[];
   readonly projectionInputs?: OrchestrationV2GetThreadProjectionInput[];
   readonly advertiseThreadStop?: boolean;
+  readonly projectCoordinator?: boolean;
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -136,6 +138,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
       environment: {
         capabilities: {
           repositoryIdentity: true,
+          ...(input.projectCoordinator ? { projectCoordinator: true } : {}),
           ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
         },
       },
@@ -159,6 +162,62 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
 });
 
 describe("V2 environment commands", () => {
+  it.effect("refuses unsupported project operations before sending to an older session", () =>
+    Effect.gen(function* () {
+      const projects: ProjectMutation[] = [];
+      const old = yield* makeSupervisor({ commands: [], projects });
+      const projectId = ProjectId.make("project:one");
+      const coordinator = {
+        threadId: v2ThreadId,
+        tokenThreshold: 1000,
+        rolloverOnCacheExpiry: false,
+      };
+      const worker = {
+        coordinatorId: coordinator.threadId,
+        threadId: ThreadId.make("worker"),
+        linked: true,
+      };
+      yield* Effect.gen(function* () {
+        const results = yield* Effect.all(
+          [
+            updateProject({ projectId, coordinator }),
+            updateProject({ projectId, coordinator: null }),
+            updateProject({ projectId, worker }),
+            requestGuarded(WS_METHODS.projectsReadMemory, { projectId, name: "MEMORY.md" }),
+            requestGuarded(WS_METHODS.projectsWriteMemory, {
+              projectId,
+              name: "MEMORY.md",
+              revision: null,
+              content: "draft",
+            }),
+            requestGuarded(WS_METHODS.projectsWorkers, { projectId }),
+          ],
+          { mode: "result" },
+        );
+        for (const result of results) {
+          expect(result).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "EnvironmentRpcUnavailableError" },
+          });
+        }
+        expect(projects).toHaveLength(0);
+        yield* updateProject({ projectId, title: "Still supported" });
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, old));
+      const current = yield* makeSupervisor({ commands: [], projects, projectCoordinator: true });
+      yield* updateProject({ projectId, coordinator }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, current),
+      );
+      yield* updateProject({ projectId, worker }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, current),
+      );
+      expect(projects).toMatchObject([
+        { title: "Still supported" },
+        { coordinator },
+        { type: "project.update", projectId, worker },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect("distinguishes sending a selected queued message from resuming queue order", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];

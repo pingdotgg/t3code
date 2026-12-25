@@ -41,6 +41,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { CoordinatorOverviewDialog } from "../settings/ProjectOverview";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -461,6 +462,9 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread && activeProject?.coordinator?.threadId === activeThreadId ? (
+        <CoordinatorOverviewDialog member={activeProject} />
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

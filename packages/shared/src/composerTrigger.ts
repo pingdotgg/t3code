@@ -1,5 +1,5 @@
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
-import { trimMessageText } from "./model.ts";
+import { SLASH_COMMAND_PATTERN, trimMessageText } from "./model.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
@@ -240,12 +240,16 @@ export function replaceTextRange(
   return { text: nextText, cursor: safeStart + replacement.length };
 }
 
+// These agy commands trigger even inside quoted prose. Other slash tokens may be literal paths.
+const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=(?:goal|swarm|teamwork)(?:\s|$))/giu;
+export const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
+
 /** A message that only invokes a slash command, such as `/context all`, not a path like `/src/a.ts`. */
 export function isSlashCommand(message: {
   readonly text: string;
-  readonly attachments: ReadonlyArray<unknown>;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
 }): boolean {
-  return message.attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim());
+  return !message.attachments?.length && SLASH_COMMAND_PATTERN.test(message.text.trimStart());
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */

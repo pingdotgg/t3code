@@ -662,7 +662,13 @@ export const layer: Layer.Layer<
               );
             }
           }
-          yield* eventSink.write({ events });
+          // Rolled-back turns no longer exist in the provider conversation, even when the native
+          // session keeps its id, so project context they received must be delivered again.
+          yield* eventSink.writeWithEffects({
+            events,
+            effects: [],
+            projectContextUpdate: { id: providerThread.id },
+          });
           return freshContext;
         }),
       );

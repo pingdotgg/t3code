@@ -12,11 +12,13 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -43,6 +45,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import * as ProjectOverview from "../project/ProjectOverview.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -60,6 +63,8 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
   makeDynamicToolItem,
   makeMessage,
+  makeNode,
+  nodeUpdatedEvent,
   makeProviderSession,
   makeProviderThread,
   makeRun,
@@ -152,6 +157,11 @@ it("stamps authoritative provenance on commands that create threads or messages"
       url: "https://github.com/acme/app/pull/42",
     },
     linkOrigin: { sessionId: "forged", label: "Somewhere else" },
+    originatingProject: {
+      environmentId: EnvironmentId.make("other"),
+      projectId: ProjectId.make("other"),
+      snapshot: "forged",
+    },
     delegatedFrom: {
       environmentId: EnvironmentId.make("environment:elsewhere"),
       threadId: ThreadId.make("thread:elsewhere"),
@@ -178,6 +188,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("reviewPullRequest");
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
+  expect(stamped).not.toHaveProperty("originatingProject");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
 });
@@ -562,8 +573,51 @@ it.effect(
       yield* TestClock.adjust("50 millis");
       expect(waiter.pollUnsafe()).toBeUndefined();
 
-      // Completing the delegated child (without finishing the unrelated queued run) resolves the wait.
-      const childRun = (yield* orchestrator.getThreadProjection(childId)).runs[0]!;
+      // Sign-in blocks the worker even while its foreground turn is running.
+      const child = yield* orchestrator.getThreadProjection(childId);
+      const childRun = child.runs[0]!;
+      const providerThread = child.providerThreads[0]!;
+      yield* eventSink.write({
+        events: [
+          providerThreadUpdatedEvent("wait:sign-in", {
+            ...providerThread,
+            pendingBackgroundTasks: [
+              {
+                kind: "command",
+                taskId: "auth",
+                description: "Complete sign-in",
+                awaited: true,
+                needsUserAction: true,
+                runId: childRun.id,
+              },
+            ],
+          }),
+          {
+            id: EventId.make("wait:child:running"),
+            type: "run.updated",
+            threadId: childId,
+            runId: childRun.id,
+            occurredAt: now,
+            payload: { ...childRun, status: "running", startedAt: now, completedAt: null },
+          },
+        ],
+      });
+      const { workers } = yield* ProjectOverview.workers(threads, projectId, parentId, {});
+      expect(workers).toMatchObject([
+        { threadId: childId, state: "waiting", summary: "Complete sign-in" },
+      ]);
+      const peer = yield* threads.waitForThread({
+        projectId,
+        threadId: childId,
+        runId: childRun.id,
+        timeoutMs: 60_000,
+        untilDelegatedWorkSettled: true,
+        questionCursor: ProjectOverview.decisionCursor([]),
+      });
+      expect(peer).toMatchObject({
+        pendingUserAction: "Complete sign-in",
+        pendingQuestionRequestIds: [],
+      });
       yield* eventSink.write({
         events: [
           {
@@ -572,8 +626,12 @@ it.effect(
             threadId: childId,
             runId: childRun.id,
             occurredAt: now,
-            payload: { ...childRun, status: "completed", completedAt: now },
+            payload: { ...childRun, status: "completed", startedAt: now, completedAt: now },
           },
+          providerThreadUpdatedEvent("wait:signed-in", {
+            ...providerThread,
+            pendingBackgroundTasks: [],
+          }),
           {
             id: EventId.make("wait:task:complete"),
             type: "subagent.updated",
@@ -600,8 +658,148 @@ it.effect(
       const waited = yield* Fiber.join(waiter);
       expect(waited.run?.id).toBe(firstRun.id);
       expect(waited.run?.status).toBe("completed");
+
+      const failed = {
+        ...subagent,
+        status: "failed" as const,
+        result: "Stopped at upload",
+        completedAt: now,
+        updatedAt: now,
+      };
+      const remote = {
+        ...failed,
+        id: NodeId.make("task:remote-failure"),
+        childThreadId: null,
+        remoteChild: {
+          environmentId: EnvironmentId.make("remote"),
+          threadId: ThreadId.make("thread:remote"),
+          label: "Remote",
+        },
+      };
+      const url = "https://example.test/owner/repo/pull/1";
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("wait:child:pr"),
+            type: "thread.metadata-updated",
+            threadId: childId,
+            occurredAt: now,
+            payload: {
+              ...child.thread,
+              linkedPullRequest: { projectId, repository: "owner/repo", number: 1, url },
+            },
+          },
+          ...[failed, remote].map((task) => ({
+            id: EventId.make(`wait:failed:${task.id}`),
+            type: "subagent.updated" as const,
+            threadId: parentId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: task,
+          })),
+        ],
+      });
+      const failures = (yield* ProjectOverview.workers(threads, projectId, parentId, {})).workers;
+      expect(failures).toHaveLength(2);
+      expect(failures.find((row) => row.taskId === subagent.id)).toMatchObject({
+        state: "failed",
+        pullRequest: url,
+      });
+      expect(failures.find((row) => row.taskId === remote.id)).toMatchObject({
+        state: "failed",
+        summary: failed.result,
+      });
+      const context = ProjectOverview.workerContext(failures);
+      for (const task of [failed, remote]) expect(context).toContain(`[failed] taskId=${task.id}`);
     }).pipe(Effect.provide(layer));
   },
+);
+
+it.effect.each(["command", "user_input"] as const)(
+  "exposes a pending %s after the foreground run ends to a linked worker wait",
+  (kind) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:worker"), now);
+      const run = makeRun(thread.id, RunId.make("foreground"), now);
+      const requestId = RuntimeRequestId.make("pending");
+      const node = makeNode(thread.id, NodeId.make("question"), now, {
+        kind: kind === "command" ? "approval_request" : "user_input_request",
+        status: "waiting",
+        completedAt: null,
+        runtimeRequestId: requestId,
+        runId: kind === "command" ? null : run.id,
+      });
+      const request = {
+        id: EventId.make("ask"),
+        type: "runtime-request.updated",
+        threadId: thread.id,
+        ...(node.runId ? { runId: node.runId } : {}),
+        occurredAt: now,
+        payload: {
+          id: requestId,
+          nodeId: node.id,
+          kind,
+          status: "pending",
+          nativeRequestRef: null,
+          providerTurnId: null,
+          createdAt: now,
+          resolvedAt: null,
+          responseCapability:
+            kind === "command"
+              ? { type: "live", providerSessionId: ProviderSessionId.make("background") }
+              : { type: "message" },
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("worker", thread),
+          runEvent("finished", "run.created", run),
+          nodeUpdatedEvent("request-node", node),
+          request,
+        ],
+      });
+      expect((yield* threads.getThreadShell(thread.id))?.pendingRuntimeRequest).toMatchObject({
+        id: requestId,
+        kind,
+        blocking: kind === "command",
+      });
+      const wait = (cursor: readonly string[]) =>
+        threads.waitForThread({
+          projectId: thread.projectId,
+          threadId: thread.id,
+          runId: run.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 15_000,
+          questionCursor: ProjectOverview.decisionCursor(cursor),
+        });
+      const remote = yield* wait([]);
+      expect(remote.pendingQuestionRequestIds).toEqual([requestId]);
+      expect(remote.pendingDecisions).toEqual([
+        {
+          requestId,
+          kind,
+          ...(node.runId ? { runId: node.runId } : {}),
+          preview: kind === "command" ? "Awaiting command approval" : "Awaiting an answer",
+        },
+      ]);
+      const following = yield* wait([requestId]).pipe(Effect.forkChild);
+      yield* TestClock.adjust(15_000);
+      expect(yield* Fiber.join(following)).toMatchObject({ timedOut: true });
+      yield* sink.write({
+        events: [
+          {
+            ...request,
+            id: EventId.make("resolved"),
+            payload: { ...request.payload, status: "resolved", resolvedAt: now },
+          },
+        ],
+      });
+      expect((yield* wait([requestId])).pendingQuestionRequestIds).toEqual([]);
+      expect((yield* wait([])).resultRun?.id).toBe(run.id);
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 /** A queued message that Send now moved into the running turn, and named waits on it. */

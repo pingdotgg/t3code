@@ -32,6 +32,7 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1260,6 +1261,7 @@ describe("AcpRegistryAdapter", () => {
       const expectedUsage = {
         usedTokens: 2_500,
         maxTokens: 10_000,
+        reportedAt: DateTime.formatIso(yield* DateTime.now),
         cost: { amount: 0.42, currency: "USD" },
       };
       assert.deepEqual(
@@ -2623,6 +2625,54 @@ describe("AcpRegistryAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
     );
   });
+
+  it.effect("keeps the reporting attempt and time when ACP republishes cached session usage", () =>
+    Effect.gen(function* () {
+      let first = true;
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "custom-acp-agent", commandArgs: ["--acp"] },
+        continuationEnabled: false,
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentInfo: { name: "custom-acp-agent", version: "1.0.0" },
+            agentCapabilities: {},
+          }),
+          onPrompt: Effect.fn("cachedUsage.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(ctrl, first ? u.usage(1_500, 4_000) : u.info("Later title"), u.chunk("ok"));
+            first = false;
+            return END_TURN;
+          }),
+        },
+      });
+      const { turn } = yield* reg.thread.turn("first");
+      const sample = {
+        usedTokens: 1_500,
+        maxTokens: 4_000,
+        reportedForAttemptId: turn.attemptId,
+        reportedAt: DateTime.formatIso(yield* DateTime.now),
+      };
+      const updates = () => reg.harness.eventsOf("provider_thread.updated");
+      const count = updates().length;
+      assert.deepEqual(updates().at(-1)?.providerThread.contextUsage, sample);
+      yield* TestClock.adjust("30 seconds");
+      yield* reg.thread.turn("next");
+      const later = updates()
+        .slice(count)
+        .map((e) => e.providerThread);
+      assert.isTrue(later.some((thread) => thread.nativeMetadata?.title === "Later title"));
+      for (const thread of later) assert.deepEqual(thread.contextUsage, sample);
+      yield* emit(reg.controller(), u.usage(5000, 8192));
+      const late = yield* reg.harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.contextUsage?.usedTokens === 5000,
+        "post-terminal usage",
+      );
+      assert.isTrue(late.sessionScoped);
+      assert.equal(late.providerThread.status, "idle");
+      assert.equal(late.providerThread.contextUsage?.maxTokens, 8192);
+    }).pipe(Effect.provide(layerTest)),
+  );
 
   it.effect(
     "records per-turn PromptResponse.usage for any local ACP agent without an allowlist",

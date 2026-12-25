@@ -9,7 +9,9 @@ import {
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
+import type { RemoteActionOwner, RemoteDecision } from "@t3tools/contracts/project";
 import type {
+  OrchestrationV2AppThread,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2Subagent,
 } from "@t3tools/contracts/orchestrationV2";
@@ -50,9 +52,13 @@ import {
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerConfig from "../config.ts";
+import { decisionCursor } from "../project/ProjectOverview.ts";
+import * as ProjectMemory from "../project/ProjectMemory.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
@@ -176,6 +182,8 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
@@ -282,6 +290,54 @@ const make = Effect.gen(function* () {
     return chosen.providerInstanceId;
   });
 
+  const descendsFromCoordinator = Effect.fn("RemoteDelegation.descendsFromCoordinator")(function* (
+    parent: OrchestrationV2AppThread,
+    coordinatorId: ThreadId,
+  ) {
+    let current: OrchestrationV2AppThread | null = parent;
+    const seen = new Set<ThreadId>();
+    while (
+      current &&
+      current.projectId === parent.projectId &&
+      !current.delegatedFrom &&
+      !current.linkOrigin &&
+      !seen.has(current.id)
+    ) {
+      if (current.id === coordinatorId)
+        return current.archivedAt === null && current.deletedAt === null;
+      const linked: boolean = yield* projectStore
+        .isLinkedWorker(parent.projectId, coordinatorId, current.id)
+        .pipe(
+          Effect.mapError(
+            () =>
+              // oxlint-disable-next-line t3code/require-error-cause -- MCP failures do not carry causes
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "Cannot resolve the project worker link.",
+              }),
+          ),
+        );
+      const next: ThreadId | null = linked
+        ? coordinatorId
+        : current.lineage.relationshipToParent === "subagent"
+          ? current.lineage.parentThreadId
+          : null;
+      if (next === null) break;
+      seen.add(current.id);
+      current = yield* projections.findThread(next).pipe(
+        Effect.mapError(
+          () =>
+            // oxlint-disable-next-line t3code/require-error-cause -- MCP failures do not carry causes
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "Cannot resolve the originating coordinator.",
+            }),
+        ),
+      );
+    }
+    return false;
+  });
+
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
       const parent = yield* threads
@@ -379,6 +435,58 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
+      // Bind the snapshot to the authenticated parent's own project. A linked worker
+      // cannot name another project here or forward its host's unrelated memory.
+      const inheritedProject = parent.thread.originatingProject;
+      const origin = inheritedProject
+        ? undefined
+        : yield* projects.getById(parent.thread.projectId).pipe(
+            Effect.map(Option.getOrUndefined),
+            Effect.mapError(
+              () =>
+                // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: "Cannot read the originating project.",
+                }),
+            ),
+          );
+      const share =
+        origin?.coordinator &&
+        (yield* descendsFromCoordinator(parent.thread, origin.coordinator.threadId));
+      const standing = share
+        ? yield* ProjectMemory.bootstrap(stateDir, parent.thread.projectId).pipe(
+            Effect.mapError(
+              () =>
+                // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: "Cannot load the originating project's shared memory.",
+                }),
+            ),
+          )
+        : "";
+      const source =
+        inheritedProject ??
+        (share
+          ? {
+              environmentId: hereId,
+              projectId: parent.thread.projectId,
+              snapshot: [
+                `Delegated from environment ${hereId}, project ${parent.thread.projectId}. This snapshot is read-only. Ask the originating coordinator for topics or memory edits. Local project memory is unrelated.`,
+                standing,
+              ]
+                .filter(Boolean)
+                .join("\n\n"),
+            }
+          : undefined);
+      const message = source ? `${source.snapshot}\n\nDelegated task:\n\n${task}` : task;
+      if (message.length > 120000)
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Task and originating project context exceed the linked thread limit. Shorten the task or standing instructions.",
+        });
       const launched = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
           projectId,
@@ -392,10 +500,19 @@ const make = Effect.gen(function* () {
             input.isolation === "worktree"
               ? { type: "worktree" as const, startFromOrigin: true }
               : { type: "root" as const },
-          message: task,
+          message,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
           delegatedFrom: {
+            ...(source
+              ? {
+                  origin: {
+                    environmentId: source.environmentId,
+                    projectId: source.projectId,
+                    length: source.snapshot.length,
+                  },
+                }
+              : {}),
             environmentId: hereId,
             threadId: parent.thread.id,
             title: parent.thread.title,
@@ -597,6 +714,7 @@ const make = Effect.gen(function* () {
     answer?: {
       readonly runId: RunId;
       readonly executedModel: string | undefined;
+      readonly pullRequest?: string | undefined;
     },
   ) {
     const attempt = yield* random.uuidV4();
@@ -610,7 +728,9 @@ const make = Effect.gen(function* () {
         result,
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
-        ...(answer === undefined ? {} : { remoteResultRunId: answer.runId }),
+        ...(answer === undefined
+          ? {}
+          : { remoteResultRunId: answer.runId, pullRequest: answer.pullRequest }),
         ...(answer?.executedModel === undefined ? {} : { executedModel: answer.executedModel }),
       })
       .pipe(
@@ -823,6 +943,7 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
     known: Set<RuntimeRequestId>,
     pending: readonly RuntimeRequestId[],
+    decisions: readonly RemoteDecision[] = [],
   ) {
     const prefix = remoteQuestionPrefix(taskId);
     for (const id of known) {
@@ -852,22 +973,32 @@ const make = Effect.gen(function* () {
         known.add(id);
         continue;
       }
+      const decision = decisions.find((candidate) => candidate.requestId === id);
+      const approval = decision?.kind && decision.kind !== "user_input";
+      const environmentId = decision?.environmentId ?? remote.environmentId;
+      const threadId = decision?.threadId ?? remote.threadId;
       yield* threads.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`server:${prefix}${id}`),
         threadId: parentThreadId,
         messageId: MessageId.make(`message:${prefix}${id}`),
-        text: remoteQuestionNotice(taskId, remote.environmentId, remote.threadId, id),
+        text: approval
+          ? `Delegated task ${taskId} needs ${decision.kind} approval from the user in ${environmentId}/${threadId} (request ${id}).`
+          : remoteQuestionNotice(taskId, environmentId, threadId, id),
         notification: {
           source: { kind: "delegated_task", taskIds: [taskId] },
           ...(task.runId === null ? {} : { sourceRunId: task.runId }),
           outcome: "updated",
-          summary: "Delegated task has a question",
+          summary: approval ? "Delegated task needs approval" : "Delegated task has a question",
           threads: [
             {
-              environmentId: remote.environmentId,
-              threadId: remote.threadId,
-              ...(remote.title === undefined ? {} : { title: remote.title }),
+              environmentId,
+              threadId,
+              ...(remote.title === undefined ||
+              threadId !== remote.threadId ||
+              environmentId !== remote.environmentId
+                ? {}
+                : { title: remote.title }),
             },
           ],
         },
@@ -1012,6 +1143,10 @@ const make = Effect.gen(function* () {
           Option.isSome(ended) ? Effect.succeed({ endedHere: true } as const) : Effect.never,
         ),
       );
+    // A consumed notification is absent from the recovery queue. The persisted
+    // decision still needs to be withdrawn if the peer answered while we were down.
+    const cursor = new Set(questions);
+    if (task.pendingDecision) cursor.add(task.pendingDecision.requestId);
     const pending = task.status === "pending";
     const waited = yield* forwarding
       .waitForThread(
@@ -1027,22 +1162,75 @@ const make = Effect.gen(function* () {
           // An older peer ignores this and reports the run alone.
           untilDelegatedWorkSettled: true,
         },
-        canonicalJsonDigest([...questions].toSorted()),
+        decisionCursor([...cursor].toSorted(), task.pendingUserAction, task.pendingUserActionOwner),
       )
       .pipe(Effect.raceFirst(endedHere));
     // The next look reads the result and stops it there.
     if ("endedHere" in waited) return false;
+    const updateWorker = Effect.fnUntraced(function* (
+      pendingDecision: RemoteDecision | null,
+      pendingUserAction?: string,
+      pendingUserActionOwner?: RemoteActionOwner,
+    ) {
+      yield* threads.dispatch({
+        type: "delegated_task.remote.start",
+        commandId: CommandId.make(`command:remote-decision:${taskId}:${yield* random.uuidV4()}`),
+        parentThreadId,
+        taskId,
+        pendingDecision,
+        pullRequest: waited.pullRequest,
+        pendingUserAction,
+        pendingUserActionOwner,
+      });
+    });
     if (waited.pendingQuestionRequestIds !== undefined) {
-      yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
+      const requestId = waited.pendingQuestionRequestIds[0];
+      const pendingDecision =
+        waited.pendingDecisions?.find((decision) => decision.kind !== "user_input") ??
+        waited.pendingDecisions?.[0] ??
+        (requestId
+          ? { requestId, kind: "user_input" as const, preview: "Awaiting an answer" }
+          : null);
+      if (
+        pendingDecision ||
+        task.pendingDecision ||
+        waited.pendingUserAction ||
+        task.pendingUserAction
+      ) {
+        yield* updateWorker(
+          pendingDecision,
+          waited.pendingUserAction,
+          waited.pendingUserActionOwner,
+        );
+      }
+      yield* syncQuestions(
+        parentThreadId,
+        taskId,
+        questions,
+        waited.pendingQuestionRequestIds,
+        waited.pendingDecisions,
+      );
+    } else if (waited.timedOut && !pending && waited.pullRequest !== remote.pullRequest) {
+      yield* updateWorker(
+        task.pendingDecision ?? null,
+        task.pendingUserAction,
+        task.pendingUserActionOwner,
+      );
     }
     if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
-      if (pending && waited.status !== "queued") {
+      if (
+        pending &&
+        waited.status !== "queued" &&
+        !waited.pendingQuestionRequestIds?.length &&
+        !waited.pendingUserAction
+      ) {
         yield* threads
           .dispatch({
             type: "delegated_task.remote.start",
             commandId: CommandId.make(`command:remote-task-start:${taskId}`),
             parentThreadId,
             taskId,
+            pullRequest: waited.pullRequest,
           })
           .pipe(
             // A result or a cancel recorded meanwhile ended it here first.
@@ -1123,7 +1311,7 @@ const make = Effect.gen(function* () {
           reply.text ?? noReply,
           "ran-out",
           undefined,
-          { runId, executedModel: reply.executedModel },
+          { runId, executedModel: reply.executedModel, pullRequest: waited.pullRequest },
         );
       }),
     );

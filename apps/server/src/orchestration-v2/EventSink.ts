@@ -1,5 +1,6 @@
 import {
   CommandId,
+  EventId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
@@ -13,13 +14,14 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  isProjectCoordinatorCandidate,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderGoal,
   OrchestrationV2ProviderThreadNativeMetadata,
   OrchestrationV2StoredEvent,
+  ProviderContextUsage,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
-import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -39,6 +41,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
+import type { ApplicationProjectEvent } from "@t3tools/contracts/applicationEvent";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
@@ -98,6 +101,12 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
       : [event.threadId],
   );
 
+// Only prompt settlement or an explicit retraction can change delivery on a native thread.
+type ProjectContextUpdate = Pick<
+  OrchestrationV2ProviderThread,
+  "id" | "projectContextRevision" | "projectContextPreviewRevision"
+>;
+
 type EffectCancellation = Omit<
   Parameters<EffectOutbox.EffectOutboxV2Shape["cancelUnsettled"]>[0],
   "threadId"
@@ -148,6 +157,7 @@ export interface EventSinkV2Shape {
     readonly updateDelegatedCompletionOnly?: boolean;
     /** Each provider-thread.updated keeps the stored row's contextUsage. */
     readonly keepStoredContextUsage?: boolean;
+    readonly projectContextUpdate?: ProjectContextUpdate | undefined;
     readonly unlessNativeThreadOwned?: Pick<
       OrchestrationV2ProviderThread,
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
@@ -180,6 +190,7 @@ export interface EventSinkV2Shape {
     readonly loadedFromBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
     /** Like writeWithEffects' keepStoredContextUsage. */
     readonly keepStoredContextUsage?: boolean;
+    readonly projectContextUpdate?: ProjectContextUpdate | undefined;
   }) => Effect.Effect<
     {
       readonly committed: boolean;
@@ -421,12 +432,20 @@ const layerBase: Layer.Layer<
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
-      outcomes: ReadonlyArray<RunOutcome>,
+      {
+        runs,
+        projects,
+      }: { runs: ReadonlyArray<RunOutcome>; projects: ReadonlyArray<ApplicationProjectEvent> } = {
+        runs: [],
+        projects: [],
+      },
     ) =>
       runOutcomes
-        .record(outcomes)
+        .record(runs)
         .pipe(
-          Effect.andThen(eventStore.publishCommitted(events)),
+          Effect.andThen(
+            eventStore.publishCommitted(projects.length ? [...events, ...projects] : events),
+          ),
           Effect.andThen(publishLiveEvents(events)),
         );
 
@@ -562,7 +581,7 @@ const layerBase: Layer.Layer<
     // session-scoped, so it is stored while the run's own older snapshots of the thread are
     // still queued. A run's snapshot never replaces usage stored from a newer report.
     const decodeStoredContextUsage = Schema.decodeUnknownEffect(
-      Schema.fromJsonString(ThreadTokenUsageSnapshot),
+      Schema.fromJsonString(ProviderContextUsage),
     );
     const decodeStoredDeliveredInstructions = Schema.decodeUnknownEffect(
       Schema.fromJsonString(
@@ -570,20 +589,28 @@ const layerBase: Layer.Layer<
       ),
     );
     // The enclosing write span already traces this projection bookkeeping.
-    const keepNewerContextUsage = Effect.fnUntraced(function* (
+    const mergeProviderThread = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
       keepStored: boolean,
+      projectContextUpdate?: ProjectContextUpdate,
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
-      if (event.type !== "provider-thread.updated" || (!keepStored && event.runId == null)) {
-        return event;
-      }
+      if (event.type !== "provider-thread.updated") return event;
+      const incoming = event.payload.contextUsage;
       const rows = yield* sql<{
+        readonly revision: string | null;
+        readonly preview: string | null;
         readonly context_usage: string | null;
+        readonly reported_at: string | null;
+        readonly native_id: string | null;
         readonly delivered_instructions: string | null;
         readonly updated_at: string | null;
       }>`
         SELECT
+          json_extract(payload_json, '$.projectContextRevision') AS revision,
+          json_extract(payload_json, '$.projectContextPreviewRevision') AS preview,
           json_extract(payload_json, '$.contextUsage') AS context_usage,
+          json_extract(payload_json, '$.contextUsage.reportedAt') AS reported_at,
+          json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id,
           json_extract(payload_json, '$.nativeMetadata.deliveredInstructions')
             AS delivered_instructions,
           json_extract(payload_json, '$.updatedAt') AS updated_at
@@ -592,13 +619,39 @@ const layerBase: Layer.Layer<
         LIMIT 1
       `;
       const stored = rows[0];
-      if (stored === undefined) return event;
+      // An adapter can publish its cached copy even after settlement. Merge before append
+      // so subscribers, replay and the projection all see the same accepted revision pair.
+      const sameNative =
+        stored?.native_id != null && stored.native_id === event.payload.nativeThreadRef?.nativeId;
+      const { projectContextRevision, projectContextPreviewRevision } =
+        projectContextUpdate?.id === event.payload.id
+          ? projectContextUpdate
+          : {
+              projectContextRevision: sameNative ? (stored.revision ?? undefined) : undefined,
+              projectContextPreviewRevision: sameNative ? (stored.preview ?? undefined) : undefined,
+            };
+      if (
+        event.payload.projectContextRevision !== projectContextRevision ||
+        event.payload.projectContextPreviewRevision !== projectContextPreviewRevision
+      ) {
+        event = {
+          ...event,
+          payload: { ...event.payload, projectContextRevision, projectContextPreviewRevision },
+        };
+      }
+      if (stored === undefined || (!keepStored && event.runId == null && !incoming)) return event;
       const storedUpdatedAt =
         stored.updated_at === null ? null : DateTime.makeUnsafe(stored.updated_at);
       const olderSnapshot =
+        event.runId != null &&
         storedUpdatedAt !== null &&
         DateTime.isGreaterThan(storedUpdatedAt, event.payload.updatedAt);
-      if (!keepStored && !olderSnapshot) return event;
+      const staleReport =
+        incoming != null &&
+        stored.reported_at !== null &&
+        stored.native_id === (event.payload.nativeThreadRef?.nativeId ?? null) &&
+        (!incoming.reportedAt || Date.parse(incoming.reportedAt) < Date.parse(stored.reported_at));
+      if (!keepStored && !olderSnapshot && !staleReport) return event;
       const contextUsage =
         stored.context_usage === null
           ? null
@@ -694,6 +747,7 @@ const layerBase: Layer.Layer<
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
+      projectContextUpdate?: ProjectContextUpdate,
     ) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
@@ -706,9 +760,10 @@ const layerBase: Layer.Layer<
         events,
         (input) =>
           Effect.gen(function* (): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
-            const event = yield* keepNewerContextUsage(
+            const event = yield* mergeProviderThread(
               yield* keepRecordedAnswer(input),
               keepStoredContextUsage,
+              projectContextUpdate,
             );
             if (event.type !== "turn-item.updated") return event;
             const payload = yield* turnItemPositions.normalize(
@@ -726,8 +781,40 @@ const layerBase: Layer.Layer<
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
         yield* projectionStore.applyStoredEvents(storedEvents);
-        // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
-        return yield* runOutcomes.prepare(storedEvents);
+        // A restored conversation must be linked again explicitly. Append the unlink
+        // in the thread transaction so project subscribers replay the same decision.
+        const projects: ApplicationProjectEvent[] = [];
+        for (const { event } of storedEvents) {
+          if (
+            event.type !== "thread.archived" &&
+            event.type !== "thread.deleted" &&
+            event.type !== "thread.metadata-updated"
+          )
+            continue;
+          const owners = yield* sql<{ project_id: ProjectId }>`
+            SELECT project_id FROM projection_projects WHERE coordinator_json IS NOT NULL
+              AND json_extract(coordinator_json, '$.threadId') = ${event.threadId}
+              AND deleted_at IS NULL
+              ${event.type === "thread.metadata-updated" ? sql`AND project_id <> ${event.payload.projectId}` : sql``}`;
+          for (const { project_id: projectId } of owners) {
+            const updatedAt = DateTime.formatIso(event.occurredAt);
+            const unlink = yield* eventStore.appendProjectEvent({
+              type: "project.meta-updated",
+              aggregateId: projectId,
+              aggregateKind: "project",
+              eventId: EventId.make(`unlink:${event.id}:${projectId}`),
+              occurredAt: updatedAt,
+              commandId: null,
+              metadata: {},
+              causationEventId: event.id,
+              correlationId: null,
+              payload: { projectId, coordinator: null, updatedAt },
+            });
+            yield* projectStore.apply(unlink);
+            projects.push(unlink);
+          }
+        }
+        return { runs: yield* runOutcomes.prepare(storedEvents), projects };
       });
 
     // The enclosing write or commit span already traces this per-event projection merge.
@@ -826,7 +913,7 @@ const layerBase: Layer.Layer<
           ),
         (events: ReadonlyArray<ProgressResult>) => {
           const committed = events.filter((event) => event !== undefined && "sequence" in event);
-          return committed.length > 0 ? publishStoredEvents(committed, []) : Effect.void;
+          return committed.length > 0 ? publishStoredEvents(committed) : Effect.void;
         },
       );
 
@@ -931,9 +1018,9 @@ const layerBase: Layer.Layer<
             input.events.length === 1 &&
             (yield* projectionStore.isNodeStored(event.payload))
           )
-            return { committed: [], outcomes: [] };
+            return { committed: [], outcomes: undefined };
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
-            return { committed: [], outcomes: [] };
+            return { committed: [], outcomes: undefined };
           }
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
@@ -951,7 +1038,7 @@ const layerBase: Layer.Layer<
                 ) = ${imported.nativeThreadRef.nativeId}
               LIMIT 1
             `;
-            if (owners.length > 0) return { committed: [], outcomes: [] };
+            if (owners.length > 0) return { committed: [], outcomes: undefined };
           }
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
@@ -964,6 +1051,7 @@ const layerBase: Layer.Layer<
               : events,
             input.moveTurnItemToEnd,
             input.keepStoredContextUsage,
+            input.projectContextUpdate,
           );
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -1070,6 +1158,7 @@ const layerBase: Layer.Layer<
                 : events,
               undefined,
               input.keepStoredContextUsage,
+              input.projectContextUpdate,
             );
             const storedEvents = yield* eventStore.append({
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -1501,6 +1590,31 @@ const layerBase: Layer.Layer<
           };
           if (!(yield* commandReceipts.insertIfAbsent(reserved))) {
             return { receipt: yield* existingProjectReceipt(input.commandId), event: undefined };
+          }
+          if (input.event.type === "project.meta-updated" && input.event.payload.worker) {
+            const worker = input.event.payload.worker;
+            const project = yield* projectStore.get(input.projectId);
+            if (Option.getOrUndefined(project)?.coordinator?.threadId !== worker.coordinatorId)
+              return yield* Effect.fail("The project coordinator changed.");
+            if (!worker.environmentId) {
+              const thread = yield* projectionStore.findThread(worker.threadId);
+              if (
+                !thread ||
+                thread.deletedAt !== null ||
+                thread.projectId !== input.projectId ||
+                (worker.linked && thread.archivedAt !== null)
+              )
+                return yield* Effect.fail("The worker is no longer available in this project.");
+            }
+          }
+          if (input.event.type === "project.meta-updated" && input.event.payload.coordinator) {
+            const owner = yield* projectionStore.findThread(
+              input.event.payload.coordinator.threadId,
+            );
+            if (!owner || !isProjectCoordinatorCandidate(owner, input.projectId))
+              return yield* Effect.fail(
+                "Coordinator conversation is no longer active in this project.",
+              );
           }
           const event = yield* eventStore.appendProjectEvent(input.event);
           yield* projectStore.apply(event);

@@ -540,7 +540,17 @@ import {
   SourceControlSignInResult,
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
-import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  Project,
+  ProjectContextError,
+  ProjectMemoryFile,
+  ProjectMemoryRead,
+  ProjectMemoryWrite,
+  ProjectMutation,
+  ProjectMutationError,
+  ProjectWorkersQuery,
+  ProjectWorkerPage,
+} from "./project.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -550,6 +560,9 @@ export const WS_METHODS = {
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
   projectsMutate: "projects.mutate",
+  projectsReadMemory: "projects.readMemory",
+  projectsWriteMemory: "projects.writeMemory",
+  projectsWorkers: "projects.workers",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
@@ -1868,6 +1881,28 @@ const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
 });
 
+const projectContextError = Schema.Union([ProjectContextError, EnvironmentAuthorizationError]);
+const WsProjectsReadMemoryRpc = Rpc.make(WS_METHODS.projectsReadMemory, {
+  payload: ProjectMemoryRead,
+  success: ProjectMemoryFile,
+  error: projectContextError,
+});
+const WsProjectsWriteMemoryRpc = Rpc.make(WS_METHODS.projectsWriteMemory, {
+  payload: ProjectMemoryWrite,
+  success: ProjectMemoryFile,
+  error: projectContextError,
+});
+const WsProjectsWorkersRpc = Rpc.make(WS_METHODS.projectsWorkers, {
+  payload: Schema.Struct({
+    projectId: ProjectId,
+    coordinatorId: Schema.optional(ThreadId),
+    candidates: Schema.optional(Schema.Boolean),
+    ...ProjectWorkersQuery.fields,
+  }),
+  success: ProjectWorkerPage,
+  error: projectContextError,
+});
+
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   payload: ProjectMutation,
   success: Project,
@@ -2975,6 +3010,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
+  WsProjectsReadMemoryRpc,
+  WsProjectsWriteMemoryRpc,
+  WsProjectsWorkersRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
   WsWorkspaceListFoldersRpc,

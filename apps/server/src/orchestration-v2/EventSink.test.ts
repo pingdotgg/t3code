@@ -261,6 +261,30 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     yield* reportLast.report;
     assert.equal((yield* reportLast.stored)?.contextUsage?.usedTokens, 22_521);
 
+    const sample = { usedTokens: 100, reportedAt: DateTime.formatIso(at(10)) };
+    const current = runTurn("current");
+    for (const [index, contextUsage] of [
+      sample,
+      { usedTokens: 1500, reportedAt: DateTime.formatIso(at(5)) },
+      { usedTokens: 1500 },
+    ].entries()) {
+      yield* sink.write({
+        events: [
+          providerThreadUpdate(
+            `usage-${index}`,
+            {
+              ...providerThread,
+              id: ProviderThreadId.make("current"),
+              contextUsage,
+              updatedAt: at(10 + index),
+            },
+            index !== 1,
+          ),
+        ],
+      });
+      assert.equal((yield* current.stored)?.contextUsage?.usedTokens, 100);
+    }
+
     // A compaction resets usage in the closing snapshot, in the same tick as the run's last update.
     const compacted = runTurn("compacted");
     yield* compacted.closing;
@@ -280,6 +304,64 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     });
     yield* compacted.settle;
     assert.isUndefined((yield* compacted.stored)?.contextUsage?.usedTokens);
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect("stale provider metadata cannot restore a superseded delivery or erase a preview", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("delivery");
+    const id = ProviderThreadId.make("provider-delivery");
+    const nativeThreadRef = {
+      driver: TEST_PROVIDER_DRIVER,
+      nativeId: "first",
+      strength: "strong",
+    } as const;
+    const thread = makeProviderThread(threadId, id, now, { nativeThreadRef });
+    yield* sink.writeWithEffects({
+      events: [
+        threadCreatedEvent("created", makeThread(threadId, now)),
+        providerThreadUpdatedEvent("accepted", thread),
+      ],
+      projectContextUpdate: { id, projectContextRevision: "old" },
+      effects: [],
+    });
+    const read = projections
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(Effect.map(({ providerThreads }) => providerThreads[0]!));
+    const cached = yield* read;
+    assert.equal(cached.projectContextRevision, "old");
+    yield* sink.writeWithEffects({
+      events: [providerThreadUpdatedEvent("preview", cached)],
+      projectContextUpdate: { id, projectContextPreviewRevision: "instructions:new" },
+      effects: [],
+    });
+    const [written] = yield* sink.write({
+      events: [
+        providerThreadUpdatedEvent("metadata", { ...cached, nativeMetadata: { title: "late" } }),
+      ],
+    });
+    if (written?.event.type !== "provider-thread.updated") {
+      assert.fail(`Expected provider-thread.updated, got ${written?.event.type}`);
+    }
+    for (const updated of [written.event.payload, yield* read]) {
+      assert.deepEqual(updated.nativeMetadata, { title: "late" });
+      assert.isUndefined(updated.projectContextRevision);
+      assert.equal(updated.projectContextPreviewRevision, "instructions:new");
+    }
+    yield* sink.write({
+      events: [
+        providerThreadUpdatedEvent("fresh", {
+          ...cached,
+          nativeThreadRef: { ...nativeThreadRef, nativeId: "fresh" },
+        }),
+      ],
+    });
+    const fresh = yield* read;
+    assert.isUndefined(fresh.projectContextRevision);
+    assert.isUndefined(fresh.projectContextPreviewRevision);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 

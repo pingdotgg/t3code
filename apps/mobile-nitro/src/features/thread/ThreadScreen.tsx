@@ -1,3 +1,4 @@
+import { supportsProjectCoordinator } from "@t3tools/client-runtime/state/projects";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -703,6 +704,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);
   }, [canUseInspectorColumn, navigation, threadRef, toggleInspectorMode]);
+  const supportsCoordinator = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    supportsProjectCoordinator,
+  );
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.availableEditors.includes("devin") === true,
@@ -794,6 +799,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
     ...activityMenuItems,
+    ...(supportsCoordinator && project?.coordinator?.threadId === threadId
+      ? [
+          {
+            id: "project-overview",
+            title: m(msg("Project overview")),
+            icon: "list.bullet",
+            onPress: () =>
+              navigation.push("CoordinatorOverview", { environmentId, projectId: project.id }),
+          },
+        ]
+      : []),
     ...(hasDevin && editorCwd !== null
       ? [
           {

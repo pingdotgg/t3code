@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
   withMessageSenderNote,
@@ -12,6 +13,7 @@ import {
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
 const HANDOFF_BYTE_CAP = 64_000;
@@ -20,27 +22,45 @@ export const handoffTokenCapConfig = Config.Int("T3CODE_CONTEXT_HANDOFF_TOKEN_CA
   Config.map((value) => Math.max(1_024, Math.min(HANDOFF_BYTE_CAP, value))),
 );
 
-// Only accepted roots with matching native identity count; row reuse must not revive old usage.
+// The thread's updatedAt also advances on starts and stops. Only a provider
+// usage report can supersede the measurement from this root attempt.
+export function contextUsageForTurn(
+  turn: OrchestrationV2ProviderTurn,
+  snapshot: OrchestrationV2ProviderThread["contextUsage"],
+) {
+  const usage = turn.tokenUsage;
+  if (
+    snapshot?.reportedAt &&
+    snapshot.reportedForAttemptId === turn.runAttemptId &&
+    (turn.startedAt === null ||
+      Date.parse(snapshot.reportedAt) >= DateTime.toEpochMillis(turn.startedAt)) &&
+    (!usage || Date.parse(snapshot.reportedAt) > Date.parse(usage.updatedAt))
+  )
+    return snapshot;
+  return usage
+    ? {
+        usedTokens: usage.usedTokens,
+        ...(usage.maxTokens != null && usage.maxTokens > 0 ? { maxTokens: usage.maxTokens } : {}),
+      }
+    : undefined;
+}
+
+// Select the turn before looking for usage. Missing telemetry on the newest
+// accepted root is not permission to reuse an older turn's cache expiry.
 export function latestNativeContextUsage(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts" | "runs">,
   providerThread: OrchestrationV2ProviderThread,
 ) {
   const nativeId = providerThread.nativeThreadRef?.nativeId;
-  if (nativeId === undefined) return undefined;
+  if (nativeId == null) return undefined;
   const attempts = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
   const runs = new Map(projection.runs.map((run) => [run.id, run]));
-  let latest:
-    | {
-        usage: ThreadTokenUsageSnapshot;
-        modelSelection: ModelSelection;
-        reportedAt: string;
-      }
-    | undefined;
+  let latest: { turn: OrchestrationV2ProviderTurn; modelSelection: ModelSelection } | undefined;
   for (const turn of projection.providerTurns) {
     if (
       turn.providerThreadId !== providerThread.id ||
       turn.runAttemptId === null ||
-      !turn.tokenUsage
+      (latest && latest.turn.ordinal >= turn.ordinal)
     )
       continue;
     const attempt = attempts.get(turn.runAttemptId);
@@ -54,21 +74,15 @@ export function latestNativeContextUsage(
     if (
       !run ||
       run.status === "rolled_back" ||
-      (latest && latest.reportedAt >= turn.tokenUsage.updatedAt)
+      run.activeAttemptId !== attempt.id ||
+      turn.promptDropped
     )
       continue;
-    latest = {
-      usage: {
-        usedTokens: turn.tokenUsage.usedTokens,
-        ...(turn.tokenUsage.maxTokens != null && turn.tokenUsage.maxTokens > 0
-          ? { maxTokens: turn.tokenUsage.maxTokens }
-          : {}),
-      },
-      modelSelection: run.modelSelection,
-      reportedAt: turn.tokenUsage.updatedAt,
-    };
+    latest = { turn, modelSelection: run.modelSelection };
   }
-  return latest;
+  if (!latest) return undefined;
+  const usage = contextUsageForTurn(latest.turn, providerThread.contextUsage);
+  return usage ? { usage, modelSelection: latest.modelSelection } : undefined;
 }
 
 /** Native occupancy survives selection changes; the previous model window and compaction threshold do not. */
@@ -112,8 +126,7 @@ export function handoffByteCap(tokenCap: number): number {
 }
 
 // One UTF-8 byte per remaining token keeps the native context window reservation pessimistic.
-export function handoffBudget(input: {
-  readonly tokenCap: number;
+export function handoffSpace(input: {
   readonly userText: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -121,9 +134,11 @@ export function handoffBudget(input: {
   readonly modelContextWindow?: number | undefined;
 }): number {
   const usage = input.providerThread.contextUsage;
+  // Rollover inherits the model limit, never the old session's occupancy or cache state.
+  const reportedWindow = usage?.maxTokens ?? input.providerThread.rolloverContextWindow;
   const window = Math.min(
-    input.modelContextWindow ?? usage?.maxTokens ?? 128_000,
-    usage?.maxTokens ?? Infinity,
+    input.modelContextWindow ?? reportedWindow ?? 128_000,
+    reportedWindow ?? Infinity,
     usage?.autoCompactThreshold ?? Infinity,
   );
   const native = usage?.usedTokens ?? input.nativeContextEstimate;
@@ -135,10 +150,13 @@ export function handoffBudget(input: {
     Math.max(16_000, usage == null ? Math.ceil(window / 4) : 0),
     Math.ceil(window / 2),
   );
-  return Math.max(
-    0,
-    Math.min(handoffByteCap(input.tokenCap), window - native - current - workReserve),
-  );
+  return Math.max(0, window - native - current - workReserve);
+}
+
+export function handoffBudget(
+  input: Parameters<typeof handoffSpace>[0] & { readonly tokenCap: number },
+): number {
+  return Math.min(handoffByteCap(input.tokenCap), handoffSpace(input));
 }
 
 export const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;

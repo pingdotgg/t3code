@@ -18,10 +18,8 @@ interface LockEntry {
 /**
  * Not reentrant: taking a key while already holding it deadlocks.
  */
-export const make = Effect.fn("KeyedLock.make")(function* <Key>(): Effect.fn.Return<
-  KeyedLock<Key>
-> {
-  const locks = yield* Effect.sync(() => new Map<Key, LockEntry>());
+export function makeUnsafe<Key>(): KeyedLock<Key> {
+  const locks = new Map<Key, LockEntry>();
 
   const acquire = (key: Key) =>
     Effect.flatMap(Semaphore.make(1), (candidate) =>
@@ -52,7 +50,11 @@ export const make = Effect.fn("KeyedLock.make")(function* <Key>(): Effect.fn.Ret
         () => release(key),
       ),
     activeKeys: Effect.sync(() => Array.from(locks.keys())),
-  } satisfies KeyedLock<Key>;
+  };
+}
+
+export const make = Effect.fn("KeyedLock.make")(function* <Key>() {
+  return yield* Effect.sync(makeUnsafe<Key>);
 });
 
 export interface KeyedRunner<Key> {

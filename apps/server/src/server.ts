@@ -749,7 +749,7 @@ const layerBackgroundCompactionWorker = Layer.effectDiscard(
     const service = yield* BackgroundCompactionService.make;
     yield* service.start(orchestrator.streamReactorEvents("withTurnItems"));
   }),
-).pipe(Layer.provide(ProjectionStoreV2.layer));
+).pipe(Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(
   ThreadPullRequestService.make.pipe(Effect.flatMap((service) => service.start())),
@@ -1090,7 +1090,11 @@ const layerMakeRoutes = Layer.mergeAll(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
   // delegate_task to a linked environment, from /mcp and the follower above.
-  Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+  Layer.provide(
+    RemoteDelegation.layer.pipe(
+      Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
+    ),
+  ),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
   // Moving a thread to a linked environment, from Settings, menus and agents,

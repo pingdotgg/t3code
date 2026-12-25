@@ -145,6 +145,7 @@ const makeTestLayer = () => {
               branch: null,
               worktreePath: null,
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+              ...(input.originatingProject ? { originatingProject: input.originatingProject } : {}),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
@@ -387,8 +388,32 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         threadId: "thread:laptop-parent",
         title: "Laptop parent",
       };
-      const task = yield* launch(laptop, "Delegated from the laptop", { delegatedFrom });
+      const snapshot = "Originating instructions and memory";
+      const source = { environmentId: delegatedFrom.environmentId, projectId: "project:laptop" };
+      const task = yield* launch(laptop, "Delegated from the laptop", {
+        delegatedFrom: { ...delegatedFrom, origin: { ...source, length: snapshot.length } },
+        message: snapshot + "\n\nDelegated task:\n\nInvestigate",
+      });
+      assert.deepEqual((yield* projections.getThreadRecords(task, [])).thread.originatingProject, {
+        ...source,
+        snapshot,
+      });
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
+      const asWorker = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
+        environmentId: boxEnvironmentId,
+        requestNamespace: "session:worker",
+        thread: { threadId, providerSessionId: "session", providerInstanceId: instanceId },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      });
+      const nested = yield* launch(asWorker(task), "Locally launched child");
+      const childThread = (yield* projections.getThreadRecords(nested, [])).thread;
+      assert.isUndefined(childThread.delegatedFrom);
+      assert.deepEqual(childThread.originatingProject, { ...source, snapshot });
+      const read = yield* call(asWorker(nested), "t3_project_memory_read", { name: "MEMORY.md" });
+      assert.equal(failureCode(read), "invalid_request");
+      assert.include(JSON.stringify(read.content), "read-only project context");
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(claimed))?.delegatedFrom, undefined);
     }),
