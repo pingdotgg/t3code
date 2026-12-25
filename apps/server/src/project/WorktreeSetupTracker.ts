@@ -66,6 +66,8 @@ export class WorktreeSetupTracker extends Context.Service<
       phase: "done" | "failed" | "cancelled",
       error?: string | null,
     ) => Effect.Effect<WorktreeSetupSnapshot | null>;
+    /** Drops an ended setup, so work that goes on without a worktree does not update it. */
+    readonly forget: (threadId: ThreadId) => Effect.Effect<void>;
     /** Call just before dispatch so late cancellation cannot roll back a started agent's thread. */
     readonly markUncancellable: (threadId: ThreadId) => Effect.Effect<void>;
     readonly cancel: (threadId: ThreadId) => Effect.Effect<boolean>;
@@ -305,6 +307,9 @@ export const make = Effect.gen(function* () {
     return snapshot;
   });
 
+  const forget: WorktreeSetupTracker["Service"]["forget"] = (threadId) =>
+    clearRetention(threadId).pipe(Effect.andThen(remove(threadId)));
+
   const markUncancellable: WorktreeSetupTracker["Service"]["markUncancellable"] = (threadId) =>
     Ref.update(setups, (current) => {
       const existing = current.get(threadId);
@@ -442,6 +447,7 @@ export const make = Effect.gen(function* () {
     stageStatus,
     appendTail,
     finish,
+    forget,
     markUncancellable,
     cancel,
     holdWorkspace,

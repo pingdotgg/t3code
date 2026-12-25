@@ -135,7 +135,10 @@ import {
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  workLocallyRunId,
+  workspacePreparationRetryRunIds,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
@@ -183,6 +186,11 @@ const selectHasDeferredTurnWork = (rows: ReadonlyArray<ThreadStructureVisibleTur
 const selectRetryablePreparation = (structure: ThreadStructure | null) =>
   structure !== null &&
   workspacePreparationRetryRunIds(structure.runs, structure.turnItems).size > 0;
+
+const selectWorkLocallyRunId = (structure: ThreadStructure | null) =>
+  structure === null
+    ? null
+    : workLocallyRunId(structure.runs, structure.turnItems, structure.thread.worktreePath);
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -772,6 +780,7 @@ function ThreadRouteContent(
     selectedThreadDetailRef,
     selectRetryablePreparation,
   );
+  const localRunId = useThreadStructureValue(selectedThreadDetailRef, selectWorkLocallyRunId);
   const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
@@ -1465,6 +1474,28 @@ function ThreadRouteContent(
       }),
     );
   };
+  const retryPreparation = useAtomCommand(
+    threadEnvironment.retryWorkspacePreparation,
+    "work locally",
+  );
+  const continueLocally =
+    selectedThread && localRunId !== null
+      ? () =>
+          void retryPreparation({
+            environmentId: selectedThread.environmentId,
+            input: { threadId: selectedThread.id, runId: localRunId, workLocally: true },
+          })
+      : null;
+  // Older servers cannot move the run, so there the message starts over in a new local thread.
+  const capabilities = routeEnvironmentRuntime?.serverConfig?.environment.capabilities;
+  const workLocally =
+    capabilities === undefined
+      ? null
+      : capabilities.worktreeSetupWorkLocally === true
+        ? continueLocally
+        : setupMessage && selectedThreadProject
+          ? handleWorkLocally
+          : null;
   const creationState = ((): ThreadDetailScreenProps["creationState"] => {
     if (selectedThreadCreation === null) {
       return awaitingBootstrapTurn
@@ -1716,7 +1747,7 @@ function ThreadRouteContent(
                 snapshot: worktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
                 onCancel: () => void handleCancelWorktreeSetup(),
-                onWorkLocally: setupMessage && selectedThreadProject ? handleWorkLocally : null,
+                onWorkLocally: workLocally,
               }
             : null
         }

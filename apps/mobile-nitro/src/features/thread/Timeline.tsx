@@ -52,7 +52,10 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import {
   assistantCitationLabel,
@@ -60,6 +63,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { workspacePreparationChoice } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -81,8 +85,12 @@ import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useScheduledTaskTitle } from "../../state/server.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { serverEnvironment, useScheduledTaskTitle } from "../../state/server.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
@@ -1518,6 +1526,57 @@ function CommandOutputNotice({ path }: { path: string | null }) {
   );
 }
 
+/** Retry and Work locally for a run whose worktree setup failed or was stopped. */
+function WorkspacePreparationActions(props: { readonly runId: RunId }) {
+  const m = useMessages();
+  const { threadRef } = useActions();
+  const { runId } = props;
+  const choice = useAtomValue(environmentThreadDetails.threadAtom(threadRef), (thread) =>
+    thread ? workspacePreparationChoice(thread.projection, runId) : null,
+  );
+  const supportsWorkLocally = useAtomValue(
+    serverEnvironment.configValueAtom(threadRef.environmentId),
+    (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
+  );
+  const [busy, setBusy] = useState(false);
+  if (choice === null) return null;
+  const press = (workLocally: boolean) => {
+    setBusy(true);
+    void runAtomCommand(appAtomRegistry, threadEnvironment.retryWorkspacePreparation, {
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, runId, workLocally },
+    }).finally(() => setBusy(false));
+  };
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: 8,
+        marginLeft: 26,
+        paddingTop: 6,
+        paddingBottom: 4,
+      }}
+    >
+      <Button
+        label={m(msg("Retry"))}
+        icon="arrow.clockwise"
+        compact
+        disabled={busy}
+        onPress={() => press(false)}
+      />
+      {supportsWorkLocally && choice === "retry-or-work-locally" ? (
+        <Button
+          label={m(msg("Work locally"))}
+          compact
+          disabled={busy}
+          onPress={() => press(true)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const theme = useTheme();
   const m = useMessages();
@@ -1561,7 +1620,13 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
     </Pressable>
   );
   return verificationUrl === undefined ? (
-    errorRow
+    <View>
+      {errorRow}
+      {item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
+      item.runId !== null ? (
+        <WorkspacePreparationActions runId={item.runId} />
+      ) : null}
+    </View>
   ) : (
     <View>
       {errorRow}
@@ -1820,6 +1885,11 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         header
       )}
+      {item.type === "run_interrupt_result" &&
+      item.runId !== null &&
+      row.projectedItem.visibility === "local" ? (
+        <WorkspacePreparationActions runId={item.runId} />
+      ) : null}
       {!expanded ? null : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (

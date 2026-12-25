@@ -87,6 +87,15 @@ describe("mobile worktree setup handoff", () => {
         userMessages: [firstMessage, { id: "follow-up", createdAt: "2026-09-17T00:01:00.000Z" }],
       }),
     ).toBeNull();
+    const afterStart = (workspacePreparation: { type: "root" } | undefined) =>
+      resolveVisibleWorktreeSetup({
+        live: settled,
+        recorded: null,
+        runs: [{ ...firstRun, workspacePreparation }],
+        userMessages: [firstMessage],
+      });
+    expect(afterStart(undefined), "a later turn ran in the kept worktree").toBe(settled);
+    expect(afterStart({ type: "root" }), "the run went on in the project folder").toBeNull();
   });
 
   it("does not carry a previous thread's progress across navigation", () => {

@@ -46,7 +46,10 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  workLocallyRunId,
+  workspacePreparationRetryRunIds,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -1683,6 +1686,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       workspacePreparationRetryRunIds(projection.runs, projection.turnItems).size > 0,
     [projection],
   );
+  const supportsWorkLocally = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
+  );
+  const localRunId = useMemo(
+    () =>
+      projection === null || !supportsWorkLocally
+        ? null
+        : workLocallyRunId(projection.runs, projection.turnItems, projection.thread.worktreePath),
+    [projection, supportsWorkLocally],
+  );
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
@@ -1707,9 +1721,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
                 { environmentId, input: { threadId } },
                 { reportFailure: false },
               ),
-            onWorkLocally: null,
+            onWorkLocally:
+              localRunId === null
+                ? null
+                : () =>
+                    void runAtomCommand(
+                      appAtomRegistry,
+                      threadEnvironment.retryWorkspacePreparation,
+                      { environmentId, input: { threadId, runId: localRunId, workLocally: true } },
+                    ),
           },
-    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
+    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId, localRunId],
   );
   const preparingWorktree =
     worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);

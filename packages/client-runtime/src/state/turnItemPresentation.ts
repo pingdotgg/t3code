@@ -4,7 +4,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 
-import type { ThreadStructureTurnItem } from "./models.ts";
+import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
@@ -66,4 +66,34 @@ export function workspacePreparationRetryRunIds(
     }
   }
   return retryable;
+}
+
+/** The run that can go on in the project folder: its worktree is still being set up, or never was. */
+export function workLocallyRunId(
+  runs: Parameters<typeof workspacePreparationRetryRunIds>[0],
+  items: ReadonlyArray<ThreadStructureTurnItem>,
+  worktreePath: string | null,
+): OrchestrationV2Run["id"] | null {
+  if (worktreePath !== null) return null;
+  const retryable = workspacePreparationRetryRunIds(runs, items);
+  const run = runs.findLast(
+    (candidate) =>
+      candidate.workspacePreparation?.type === "worktree" &&
+      (candidate.status === "preparing" || retryable.has(candidate.id)),
+  );
+  return run?.id ?? null;
+}
+
+/** What the row of an ended setup offers: null once the run went on. */
+export function workspacePreparationChoice(
+  projection: Pick<ThreadStructure, "runs" | "turnItems"> & {
+    readonly thread: Pick<ThreadStructure["thread"], "worktreePath">;
+  },
+  runId: OrchestrationV2Run["id"],
+): "retry" | "retry-or-work-locally" | null {
+  const { runs, turnItems, thread } = projection;
+  if (!workspacePreparationRetryRunIds(runs, turnItems).has(runId)) return null;
+  return workLocallyRunId(runs, turnItems, thread.worktreePath) === runId
+    ? "retry-or-work-locally"
+    : "retry";
 }

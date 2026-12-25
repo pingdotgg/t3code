@@ -16,7 +16,10 @@ import {
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { stopRequestedRunIds } from "@t3tools/client-runtime/state/thread-workflows";
 import { isCompleteTurnItemRow } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  workLocallyRunId,
+  workspacePreparationRetryRunIds,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import { hasThreadStartCheckpoint } from "../ChatView.logic";
 
 // ChatView reads these through useThreadStructureValue and useQuietThreadVisibleTurnItemsValue,
@@ -76,6 +79,11 @@ export const selectRetryableWorkspacePreparationRunIds = (structure: ThreadStruc
   [...workspacePreparationRetryRunIds(structure?.runs ?? [], structure?.turnItems ?? [])].join(
     "\n",
   );
+
+export const selectWorkLocallyRunId = (structure: ThreadStructure | null) =>
+  structure === null
+    ? null
+    : workLocallyRunId(structure.runs, structure.turnItems, structure.thread.worktreePath);
 
 export const selectThreadStartCheckpointInFullHistory = (structure: ThreadStructure | null) =>
   hasThreadStartCheckpoint(structure, false);

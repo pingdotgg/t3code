@@ -2,7 +2,10 @@ import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import * as DateTime from "effect/DateTime";
 
-type SetupRun = Pick<OrchestrationV2Run, "startedAt" | "status" | "userMessageId" | "requestedAt">;
+type SetupRun = Pick<
+  OrchestrationV2Run,
+  "startedAt" | "status" | "userMessageId" | "requestedAt" | "workspacePreparation"
+>;
 
 export function resolveVisibleWorktreeSetup(input: {
   live: WorktreeSetupSnapshot | null;
@@ -27,8 +30,11 @@ export function resolveVisibleWorktreeSetup(input: {
   const latestFollowUp =
     sentAt.size > 1 ? Math.max(...[...sentAt.values()].map((at) => Date.parse(at))) : null;
   if (latestFollowUp !== null && !worktreeSetupSettledAfter(snapshot, latestFollowUp)) return null;
-  if (snapshot.phase !== "done") return snapshot;
-  if (!input.runs.some((run) => run.startedAt !== null)) return snapshot;
+  const started = input.runs.filter((run) => run.startedAt !== null);
+  // Work locally moved the run to the project folder, so the ended setup no longer concerns it.
+  if (snapshot.phase !== "done")
+    return started.some((run) => run.workspacePreparation?.type === "root") ? null : snapshot;
+  if (started.length === 0) return snapshot;
   return snapshot.stages.some((stage) => stage.status === "failed") ? snapshot : null;
 }
 

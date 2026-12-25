@@ -1136,3 +1136,114 @@ it.live(
       }),
     ),
 );
+
+it.live.each(["failed", "failed and settled", "running"] as const)(
+  "[#46321] a %s worktree setup goes on in the project folder",
+  (setup) =>
+    withGitRepo("launch-work-locally-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const failed = setup !== "running";
+        if (failed) {
+          yield* git.execute({
+            operation: "launch-test",
+            cwd: repo,
+            args: ["remote", "add", "origin", `${repo}-missing`],
+          });
+        } else {
+          // The hook keeps the checkout running until the setup is cancelled.
+          const hook = `${repo}/.git/hooks/post-checkout`;
+          yield* fs.writeFileString(hook, "#!/bin/sh\nexec sleep 30\n");
+          yield* fs.chmod(hook, 0o755);
+        }
+        const fixture = makeLaunchFixture({ workspaceRoot: repo });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const setups = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const { threadId } = yield* launches.launch(
+            launchInput({
+              command: "launch:work-locally",
+              message: "Start",
+              workspace: {
+                type: "worktree",
+                baseRef: "main",
+                startFromOrigin: failed,
+              },
+            }),
+          );
+          yield* failed
+            ? preparationSettled(threadId)
+            : setups.stream({ threadId }).pipe(
+                Stream.filter(
+                  (snapshot) =>
+                    snapshot?.stages.some(
+                      (stage) => stage.id === "checkout" && stage.status === "running",
+                    ) === true,
+                ),
+                Stream.runHead,
+              );
+          // Settling is refused while a message waits, so a settled thread holds none.
+          yield* setup === "failed and settled"
+            ? threads.dispatch({
+                type: "thread.settle",
+                commandId: CommandId.make("settle"),
+                threadId,
+              })
+            : threads.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("send:held"),
+                threadId,
+                messageId: MessageId.make("held"),
+                text: "Then this",
+                attachments: [],
+                dispatchMode: { type: "start_immediately" },
+                deliveryIntent: "auto",
+                createdBy: "user",
+                creationSource: "web",
+              });
+          const { runs } = yield* threads.getThreadProjection(threadId);
+          assert.equal(runs[0]?.status, failed ? "failed" : "preparing");
+          const held = runs.slice(1);
+          assert.lengthOf(held, setup === "failed and settled" ? 0 : 1);
+          assert.isTrue(held.every((run) => run.status === "queued"));
+          assert.isTrue(held.every((run) => (run.queueHeld === true) === failed));
+          const press = (command: string, workLocally: boolean) =>
+            launches.retryPreparation({
+              commandId: CommandId.make(command),
+              threadId,
+              runId: runs[0]!.id,
+              workLocally,
+            });
+
+          const { sequence } = yield* press("work-locally", true);
+          // Another device's late press finds nothing left to prepare.
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(press("retry-late", false))));
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(press("local-late", true))));
+
+          yield* threads.streamStoredEventsFrom({ threadId, afterSequence: sequence }).pipe(
+            Stream.filter(
+              ({ event }) => event.type === "run.updated" && event.payload.status === "starting",
+            ),
+            Stream.runHead,
+          );
+          const settled = yield* threads.getThreadProjection(threadId);
+          assert.isNull(settled.thread.settledOverride);
+          assert.isNull(settled.thread.worktreePath);
+          assert.equal(settled.thread.branch, "main");
+          assert.lengthOf(settled.runs, runs.length);
+          assert.equal(settled.runs[0]?.status, "starting");
+          assert.isTrue(
+            settled.runs.slice(1).every((run) => run.status === "queued" && run.queueHeld !== true),
+          );
+          assert.isNull(yield* setups.get(threadId));
+          const worktrees = yield* git.execute({
+            operation: "launch-test",
+            cwd: repo,
+            args: ["worktree", "list", "--porcelain"],
+          });
+          assert.lengthOf(worktrees.stdout.match(/^worktree /gm) ?? [], 1);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+);

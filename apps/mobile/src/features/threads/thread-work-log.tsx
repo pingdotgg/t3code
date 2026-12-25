@@ -64,7 +64,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { workspacePreparationChoice } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -889,45 +889,49 @@ function workLogRowKey(row: ThreadFeedActivity): string {
   return row.id;
 }
 
-function WorkspacePreparationRetryButton(props: {
+function WorkspacePreparationActions(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
-  readonly inline?: boolean;
 }) {
-  const retryable = useAtomValue(
+  const choice = useAtomValue(
     environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
-    (thread) => {
-      const projection = thread?.projection;
-      const run = projection?.runs.find((candidate) => candidate.id === props.runId);
-      return (
-        projection !== undefined &&
-        run !== undefined &&
-        workspacePreparationRetryRunIds([run], projection.turnItems).has(run.id)
-      );
-    },
+    (thread) => (thread ? workspacePreparationChoice(thread.projection, props.runId) : null),
+  );
+  const supportsWorkLocally = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
   );
   const gt = useGT();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
   const [busy, setBusy] = useState(false);
-  if (!retryable) return null;
+  if (choice === null) return null;
+  const press = (workLocally: boolean) => {
+    setBusy(true);
+    void Haptics.selectionAsync();
+    void retry({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId, runId: props.runId, workLocally },
+    }).finally(() => setBusy(false));
+  };
   return (
-    <View className={props.inline ? "shrink-0" : "ml-7 mt-2"}>
+    <View className="ml-7 mt-2 flex-row flex-wrap gap-2">
       <Button
         label={gt`Retry`}
         tone="secondary"
         accessibilityLabel={gt`Retry workspace preparation`}
         disabled={busy}
-        onPress={() => {
-          setBusy(true);
-          void Haptics.selectionAsync();
-          void retry({
-            environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: props.runId },
-          }).finally(() => setBusy(false));
-        }}
+        onPress={() => press(false)}
         icon="arrow.clockwise"
       />
+      {supportsWorkLocally && choice === "retry-or-work-locally" ? (
+        <Button
+          label={gt`Work locally`}
+          tone="secondary"
+          disabled={busy}
+          onPress={() => press(true)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -1198,7 +1202,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : null}
           {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
           failureItem.runId !== null ? (
-            <WorkspacePreparationRetryButton
+            <WorkspacePreparationActions
               environmentId={props.environmentId}
               threadId={failureItem.threadId}
               runId={failureItem.runId}
@@ -1363,15 +1367,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               linked={remoteRead && targetConnectionPhase === null}
               checkLinked={remoteRead && !targetConnected}
               iconColor={props.iconSubtleColor}
-            />
-          ) : row.projectedItem.visibility === "local" &&
-            notice.type === "run_interrupt_result" &&
-            notice.runId !== null ? (
-            <WorkspacePreparationRetryButton
-              inline
-              environmentId={props.environmentId}
-              threadId={notice.threadId}
-              runId={notice.runId}
             />
           ) : null
         }
@@ -1552,6 +1547,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </View>
         </View>
       </WorkLogPressable>
+      {row.projectedItem.visibility === "local" &&
+      notice.type === "run_interrupt_result" &&
+      notice.runId !== null ? (
+        <WorkspacePreparationActions
+          environmentId={props.environmentId}
+          threadId={notice.threadId}
+          runId={notice.runId}
+        />
+      ) : null}
       {mcpSignInOpen && mcpSignInTarget !== null ? (
         <McpSignInSheet
           environmentId={props.environmentId}
