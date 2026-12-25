@@ -93,7 +93,8 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<str
     }
     if (timedRetries?.get(key) === item.retry.attempt) return { at, reset, until: at };
   }
-  return { at, reset, until: reset > at ? at : at + BACKOFF_MS };
+  const backoff = at + BACKOFF_MS;
+  return { at, reset, until: reset > at ? at : backoff, backoff };
 }
 
 function transition(
@@ -219,6 +220,16 @@ function reconcileQuota(
   const { model } = hold;
   let next: QuotaHold | undefined = hold;
   let confirmedAt = hold.at;
+  // An endpoint without usage windows cannot confirm a long reset, and may serve the
+  // next turn from another account. Wait out a cooldown, but retry the rest as undated.
+  if (
+    model === undefined &&
+    hold.reset &&
+    hold.reset - hold.at > 5 * 60_000 &&
+    reports.length &&
+    reports.every(({ auth, usageLimits }) => auth.endpoint && usageLimits?.windows.length === 0)
+  )
+    return;
   for (const provider of reports) {
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
@@ -876,7 +887,7 @@ const make = Effect.gen(function* () {
       const timing = retryAt(item, context?.rateLimited === true, context?.timedRetries);
       if (!timing) return;
       const modelCooldown = context?.modelCooldown;
-      const { at, until } = timing;
+      const { at, until, backoff = until } = timing;
       const reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
         : timing.reset;
@@ -949,7 +960,8 @@ const make = Effect.gen(function* () {
           };
         }
       }
-      if (!restoring || quota?.reset) limit(account, now, until);
+      if (!restoring || quota?.reset)
+        limit(account, now, reset > now && !quota?.reset ? backoff : until);
       else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
