@@ -4335,6 +4335,81 @@ describe("UsageService", () => {
           // partial-native: max(30, 20) = 30 preserved (cached entry not evicted).
           // 436 + 15 = 451
           assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 451);
+          yield* restarted.awaitPersisted;
+
+          // (1) One shared native response across two stems (sharedA.jsonl.zst & sharedB.jsonl.zst) must not
+          // evict TWO distinct deleted keyless occurrences (10:00:01Z in sharedA and 10:00:02Z in sharedB).
+          // (2) Two live copies of the same native response with different totals (20 read first, 30 read second)
+          // must index BOTH signatures so a keyless copy of the larger 30-token record reconciles regardless of order.
+          const sharedDelA = NodePath.join(
+            dayDir,
+            "rollout-2026-08-01T19-00-01-shared-stem-a.jsonl",
+          );
+          const sharedDelB = NodePath.join(
+            dayDir,
+            "rollout-2026-08-01T19-00-02-shared-stem-b.jsonl",
+          );
+          const sharedLiveA = NodePath.join(
+            archived,
+            "rollout-2026-08-01T19-00-01-shared-stem-a.jsonl.zst",
+          );
+          const sharedLiveB = NodePath.join(
+            archived,
+            "rollout-2026-08-01T19-00-02-shared-stem-b.jsonl.zst",
+          );
+          const multiSigSmall = NodePath.join(
+            archived,
+            "rollout-2026-08-01T20-00-00-01-small-sig.jsonl",
+          );
+          const multiSigLarge = NodePath.join(
+            archived,
+            "rollout-2026-08-01T20-00-00-02-large-sig.jsonl",
+          );
+          const multiSigKeyless = NodePath.join(
+            dayDir,
+            "rollout-2026-08-01T20-00-01-keyless-sig.jsonl",
+          );
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(
+              sharedDelA,
+              legacyRollout("shared-native", 18, "2026-08-01T19:00:01Z"),
+            );
+            await NodeFSP.writeFile(
+              sharedDelB,
+              legacyRollout("shared-native", 18, "2026-08-01T19:00:02Z"),
+            );
+            await NodeFSP.writeFile(
+              multiSigSmall,
+              keyedRollout("multi-sig", [{ id: "resp_msig", ts: "2026-08-01T20:00:00Z", out: 20 }]),
+            );
+            await NodeFSP.writeFile(
+              multiSigLarge,
+              keyedRollout("multi-sig", [{ id: "resp_msig", ts: "2026-08-01T20:00:00Z", out: 30 }]),
+            );
+            await NodeFSP.writeFile(
+              multiSigKeyless,
+              legacyRollout("multi-sig", 30, "2026-08-01T20:00:01Z"),
+            );
+          });
+          // 451 + 36 (sharedDelA + sharedDelB) + 30 (multi-sig: max(20,30)=30, keyless 30 reconciled) = 517
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 517);
+          yield* restarted.awaitPersisted;
+
+          // Delete both sharedDelA & sharedDelB and archive one shared native response under both stems:
+          // must stay 517 across scans (18 keyed + 18 retained distinct keyless = 36, NOT 18).
+          yield* Effect.promise(async () => {
+            await NodeFSP.rm(sharedDelA);
+            await NodeFSP.rm(sharedDelB);
+            const sharedArchive = NodeZlib.zstdCompressSync(
+              keyedRollout("shared-native", [
+                { id: "resp_shared_k", ts: "2026-08-01T19:00:00Z", out: 18 },
+              ]),
+            );
+            await NodeFSP.writeFile(sharedLiveA, sharedArchive);
+            await NodeFSP.writeFile(sharedLiveB, sharedArchive);
+          });
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 517);
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 517);
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-codex-superseded", home, settings })),
