@@ -97,6 +97,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { rightPanelHostRef } from "../../rightPanelStore";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
@@ -585,7 +586,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       });
       return;
     }
-    const routeRef = resolveThreadOpenRoute(threadRef, shell, view !== window);
+    const embedded =
+      activeThreadRef !== null && rightPanelHostRef(activeThreadRef) !== activeThreadRef;
+    const routeRef = embedded
+      ? resolveThreadOpenRoute(threadRef, shell, view !== window)
+      : threadRef;
     if (scopedThreadKey(routeRef) === routeThreadKey) return;
     void navigate({
       to: "/$environmentId/$threadId",
