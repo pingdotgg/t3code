@@ -1656,6 +1656,100 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         }),
     );
 
+    it.effect("groups Codex Desktop chats by assignment when two projects share a folder", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const homeDir = yield* makeTempDir("t3code-home-");
+        const siteDir = path.join(homeDir, "code", "site");
+        const serverDir = path.join(homeDir, "code", "server");
+        yield* fileSystem.makeDirectory(siteDir, { recursive: true });
+        yield* fileSystem.makeDirectory(serverDir, { recursive: true });
+
+        const chats = [
+          {
+            id: "019a5f00-0000-7000-8000-00000000001c",
+            projectId: "website",
+            message: "Blog theme",
+          },
+          {
+            id: "019a5f00-0000-7000-8000-00000000001d",
+            projectId: "backend",
+            message: "Fix the API",
+          },
+        ];
+        for (const [index, chat] of chats.entries()) {
+          yield* writeTranscript({
+            filePath: path.join(
+              codexHomePath,
+              "sessions",
+              "2026",
+              "11",
+              "08",
+              `rollout-2026-11-08T08-0${index}-00-${chat.id}.jsonl`,
+            ),
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: { id: chat.id, cwd: serverDir },
+              }),
+              encodeTranscriptRecord({ type: "turn_context", payload: { cwd: serverDir } }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                payload: { type: "user_message", message: chat.message },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - 60_000 + index,
+          });
+        }
+        yield* Effect.sync(() => {
+          const db = new NodeSqlite.DatabaseSync(
+            path.join(codexHomePath, ".codex-global-state.sqlite"),
+          );
+          try {
+            db.exec("CREATE TABLE settings (scope TEXT, key TEXT, value TEXT)");
+            const insert = db.prepare("INSERT INTO settings VALUES ('global', ?, ?)");
+            insert.run(
+              "thread-project-assignments",
+              JSON.stringify(
+                Object.fromEntries(
+                  chats.map(({ id, projectId }) => [id, { projectKind: "local", projectId }]),
+                ),
+              ),
+            );
+            insert.run(
+              "local-projects",
+              JSON.stringify({
+                website: { rootPaths: [siteDir, serverDir] },
+                backend: { rootPaths: [serverDir] },
+              }),
+            );
+          } finally {
+            db.close();
+          }
+        });
+
+        const input = { claudeHomePath, codexHomePath };
+        const home = Effect.provideService(HostProcess.HomeDirectory, homeDir);
+        const { candidates } = yield* runScan(input).pipe(home);
+        const website = yield* runRecentThreads({ ...input, workspaceRoot: siteDir }).pipe(home);
+        const backend = yield* runRecentThreads({ ...input, workspaceRoot: serverDir }).pipe(home);
+        expect({
+          preview: Object.fromEntries(candidates.map((entry) => [entry.path, entry.threadCount])),
+          website: website.map((thread) => thread.title),
+          backend: backend.map((thread) => thread.title),
+        }).toEqual({
+          preview: { [siteDir]: 1, [serverDir]: 1 },
+          website: ["Blog theme"],
+          backend: ["Fix the API"],
+        });
+      }),
+    );
+
     it.effect("imports Codex history whose base rollout was archived", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
