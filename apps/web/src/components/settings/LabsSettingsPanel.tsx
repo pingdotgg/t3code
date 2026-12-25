@@ -9,7 +9,7 @@ import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts/settings";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
@@ -25,7 +25,7 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
-import { formatWorkflowsMixedStatus } from "./labsSettings.logic";
+import { workflowSettingStatusValues } from "./SettingsPanels.logic";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
   SettingResetButton,
@@ -350,16 +350,29 @@ function WorkflowsRow() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["workflowsEnabled"]);
-  const { connectedEnvironments } = useSettingsScope();
+  const { targets } = useSettingsScope();
   const gt = useGT();
   const status = mixed
-    ? formatWorkflowsMixedStatus(
-        connectedEnvironments.flatMap(({ label, serverConfig }) =>
-          serverConfig === null ? [] : [{ label, enabled: serverConfig.settings.workflowsEnabled }],
-        ),
-        (enabled, label) =>
-          enabled ? gt`On for ${{ environment: label }}` : gt`Off for ${{ environment: label }}`,
-      )
+    ? workflowSettingStatusValues(targets).map(({ environmentId, label, enabled }, index) => (
+        <span key={environmentId}>
+          {index > 0 ? " · " : null}
+          {enabled ? (
+            <T>
+              On for{" "}
+              <Var>
+                <bdi dir="auto">{label}</bdi>
+              </Var>
+            </T>
+          ) : (
+            <T>
+              Off for{" "}
+              <Var>
+                <bdi dir="auto">{label}</bdi>
+              </Var>
+            </T>
+          )}
+        </span>
+      ))
     : undefined;
   return (
     <SettingsRow

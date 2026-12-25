@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
   autoSettleDaysField,
@@ -5,7 +6,25 @@ import {
   commitAutoSettleDaysField,
   editAutoSettleDaysField,
   syncAutoSettleDaysField,
+  workflowSettingStatusValues,
 } from "./SettingsPanels.logic";
+
+describe("mixed workflow setting status", () => {
+  it("uses each environment's resolved setting value once", () => {
+    const laptopId = EnvironmentId.make("laptop");
+    const serverId = EnvironmentId.make("server");
+    expect(
+      workflowSettingStatusValues([
+        { environmentId: laptopId, label: "Laptop", settings: { workflowsEnabled: true } },
+        { environmentId: serverId, label: "Server", settings: { workflowsEnabled: false } },
+        { environmentId: laptopId, label: "Laptop project", settings: { workflowsEnabled: true } },
+      ]),
+    ).toEqual([
+      { environmentId: laptopId, label: "Laptop", enabled: true },
+      { environmentId: serverId, label: "Server", enabled: false },
+    ]);
+  });
+});
 
 describe("auto-settle days field", () => {
   const type = (field: AutoSettleDaysField, ...drafts: string[]) =>
