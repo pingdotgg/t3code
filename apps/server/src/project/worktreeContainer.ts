@@ -14,9 +14,9 @@ export const parseGitfileTarget = (contents: string): string | undefined => {
 };
 
 /**
- * Records a project's setup of a linked worktree: `running` becomes `done` once the script succeeded.
- * Kept in the worktree's Git admin folder: it outlasts a restart and leaves with the worktree. Null
- * for any other folder.
+ * Records a project's successful setup of a linked worktree: each attempt's own file in `folder`
+ * becomes `done`. Kept in the worktree's Git admin folder: it outlasts a restart and leaves
+ * with the worktree. Null for any other folder.
  */
 export const setupMarks = (
   fileSystem: FileSystem.FileSystem,
@@ -29,8 +29,7 @@ export const setupMarks = (
     Effect.map((dir) => {
       if (dir === undefined) return null;
       const folder = path.resolve(worktreePath, dir, "t3-setup");
-      const mark = path.join(folder, encodeURIComponent(projectId));
-      return { folder, running: `${mark}.running`, done: `${mark}.done` };
+      return { folder, done: path.join(folder, `${encodeURIComponent(projectId)}.done`) };
     }),
     Effect.orElseSucceed(() => null),
   );

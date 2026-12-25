@@ -20,6 +20,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import { clearSetupMarks, setupMarks } from "../project/worktreeContainer.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -636,10 +637,19 @@ it.live("a worktree's setup script runs once per checkout, and again until it su
   withGitRepo("launch-setup-once-", ({ repo, git }) =>
     Effect.gen(function* () {
       const firstExit = yield* Deferred.make<number>();
+      const olderExit = yield* Deferred.make<number>();
+      const held = new Map([
+        ["first", Deferred.await(firstExit)],
+        ["older", Deferred.await(olderExit)],
+        ["newer", Effect.never],
+      ]);
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const refresh = (worktreePath: string) => clearSetupMarks(fs, path, worktreePath);
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,
-        runSetup: ({ worktreePath }) =>
-          Effect.succeed({
+        runSetup: ({ threadId, worktreePath }) =>
+          Effect.as(threadId === "refreshed" ? refresh(worktreePath) : Effect.void, {
             status: "started" as const,
             scriptId: "install",
             scriptName: "Install",
@@ -647,10 +657,10 @@ it.live("a worktree's setup script runs once per checkout, and again until it su
             terminalId: "setup-install",
             cwd: worktreePath,
             async: true,
-            completion: (fixture.setupCalls.length === 1
-              ? Deferred.await(firstExit)
-              : Effect.succeed(0)
-            ).pipe(Effect.map((exitCode) => ({ exitCode, durationMs: 0 }))),
+            completion: Effect.map(held.get(threadId) ?? Effect.succeed(0), (exitCode) => ({
+              exitCode,
+              durationMs: 0,
+            })),
           }),
       });
       const start = Effect.fnUntraced(function* (
@@ -678,6 +688,8 @@ it.live("a worktree's setup script runs once per checkout, and again until it su
       const worktree = (...args: ReadonlyArray<string>) =>
         git.execute({ operation: "launch-test", cwd: repo, args: ["worktree", ...args] });
       const newSetups = () => fixture.setupCalls.splice(1).map((call) => call.worktreePath);
+      // A new service stands for a restarted server.
+      const restarted = Effect.provide(Layer.fresh(ThreadLaunch.layer));
 
       yield* Effect.gen(function* () {
         const first = yield* start("first", { type: "worktree", baseRef: "main" });
@@ -707,8 +719,23 @@ it.live("a worktree's setup script runs once per checkout, and again until it su
           yield* startIn("main-1", repo);
           yield* startIn("main-2", repo);
           assert.deepEqual(newSetups(), [repo, repo]);
-          // A new service stands for a restarted server.
-        }).pipe(Effect.provide(Layer.fresh(ThreadLaunch.layer)));
+
+          // New commits arrive just as the script starts.
+          const refreshed = yield* start("refreshed", { type: "worktree", baseRef: "main" });
+          yield* setupFinished(refreshed.threadId);
+          yield* startIn("after-refresh", refreshed.worktreePath);
+          assert.deepEqual(newSetups(), [refreshed.worktreePath, refreshed.worktreePath]);
+
+          const older = yield* start("older", { type: "worktree", baseRef: "main" });
+          yield* refresh(older.worktreePath);
+          yield* Effect.gen(function* () {
+            yield* startIn("newer", older.worktreePath);
+            yield* Deferred.succeed(olderExit, 0);
+            yield* setupFinished(older.threadId);
+            yield* startIn("newer-still-runs", older.worktreePath).pipe(restarted);
+          }).pipe(restarted);
+          assert.deepEqual(newSetups(), Array(3).fill(older.worktreePath));
+        }).pipe(restarted);
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
@@ -770,10 +797,18 @@ it.live.each([
     Effect.gen(function* () {
       const scriptStarted = yield* Deferred.make<void>();
       const scriptExited = yield* Deferred.make<void>();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // With a file in place of its folder, removing the setup's mark fails.
+      const breakMarks = Effect.fnUntraced(function* (worktreePath: string) {
+        const { folder } = (yield* setupMarks(fs, path, worktreePath, projectId))!;
+        yield* fs.remove(folder, { recursive: true });
+        yield* fs.writeFileString(folder, "");
+      }, Effect.orDie);
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,
         runSetup: ({ worktreePath }) =>
-          Effect.succeed({
+          Effect.as(breakMarks(worktreePath), {
             status: "started" as const,
             scriptId: "install",
             scriptName: "Install",

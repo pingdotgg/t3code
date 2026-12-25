@@ -975,7 +975,14 @@ export const make = Effect.gen(function* () {
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
       // The script can undo the setup, so the next thread in the worktree runs it again.
-      let clearSetup: Effect.Effect<void> = Effect.void;
+      const clearSetup = clearSetupMarks(fileSystem, path, worktreePath);
+      // A newer settlement can already be queued while this shell still holds the slot.
+      const mayStart = Effect.sync(
+        () =>
+          settleActions.get(threadId) === primary &&
+          primary.pendingWrites > 0 &&
+          pendingSettleScripts.isQueued(threadId, settledAt),
+      );
       // A ready shell can check permission before runForThread returns.
       settleActions.set(threadId, primary);
       const run = yield* projectScripts
@@ -985,18 +992,10 @@ export const make = Effect.gen(function* () {
           worktreePath,
           trigger: "settle",
           observeCompletion: {},
-          // A newer settlement can already be queued while this shell still holds the slot.
-          canWriteCommand: Effect.sync(
-            () =>
-              settleActions.get(threadId) === primary &&
-              primary.pendingWrites > 0 &&
-              pendingSettleScripts.isQueued(threadId, settledAt),
-          ).pipe(
-            Effect.tap((starts) => {
-              if (!starts) return Effect.void;
-              clearSetup = clearSetupMarks(fileSystem, path, worktreePath);
-              return clearSetup;
-            }),
+          canWriteCommand: mayStart.pipe(
+            Effect.flatMap((starts) =>
+              starts ? Effect.andThen(clearSetup, mayStart) : Effect.succeed(false),
+            ),
           ),
         })
         .pipe(
@@ -1030,7 +1029,8 @@ export const make = Effect.gen(function* () {
         }
         covered.push({ id: other.id, settledAt: other.settledAt, action });
       }
-      yield* (run.commandWritten ?? Effect.succeed(true)).pipe(
+      const commandWritten = run.commandWritten ?? Effect.succeed(true);
+      yield* commandWritten.pipe(
         Effect.flatMap((written): Effect.Effect<void> => {
           if (!written) {
             // Release all claims before retrying only the siblings that yielded their turn.
@@ -1069,7 +1069,9 @@ export const make = Effect.gen(function* () {
         // a script that never finishes keeps running but stops holding back later settlements.
         const completion = yield* run.completion.pipe(
           // Again for a setup that ran beside the script.
-          Effect.ensuring(Effect.suspend(() => clearSetup)),
+          Effect.ensuring(
+            Effect.flatMap(commandWritten, (written) => (written ? clearSetup : Effect.void)),
+          ),
           Effect.forkDetach,
         );
         const finished = yield* Fiber.await(completion).pipe(
