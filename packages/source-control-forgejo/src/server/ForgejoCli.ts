@@ -330,6 +330,8 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const authLock = yield* Semaphore.make(1);
   const authenticated = new Map<string, { token: string; time: number }>();
+  // Login hosts whose server has no TLS and gave an HTTP address over SSH.
+  const httpHosts = new Set<string>();
   const execute: ForgejoCli["Service"]["execute"] = (input) =>
     process
       .run({
@@ -415,9 +417,11 @@ export const make = Effect.gen(function* () {
       const url = parseForgejoRemote(`https://${host}`);
       // fj drops URL mounts during whoami and OAuth renewal; gt supports them.
       if (!url || url.path) return [];
-      // fj omits the scheme in storage. Only an explicit matching HTTP remote opts into HTTP.
+      // fj omits the scheme in storage. Only an explicit matching HTTP remote or the server itself
+      // opts into HTTP.
       const scheme =
-        remote && !remote.ssh && remote.host === url.host && /^http:\/\//i.test(remoteUrl ?? "")
+        httpHosts.has(host) ||
+        (remote && !remote.ssh && remote.host === url.host && /^http:\/\//i.test(remoteUrl ?? ""))
           ? "http"
           : "https";
       const login = { name: host, url: `${scheme}://${host}`, user: "", default: "false" };
@@ -427,6 +431,35 @@ export const make = Effect.gen(function* () {
       return aliases.length ? aliases : [login];
     });
   };
+
+  // An SSH remote does not say whether the web server uses TLS. One that answers without it is
+  // asked for its address over SSH, through Git LFS. The network cannot forge that answer, so
+  // tampering with HTTPS never moves a token to HTTP.
+  const detectHttp = Effect.fn("ForgejoCli.detectHttp")(function* (
+    keys: typeof ForgejoKeysSchema.Type,
+    remoteUrl: string,
+  ) {
+    const remote = parseForgejoRemote(remoteUrl);
+    const host = remote?.ssh ? matchForgejoLogin(publicLogins(keys), remote)?.name : undefined;
+    const [, destination, path] = /^(ssh:\/\/[^/]+|[^:]+)[/:]([\w./-]+)$/i.exec(remoteUrl) ?? [];
+    if (!host || !destination || !path) return;
+    const https = yield* httpClient
+      .head(`https://${host}`)
+      .pipe(Effect.timeout(5_000), Effect.result);
+    if (Result.isSuccess(https)) httpHosts.delete(host);
+    else if (nodeErrorCode(https.failure) === "ERR_SSL_WRONG_VERSION_NUMBER") {
+      const answer = yield* process.run({
+        operation: "ForgejoCli.detectHttp",
+        command: "ssh",
+        args: ["-oBatchMode=yes", "--", destination, "git-lfs-authenticate", path, "download"],
+        cwd: yield* HostProcess.HomeDirectory,
+        timeoutMs: 10_000,
+      });
+      const lfs = decodeJsonResult(Schema.Struct({ href: Schema.String }))(answer.stdout);
+      if (Result.isSuccess(lfs) && lfs.success.href.startsWith(`http://${host}/`))
+        httpHosts.add(host);
+    }
+  });
 
   const listLogins: NonNullable<ForgejoCli["Service"]["listLogins"]> = Effect.fn(
     "ForgejoCli.listLogins",
@@ -441,6 +474,7 @@ export const make = Effect.gen(function* () {
         if (Result.isFailure(available) && available.failure.reason === "missing-cli") return [];
         return yield* keys.failure;
       }
+      if (input.remoteUrl) yield* detectHttp(keys.success, input.remoteUrl).pipe(Effect.ignore);
       return publicLogins(keys.success, input.remoteUrl);
     }
     const accounts = yield* execute({

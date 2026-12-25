@@ -1473,6 +1473,71 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
   );
 });
 
+it.effect.each([
+  ["http", "ERR_SSL_WRONG_VERSION_NUMBER", "http://forgejo.local:3000"],
+  ["https", "ERR_SSL_WRONG_VERSION_NUMBER", "http://localhost:3000"],
+  ["https", "DEPTH_ZERO_SELF_SIGNED_CERT", "http://forgejo.local:3000"],
+] as const)(
+  "sends the fj token over %s when HTTPS fails with %s and the server gives %s over SSH",
+  ([scheme, code, address]) => {
+    const requests: string[] = [];
+    return Effect.gen(function* () {
+      const cli = yield* ForgejoCli.make;
+      yield* cli.listLogins!({
+        cwd: "/repo",
+        command: "fj",
+        remoteUrl: "ssh://git@forgejo.local:2222/maria/project.git",
+      });
+      yield* cli.api({ cwd: "/repo", host: "forgejo.local:3000", path: "user" });
+      assert.strictEqual(requests.at(-1), `${scheme}://forgejo.local:3000/api/v1/user`);
+    }).pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          requests.push(request.url);
+          if (request.method !== "HEAD")
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}")));
+          assert.isUndefined(request.headers.authorization);
+          const cause = new TypeError("fetch failed", {
+            cause: Object.assign(new Error("tls"), { code }),
+          });
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({ request, cause }),
+            }),
+          );
+        }),
+      ),
+      Effect.provideService(
+        FileSystem.FileSystem,
+        FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          readFileString: () =>
+            Effect.succeed(
+              encodeJson({
+                hosts: { "forgejo.local:3000": { type: "Application", token: "test-token" } },
+              }),
+            ),
+        }),
+      ),
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: ({ command }) =>
+              Effect.succeed(
+                processOutput(
+                  command === "ssh"
+                    ? encodeJson({ href: `${address}/maria/project.git/info/lfs` })
+                    : "",
+                ),
+              ),
+          },
+        }),
+      ),
+    );
+  },
+);
+
 it.effect("handles fj mutation statuses without retrying failures or reading absent bodies", () =>
   Effect.gen(function* () {
     for (const status of [204, 205, 302, 401, 403, 404, 429, 500]) {
