@@ -1006,6 +1006,8 @@ const accountSwitchModes = [
   "idle",
   "selection-command",
   "pooled",
+  "active-pooled",
+  "active-unreleased",
   "separate-home",
   "active-separate-home",
 ] as const;
@@ -1015,7 +1017,9 @@ it.live.each(accountSwitchModes)(
   (mode) =>
     Effect.gen(function* () {
       const name = `shared-home-${mode}`;
-      const active = mode === "active" || mode === "active-separate-home";
+      const active = mode.startsWith("active");
+      const unreleased = mode === "active-unreleased";
+      const pooled = mode === "pooled" || mode === "active-pooled" || unreleased;
       const separateHome = mode === "separate-home" || mode === "active-separate-home";
       const cwd = yield* checkpointWorkspace(name);
       const threadId = ThreadId.make(`thread:${name}`);
@@ -1031,8 +1035,9 @@ it.live.each(accountSwitchModes)(
         instanceId: ProviderInstanceId;
         nativeId: string | null | undefined;
       }> = [];
+      const unloads: Array<{ instanceId: ProviderInstanceId; resumesBefore: number }> = [];
       const messages: string[] = [];
-      const capabilities = mode === "pooled" ? pooledCapabilities : exclusiveCapabilities;
+      const capabilities = pooled ? pooledCapabilities : exclusiveCapabilities;
       const adapters = [providerInstanceId, targetId].map((instanceId) => {
         const base = makeRestartAdapter(state, capabilities, instanceId);
         return {
@@ -1048,6 +1053,18 @@ it.live.each(accountSwitchModes)(
                       nativeId: input.providerThread.nativeThreadRef?.nativeId,
                     });
                     return yield* session.resumeThread(input);
+                  }),
+                unloadThread: () =>
+                  Effect.suspend(() => {
+                    unloads.push({ instanceId, resumesBefore: resumes.length });
+                    return unreleased && unloads.length === 1
+                      ? Effect.fail(
+                          new ProviderAdapter.ProviderAdapterProtocolError({
+                            driver,
+                            detail: "thread not closed",
+                          }),
+                        )
+                      : Effect.void;
                   }),
                 startTurn: (input) =>
                   Effect.gen(function* () {
@@ -1097,7 +1114,13 @@ it.live.each(accountSwitchModes)(
               Stream.filter((event) =>
                 active && step === "first"
                   ? event.type === "provider-turn.updated" && event.payload.status === "running"
-                  : event.type === "run.updated" && event.payload.status === "completed",
+                  : event.type === "run.updated" &&
+                    event.payload.userMessageId === `${name}:${step}` &&
+                    (unreleased && step === "second"
+                      ? event.payload.status === "failed"
+                      : // Until the turn-end capture commits, the next message only queues.
+                        event.payload.status === "completed" &&
+                        event.payload.checkpointId !== null),
               ),
               Stream.take(1),
               Stream.runDrain,
@@ -1142,6 +1165,30 @@ it.live.each(accountSwitchModes)(
           targetSelection,
           active ? first.runs[0]!.id : undefined,
         );
+        if (unreleased) {
+          assert.isEmpty(resumes);
+          const retried = yield* dispatch("third", targetSelection);
+          assert.deepEqual(
+            unloads.map((unload) => unload.instanceId),
+            [providerInstanceId, providerInstanceId],
+          );
+          assert.deepEqual(
+            resumes.map((resume) => resume.instanceId),
+            [targetId],
+          );
+          // The failed run's message never reached a provider, so it goes along with this one.
+          assert.lengthOf(messages, 2);
+          assert.match(messages[1]!, /second[\s\S]*third/);
+          assert.deepEqual(
+            retried.runs.map((run) => run.status),
+            ["failed", "completed"],
+          );
+          assert.deepEqual(
+            retried.providerThreads.map((thread) => thread.providerInstanceId),
+            [targetId],
+          );
+          return;
+        }
         const targetThread = second.providerThreads.find(
           (thread) => thread.id === second.thread.activeProviderThreadId,
         )!;
@@ -1169,7 +1216,10 @@ it.live.each(accountSwitchModes)(
           { instanceId: targetId, nativeId: originalThread.nativeThreadRef?.nativeId },
         ]);
         assert.deepEqual(messages, ["first", "second"]);
-        assert.equal((yield* Ref.get(state)).closedSessionCount, mode === "pooled" ? 0 : 1);
+        assert.equal((yield* Ref.get(state)).closedSessionCount, pooled ? 0 : 1);
+        if (pooled) {
+          assert.deepEqual(unloads, [{ instanceId: providerInstanceId, resumesBefore: 0 }]);
+        }
         if (mode === "pooled") {
           assert.isFalse(
             second.providerSessions.some(
