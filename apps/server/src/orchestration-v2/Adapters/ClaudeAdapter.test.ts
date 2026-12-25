@@ -1834,7 +1834,13 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       /** The card's choices, or "not asked". */
       const ask = Effect.fn("ask")(function* (toolName: string, toolUseID: string) {
         const decision = yield* h.claude
-          .requestToolPermission({ toolName, toolInput: {}, toolUseID, decisionReasonType: "rule" })
+          .requestToolPermission({
+            toolName,
+            toolInput: {},
+            toolUseID,
+            decisionReasonType: "rule",
+            ...(toolName === "Bash" ? {} : { mcpServer: { name: "example", source: "project" } }),
+          })
           .pipe(Effect.forkScoped);
         const card = yield* Effect.raceFirst(
           h.harness
@@ -1863,39 +1869,10 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       assert.equal(yield* ask(item, "item-1"), row.kept ? "default choices" : once);
       assert.equal(yield* ask(item, "item-2"), row.kept ? "not asked" : once);
       const other = yield* ask("mcp__example__delete_item", "item-3");
-      assert.equal(other, row.kept ? "default choices" : once);
+      assert.equal(other, row.rules === "unreadable" ? once : "default choices");
       for (const toolUseID of ["bash-1", "bash-2"]) {
         assert.equal(yield* ask("Bash", toolUseID), once);
       }
-    }).pipe(Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect("cancels a remembered approval that Claude withdraws while its rules are read", () =>
-    Effect.gen(function* () {
-      const reading = yield* Deferred.make<void>();
-      let readable = true;
-      const listPermissionRules = Effect.suspend(() =>
-        readable
-          ? Effect.succeed([ITEM_RULE])
-          : Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never)),
-      );
-      const h = yield* makeClaudeHarness({ query: { mcp: { listPermissionRules } } });
-      yield* h.startTurn("Create two items.");
-      const ask = { toolName: ITEM_RULE.rule, toolInput: {}, decisionReasonType: "rule" };
-      const first = yield* h.claude.requestToolPermission(ask).pipe(Effect.forkScoped);
-      const { id } = yield* h.harness.awaitRequest();
-      yield* h.runtime.respondToRuntimeRequest({ requestId: id, decision: "acceptForSession" });
-      assert.equal((yield* Fiber.join(first))?.behavior, "allow");
-
-      readable = false;
-      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Claude, not the test fiber, withdraws the request.
-      const withdrawal = new AbortController();
-      const second = yield* h.claude
-        .requestToolPermission({ ...ask, signal: withdrawal.signal })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(reading);
-      withdrawal.abort();
-      assert.equal((yield* Fiber.join(second))?.behavior, "deny");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

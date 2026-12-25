@@ -5572,9 +5572,13 @@ const claudeAskRuleSessionGrant = Effect.fnUntraced(function* (
   ) {
     return undefined;
   }
+  const server = options.mcpServer?.name;
+  const prefix = server === undefined ? undefined : claudeMcpToolPrefix(server);
   if (
     query === undefined ||
-    !toolName.startsWith("mcp__") ||
+    server === undefined ||
+    prefix === undefined ||
+    !toolName.startsWith(prefix) ||
     options.suppressAlwaysAllowRule === true ||
     options.requiresUserInteraction === true
   ) {
@@ -5582,10 +5586,15 @@ const claudeAskRuleSessionGrant = Effect.fnUntraced(function* (
   }
   return yield* query.listPermissionRules.pipe(
     Effect.map((rules) =>
-      claudeRulesMayCoverMcpTools(
-        rules.filter(({ rule, source }) => rule.includes("(") || source === "policySettings"),
-        ["ask"],
-      )
+      claudeRulesMayCoverMcpTool({
+        rules: rules.filter(
+          ({ rule, source }) => rule.includes("(") || source === "policySettings",
+        ),
+        behaviors: ["ask"],
+        // Reading the servers would cost another request; without them, more rules may cover the tool.
+        statuses: [],
+        server,
+      })(toolName.slice(prefix.length))
         ? ("unsupported" as const)
         : ("kept" as const),
     ),
@@ -5612,8 +5621,7 @@ export function claudeApprovalPresentation(input: {
     input.callbackOptions.decisionReason ?? "",
   ).trim();
   // Bypass auto-allows everything it can, so any ask that still reaches the
-  // callback is one bypass refused. The SDK drops the CLI's decision_reason_type,
-  // leaving the matched ask rule as the only way to tell the two causes apart.
+  // callback is one bypass refused. The matched ask rule tells the two causes apart.
   const fullAccessOverride: ProviderApprovalFullAccessOverride | undefined =
     input.permissionMode !== "bypassPermissions"
       ? undefined

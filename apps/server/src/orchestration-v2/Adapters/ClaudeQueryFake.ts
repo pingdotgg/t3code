@@ -577,6 +577,7 @@ export interface FakeClaudeQueryController {
     readonly requestId?: string;
     readonly decisionReason?: string;
     readonly decisionReasonType?: string;
+    readonly mcpServer?: CanUseToolOptions["mcpServer"];
     readonly matchedAskRule?: CanUseToolOptions["matchedAskRule"];
     readonly suggestions?: CanUseToolOptions["suggestions"];
     readonly suppressAlwaysAllowRule?: boolean;
@@ -785,6 +786,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             ...defined({
               decisionReason: input.decisionReason,
               decisionReasonType: input.decisionReasonType,
+              mcpServer: input.mcpServer,
               matchedAskRule: input.matchedAskRule,
               suggestions: input.suggestions,
               suppressAlwaysAllowRule: input.suppressAlwaysAllowRule,
