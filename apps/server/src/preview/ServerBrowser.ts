@@ -2465,6 +2465,11 @@ const make = Effect.gen(function* () {
     // Chromium would still open the page, although the agent hears that it did not.
     if (performance.now() - startedAt >= timeout)
       throw new DOMException("This navigation expired before it could start.", "TimeoutError");
+    if (tab.dialog)
+      throw new BrowserControlInterrupted({
+        message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
+        reason: "dialogPending",
+      });
     const navigation = settleOnAuth(tab, () =>
       tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
     );
@@ -2481,7 +2486,7 @@ const make = Effect.gen(function* () {
         .catch((cause: unknown) => {
           if (!(cause instanceof Error && cause.name === "TimeoutError")) throw cause;
         });
-    await navigation
+    const loaded = navigation
       .then(() => {
         if (tab.dialog?.type !== "auth") return settleOnAuth(tab, ready);
       })
@@ -2501,6 +2506,7 @@ const make = Effect.gen(function* () {
         }
         throw ServerBrowserPage.toOperationError(cause, timeout);
       });
+    await ServerBrowserPage.orDialog(tab.page, loaded, Function.constVoid);
     assertNavigationSucceeded(tab);
   };
 
@@ -3049,8 +3055,8 @@ const make = Effect.gen(function* () {
         return tab.control.agent(
           request.agentSessionId,
           async () => {
-            // A new tab's first page may already be asking for sign-in; report it.
-            if (tab.dialog && (existing || tab.dialog.type !== "auth"))
+            // A new tab's first page may already show a dialog; report it.
+            if (tab.dialog && existing)
               throw new BrowserControlInterrupted({
                 message:
                   "A browser dialog is pending. Read preview_status and use preview_dialog first.",
@@ -3062,10 +3068,13 @@ const make = Effect.gen(function* () {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
               await Promise.resolve(tab.initialNavigation)
                 .then(async () => {
-                  if (url && tab.dialog?.type !== "auth") {
-                    await settleOnAuth(tab, () =>
+                  if (url && !tab.dialog) {
+                    const loaded = settleOnAuth(tab, () =>
                       tab.page.waitForLoadState("load", { timeout: navigationTimeout }),
-                    ).catch(Function.constVoid);
+                    );
+                    await ServerBrowserPage.orDialog(tab.page, loaded, Function.constVoid).catch(
+                      Function.constVoid,
+                    );
                   }
                   assertNavigationSucceeded(tab);
                 })
@@ -3378,6 +3387,7 @@ const make = Effect.gen(function* () {
         );
       case "evaluate":
         return ServerBrowserPage.evaluate(
+          tab.page,
           tab.cdp,
           input as PreviewAutomationEvaluateInput,
           timeoutMs,
