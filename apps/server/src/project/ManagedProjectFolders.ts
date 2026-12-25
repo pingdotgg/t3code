@@ -119,8 +119,8 @@ export class ManagedProjectFolders extends Context.Service<
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     /**
      * Points the No project and its threads at today's scratch folder when the data folder was
-     * moved or renamed. Does its work once per process, and
-     * waits while Scratch is unavailable, as it is inside a Git checkout.
+     * moved or renamed. Settles once per process; a failed move, or one waiting for Scratch to be
+     * available, is tried again by the next caller.
      */
     readonly relocateScratchProject: Effect.Effect<void>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
@@ -345,7 +345,7 @@ const make = Effect.gen(function* () {
       Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
     );
 
-  /** False when the move has to wait because Scratch is unavailable. */
+  /** False when a needed move did not happen and can be tried again. */
   const relocateIfMoved = Effect.fn("ManagedProjectFolders.relocateIfMoved")(
     function* (project: ProjectStore.ProjectRow, root: string) {
       const previousRoot = project.workspaceRoot;
@@ -366,9 +366,11 @@ const make = Effect.gen(function* () {
       });
       return true;
     },
+    // Another project already owns the new folder, so trying again cannot help.
+    Effect.catchTags({ ProjectConflictError: () => Effect.succeed(true) }),
     Effect.catchCause((cause) =>
       Effect.logWarning("Failed to move the No project to the current data folder.", cause).pipe(
-        Effect.as(true),
+        Effect.as(false),
       ),
     ),
   );
@@ -382,13 +384,13 @@ const make = Effect.gen(function* () {
       ),
       Effect.map((settled) => settled.every(Boolean)),
       Effect.catchCause((cause) =>
-        Effect.logWarning("Failed to look for a moved No project.", cause).pipe(Effect.as(true)),
+        Effect.logWarning("Failed to look for a moved No project.", cause).pipe(Effect.as(false)),
       ),
       // An interrupted caller must not leave its interruption cached for the others.
       Effect.uninterruptible,
       Effect.withSpan("ManagedProjectFolders.relocateScratchProject"),
     ),
-    // Git may answer next time; a waiting move remembered as done would let a second No project in.
+    // A move that did not happen, remembered as done, would let a second No project in.
     Exit.match({
       onSuccess: (settled) => (settled ? Duration.infinity : Duration.zero),
       onFailure: () => Duration.zero,
@@ -400,7 +402,12 @@ const make = Effect.gen(function* () {
     function* () {
       const probedRoot = yield* scratchProbe.pipe(Effect.flatMap(Effect.fromResult));
       yield* makeScratchFolder(probedRoot);
-      yield* relocateScratchProject;
+      if (!(yield* relocateOnce)) {
+        return yield* new ScratchProjectError({
+          workspaceRoot: probedRoot,
+          cause: "The existing No project could not be moved to this folder.",
+        });
+      }
       const workspaceRoot = yield* scratchProjectRoot(probedRoot);
       const id = yield* random
         .uuidV4()

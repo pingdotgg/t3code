@@ -258,6 +258,7 @@ it.effect("keeps the same Scratch project and thread folders after the data fold
       Effect.flatMap((scratch) => scratch.ensureScratchProject),
     );
     const threadId = ThreadId.make("thread-before-move");
+    let updates = 0;
     const before = yield* Effect.gen(function* () {
       const project = yield* ensure;
       const now = yield* DateTime.now;
@@ -293,6 +294,8 @@ it.effect("keeps the same Scratch project and thread folders after the data fold
       const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
       // The first Git check fails, so the move waits for the next caller.
       yield* scratch.relocateScratchProject;
+      // A failed move must not create a second project, and is tried again.
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(ensure)));
       assert.equal((yield* ensure).projectId, before.projectId);
       const threads = yield* ProjectionStore.ProjectionStoreV2;
       assert.equal(
@@ -312,6 +315,19 @@ it.effect("keeps the same Scratch project and thread folders after the data fold
             layer(newBaseDir, {
               databasePath: path.join(newBaseDir, "state.sqlite"),
               vcsProcess: layerFirstGitCheckTimesOut,
+              projects: (real) => ({
+                ...real,
+                update: (input) =>
+                  ++updates > 1
+                    ? real.update(input)
+                    : Effect.fail(
+                        new ProjectService.ProjectOperationError({
+                          operation: "dispatch-project-command",
+                          projectId: input.projectId,
+                          cause: "database is locked",
+                        }),
+                      ),
+              }),
             }),
           ),
         ),
