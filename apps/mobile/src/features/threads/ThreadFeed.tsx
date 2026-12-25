@@ -378,6 +378,7 @@ import {
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import {
   agentDelegateWorktrees,
+  agentEditedDirectories,
   agentGitDirectories,
   agentWorkingDirectories,
   findAgentReplyFile,
@@ -4027,6 +4028,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
           (root) => root !== workspaceRoot,
         );
+        const edited = (path: string) =>
+          agentEditedDirectories(items, reply, path, [workspaceRoot, ...visited]);
         const delegates = async () =>
           agentDelegateWorktrees(
             items,
@@ -4056,7 +4059,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         threadMatch =
           (await findAgentReplyFile(
             relativePath,
-            [() => visited, delegates],
+            [() => visited, edited, delegates],
             literalFile,
             searchRoot,
           )) ??

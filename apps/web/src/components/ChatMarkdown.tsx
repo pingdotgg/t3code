@@ -287,8 +287,9 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   /**
    * Groups of folders the agent's files can be in, searched in order, each the latest first: where
-   * it worked before writing `text`, then its delegates' worktrees. `git` holds the folders
-   * `git -C` named, tried only once the workspace has no file for the link. Read when a link opens.
+   * it worked before writing `text`, where it changed the file, then its delegates' worktrees.
+   * `git` holds the folders `git -C` named, tried only once the workspace has no file for the link.
+   * Read when a link opens.
    */
   agentDirectories?:
     | (() => {
@@ -1161,8 +1162,8 @@ function useChatMarkdownState(
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
     const directories = agentDirectories?.();
-    const beyondWorkspace = (group: AgentDirectoryGroup) => () =>
-      Promise.resolve()
+    const beyondWorkspace = (group: AgentDirectoryGroup) => (path: string) =>
+      Promise.resolve(path)
         .then(group)
         .then(
           (roots) => roots.filter((root) => root !== cwd),

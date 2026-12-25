@@ -18,6 +18,7 @@ import {
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   agentDelegateWorktrees,
+  agentEditedDirectories,
   agentGitDirectories,
   agentWorkingDirectories,
   findReplyFileBeyondWorkspacePath,
@@ -168,9 +169,9 @@ type MessageReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "s
 
 /**
  * apps/mobile's fallback for a relative path a reply cites that its workspace lacks: the folders
- * the agent worked in, then its delegates' worktrees, then in a Windows workspace the one file the
- * path shortens, then the folders `git -C` named. `null` when the workspace has the path as written
- * or none do.
+ * the agent worked in, then those where it changed the file, then its delegates' worktrees, then in
+ * a Windows workspace the one file the path shortens, then the folders `git -C` named. `null` when
+ * the workspace has the path as written or none do.
  */
 async function findReplyFile(
   threadRef: ScopedThreadRef,
@@ -194,6 +195,8 @@ async function findReplyFile(
   const visited = agentWorkingDirectories(items, reply, workspaceRoot).filter(
     (root) => root !== workspaceRoot,
   );
+  const edited = (path: string) =>
+    agentEditedDirectories(items, reply, path, [workspaceRoot, ...visited]);
   const delegates = async () =>
     agentDelegateWorktrees(
       items,
@@ -231,7 +234,7 @@ async function findReplyFile(
   return findReplyFileBeyondWorkspacePath(
     relativePath,
     workspaceRoot,
-    [() => visited, delegates],
+    [() => visited, edited, delegates],
     () => agentGitDirectories(items, reply, workspaceRoot, [workspaceRoot, ...visited]),
     literalFile,
     searchRoot,
