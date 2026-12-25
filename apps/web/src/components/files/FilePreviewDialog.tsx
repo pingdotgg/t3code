@@ -24,7 +24,12 @@ import { lazyPanel } from "../../lib/lazyPanel";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
 import { isMacPlatform } from "../../lib/utils";
-import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import { selectIsPoppedOutForRef, usePopoutStore } from "../../popout/popoutStore";
+import {
+  nextFileRevealRequestId,
+  rightPanelHostRef,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   closeThreadOverlay,
@@ -47,7 +52,6 @@ const filePreviewDialogAtom = makeThreadOverlayAtom<{
   readonly line: number | undefined;
   readonly revealRequestId: number;
 }>("file-preview-dialog");
-let lastRevealRequestId = 0;
 
 interface Opener {
   readonly element: Element | null;
@@ -113,11 +117,19 @@ export function openFileLinkFromChat(
   }
   // A side chat's links open over the thread whose panel holds it.
   const hostRef = rightPanelHostRef(threadRef);
+  // In its own window the panel opens them itself: the dialog would appear behind it.
+  if (
+    hostRef !== threadRef &&
+    selectIsPoppedOutForRef(usePopoutStore.getState(), "right-panel", hostRef)
+  ) {
+    panels.openFile(threadRef, relativePath, line);
+    return;
+  }
   // An earlier link may still be looking up its file; the newer click wins.
   panels.markUserAction(hostRef);
   appAtomRegistry.set(filePreviewDialogAtom, {
     threadKey: scopedThreadKey(hostRef),
-    value: { relativePath, line, revealRequestId: ++lastRevealRequestId },
+    value: { relativePath, line, revealRequestId: nextFileRevealRequestId() },
   });
 }
 
@@ -210,7 +222,8 @@ export function FilePreviewDialogHost(props: {
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setOpener(readOpener(doc));
+    // An updater: the compiler would cache the first opener and return focus to it every time.
+    if (open) setOpener(() => readOpener(doc));
   }
   const openPanelFile = (relativePath: string, line?: number) => {
     useRightPanelStore.getState().openFile(threadRef, relativePath, line);

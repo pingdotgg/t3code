@@ -870,8 +870,12 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
   return { byThreadKey, threadPanelVisibilityByThreadKey };
 }
 
-// One counter for every file tab, so a reopened tab never reuses a request a viewer already handled.
+// One counter for file tabs and the file dialog: viewers remember handled requests across remounts.
 let lastFileRevealRequestId = 0;
+
+export function nextFileRevealRequestId(): number {
+  return ++lastFileRevealRequestId;
+}
 
 const rightPanelStorage = createTabMergedStorage();
 
@@ -1136,7 +1140,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surface = fileSurface(
               relativePath,
               normalizeRevealLine(line),
-              ++lastFileRevealRequestId,
+              nextFileRevealRequestId(),
             );
             return {
               ...current,
