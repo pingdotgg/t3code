@@ -147,6 +147,30 @@ export function terminalTransitionRows(
   });
 }
 
+export function androidAlertDelivery(
+  input: TransitionInput & {
+    readonly nowMs: number;
+    readonly allowedEnvironments: ReadonlySet<string>;
+  },
+) {
+  const allowed = (row: RelayAgentActivityAggregateRow) =>
+    input.allowedEnvironments.has(row.environmentId);
+  const attention = attentionTransitionRows(input).filter(allowed);
+  const results = terminalTransitionRows({ ...input, includeUnobserved: true }).filter(allowed);
+  if (attention.length === 0) return { rows: results, baseline: input.nextAggregate };
+
+  // One push carries one alert. An approval or question takes priority, so
+  // leave new results pending for the next job without forgetting older alerts.
+  const pending = new Set(results);
+  return {
+    rows: attention,
+    baseline: {
+      ...input.nextAggregate,
+      activities: input.nextAggregate.activities.filter((row) => !pending.has(row)),
+    },
+  };
+}
+
 export function alertForActivityRows(
   rows: ReadonlyArray<RelayAgentActivityAggregateRow>,
 ): AgentActivityAlert | null {

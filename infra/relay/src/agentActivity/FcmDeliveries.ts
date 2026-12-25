@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import {
+  type RelayAgentActivityAggregateRow,
   RelayAgentActivityState,
   RelayAgentActivityAggregateState,
   RelayAgentAwarenessPreferences,
@@ -28,8 +29,7 @@ import { isExpiredAgentActivityState, notificationForActivity } from "./agentAct
 import {
   alertForActivityRows,
   androidAlertBaseline,
-  attentionTransitionRows,
-  terminalTransitionRows,
+  androidAlertDelivery,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
 
@@ -75,18 +75,7 @@ export function androidAlertForState(
   };
 }
 
-export function androidAlertForAggregate(input: {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
-  readonly nextAggregate: RelayAgentActivityAggregateState;
-  readonly preferences: RelayAgentAwarenessPreferences;
-  readonly nowMs: number;
-}) {
-  if (!input.preferences.notificationsEnabled) return null;
-  const attention = attentionTransitionRows(input);
-  const activities =
-    attention.length > 0
-      ? attention
-      : terminalTransitionRows({ ...input, includeUnobserved: true });
+function androidAlertForRows(activities: ReadonlyArray<RelayAgentActivityAggregateRow>) {
   const first = activities[0];
   const alert = alertForActivityRows(activities);
   if (!first || !alert) return null;
@@ -219,7 +208,8 @@ const make = Effect.gen(function* () {
         : target.last_live_activity_delivery_at && aggregate
           ? { activities: [] }
           : null;
-      let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
+      let baseline = aggregate;
+      let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForRows> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
       if (job.state && preferences.value.notificationsEnabled) {
@@ -269,17 +259,15 @@ const make = Effect.gen(function* () {
               allowedEnvironments.add(environmentId);
             }
           }
-          alert = androidAlertForAggregate({
+          const delivery = androidAlertDelivery({
             previousAggregate,
-            nextAggregate: {
-              ...aggregate,
-              activities: aggregate.activities.filter((row) =>
-                allowedEnvironments.has(row.environmentId),
-              ),
-            },
+            nextAggregate: aggregate,
+            allowedEnvironments,
             preferences: preferences.value,
             nowMs: now.epochMilliseconds,
           });
+          alert = androidAlertForRows(delivery.rows);
+          baseline = delivery.baseline;
         } else if (
           deliveryUser?.notificationsEnabled &&
           state?.phase === job.state.phase &&
@@ -333,8 +321,7 @@ const make = Effect.gen(function* () {
           userId: job.userId,
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
-          // Retain terminal rows as the baseline so finished-card replays cannot alert again.
-          aggregate,
+          aggregate: baseline,
           deliveredAt: DateTime.formatIso(now),
         });
       }

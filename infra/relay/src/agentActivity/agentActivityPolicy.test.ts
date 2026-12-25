@@ -4,6 +4,7 @@ import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import {
   androidAlertBaseline,
+  androidAlertDelivery,
   attentionTransitionRows,
   terminalTransitionRows,
   shouldAlertForActivity,
@@ -54,31 +55,42 @@ describe("shared agent activity policy", () => {
     },
   );
 
-  it("alerts once on Android when a completion first falls outside the five card rows", () => {
+  it("alerts once for a hidden Android completion even when an approval goes first", () => {
     const running = Array.from({ length: 5 }, (_, i) => ({
       ...state,
       threadId: ThreadId.make(`running-${i}`),
     }));
     const finished: RelayAgentActivityState = { ...state, phase: "completed" };
-    const states = [...running, finished];
+    const approval: RelayAgentActivityState = {
+      ...state,
+      threadId: ThreadId.make("approval"),
+      phase: "waiting_for_approval",
+    };
+    const alreadySent = { ...finished, threadId: ThreadId.make("already-sent") };
+    const states = [approval, ...running.slice(1), finished, alreadySent];
     const card = aggregate(states);
-    const baseline = androidAlertBaseline(card, states, 0);
-    const options = { preferences, nowMs: 0, includeUnobserved: true };
+    const nextAggregate = androidAlertBaseline(card, states, 0);
+    const options = { preferences, nowMs: 0, allowedEnvironments: new Set([state.environmentId]) };
     expect(card.activities).toHaveLength(5);
-    expect(
-      terminalTransitionRows({
-        ...options,
-        previousAggregate: aggregate([...running, state]),
-        nextAggregate: baseline,
-      }),
-    ).toMatchObject([{ threadId: state.threadId }]);
-    expect(
-      terminalTransitionRows({
-        ...options,
-        previousAggregate: baseline,
-        nextAggregate: aggregate(states.slice(1)),
-      }),
-    ).toEqual([]);
+
+    const first = androidAlertDelivery({
+      ...options,
+      previousAggregate: aggregate([state, alreadySent]),
+      nextAggregate,
+    });
+    expect(first.rows).toMatchObject([{ threadId: approval.threadId }]);
+    const second = androidAlertDelivery({
+      ...options,
+      previousAggregate: first.baseline,
+      nextAggregate,
+    });
+    expect(second.rows).toMatchObject([{ threadId: finished.threadId }]);
+    const refresh = androidAlertDelivery({
+      ...options,
+      previousAggregate: second.baseline,
+      nextAggregate: aggregate(states.slice(1)),
+    });
+    expect(refresh.rows).toEqual([]);
   });
 
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
