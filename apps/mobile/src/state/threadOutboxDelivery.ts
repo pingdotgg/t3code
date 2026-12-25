@@ -85,6 +85,7 @@ import {
 import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
 import {
   appendComposerDraftAttachments,
+  clearComposerDraft,
   composerDraftsAtom,
   flushComposerDrafts,
   type ComposerDraft,
@@ -1690,8 +1691,28 @@ export function createThreadOutboxDelivery(): {
   };
 }
 
+/** The outbox and drafts are separate files, so a kill during a send can leave the task in both. */
+export async function discardSentNewTaskDrafts(): Promise<void> {
+  const sentDraftKeys = Object.values(
+    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+  )
+    .flat()
+    .flatMap((message) => message.sourceDraftKey ?? []);
+  if (sentDraftKeys.length === 0) return;
+  await waitForComposerDraftsLoaded();
+  const drafts = appAtomRegistry.get(composerDraftsAtom);
+  const leftover = sentDraftKeys.filter((draftKey) => drafts[draftKey] !== undefined);
+  if (leftover.length === 0) return;
+  // The queued message owns the attachments.
+  for (const draftKey of leftover) clearComposerDraft(draftKey, { deferAttachmentCleanup: true });
+  await flushComposerDrafts();
+}
+
 function loadThreadOutbox(isActive: () => boolean): void {
   void threadOutboxManager.load().then(async (loaded) => {
+    void discardSentNewTaskDrafts().catch((error) => {
+      console.warn("[thread-outbox] could not discard sent drafts", error);
+    });
     if (loaded || !isActive()) return;
     const m = await getMessages();
     if (!isActive()) return;
