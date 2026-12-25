@@ -636,6 +636,8 @@ export interface AcpAdapterFlavor {
   /**
    * Whether the agent asks before it edits, reported each time a session shows it. ACP leaves
    * asking to the agent, so T3 only learns that one does not after an edit it never asked about.
+   * A session in a mode the user picked says nothing about the agent's own default, so an unasked
+   * edit there is not reported.
    */
   readonly onEditApprovalObserved?: (asks: boolean) => Effect.Effect<void>;
   readonly approvalOptions?: (
@@ -6683,13 +6685,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (
             flavor.onEditApprovalObserved === undefined ||
             editApproval === "asked" ||
-            toolCall.kind === undefined ||
-            !isAcpMutationKind(toolCall.kind)
+            toolCall.kind === undefined
           ) {
             return;
           }
+          const requested = permissionToolCallIds.has(toolCall.toolCallId);
+          if (toolCall.status === "completed" || toolCall.status === "failed") {
+            permissionToolCallIds.delete(toolCall.toolCallId);
+          }
+          if (!isAcpMutationKind(toolCall.kind)) return;
           // The request may have left the kind off, so the call is what shows it was for an edit.
-          if (permissionToolCallIds.has(toolCall.toolCallId)) {
+          if (requested) {
             editApproval = "asked";
             yield* flavor.onEditApprovalObserved(true);
             return;
@@ -6703,12 +6709,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return;
           }
           editApproval = "skipped";
-          yield* flavor.onEditApprovalObserved(false);
+          const modes = yield* Ref.get(configuredModes);
+          const modePicked = (yield* Ref.get(activeSelection))?.options?.some(
+            (option) => modes.get(option.id) === option.value,
+          );
+          if (modePicked !== true) yield* flavor.onEditApprovalObserved(false);
           yield* emitNotice(context, {
             severity: "warning",
             title: "This agent changed files without asking",
             description:
-              "Supervised shows the approvals an agent asks for, and this one did not ask. T3 Code cannot stop such an edit. Turn on approvals in the agent's own settings, or review its changes in the diff.",
+              "Supervised shows the approvals an agent asks for, and this one did not ask. T3 Code cannot stop such an edit. Turn on approvals in the agent's own settings or mode picker, or review its changes in the diff.",
           });
         });
 
@@ -9320,7 +9330,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* userInput.acknowledgeNativeResponse;
                 return response ?? ({ outcome: { outcome: "cancelled" } } as const);
               }
-              permissionToolCallIds.add(params.toolCall.toolCallId);
+              if (flavor.onEditApprovalObserved !== undefined && editApproval !== "asked") {
+                permissionToolCallIds.add(params.toolCall.toolCallId);
+              }
               if (params.toolCall.kind != null && isAcpMutationKind(params.toolCall.kind)) {
                 editApproval = "asked";
                 yield* flavor.onEditApprovalObserved?.(true) ?? Effect.void;

@@ -581,6 +581,37 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps an unasked edit in a mode the user picked to its own thread", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/some-agent", commandArgs: ["acp"] },
+        storedOptions: [{ id: "permission-mode", value: "loose" }],
+        runtime: {
+          initializeResult: defaultAcpInitializeResult(),
+          configOptions: [
+            {
+              id: "permission-mode",
+              name: "Mode",
+              category: "mode",
+              type: "select",
+              currentValue: "ask",
+              options: ["ask", "loose"].map((value) => ({ value, name: value })),
+            },
+          ],
+          onPrompt: emitPrompt(
+            u.tool("edit", { title: "Edit a.ts", kind: "edit", status: "completed" }),
+          ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("edit")).terminal.status, "completed");
+      assert.lengthOf(
+        reg.harness.turnItems().filter((item) => item.type === "system_notice"),
+        1,
+      );
+      assert.isFalse(yield* reg.editsWithoutAsking());
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not mind unasked edits in Full access", () =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({

@@ -34,7 +34,7 @@ Credentials stay in the agent's own store; changing a shared login stops running
 
 Registry agents enforce their own sandbox and approval rules (switchable via their mode picker in model options). When an agent asks for approval, T3 Code answers according to the thread's [permission mode](./permission-modes.md):
 
-- **Supervised**: Shows approval requests in chat. The agent decides when to ask, so T3 Code cannot hold back an edit it never asked about. If an agent edits without having asked for any edit in that session, the thread shows a warning, and Supervised is unavailable for that agent until it asks for an edit, or its provider restarts or its settings change. Once it has asked, later edits in that session show no warning, because your answer may have covered them. Threads already in Supervised keep it and still show every request the agent sends.
+- **Supervised**: Shows approval requests in chat. The agent decides when to ask, so T3 Code cannot hold back an edit it never asked about. If an agent edits without having asked for any edit in that session, the thread shows a warning, and Supervised is unavailable for that agent until it asks for an edit, or its provider restarts or its settings change. If you picked one of the agent's own modes for that thread, only the thread's warning shows. Once it has asked, later edits in that session show no warning, because your answer may have covered them. Threads already in Supervised keep it and still show every request the agent sends.
 - **Auto-accept edits**: Auto-approves edits inside the thread's folders; asks for everything else.
 - **Auto** and **Full access**: Approves automatically.
 
