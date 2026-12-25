@@ -825,28 +825,39 @@ export interface OpenCode2Workspace {
   }>;
 }
 
+interface OpenCode2LocationEvent {
+  readonly type: string;
+  readonly location?: { readonly directory?: string } | undefined;
+}
+
 /**
- * Runs `onScanned` for each location whose scan ends, which OpenCode announces once, after loading
- * the location, as `command.updated` plus `skill.updated`.
+ * Returns the location whose scan an event ends. OpenCode announces that once, after loading the
+ * location, as `command.updated` plus `skill.updated`.
  */
+export const makeOpenCode2ScanTracker = () => {
+  const pending = new Map<string, Set<string>>();
+  return (event: OpenCode2LocationEvent): string | undefined => {
+    if (event.type !== "command.updated" && event.type !== "skill.updated") return undefined;
+    const directory = event.location?.directory;
+    if (directory === undefined) return undefined;
+    const seen = pending.get(directory) ?? new Set<string>();
+    pending.set(directory, seen.add(event.type));
+    if (seen.size < 2) return undefined;
+    pending.delete(directory);
+    return directory;
+  };
+};
+
+/** Runs `onScanned` for each location whose scan ends. */
 export const followOpenCode2Scans = <E>(
-  events: Stream.Stream<
-    { readonly type: string; readonly location?: { readonly directory?: string } | undefined },
-    E
-  >,
+  events: Stream.Stream<OpenCode2LocationEvent, E>,
   onScanned: (directory: string) => Effect.Effect<void>,
 ) => {
-  const pending = new Map<string, Set<string>>();
+  const scanEndedBy = makeOpenCode2ScanTracker();
   return events.pipe(
     Stream.runForEach((event) => {
-      const directory = event.location?.directory;
-      if (directory === undefined) return Effect.void;
-      if (event.type !== "command.updated" && event.type !== "skill.updated") return Effect.void;
-      const seen = pending.get(directory) ?? new Set<string>();
-      pending.set(directory, seen.add(event.type));
-      if (seen.size < 2) return Effect.void;
-      pending.delete(directory);
-      return onScanned(directory);
+      const directory = scanEndedBy(event);
+      return directory === undefined ? Effect.void : onScanned(directory);
     }),
     Effect.ignore,
   );

@@ -416,6 +416,8 @@ export const OpenCodeDriver: ProviderDriver<
         ),
       ),
     );
+    // Locations whose scan T3 saw end on the current server; a scan is announced only once.
+    let scans = { url: "", scanned: new Set<string>() };
     const openCodeV2Adapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
@@ -423,9 +425,11 @@ export const OpenCodeDriver: ProviderDriver<
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./v2/adapter.ts"),
       create: ({ make }) =>
-        make(instanceId).pipe(
-          Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
-        ),
+        make(
+          instanceId,
+          (url, directory) =>
+            scans.url === url && scans.scanned.has(pathService.resolve(directory)),
+        ).pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server)),
     });
     const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
       probe: runtimeProbe,
@@ -443,8 +447,6 @@ export const OpenCodeDriver: ProviderDriver<
         connection.events,
         loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
       );
-    // Locations whose scan T3 saw end on the current server; a scan is announced only once.
-    let scans = { url: "", scanned: new Set<string>() };
     // Skills that appear after a location's scan, such as a new SKILL.md or an MCP server's skills,
     // are announced by another skill.updated.
     const skillRescans = yield* Queue.unbounded<string, Cause.Done>();

@@ -75,6 +75,7 @@ import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
+import { makeOpenCode2ScanTracker } from "../status.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -875,7 +876,11 @@ const stepTokenUsage = (step: Tokens, maxTokens: number | undefined, updatedAt: 
   updatedAt: DateTime.formatIso(updatedAt),
 });
 
-export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
+export const make = Effect.fn("OpenCode2Adapter.make")(function* (
+  instanceId: ProviderInstanceId,
+  /** Whether the server's folder scan ended, perhaps before a session here could hear it end. */
+  sawScan: (serverUrl: string, directory: string) => boolean = () => false,
+) {
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
@@ -1035,6 +1040,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return (contextWindows.get(directoryKey(directory))?.size ?? 0) > 0
         ? Effect.void
         : readModels(directory);
+    };
+    let scanEndedBy = makeOpenCode2ScanTracker();
+    let scans = new Map<string, Deferred.Deferred<void>>();
+    const scanOf = (directory: string) => {
+      const key = directoryKey(paths.resolve(directory));
+      const scan = scans.get(key) ?? Deferred.makeUnsafe<void>();
+      scans.set(key, scan);
+      return scan;
     };
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
@@ -4051,6 +4064,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
+      if (event.type === "command.updated" || event.type === "skill.updated") {
+        const directory = scanEndedBy(event);
+        if (directory !== undefined) yield* Deferred.succeed(scanOf(directory), undefined);
+        return;
+      }
       if (event.type === "model.updated") {
         const target = event.location?.directory;
         if (target === undefined) {
@@ -4687,6 +4705,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return { next, stream: yield* whileAlive(next.processExit, events) };
       }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
       const previous = currentScope;
+      // A new server scans every folder again.
+      if (next.url !== connection.url) {
+        scanEndedBy = makeOpenCode2ScanTracker();
+        scans = new Map();
+      }
       connection = next;
       client = next.client;
       nativeGoalSupport = supportsNativeGoals();
@@ -5722,23 +5745,67 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       client.skill.list({ location }).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
         Effect.map((list) => new Set<string>(list.data.map((skill) => skill.id))),
-        Effect.orElseSucceed(() => new Set<string>()),
+        Effect.option,
       );
 
     // A directory OpenCode is still scanning lists none or some of its skills.
-    // OpenCode 2.2.5 answers its model list only once the scan has ended (observed, not documented).
+    // OpenCode 2.2.5 answers its model list only once the scan has ended (observed, not documented);
+    // later versions answer sooner, so a name still missing waits for the scan's own events.
     const skillsMentioned = Effect.fnUntraced(function* (
       location: { readonly directory: string },
       text: string,
     ) {
       const mentions = skillMentions(text);
-      if (mentions.length === 0) return [];
-      const known = yield* listSkills(location);
-      if (mentions.some((name) => !known.has(name))) {
+      if (mentions.length === 0) return { skills: [], unchecked: [] };
+      const known = new Set<string>();
+      const missing = () => mentions.filter((name) => !known.has(name));
+      const list = listSkills(location).pipe(
+        Effect.map((listed) => {
+          if (Option.isNone(listed)) return false;
+          for (const name of listed.value) known.add(name);
+          return true;
+        }),
+      );
+      let checked = yield* list;
+      if (missing().length > 0) {
         yield* readModels(location.directory);
-        for (const name of yield* listSkills(location)) known.add(name);
+        const scan = scanOf(location.directory);
+        const scanned = Deferred.isDoneUnsafe(scan) || sawScan(connection.url, location.directory);
+        checked = yield* list;
+        if (missing().length > 0 && !scanned) {
+          const ended = yield* Deferred.await(scan).pipe(Effect.timeoutOption(INVENTORY_TIMEOUT));
+          // A folder loaded before T3 connected never announces its scan; wait for it only once.
+          yield* Deferred.succeed(scan, undefined);
+          checked = (yield* list) && Option.isSome(ended);
+        }
       }
-      return mentions.filter((name) => known.has(name));
+      return {
+        skills: mentions.filter((name) => known.has(name)),
+        // Once a finished scan lacks a name, it is ordinary text such as `$HOME`.
+        unchecked: checked ? [] : missing(),
+      };
+    });
+
+    const emitUncheckedSkills = Effect.fnUntraced(function* (
+      state: ThreadState,
+      turn: ActiveTurn,
+      promptId: string,
+      names: ReadonlyArray<string>,
+    ) {
+      if (names.length === 0) return;
+      const now = yield* DateTime.now;
+      yield* emit({
+        type: "turn_item.updated",
+        driver,
+        turnItem: {
+          ...itemBase(state, turn, `${promptId}:skills`, "completed", now, now, now),
+          nodeId: turn.input.rootNodeId,
+          type: "system_notice",
+          level: "warning",
+          title: "Skills not loaded",
+          message: `OpenCode did not finish listing this folder's skills in time, so this message was sent without the instructions for ${names.map((name) => `$${name}`).join(", ")}.`,
+        },
+      });
     });
 
     const submit = Effect.fnUntraced(function* (
@@ -5890,11 +5957,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       }
-      const skills = yield* skillsMentioned(location, text);
+      const { skills, unchecked } = yield* skillsMentioned(location, text);
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       yield* turnInput.onPromptOffer ?? Effect.void;
       if (!sending()) return;
+      yield* emitUncheckedSkills(state, turn, id, unchecked);
       return yield* client.session
         .prompt({
           sessionID,
@@ -6266,7 +6334,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               state.strandedSteers.delete(inboxID);
             }
           };
-          const { files, messageText, skills } = yield* Effect.gen(function* () {
+          const { files, messageText, skills, unchecked } = yield* Effect.gen(function* () {
             const files = yield* promptFiles(steerInput.message.attachments);
             const messageText = trimMessageText(
               yield* providerMessageTextWithAttachmentPaths({
@@ -6276,11 +6344,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               }),
             );
-            const skills = yield* skillsMentioned(
+            const { skills, unchecked } = yield* skillsMentioned(
               { directory: directoryOf(turn.input.runtimePolicy.cwd) },
               steerInput.message.text,
             );
-            return { files, messageText, skills };
+            return { files, messageText, skills, unchecked };
           }).pipe(
             Effect.onInterrupt(() =>
               lock.withPermit(
@@ -6318,6 +6386,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }),
           );
           if (settled) return;
+          yield* emitUncheckedSkills(state, turn, inboxID, unchecked);
           yield* client.session
             .prompt({
               sessionID: Session.ID.make(sessionId),

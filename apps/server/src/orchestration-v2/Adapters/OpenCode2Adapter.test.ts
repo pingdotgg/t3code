@@ -2698,6 +2698,47 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("warns when a $skill's folder scan never ends, and waits for it only once", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const listed = yield* Queue.unbounded<void>();
+      const skills = req("skill.list", { "location[directory]": WORK }, dirResp([]));
+      const { harness, thread } = yield* openResumed(
+        [
+          ...skills,
+          ...dirModels(WORK),
+          ...skills,
+          ...skills,
+          ...promptSeq(),
+          execOk(),
+          ...skills,
+          ...dirModels(WORK),
+          ...skills,
+          ...promptSeq(),
+          execOk(),
+        ],
+        {
+          onPrompt: (input) => prompts.push(input),
+          beforeResponse: (path) =>
+            path === "/api/skill" ? Queue.offer(listed, undefined) : Effect.void,
+        },
+      );
+      const notices = () =>
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.message] : []));
+      const first = yield* Effect.forkScoped(thread.turn("$greet again"));
+      yield* Queue.takeN(listed, 2);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(first);
+      assert.lengthOf(notices(), 1);
+      assert.include(notices()[0], "$greet");
+      yield* thread.turn("$greet again");
+      assert.lengthOf(prompts, 2);
+      assert.lengthOf(notices(), 1);
+    }),
+  );
+
   it.effect("recovers an owned server after more than five HTTP 503 reconciliation replies", () =>
     Effect.gen(function* () {
       const allow = yield* Deferred.make<void>();
