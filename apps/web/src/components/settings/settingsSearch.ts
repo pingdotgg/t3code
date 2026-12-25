@@ -123,7 +123,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/about": msg("About"),
   "/settings/translation": msg("Translation"),
   "/settings/voice": msg("Voice"),
-  "/settings/archived": msg("Archive"),
+  "/settings/archived": msg("Archive", { $context: "noun, settings page of archived threads" }),
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
@@ -1812,7 +1812,7 @@ export function searchSettings(
       const displayedNavLabel = translate(navLabel);
       const fields = [
         title,
-        normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
+        normalizeSearchText(decodeMsg(SETTINGS_SECTION_LABELS[item.to])),
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
         // Decode only the untranslated label: decodeMsg truncates a translation at its first colon.
