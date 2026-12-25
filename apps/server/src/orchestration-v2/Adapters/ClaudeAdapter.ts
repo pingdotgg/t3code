@@ -2386,6 +2386,8 @@ export const makeClaudeQueryRunner = (
             restore(Queue.offer(promptQueue, message)).pipe(
               Effect.tap(() =>
                 Effect.sync(() => {
+                  // The CLI outlived an interrupt, so a later close is no Stop.
+                  stopped = false;
                   descendants?.work();
                   onQueued?.();
                 }),
@@ -7965,6 +7967,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           >(),
         );
+        // Another provider runs the thread, so a turn Claude starts by itself is interrupted.
+        let handedOff = false;
         // The last turn whose first event is out. T3 drops a request that comes before that event.
         let announcedTurn: ActiveClaudeTurnContext | null = null;
         // Completes when a turn is announced or a wake is retired; replaced each time.
@@ -12685,6 +12689,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
           }
           const isWakeTurnStart = isClaudeTurnStartMessage(message);
+          if (handedOff && isWakeTurnStart) yield* interruptHandedOffTurn(wakeInput.nativeThreadId);
           const isWakeEvidence =
             isPendingTaskNotification ||
             isPendingSubagentNotification ||
@@ -12813,11 +12818,55 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return;
           }
           yield* offerWakeContinuation(wakeInput.nativeThreadId);
+          if (handedOff && isWakeTurnStart) yield* retireHandedOffWake(wakeInput.nativeThreadId);
           // Before the subagent's outcome, so a delegated task waits for the continuation's run.
           if (isPendingSubagentNotification && (yield* Ref.get(activeTurn)) === null) {
             yield* emitRosterUpdate(wakeInput.nativeThreadId, null);
           }
         });
+
+        // Interrupting keeps the process, and with it the background commands still running.
+        const interruptHandedOffTurn = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const live = yield* Ref.get(queryContext);
+          if (live?.nativeThreadId !== nativeThreadId || hasClaudeQueryEnded(live)) return;
+          yield* live.query.interrupt.pipe(
+            Effect.timeout("10 seconds"),
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration-v2.claude-handed-off-interrupt-failed", {
+                providerSessionId: input.providerSessionId,
+                cause,
+              }).pipe(
+                Effect.andThen(
+                  Effect.suspend(() =>
+                    handedOff ? closeLiveQueryForNativeThread(nativeThreadId) : Effect.void,
+                  ),
+                ),
+              ),
+            ),
+            // Closing waits for the message pump, which can be the caller.
+            Effect.forkIn(sessionScope, { startImmediately: true }),
+          );
+        });
+
+        // Nobody drains this wake, and its buffer would hold the session open.
+        const retireHandedOffWake = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
+          if (latch?.end === undefined && latch?.retired === null)
+            yield* retireOfferedWake(nativeThreadId, latch.token);
+        });
+
+        // Claude can have started a turn before the handoff reached it.
+        const interruptOpenHandedOffWake = Effect.gen(function* () {
+          const live = yield* Ref.get(queryContext);
+          if (!handedOff || live === null || (yield* Ref.get(activeTurn)) !== null) return;
+          const { nativeThreadId } = live;
+          const latch = (yield* Ref.get(requestedContinuations)).get(nativeThreadId);
+          if (latch === undefined || latch.end !== undefined) return;
+          const buffered = (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages;
+          if (latch.retired !== "opened" && buffered?.some(isClaudeRootTurnFrame) !== true) return;
+          yield* interruptHandedOffTurn(nativeThreadId);
+          yield* retireHandedOffWake(nativeThreadId);
+        }).pipe(sdkMessageLock.withPermits(1));
 
         const offerWakeContinuation = Effect.fnUntraced(function* (nativeThreadId: string) {
           const route = (yield* Ref.get(lastTurnRouteByNativeThread)).get(nativeThreadId);
@@ -17270,6 +17319,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // Handling the exit can wait on sdkMessageLock; if that is stuck, go on without it.
               yield* Deferred.await(previousQuery.closed).pipe(Effect.timeoutOption("10 seconds"));
             }
+            handedOff = false;
             yield* Ref.update(lastTurnRouteByNativeThread, (current) => {
               const updated = new Map(current);
               updated.set(nativeThreadId, {
@@ -18754,6 +18804,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
+          handOffThread: Effect.suspend(() => {
+            handedOff = true;
+            // The new provider's turn does not wait for this session's messages.
+            return Effect.forkIn(interruptOpenHandedOffWake, sessionScope);
+          }).pipe(Effect.asVoid),
           // Finished background work owes Claude a wake. From waking up to its first answer, only the
           // turn it asked for shows that Claude works.
           releaseOnNetworkChange: Effect.gen(function* () {

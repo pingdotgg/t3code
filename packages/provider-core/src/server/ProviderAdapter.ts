@@ -924,6 +924,11 @@ export interface ProviderAdapterSessionRuntime {
     providerThread: OrchestrationV2ProviderThread,
   ) => Effect.Effect<boolean>;
   /**
+   * Another provider took over this session's thread. Background work may finish, but the agent must
+   * not act on it until the next `startTurn`. Set it when the agent can start a turn by itself.
+   */
+  readonly handOffThread?: Effect.Effect<void>;
+  /**
    * Set only if all session background tasks and tool calls end with its process. Releasing the
    * session then clears its task roster and interrupts its open tool calls; otherwise threads
    * must keep Waiting.

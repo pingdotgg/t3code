@@ -10750,6 +10750,36 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("[#65509] ends a wake that opened before the handoff, until the thread returns", () =>
+    Effect.gen(function* () {
+      const interrupted = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: { onInterrupt: () => Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid) },
+      });
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+      yield* h.claude.emitAll([wakeNotification, wakeTurnInit]);
+      yield* h.claude.emitAndWait(wakeAssistant);
+      assert.equal(h.claude.interrupts(), 0);
+
+      yield* h.runtime.handOffThread!;
+      yield* Deferred.await(interrupted);
+      yield* h.claude.emitAndWait(wakeResult);
+      assert.equal(h.claude.closeCount(), 0);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+
+      yield* h.startTurn("Build it again.", { providerTurnOrdinal: 2 });
+      const again = { taskId: "second-build", toolUseId: "toolu_second_build" };
+      yield* h.claude.emit(F.taskStarted({ ...again, taskType: "local_bash" }));
+      yield* h.finishTurn();
+      yield* h.claude.emitAll([F.taskNotification(again), F.init()]);
+      yield* h.claude.emitAndWait(F.assistantText("The second build passed."));
+      yield* h.awaitContinuation(2);
+      assert.equal(h.claude.interrupts(), 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("settles a continuation whose wake turn a user turn absorbed", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
