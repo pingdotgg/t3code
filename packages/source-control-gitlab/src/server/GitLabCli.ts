@@ -530,11 +530,17 @@ export const hostOf = (value: string) =>
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .replace(/\/.*$/, "");
 
-// glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST.
-const apiOnHost = (host: string | null | undefined) =>
-  host?.includes(":")
-    ? { args: ["api"], host }
-    : { args: host ? ["api", "--hostname", host] : ["api"], host: undefined };
+/** glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST. */
+function moveHostToEnvironment(input: {
+  readonly args: ReadonlyArray<string>;
+  readonly host?: string | undefined;
+}) {
+  const flag = input.args.indexOf("--hostname");
+  const host = flag === -1 ? undefined : input.args[flag + 1];
+  return host?.includes(":")
+    ? { args: input.args.toSpliced(flag, 2), host }
+    : { args: input.args, host: input.host };
+}
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -569,10 +575,11 @@ export const make = Effect.gen(function* () {
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
   ) {
-    const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
+    const { args, host } = moveHostToEnvironment(input);
+    const namedHosts = [host, input.callerNamedHost].filter((named) => named !== undefined);
     const withholdToken =
       namedHosts.length > 0
-        ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
+        ? namedHosts.some((named) => hostOf(named) !== defaultGitLabHost)
         : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
     // The process error drops stderr, so note here which limit refused the request.
     let endpointOnly = false;
@@ -580,11 +587,11 @@ export const make = Effect.gen(function* () {
       .run({
         operation: "GitLabCli.execute",
         command: "glab",
-        args: input.args,
+        args,
         cwd: input.cwd,
         env: {
           // glab may otherwise prefer a different checkout remote.
-          ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
+          ...(host === undefined ? {} : { GITLAB_HOST: host }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
         classifyFailure: (stderr) => {
@@ -771,12 +778,14 @@ export const make = Effect.gen(function* () {
     }),
     getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
       const { host, projectPath } = parseRepositoryLookup(input.repository);
-      const api = apiOnHost(host);
       return execute({
         cwd: input.cwd,
-        host: api.host,
         ...(host === null ? {} : { callerNamedHost: host }),
-        args: [...api.args, `projects/${encodeURIComponent(projectPath)}`],
+        args: [
+          "api",
+          ...(host === null ? [] : ["--hostname", host]),
+          `projects/${encodeURIComponent(projectPath)}`,
+        ],
       }).pipe(
         Effect.mapError((error) => {
           if (
@@ -811,17 +820,16 @@ export const make = Effect.gen(function* () {
     }),
     createRepository: Effect.fn("GitLabCli.createRepository")(function (input) {
       const { namespacePath, projectPath } = parseRepositoryPath(input.repository);
-      const api = apiOnHost(input.expectedHost);
+      const api = input.expectedHost ? ["api", "--hostname", input.expectedHost] : ["api"];
       // Pinning the default must not relax the checkout's environment-token precautions.
       const target = {
         cwd: input.cwd,
-        host: api.host,
         callerNamedHost: input.expectedHost === defaultGitLabHost ? undefined : input.expectedHost,
       };
       const namespaceId: Effect.Effect<number | null, GitLabCliError> = namespacePath
         ? execute({
             ...target,
-            args: [...api.args, `namespaces/${encodeURIComponent(namespacePath)}`],
+            args: [...api, `namespaces/${encodeURIComponent(namespacePath)}`],
           }).pipe(
             Effect.map((result) => result.stdout.trim()),
             Effect.flatMap((raw) =>
@@ -847,7 +855,7 @@ export const make = Effect.gen(function* () {
           execute({
             ...target,
             args: [
-              ...api.args,
+              ...api,
               "--method",
               "POST",
               "projects",
