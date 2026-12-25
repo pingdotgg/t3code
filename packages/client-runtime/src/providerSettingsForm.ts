@@ -108,6 +108,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Server URL", msg("Server URL")],
   ["Server password", msg("Server password")],
   ["Access token", msg("Access token")],
+  ["HTTP access token", msg("HTTP access token")],
   ["Atlassian account email", msg("Atlassian account email")],
   ["API token", msg("API token")],
   ["Token", msg({ context: "settings field, an access token" })`Token`],
@@ -221,6 +222,16 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Reaches every repository your Atlassian account can."),
   ],
   ["Create an API token", msg("Create an API token")],
+  [
+    "The address you open Bitbucket at, including any path below the host.",
+    msg("The address you open Bitbucket at, including any path below the host."),
+  ],
+  [
+    "Create it in Bitbucket under Manage account → HTTP access tokens, with write access to repositories.",
+    msg(
+      "Create it in Bitbucket under Manage account → HTTP access tokens, with write access to repositories.",
+    ),
+  ],
   [
     "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
     msg(

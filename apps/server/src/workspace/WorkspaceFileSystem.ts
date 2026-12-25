@@ -215,6 +215,77 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   }
 }
 
+async function readStart(handle: NodeFSP.FileHandle, length: number): Promise<Buffer> {
+  const buffer = Buffer.alloc(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(buffer, offset, length - offset, offset);
+    if (bytesRead <= 0) break;
+    offset += bytesRead;
+  }
+  return buffer.subarray(0, offset);
+}
+
+async function restoreStart(
+  handle: NodeFSP.FileHandle,
+  size: number,
+  start: string | Buffer,
+): Promise<void> {
+  // First, so that the space the failed write took is free again.
+  await handle.truncate(size);
+  let bytes = Buffer.from(start);
+  // Reading a file as text decoded its BOM away.
+  if (typeof start === "string" && bytes.length < size) bytes = Buffer.from(UTF8_BOM + start);
+  let offset = 0;
+  while (offset < bytes.length) {
+    offset += (await handle.write(bytes, offset, bytes.length - offset, offset)).bytesWritten;
+  }
+}
+
+// Writes in place: a full disk still takes a save that does not grow the file, and hard links and
+// permissions stay. `compared` is the text just read from the file, which saves reading it again.
+async function replaceContents(
+  filePath: string,
+  contents: string,
+  compared: ProjectReadFileResult | null,
+  createOnly: boolean,
+): Promise<void> {
+  const handle = await NodeFSP.open(
+    filePath,
+    // No O_TRUNC: a write that fails partway has to leave the old text.
+    // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
+    NodeFS.constants.O_RDWR |
+      NodeFS.constants.O_CREAT |
+      // Creating exclusively leaves no gap for another process between a check and the write.
+      (createOnly ? NodeFS.constants.O_EXCL : 0) |
+      (NodeFS.constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const { size } = await handle.stat();
+    const length = Buffer.byteLength(contents);
+    const overwritten =
+      compared?.byteLength === size
+        ? compared.contents
+        : await readStart(handle, Math.min(size, length));
+    try {
+      await NodeFSP.writeFile(handle, contents);
+      if (size > length) await handle.truncate(length);
+    } catch (error) {
+      // A copy-on-write file system can need free space for this too.
+      await restoreStart(handle, size, overwritten).catch((restoreError) => {
+        throw new AggregateError(
+          [error, restoreError],
+          "The write failed and the old text could not be put back, so the file may hold part of the new text.",
+          { cause: error },
+        );
+      });
+      throw error;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -703,29 +774,29 @@ export const make = Effect.gen(function* () {
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
     const createOnly = input.createOnly === true;
+    const readDisk = readTarget(
+      { ...input, allowMissing: true },
+      { ...target, outsideRoot: false },
+      SAVE_COMPARE_MAX_BYTES,
+    ).pipe(Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }));
     // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
-    const diskHolds = (revisions: ReadonlyArray<string>) =>
-      readTarget(
-        { ...input, allowMissing: true },
-        { ...target, outsideRoot: false },
-        SAVE_COMPARE_MAX_BYTES,
-      ).pipe(
-        Effect.map(
-          (disk: ProjectReadFileResult) =>
-            disk.exists !== false &&
-            !disk.truncated &&
-            [...revisions, fileContentRevision(input.contents)].includes(
-              fileContentRevision(disk.contents),
-            ),
-        ),
-        Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
+    const diskHolds = (disk: ProjectReadFileResult | null, revisions: ReadonlyArray<string>) =>
+      disk !== null &&
+      disk.exists !== false &&
+      !disk.truncated &&
+      [...revisions, fileContentRevision(input.contents)].includes(
+        fileContentRevision(disk.contents),
       );
-    if (!createOnly && input.ifRevisions !== undefined && !(yield* diskHolds(input.ifRevisions))) {
-      return yield* new WorkspaceFileChangedError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-        resolvedPath: realTargetPath,
-      });
+    let compared: ProjectReadFileResult | null = null;
+    if (!createOnly && input.ifRevisions !== undefined) {
+      compared = yield* readDisk;
+      if (!diskHolds(compared, input.ifRevisions)) {
+        return yield* new WorkspaceFileChangedError({
+          workspaceRoot: input.cwd,
+          relativePath: input.relativePath,
+          resolvedPath: realTargetPath,
+        });
+      }
     }
 
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
@@ -742,16 +813,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* Effect.tryPromise({
-      // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-      try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
-          flag:
-            NodeFS.constants.O_WRONLY |
-            NodeFS.constants.O_CREAT |
-            // Creating exclusively leaves no gap for another process between a check and the write.
-            (createOnly ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
-            (NodeFS.constants.O_NOFOLLOW ?? 0),
-        }),
+      try: () => replaceContents(realTargetPath, contents, compared, createOnly),
       catch: (cause) =>
         createOnly && (cause as NodeJS.ErrnoException).code === "EEXIST"
           ? new WorkspaceFileExistsError({
@@ -772,7 +834,8 @@ export const make = Effect.gen(function* () {
       Effect.uninterruptible,
       Effect.catchTags({
         WorkspaceFileExistsError: (error) =>
-          diskHolds([]).pipe(
+          readDisk.pipe(
+            Effect.map((disk) => diskHolds(disk, [])),
             // A file that cannot be read may still be writable, so the person decides.
             Effect.catchTags({ WorkspaceFileSystemOperationError: () => Effect.succeed(false) }),
             Effect.flatMap((same) => (same ? Effect.void : Effect.fail(error))),

@@ -150,9 +150,26 @@ describe("splitMarkdown", () => {
     expect(definitions(true)).toBe("[dollar]: /a\n[bracket]: /b\n[quoted]: /c");
     expect(definitions(false)).toBe("");
     // The renderer still has math open at these definitions.
-    for (const unpaired of ["$$$\nx\n$$", "$$\nx\n\\$$\n$$\n$$", "$$\nx\n$$ tail\n$$\n$$"]) {
+    for (const unpaired of [
+      "$$$\nx\n$$",
+      "$$\nx\n\\$$\n$$\n$$",
+      "$$\nx\n$$ tail\n$$\n$$",
+      "- item\n  $$\n  x\n$$",
+      "$$\n> # Heading",
+    ]) {
       const { definitions } = splitMarkdown(`${unpaired}\n[a]: /a`, 1, { mathHtmlBlocks: true });
       expect(definitions).toBe("");
+    }
+    for (const sample of [
+      "  $$\ny\n  $$\n\n# Next\n\n$$\nx\n$$\n[a]: /a",
+      "- $$\n  y + z$$\n\n# Next\n\n$$\nx\n$$\n[a]: /a",
+      // An opener without a closer in its own list item is text.
+      "- $$\n  x\n\n# Next\n\n$$\ny\n$$\n[a]: /a",
+      "$$$\nx\n$$\n\n[no]: /no\n$$$\n\n# Next\n\n[a]: /a",
+    ]) {
+      const { chunks, definitions } = splitMarkdown(sample, 1, { mathHtmlBlocks: true });
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(definitions).toBe("[a]: /a");
     }
   });
 

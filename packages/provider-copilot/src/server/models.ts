@@ -1,0 +1,203 @@
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import { createModelCapabilities, getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+
+import type { CopilotAgent, CopilotAutoTier, CopilotModel } from "./sdk.ts";
+
+const COPILOT_AUTO_MODEL = "auto";
+const AGENT_OPTION_ID = "agent";
+const AUTO_TIER_OPTION_ID = "autoTier";
+const DEFAULT_AGENT = "default";
+
+export const COPILOT_FALLBACK_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
+
+export const COPILOT_FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
+  {
+    slug: COPILOT_AUTO_MODEL,
+    name: "Auto",
+    isCustom: false,
+    isDefault: true,
+    capabilities: COPILOT_FALLBACK_CAPABILITIES,
+  },
+];
+
+export const copilotModel = (selection: ModelSelection) =>
+  selection.model === "default" ? COPILOT_AUTO_MODEL : selection.model;
+
+export function copilotInference(selection: ModelSelection) {
+  const reasoningEffort = getModelSelectionStringOptionValue(selection, "reasoningEffort");
+  const contextWindow = getModelSelectionStringOptionValue(selection, "contextWindow");
+  return {
+    ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    // Left out, Copilot picks the larger and dearer window.
+    contextTier:
+      contextWindow === "long_context" ? ("long_context" as const) : ("default" as const),
+  };
+}
+
+/** What Auto favors when it picks a model; other models have no tiers. */
+export const copilotAutoTier = (selection: ModelSelection): string | undefined =>
+  copilotModel(selection) === COPILOT_AUTO_MODEL
+    ? getModelSelectionStringOptionValue(selection, AUTO_TIER_OPTION_ID)
+    : undefined;
+
+/** The custom agent to run as, or undefined for Copilot's own. */
+export function copilotAgent(selection: ModelSelection): string | undefined {
+  const agent = getModelSelectionStringOptionValue(selection, AGENT_OPTION_ID);
+  return agent === DEFAULT_AGENT ? undefined : agent;
+}
+
+/** The composer reads options per model, so every model, custom ones included, lists the agents. */
+export function withCopilotAgents(
+  models: ReadonlyArray<ServerProviderModel>,
+  agents: ReadonlyArray<CopilotAgent>,
+): ReadonlyArray<ServerProviderModel> {
+  const choices = agents.filter(
+    (agent) => agent.userInvocable !== false && agent.id !== DEFAULT_AGENT,
+  );
+  return models.map((model) => {
+    const others = (model.capabilities?.optionDescriptors ?? []).filter(
+      ({ id }) => id !== AGENT_OPTION_ID,
+    );
+    return {
+      ...model,
+      capabilities: createModelCapabilities({
+        optionDescriptors:
+          choices.length === 0
+            ? others
+            : [
+                ...others,
+                {
+                  id: AGENT_OPTION_ID,
+                  label: "Agent",
+                  type: "select",
+                  options: [
+                    { id: DEFAULT_AGENT, label: "Default", isDefault: true },
+                    ...choices.map(({ id, displayName, description }) => ({
+                      id,
+                      label: displayName.trim() || id,
+                      ...(description.trim() ? { description: description.trim() } : {}),
+                    })),
+                  ],
+                },
+              ],
+      }),
+    };
+  });
+}
+
+const EFFORT_LABELS: Readonly<Record<string, string>> = {
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+  max: "Max",
+};
+
+const formatTokens = (tokens: number) =>
+  tokens >= 1_000_000
+    ? `${Number((tokens / 1_000_000).toFixed(1))}M`
+    : `${Math.round(tokens / 1_000)}K`;
+
+/** Prompt budgets per tier, the size Copilot itself measures a conversation against. */
+function promptBudgets(model: CopilotModel) {
+  const prices = model.billing?.tokenPrices;
+  const largest = model.capabilities.limits?.max_prompt_tokens;
+  const long = prices?.longContext?.maxPromptTokens;
+  const standard = prices?.maxPromptTokens;
+  return long === undefined || standard === undefined || long <= standard
+    ? { standard: largest }
+    : { standard, long };
+}
+
+export function copilotContextWindow(
+  selection: ModelSelection,
+  models: ReadonlyArray<CopilotModel>,
+): number | undefined {
+  const model = models.find(({ id }) => id === selection.model);
+  if (model === undefined) return undefined;
+  const { standard, long } = promptBudgets(model);
+  return getModelSelectionStringOptionValue(selection, "contextWindow") === "long_context"
+    ? (long ?? standard)
+    : standard;
+}
+
+const autoTierDescriptors = (
+  tiers: ReadonlyArray<CopilotAutoTier>,
+): ReadonlyArray<ProviderOptionDescriptor> =>
+  tiers.length < 2
+    ? []
+    : [
+        {
+          id: AUTO_TIER_OPTION_ID,
+          label: "Tier",
+          type: "select",
+          options: tiers.map(({ id, displayName, description, isDefault }) => ({
+            id,
+            label: displayName,
+            ...(description?.trim() ? { description: description.trim() } : {}),
+            ...(isDefault ? { isDefault } : {}),
+          })),
+        },
+      ];
+
+function optionDescriptors(model: CopilotModel): ReadonlyArray<ProviderOptionDescriptor> {
+  const efforts = model.supportedReasoningEfforts ?? [];
+  const { standard, long } = promptBudgets(model);
+  return [
+    ...(efforts.length === 0
+      ? []
+      : [
+          {
+            id: "reasoningEffort",
+            label: "Reasoning",
+            type: "select" as const,
+            options: efforts.map((effort) => ({
+              id: effort,
+              label: EFFORT_LABELS[effort] ?? effort,
+              ...(effort === model.defaultReasoningEffort ? { isDefault: true } : {}),
+            })),
+          },
+        ]),
+    ...(standard === undefined || long === undefined
+      ? []
+      : [
+          {
+            id: "contextWindow",
+            label: "Context Window",
+            type: "select" as const,
+            options: [
+              { id: "default", label: formatTokens(standard), isDefault: true },
+              { id: "long_context", label: formatTokens(long) },
+            ],
+          },
+        ]),
+  ];
+}
+
+export function copilotProviderModels(
+  models: ReadonlyArray<CopilotModel>,
+  autoTiers: ReadonlyArray<CopilotAutoTier>,
+): ReadonlyArray<ServerProviderModel> {
+  return models.flatMap((model) =>
+    model.policy?.state === "disabled"
+      ? []
+      : [
+          {
+            slug: model.id,
+            name: model.name,
+            isCustom: false,
+            ...(model.id === COPILOT_AUTO_MODEL ? { isDefault: true } : {}),
+            capabilities: createModelCapabilities({
+              optionDescriptors:
+                model.id === COPILOT_AUTO_MODEL
+                  ? autoTierDescriptors(autoTiers)
+                  : optionDescriptors(model),
+            }),
+          },
+        ],
+  );
+}

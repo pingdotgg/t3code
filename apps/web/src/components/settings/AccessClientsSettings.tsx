@@ -7,40 +7,59 @@ import {
   accessPlaceDetails,
   accessPlaceLabel,
   accessPlacesKey,
+  accessFailureMessage,
   buildAccessClientRows,
   clientPageNote,
-  createAccessEnvironmentsAtom,
   type DeviceRevocation,
   deviceRevocation,
   deviceRevocationCopy,
   emptyAccessNote,
   hiddenAccessNote,
   offlineAccessNote,
+  openLinkLeft,
+  otherClientsRevocationCopy,
+  pairingLinksDeniedNote,
+  otherClientsTargets,
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import {
+  isConnectClientSession,
+  revokesConnectDevices,
+} from "@t3tools/client-runtime/environment-access";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { AuthAccessWriteScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { matrixState, matrixStateLabel } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
   GlobeIcon,
+  LinkIcon,
   type LucideIcon,
   MonitorIcon,
+  PlugIcon,
+  PlusIcon,
   SmartphoneIcon,
   TabletIcon,
 } from "lucide-react";
 import { type CSSProperties, type ReactNode, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { authEnvironment } from "../../state/auth";
 import { useEnvironments } from "../../state/environments";
-import { environmentPresentations } from "../../state/presentation";
-import { environmentSession } from "../../state/session";
+import { readEnvironmentScope } from "../../state/session";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
@@ -53,15 +72,23 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import {
   AccessRevokeDialog,
   deviceRevokeRun,
+  offerApproval,
+  otherClientsRevokeRun,
   type RevokeStep,
   sessionRevokeRun,
 } from "./AccessRevokeDialog";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
+import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
+import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
+import { accessEnvironmentsAtom } from "./accessEnvironments";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -76,20 +103,18 @@ const CLIENT_ICONS: Record<AccessClientRow["deviceType"], LucideIcon> = {
   unknown: GlobeIcon,
 };
 
-const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
-  presentationsAtom: environmentPresentations.presentationsAtom,
-  sessionStateAtom: environmentSession.sessionStateAtom,
-  accessChanges: authEnvironment.accessChanges,
-});
-
-function useAccessClients() {
+function useAccessClients(environmentId: EnvironmentId | null) {
   const m = useMessages();
   const { environments: known } = useEnvironments();
   const reported = useAtomValue(accessEnvironmentsAtom);
   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   // Two machines can share a name; the picker tells them apart the same way.
-  const environments = reported.map((environment) => {
+  const inScope =
+    environmentId === null
+      ? reported
+      : reported.filter((environment) => environment.environmentId === environmentId);
+  const environments = inScope.map((environment) => {
     const presentation = known.find(
       ({ environmentId }) => environmentId === environment.environmentId,
     );
@@ -105,21 +130,43 @@ function useAccessClients() {
   };
 }
 
-/** Every client once, with where it can connect. The other view manages one environment. */
+/** Every client once, with where it can connect, for one environment or for all of them. */
 export function AccessClientsSettings(props: {
+  readonly environmentId: EnvironmentId | null;
   /** Shows the environment a device waits on, where it can be approved. */
   readonly onOpenRequest: (environmentId: EnvironmentId) => void;
+  /** Asks which environment a new link is for. One environment brings its own `createLink`. */
+  readonly onCreateLink: (environmentId: EnvironmentId) => void;
+  readonly createLink?: ReactNode;
+  /** What this page knows about sharing the links it created. */
+  readonly sharing?: PairingLinkSharing;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const access = useAccessClients();
+  const access = useAccessClients(props.environmentId);
   const { environments, rows } = access;
   const [openKey, setOpenKey] = useState<string | null>(null);
+  // A link opens for sharing as soon as the environment lists it.
+  const [sharedLinkId, setSharedLinkId] = useState<string | null>(null);
+  const newestLinkId = props.sharing?.newestLinkId ?? null;
+  const newest = rows.find(({ kind, link }) => kind === "link" && link?.id === newestLinkId);
+  if (newest !== undefined && newestLinkId !== sharedLinkId) {
+    setSharedLinkId(newestLinkId);
+    setOpenKey(newest.key);
+  }
   const columns = accessColumns(environments);
+  const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
+  const revocable = otherClientsTargets(environments, access.deviceKey);
+  const linkable = environments.filter(({ online, canCreateLink }) => online && canCreateLink);
+  const single = props.environmentId;
   const unread = environments.filter(({ failure }) => failure !== null);
   const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
   const empty = emptyNote === null ? null : m(emptyNote);
-  const notes = [offlineAccessNote(environments), hiddenAccessNote(environments)]
+  const notes = [
+    offlineAccessNote(environments),
+    hiddenAccessNote(environments),
+    pairingLinksDeniedNote(environments),
+  ]
     .flatMap((note) => (note === null ? [] : [m(note)]))
     .filter((note) => note !== empty);
   const open = (row: AccessClientRow) => {
@@ -133,6 +180,55 @@ export function AccessClientsSettings(props: {
         id={ALL_CLIENTS_SECTION_ID}
         title={gt`Clients`}
         description={gt`Every device and browser that can connect, and when each environment last saw it.`}
+        headerAction={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {single === null ? null : (
+              <Button size="xs" variant="outline" onClick={() => openUseInAnotherApp(single)}>
+                <PlugIcon aria-hidden className="size-3" />
+                <T>Use in another app (MCP)</T>
+              </Button>
+            )}
+            {revocable.length === 0 ? null : (
+              <Button
+                size="xs"
+                variant="destructive-outline"
+                onClick={() =>
+                  setRevokeStep({
+                    ...otherClientsRevocationCopy(revocable, m),
+                    ...offerApproval(
+                      revocable,
+                      revocable.some(({ lists }) => revokesConnectDevices(lists)),
+                      m,
+                    ),
+                    confirm: gt`Sign out all other clients`,
+                    failed: false,
+                    run: otherClientsRevokeRun(revocable, m),
+                  })
+                }
+              >
+                {gt`Sign out all other clients`}
+              </Button>
+            )}
+            {single !== null ? (
+              props.createLink
+            ) : linkable.length === 0 ? null : (
+              <Menu>
+                <MenuTrigger render={<Button size="xs" />}>
+                  <PlusIcon aria-hidden className="size-3" />
+                  <T>Create link</T>
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  {linkable.map(({ environmentId, label, machine }) => (
+                    <MenuItem key={environmentId} onClick={() => props.onCreateLink(environmentId)}>
+                      <EnvironmentMachineIcon aria-hidden kind={machine} className="size-3.5" />
+                      <span dir={textDirection(label)}>{label}</span>
+                    </MenuItem>
+                  ))}
+                </MenuPopup>
+              </Menu>
+            )}
+          </div>
+        }
       >
         {unread.map(({ environmentId, label, failure, retrying }) => (
           <SettingsRow
@@ -177,6 +273,7 @@ export function AccessClientsSettings(props: {
           ))}
         </div>
       ) : null}
+      <AccessRevokeDialog step={revokeStep} onStep={setRevokeStep} />
       <Dialog open={openKey !== null} onOpenChange={(next) => next || setOpenKey(null)}>
         <DialogPopup>
           {openKey === null ? null : (
@@ -184,6 +281,7 @@ export function AccessClientsSettings(props: {
               key={openKey}
               clientKey={openKey}
               access={access}
+              sharing={props.sharing}
               onClose={() => setOpenKey(null)}
             />
           )}
@@ -203,11 +301,15 @@ function ClientsTable(props: {
   const groups = [
     {
       title: gt`Devices`,
-      rows: props.rows.filter(({ kind }) => kind !== "sessions"),
+      rows: props.rows.filter(({ kind }) => kind !== "sessions" && kind !== "link"),
     },
     {
       title: gt`Other clients`,
       rows: props.rows.filter(({ kind }) => kind === "sessions"),
+    },
+    {
+      title: gt`Pairing links`,
+      rows: props.rows.filter(({ kind }) => kind === "link"),
     },
   ].filter(({ rows }) => rows.length > 0);
   return (
@@ -215,7 +317,7 @@ function ClientsTable(props: {
       className="overflow-hidden rounded-[inherit] [--table-min-width:calc(10rem+var(--environments)*8rem)] sm:[--table-min-width:calc(18rem+var(--environments)*8rem)]"
       style={{ "--environments": environments.length } as CSSProperties}
     >
-      <Table layout="fixed" aria-label={gt`Clients on every environment`}>
+      <Table layout="fixed" aria-label={gt`Clients`}>
         <colgroup>
           <col className="w-40 sm:w-72" />
           {environments.map(({ environmentId }) => (
@@ -297,10 +399,18 @@ function StickyCell(props: { readonly header?: boolean; readonly children: React
 }
 
 function ClientName({ row }: { readonly row: AccessClientRow }) {
-  const Icon = CLIENT_ICONS[row.deviceType];
+  const Icon = row.kind === "link" ? LinkIcon : CLIENT_ICONS[row.deviceType];
   return (
     <span className="flex min-w-0 items-center gap-2.5">
-      <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      {row.machine === null ? (
+        <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <EnvironmentMachineIcon
+          aria-hidden
+          kind={row.machine}
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+      )}
       <span className="min-w-0 flex-1">
         <button
           type="button"
@@ -333,6 +443,14 @@ function AccessState(props: {
   const m = useMessages();
   const state = matrixState(props.row, props.environment);
   const label = m(matrixStateLabel(state));
+  if (props.row.kind === "link" && props.row.link !== null && state.kind === "time") {
+    return (
+      <LinkTimeLeft
+        environmentId={props.environment.environmentId}
+        expiresAt={props.row.link.expiresAt}
+      />
+    );
+  }
   if (state.kind === "none") {
     return (
       <span className="text-muted-foreground/60">
@@ -358,14 +476,103 @@ function AccessState(props: {
   );
 }
 
+/** Counts down by itself, so the table doesn't redraw every second. */
+function LinkTimeLeft(props: {
+  readonly environmentId: EnvironmentId;
+  readonly expiresAt: string;
+}) {
+  const m = useMessages();
+  const nowMs = toServerClock(props.environmentId, useNowSecond());
+  return (
+    <span className="text-muted-foreground">
+      {m(openLinkLeft(Date.parse(props.expiresAt) - nowMs))}
+    </span>
+  );
+}
+
+export interface PairingLinkSharing {
+  readonly newestLinkId: string | null;
+  /** The codes of links created on this page, which the server never shows again. */
+  readonly credentials: ReadonlyMap<string, string>;
+  /** Whether this page is served by the environment the links pair with. */
+  readonly servedByEnvironment: boolean;
+  readonly endpointUrl: string | null | undefined;
+  readonly endpoints: ReadonlyArray<AdvertisedEndpoint>;
+  readonly defaultEndpointKey: string | null;
+}
+
+const NO_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
+
+function LinkDetails(props: {
+  readonly row: AccessClientRow;
+  readonly sharing: PairingLinkSharing | undefined;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const broadcasting = useBroadcastModeEnabled();
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const { row, sharing } = props;
+  const environment = row.places[0]?.environment;
+  if (row.link === null || environment === undefined) return null;
+  const { environmentId, label, canWrite } = environment;
+  const revoke = async (id: string) => {
+    if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
+    setRevokingId(id);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      authEnvironment.revokePairingLink,
+      { environmentId, input: { id } },
+      { reportFailure: false },
+    );
+    setRevokingId(null);
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Could not revoke pairing link`,
+        description:
+          accessFailureMessage(squashAtomCommandFailure(result), label, m) ??
+          gt`Failed to revoke pairing link.`,
+      }),
+    );
+  };
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{gt`Pairing link`}</DialogTitle>
+        <DialogDescription dir={textDirection(label)}>{label}</DialogDescription>
+      </DialogHeader>
+      <DialogPanel>
+        <SettingsGroup>
+          <PairingLinkListRow
+            environmentId={environmentId}
+            pairingLink={row.link}
+            credential={sharing?.credentials.get(row.link.id)}
+            defaultShareOpen={sharing?.newestLinkId === row.link.id}
+            servedByEnvironment={sharing?.servedByEnvironment ?? false}
+            endpointUrl={sharing?.endpointUrl}
+            endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
+            defaultEndpointKey={sharing?.defaultEndpointKey ?? null}
+            revokingPairingLinkId={revokingId}
+            onRevoke={(id) => void revoke(id)}
+            canRevoke={canWrite && !broadcasting}
+          />
+        </SettingsGroup>
+      </DialogPanel>
+    </>
+  );
+}
+
 function ClientDetails(props: {
   readonly clientKey: string;
   readonly access: ReturnType<typeof useAccessClients>;
+  readonly sharing: PairingLinkSharing | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const broadcasting = useBroadcastModeEnabled();
   const { environments, deviceKey, nowMs, rows } = props.access;
   const listed = rows.find(({ key }) => key === props.clientKey);
   const [seen, setSeen] = useState(listed);
@@ -398,7 +605,9 @@ function ClientDetails(props: {
             {name ?? gt`Client`}
           </DialogTitle>
           <DialogDescription>
-            {gt`This client isn't listed by any connected environment.`}
+            {props.clientKey.startsWith("link:")
+              ? gt`This pairing link has been used, revoked, or has expired.`
+              : gt`This client isn't listed by any connected environment.`}
           </DialogDescription>
         </DialogHeader>
         {dialog}
@@ -406,6 +615,11 @@ function ClientDetails(props: {
     );
   }
 
+  if (row.kind === "link") return <LinkDetails row={row} sharing={props.sharing} />;
+
+  const signsBackIn = row.places.some(
+    ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),
+  );
   const revocation = deviceRevocation(row, environments, deviceKey);
   const note = clientPageNote(row, revocation, m);
   const revokeOn = (device: DeviceRevocation, targets: ReadonlyArray<AccessEnvironment>) => {
@@ -414,6 +628,7 @@ function ClientDetails(props: {
     setStep({
       step: {
         ...deviceRevocationCopy(confirmed, row, m),
+        ...offerApproval(targets, signsBackIn, m),
         failed: false,
         run: deviceRevokeRun(confirmed, targets, m),
       },
@@ -423,7 +638,8 @@ function ClientDetails(props: {
   const revokeSession = (place: AccessPlace) => {
     setStep({
       step: {
-        ...sessionRevocationCopy(place, row.places.length - 1, deviceKey, formatDate, m),
+        ...sessionRevocationCopy(place, deviceKey, formatDate, m),
+        ...offerApproval([place.environment], isConnectClientSession(place.sessions[0]!), m),
         confirm: gt`Revoke`,
         failed: false,
         run: sessionRevokeRun(place, m),
@@ -447,8 +663,8 @@ function ClientDetails(props: {
           {row.places.map((place) => {
             const { environment, sessions } = place;
             const revoke =
-              row.kind === "sessions"
-                ? environment.canWrite && environment.read === "ready"
+              row.kind === "sessions" || (row.kind === "device" && revocation === null)
+                ? environment.canWrite && environment.read === "ready" && sessions.length > 0
                   ? () => revokeSession(place)
                   : undefined
                 : revocation?.targets.includes(environment)
@@ -460,7 +676,8 @@ function ClientDetails(props: {
                 environment={environment}
                 details={accessPlaceDetails(place, row.kind, formatDate, m)}
                 state={accessPlaceLabel(place, nowMs, m)}
-                onRevoke={revoke}
+                scopes={[...new Set(sessions.flatMap((session) => session.scopes))]}
+                onRevoke={broadcasting ? undefined : revoke}
               />
             );
           })}
@@ -474,7 +691,7 @@ function ClientDetails(props: {
           </p>
         )}
       </DialogPanel>
-      {revocation !== null && revocation.targets.length > 1 ? (
+      {revocation !== null && revocation.targets.length > 1 && !broadcasting ? (
         <DialogFooter>
           <Button
             variant="destructive-outline"
@@ -493,6 +710,7 @@ function PlaceRow(props: {
   readonly environment: AccessEnvironment;
   readonly details: string;
   readonly state: string;
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly onRevoke: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -513,6 +731,12 @@ function PlaceRow(props: {
           dir={textDirection(props.details)}
         >
           {props.details}
+          {props.scopes.length === 0 ? null : (
+            <>
+              <span aria-hidden> · </span>
+              <AccessScopeSummary scopes={props.scopes} label={gt`Client scopes`} />
+            </>
+          )}
         </p>
       </div>
       <span className="shrink-0 text-xs text-muted-foreground">{props.state}</span>
