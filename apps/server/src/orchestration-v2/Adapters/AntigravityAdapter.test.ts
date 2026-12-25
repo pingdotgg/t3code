@@ -1376,6 +1376,46 @@ describe("AntigravityAdapter silent prompts", () => {
   );
 });
 
+describe("AntigravityAdapter provider errors", () => {
+  // regression: #65672 agy sends its error step as a chat message as well
+  it.effect("reports a provider error once, without agy's own error message", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-ag-error-");
+      const error = "INVALID_ARGUMENT (code 400): Request contains an invalid argument.";
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: Effect.fn("providerError.onPrompt")(function* (_p, _o, ctrl) {
+            yield* profile.appendStep(14, 3, "Look it up.");
+            yield* profile.appendStep(17, 3, `${error}\u001a`);
+            yield* ctrl.emitSessionUpdate(
+              normalizeAntigravitySessionUpdate({
+                sessionId: SESSION_ID,
+                update: {
+                  ...u.msg(`\n⚠ ${error}\n`),
+                  messageId: "step-1",
+                } as EffectAcpSchema.SessionUpdate,
+              }).update,
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      const { terminal } = yield* agy.thread.turn("Look it up.");
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.message, "Request contains an invalid argument.");
+      assert.deepEqual(
+        agy.harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "assistant_message" ? [turnItem.text] : [],
+          ),
+        [],
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
 describe("AntigravityAdapter html_render pages", () => {
   it.effect("shows the page html_render published when the agent reports only a summary", () =>
     Effect.gen(function* () {
