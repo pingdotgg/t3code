@@ -108,6 +108,7 @@ const HyprctlVersionJson = fromLenientJson(
 const decodeHyprctlVersionJson = Schema.decodeSync(HyprctlVersionJson);
 
 // Hyprland 0.48.0 rejects advertised set_primaries (hyprwm/Hyprland#9444); 0.51.0 accepts it (hyprwm/Hyprland#11499).
+// 0.57.0 to 0.57.2 offer HDR to any fullscreen window, and Chromium accepts (fixed by hyprwm/Hyprland@85c9140).
 // Check commits because dev and Nix builds can retain release versions and tags.
 const AFFECTED_HYPRLAND_RELEASE_COMMITS: ReadonlyMap<string, string> = new Map([
   ["0.48.0", "5ee35f914f921e5696030698e74fb5566a804768"],
@@ -115,6 +116,9 @@ const AFFECTED_HYPRLAND_RELEASE_COMMITS: ReadonlyMap<string, string> = new Map([
   ["0.49.0", "9958d297641b5c84dcff93f9039d80a5ad37ab00"],
   ["0.50.0", "c4a4c341568944bd4fb9cd503558b2de602c0213"],
   ["0.50.1", "4e242d086e20b32951fdc0ebcbfb4d41b5be8dcc"],
+  ["0.57.0", "0aa6745f705f2c4b0a5004eb019ef76e5bbdb426"],
+  ["0.57.1", "acc1aa0bfd4bd575dcb0f76c35ccf12b660a1ab9"],
+  ["0.57.2", "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947"],
 ]);
 
 const hasBrokenColorManager = (readHyprctlVersionJson: () => string): boolean => {
