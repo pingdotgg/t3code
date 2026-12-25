@@ -41,11 +41,59 @@ export function removeWorktreeContents(worktreePath: string) {
     if (created) fs.chmodSync(to, mode);
     if (leftAside === leftAsideBefore) fs.rmdirSync(from);
   };
+  // A full disk has no room for new folders, but renaming what is left as one piece needs none.
+  // Deleting it must not stop partway, so whatever would have refused to move refuses here.
+  const moveWhole = (to: string) => {
+    // A bind mount has the worktree's own device number, and deleting would empty the folder it shows.
+    const mounts = "/proc/self/mountinfo";
+    if (fs.existsSync(mounts)) {
+      const root = `${fs.realpathSync(worktreePath)}/`;
+      for (const line of fs.readFileSync(mounts, "utf8").split("\n")) {
+        const mountPoint = line
+          .split(" ")[4]
+          ?.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
+        if (mountPoint?.startsWith(root)) throw new Error(`'${mountPoint}' is a mount point`);
+      }
+    }
+    const { dev } = fs.lstatSync(worktreePath);
+    // Setting the mode a path already has fails for an immutable or append-only one and for another
+    // user's, such as a sticky folder. Folder access does not show that these cannot be deleted.
+    const refuseProtected = (path: string) => {
+      const stat = fs.lstatSync(path);
+      if (stat.dev !== dev) throw new Error(`'${path}' is on another filesystem`);
+      fs.chmodSync(path, stat.mode);
+    };
+    const inspect = (directory: string) => {
+      refuseProtected(directory);
+      const entries = fs.readdirSync(directory, { withFileTypes: true });
+      if (entries.length > 0) fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
+      for (const entry of entries) {
+        const source = NodePath.join(directory, entry.name);
+        if (entry.isDirectory()) inspect(source);
+        else if (entry.isSymbolicLink())
+          movedLinks.push(NodePath.join(to, NodePath.relative(worktreePath, source)));
+        else refuseProtected(source);
+      }
+    };
+    inspect(worktreePath);
+    fs.renameSync(worktreePath, to);
+  };
   // Beside the worktree, so the moves stay on its filesystem.
-  const aside = fs.mkdtempSync(`${worktreePath}.removing-`);
+  const prefix = `${worktreePath}.removing-`;
+  const asides: string[] = [];
   try {
-    moveTree(worktreePath, aside);
+    try {
+      asides.push(fs.mkdtempSync(prefix));
+      moveTree(worktreePath, asides[0]!);
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== "ENOSPC") throw cause;
+      const rest = `${prefix}${process.getBuiltinModule("node:crypto").randomUUID()}`;
+      moveWhole(rest);
+      asides.push(rest);
+    }
   } catch (cause) {
+    const aside = asides[0];
+    if (aside === undefined) throw cause;
     movingBack = true;
     try {
       moveTree(aside, worktreePath);
@@ -66,8 +114,10 @@ export function removeWorktreeContents(worktreePath: string) {
   // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
   // Electron 44's rmSync on Windows returns without deleting anything from a tree that holds one.
   for (const link of movedLinks) fs.unlinkSync(link);
-  fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
-  if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+  for (const aside of asides) {
+    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
+    if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+  }
 }
 
 /**
