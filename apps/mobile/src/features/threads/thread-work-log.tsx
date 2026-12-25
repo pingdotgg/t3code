@@ -856,6 +856,8 @@ function ThreadWorkGroupList(props: {
   const handleReady = () => {
     loadedRef.current = true;
     setHeightsFixed(false);
+    // Only the join can use these; the output may have another height when the group mounts again.
+    for (const id of initialHeights.keys()) props.expandedRowHeights.delete(id);
     handleMetricsChange();
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the list these rows are measured now, or it drops their heights on the next change
@@ -889,7 +891,7 @@ function ThreadWorkGroupList(props: {
   const renderItem = ({ item, index }: { item: ThreadFeedActivity; index: number }) => (
     <WorkGroupRow
       expanded={!!props.expandedRows[item.id]}
-      initialHeight={initialHeights.get(item.id)}
+      initialHeight={heightsFixed ? initialHeights.get(item.id) : undefined}
       onGrow={(size) => listRef.current?.setItemSize(item.id, size)}
     >
       <View className={index < props.activities.length - 1 ? "pb-px" : undefined}>
