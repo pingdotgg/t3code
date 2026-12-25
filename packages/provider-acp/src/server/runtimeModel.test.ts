@@ -1063,7 +1063,7 @@ describe("AcpRuntimeModel", () => {
       },
     });
   });
-  it("does not re-encode a tool's unchanged output on an input-only update", () => {
+  it("does not encode a tool's output that is unchanged or only grew", () => {
     const toolUpdate = (fields: Record<string, unknown>): AcpToolCallState => {
       const event = parseSessionUpdateEvent({
         sessionId: "session-1",
@@ -1089,6 +1089,15 @@ describe("AcpRuntimeModel", () => {
     try {
       expect(toolCallVisibleOutputChanged(previous, next)).toBe(false);
       expect(stringify.mock.calls.filter(([value]) => value === rawOutput)).toHaveLength(0);
+
+      const grown = (text: string): AcpToolCallState => ({
+        ...previous,
+        data: { ...previous.data, rawOutput: { type: "Text", text } },
+      });
+      stringify.mockClear();
+      expect(toolCallVisibleOutputChanged(grown("line 1"), grown("line 1\nline 2"))).toBe(true);
+      expect(stringify).not.toHaveBeenCalled();
+      expect(toolCallVisibleOutputChanged(grown("line 1"), grown("line 1"))).toBe(false);
     } finally {
       stringify.mockRestore();
     }

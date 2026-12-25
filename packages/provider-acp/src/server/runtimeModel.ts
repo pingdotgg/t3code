@@ -907,6 +907,20 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
   return before !== after && JSON.stringify(before) !== JSON.stringify(after);
 }
 
+function rawOutputChanged(before: unknown, after: unknown): boolean {
+  if (before === after) return false;
+  // Streamed output grows on every chunk, so a differing text field settles it without encoding.
+  if (isRecord(before) && isRecord(after)) {
+    for (const [key, text] of Object.entries(before)) {
+      const nextText = after[key];
+      if (typeof text === "string" && typeof nextText === "string" && text !== nextText) {
+        return true;
+      }
+    }
+  }
+  return JSON.stringify(before) !== JSON.stringify(after);
+}
+
 export function toolCallVisibleOutputChanged(
   previous: AcpToolCallState,
   next: AcpToolCallState,
@@ -915,8 +929,7 @@ export function toolCallVisibleOutputChanged(
     previous.detail !== next.detail ||
     toolCallLocationsChanged(previous, next) ||
     toolCallContentTexts(previous) !== toolCallContentTexts(next) ||
-    (previous.data.rawOutput !== next.data.rawOutput &&
-      JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput))
+    rawOutputChanged(previous.data.rawOutput, next.data.rawOutput)
   );
 }
 
