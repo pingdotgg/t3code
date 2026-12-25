@@ -107,8 +107,8 @@ export function AssistantCitationSheet(props: {
               maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
               value={comment}
               onChangeText={setComment}
-              // Past this it scrolls inside, so the cursor stays above the keyboard.
-              className="max-h-40 min-h-24 px-4 py-3 text-base text-foreground"
+              // iOS doesn't scroll the sheet to the cursor, so there a long comment scrolls inside.
+              className="min-h-24 px-4 py-3 text-base text-foreground ios:max-h-40"
               style={{ textAlignVertical: "top" }}
             />
             {commentTooLong ? (

@@ -18,6 +18,7 @@ import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import {
   MaskedView,
@@ -468,8 +469,12 @@ function AssistantCitationSheetContent(props: {
                   change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH),
                 )
               }
-              // Past this it scrolls inside, so the cursor stays above the keyboard.
-              layout={{ minHeight: 84, maxHeight: 160, height: undefined }}
+              // iOS doesn't scroll the sheet to the cursor, so there a long comment scrolls inside.
+              layout={{
+                minHeight: 84,
+                maxHeight: Platform.OS === "ios" ? 160 : undefined,
+                height: undefined,
+              }}
             />
           </View>
         </GroupedSection>
