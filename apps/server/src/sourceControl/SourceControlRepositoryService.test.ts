@@ -500,7 +500,12 @@ it.effect("accepts an occupied destination only when it is a checkout of the sam
       execute: (input: GitVcsDriver.ExecuteGitInput) =>
         Effect.succeed({
           ...processOutput(),
-          stdout: input.args[0] === "rev-parse" ? `${topLevel}\n` : remotes,
+          stdout:
+            input.args[0] === "rev-parse"
+              ? `${topLevel}\n`
+              : input.args.includes("--local")
+                ? remotes
+                : `remote.global.url ${CLONE_URLS.sshUrl}\n${remotes}`,
         }),
     };
 
