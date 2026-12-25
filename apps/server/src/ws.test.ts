@@ -89,6 +89,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -133,6 +134,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import * as ServerConfig from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
@@ -4659,6 +4661,54 @@ it.effect(
       assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
       yield* server.write(0, { _tag: "Interrupt", requestId: changedId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect("subscribeServerConfig reports a settings.json the server rejected", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { settingsPath } = yield* ServerConfig.ServerConfig;
+    yield* fs.writeFileString(settingsPath, '{"defaultAutoPull": tru');
+
+    const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
+    const services = Layer.mergeAll(
+      layerServerConfigRpcServices("rejected-settings-test"),
+      overrideService(ProviderRegistry.ProviderRegistry, {
+        getProviders: Effect.succeed([]),
+        streamChanges: Stream.never,
+      }),
+    );
+    const requestId = RpcMessage.RequestId("config-rejected-settings");
+    const events = yield* Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
+    const unaryReplies = yield* Queue.unbounded<
+      readonly [string, CompactConfigRpcSuccess],
+      CompactConfigRpcError
+    >();
+    const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
+      ...WS_RPC_SERVER_OPTIONS,
+      onFromServer: makeCompactConfigResponseHandler(new Map([[requestId, events]]), unaryReplies),
+    }).pipe(
+      Effect.provide(
+        makeServerConfigRpcLayer("rejected-settings", scopes).pipe(
+          Layer.provide(services),
+          Layer.merge(RpcAuthorization.layer(scopes)),
+        ),
+      ),
+    );
+    yield* server.write(0, {
+      _tag: "Request",
+      id: requestId,
+      tag: WS_METHODS.subscribeServerConfig,
+      payload: {},
+      headers: Headers.empty,
+    });
+
+    const snapshot = yield* Queue.take(events);
+    assert.equal(snapshot.type, "snapshot");
+    if (snapshot.type !== "snapshot") return;
+    assert.isFalse(snapshot.config.settings.defaultAutoPull);
+    assert.isNotEmpty(snapshot.config.issues);
+    yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
 const targetedProjectionRpcs = pickWsRpcs([ORCHESTRATION_V2_WS_METHODS.getThreadProjection]);
