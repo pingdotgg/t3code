@@ -79,6 +79,16 @@ export interface CommandReceiptStoreV2Shape {
   readonly getProjectByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<Option.Option<ProjectCommandReceiptV2>, CommandReceiptStoreV2Error>;
+  readonly recordDispatchAttempt: (input: {
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly commandType: string;
+    readonly updatedAt: DateTime.Utc;
+  }) => Effect.Effect<number, CommandReceiptStoreV2Error>;
+  /** Takes back one attempt that did not crash; forgets them all once a receipt exists. */
+  readonly releaseDispatchAttempt: (
+    commandId: CommandId,
+  ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
 }
 
 export class CommandReceiptStoreV2 extends Context.Service<
@@ -193,6 +203,20 @@ const layerBase: Layer.Layer<
           ),
           Effect.mapError((cause) => new CommandReceiptStoreReadError({ commandId, cause })),
         ),
+      recordDispatchAttempt: (input) =>
+        receipts
+          .recordDispatchAttempt({ ...input, updatedAt: DateTime.formatIso(input.updatedAt) })
+          .pipe(
+            Effect.mapError(
+              (cause) => new CommandReceiptStoreWriteError({ commandId: input.commandId, cause }),
+            ),
+          ),
+      releaseDispatchAttempt: (commandId) =>
+        receipts
+          .releaseDispatchAttempt({ commandId })
+          .pipe(
+            Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),
+          ),
     } satisfies CommandReceiptStoreV2Shape);
   }),
 );

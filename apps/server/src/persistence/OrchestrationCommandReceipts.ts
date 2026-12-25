@@ -53,6 +53,17 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
       Option.Option<OrchestrationCommandReceipt>,
       OrchestrationCommandReceiptRepositoryError
     >;
+
+    readonly recordDispatchAttempt: (input: {
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly commandType: string;
+      readonly updatedAt: IsoDateTime;
+    }) => Effect.Effect<number, OrchestrationCommandReceiptRepositoryError>;
+
+    readonly releaseDispatchAttempt: (
+      input: GetByCommandIdInput,
+    ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>;
   }
 >()("t3/persistence/OrchestrationCommandReceipts/OrchestrationCommandReceiptRepository") {}
 
@@ -162,10 +173,57 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ),
     );
 
+  const recordDispatchAttempt: OrchestrationCommandReceiptRepository["Service"]["recordDispatchAttempt"] =
+    (input) =>
+      sql<{ readonly attempt_count: number }>`
+        INSERT INTO orchestration_command_dispatch_attempts (
+          command_id, thread_id, command_type, attempt_count, updated_at
+        )
+        VALUES (${input.commandId}, ${input.threadId}, ${input.commandType}, 1, ${input.updatedAt})
+        ON CONFLICT(command_id) DO UPDATE SET
+          attempt_count = attempt_count + 1,
+          updated_at = excluded.updated_at
+        RETURNING attempt_count
+      `.pipe(
+        Effect.map((rows) => rows[0]?.attempt_count ?? 1),
+        Effect.mapError(
+          toPersistenceSqlError(
+            "OrchestrationCommandReceiptRepository.recordDispatchAttempt:query",
+          ),
+        ),
+      );
+
+  const releaseDispatchAttempt: OrchestrationCommandReceiptRepository["Service"]["releaseDispatchAttempt"] =
+    ({ commandId }) =>
+      sql`
+        DELETE FROM orchestration_command_dispatch_attempts
+        WHERE command_id = ${commandId}
+          AND (
+            attempt_count <= 1
+            OR EXISTS (
+              SELECT 1 FROM orchestration_command_receipts WHERE command_id = ${commandId}
+            )
+          )
+      `.pipe(
+        Effect.andThen(sql`
+          UPDATE orchestration_command_dispatch_attempts
+          SET attempt_count = attempt_count - 1
+          WHERE command_id = ${commandId}
+        `),
+        Effect.asVoid,
+        Effect.mapError(
+          toPersistenceSqlError(
+            "OrchestrationCommandReceiptRepository.releaseDispatchAttempt:query",
+          ),
+        ),
+      );
+
   return {
     insertIfAbsent,
     upsert,
     getByCommandId,
+    recordDispatchAttempt,
+    releaseDispatchAttempt,
   } satisfies OrchestrationCommandReceiptRepository["Service"];
 });
 
