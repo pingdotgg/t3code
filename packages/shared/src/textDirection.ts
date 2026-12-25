@@ -73,8 +73,7 @@ export const DIRECTION_MARK = { ltr: "\u200e", rtl: "\u200f" } as const;
  * Native text takes its direction from its first letter. When that disagrees with
  * `textDirection`, a leading mark that the renderer reads first corrects it.
  */
-export function withTextDirectionMark(text: string): string {
-  const direction = textDirection(text);
+export function withTextDirectionMark(text: string, direction = textDirection(text)): string {
   const first = LETTER.exec(text)?.[0];
   return direction && first && textDirection(first) !== direction
     ? DIRECTION_MARK[direction] + text
