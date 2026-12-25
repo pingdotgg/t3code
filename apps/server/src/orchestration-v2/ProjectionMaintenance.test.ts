@@ -1485,3 +1485,137 @@ it.effect.each(["events", "receipts"] as const)(
       }).pipe(Effect.provide(maintenanceLayer));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+const blankPayload = {
+  "no row": null,
+  "one live thread": `UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = 'thread:prune'`,
+  "one recent item event": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:turn-item-compaction:command:2'`,
+  "one old run event": `UPDATE orchestration_events SET payload_json = '' WHERE event_id = 'event:prune:run-running'`,
+  "one long deleted thread": `UPDATE orchestration_v2_projection_threads SET payload_json = '' WHERE thread_id = 'thread:purged'`,
+};
+it.effect.each(
+  Object.entries(blankPayload).flatMap(([damaged, damage]) =>
+    [false, true].map((offline) => ({ damaged, damage, offline })),
+  ),
+)("cleans up history with $damaged blank (offline=$offline)", ({ damage, offline }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:prune");
+    const purged = makeThread(ThreadId.make("thread:purged"), now);
+    const interrupted = makeThread(ThreadId.make("thread:interrupted"), now);
+    yield* ingest([threadCreated(makeThread(threadId, now), now)]);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 0)]);
+    yield* insertRunningRunUpdate(threadId);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
+    yield* writeThread(purged, now);
+    yield* deleteThread(purged, now);
+    yield* maintenance.purgeDeletedThread(purged.id);
+    yield* prune(); // sets the mark
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 2)]);
+    // Deleted, but its own purge never ran, so the pass has to remove its content.
+    yield* writeThread(interrupted, now);
+    yield* deleteThread(interrupted, now);
+
+    if (damage) yield* sql.unsafe(damage);
+    yield* TestClock.adjust("1 day");
+    assert.isAbove((yield* prune()).deletedEventCount, 0);
+    assert.equal(yield* contentRowCount(interrupted.id), 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([false, true])(
+  "purges damaged deleted threads and preserves valid retained history (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+
+      const activeId = ThreadId.make("thread:damaged-keep");
+      yield* ingest([threadCreated(makeThread(activeId, now), now)]);
+      yield* ingest(subagentEvents(activeId, now, 0));
+      yield* insertRunningRunUpdate(activeId);
+      yield* ingest([itemEvent(activeId, now, itemSpecs[0], 0)]);
+
+      const shownSource = makeThread(ThreadId.make("thread:damaged-shown-source"), now);
+      const liveFork: OrchestrationV2AppThread = {
+        ...makeThread(ThreadId.make("thread:damaged-live-fork"), now),
+        forkedFrom: {
+          type: "run",
+          threadId: shownSource.id,
+          runId: RunId.make("run:damaged-shown-source"),
+        },
+      };
+      yield* writeThread(shownSource, now);
+      yield* writeThread(liveFork, now);
+      yield* deleteThread(shownSource, now);
+
+      yield* prune(); // sets the mark
+      yield* ingest(subagentEvents(activeId, now, 0, "repeat"));
+      yield* ingest([itemEvent(activeId, now, itemSpecs[0], 1)]);
+
+      const damagedDeleted = makeThread(ThreadId.make("thread:damaged-deleted"), now);
+      yield* writeThread(damagedDeleted, now);
+      yield* deleteThread(damagedDeleted, now);
+      yield* ingest([
+        itemEvent(damagedDeleted.id, now, itemSpecs[1], 0, "event:damaged-deleted:late-head"),
+      ]);
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status,
+          last_error, available_at, created_at, updated_at
+        ) VALUES (
+          'effect:damaged-deleted:failed', 'command:damaged-deleted', ${damagedDeleted.id},
+          'worktree.cleanup', '', 'failed', 'boom', ${nowIso}, ${nowIso}, ${nowIso}
+        )
+      `;
+
+      // Corrupt the deleted thread row, its created event, the shown source payload, and a recent item.
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads SET payload_json = ''
+        WHERE thread_id IN (${damagedDeleted.id}, ${shownSource.id})
+      `;
+      yield* sql`
+        UPDATE orchestration_events SET payload_json = ''
+        WHERE event_id IN (
+          ${`event:purge:${damagedDeleted.id}`},
+          'event:turn-item-compaction:command:1'
+        )
+      `;
+
+      yield* TestClock.adjust("1 day");
+      const first = yield* prune();
+      assert.isAbove(first.deletedEventCount, 0);
+      assert.isAbove(first.purgedRowCount, 0);
+      assert.equal(yield* contentRowCount(damagedDeleted.id), 0);
+      // A second pass converges instead of re-purging the damaged deleted thread.
+      assert.equal((yield* prune()).purgedRowCount, 0);
+
+      // Valid running run and referenced prompt anchor on the live thread stay intact.
+      const remainingActive = yield* remainingEventIds(activeId);
+      assert.include(remainingActive, "event:prune:run-running");
+      assert.include(remainingActive, "event:turn-item-compaction:subagent:0");
+      assert.include(remainingActive, "event:turn-item-compaction:subagent-item:0");
+      // The deleted source still referenced by a live run fork keeps its content.
+      assert.isAbove(yield* contentRowCount(shownSource.id), 0);
+      // Failed outbox error is cleared and the thread row is marked deleted.
+      const [outbox] = yield* sql<{ readonly last_error: string | null }>`
+        SELECT last_error FROM orchestration_v2_effect_outbox
+        WHERE effect_id = 'effect:damaged-deleted:failed'
+      `;
+      assert.isNull(outbox?.last_error ?? null);
+      const [tombstone] = yield* sql<{ readonly title: string }>`
+        SELECT title FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${damagedDeleted.id}
+      `;
+      assert.equal(tombstone?.title, ProjectionMaintenance.DELETED_THREAD_TITLE);
+
+      // Direct purgeDeletedThread on a damaged deleted thread also succeeds cleanly.
+      assert.equal(yield* maintenance.purgeDeletedThread(damagedDeleted.id), 0);
+    }).pipe(Effect.provide(layerTest)),
+);

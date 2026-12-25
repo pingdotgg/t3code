@@ -46,10 +46,12 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
     WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
       AND target.deleted_at IS NULL
     UNION
-    SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+    SELECT CASE WHEN json_valid(fork.payload_json)
+      THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
     FROM shown
     JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-    WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+    WHERE (CASE WHEN json_valid(fork.payload_json)
+      THEN json_extract(fork.payload_json, '$.forkedFrom.type') END) = 'run'
   )`;
 
 /**
