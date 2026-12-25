@@ -3358,6 +3358,12 @@ const ThreadViewBase = Html.component({
               );
       },
       ClosedFileDialog: ($) => $.evolve({ fileDialog: null }),
+      SettledFileDialogReveal: ($, { line }) => {
+        const file = $.model.fileDialog;
+        return file === null || file.line !== line
+          ? $
+          : $.evolve({ fileDialog: { ...file, line: 0 } });
+      },
       PressedFileDialogOpenInPanel: ($) => {
         const file = $.model.fileDialog;
         if (file === null) return $;
@@ -4669,6 +4675,8 @@ const ThreadViewBase = Html.component({
                     // apps/web: the quote lands in the message box, so the dialog over it closes.
                     case "QuotedSelection":
                       return ThreadViewMessage.ClosedFileDialog();
+                    case "SettledReveal":
+                      return ThreadViewMessage.SettledFileDialogReveal({ line: event.line });
                   }
                   return undefined;
                 },

@@ -17,6 +17,9 @@ import type { DesktopCopyFileInput } from "@t3tools/contracts/ipc";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
+import * as Turns from "../testkit/fixtures/Turns.ts";
+import { threadApp } from "../testkit/ThreadHost.ts";
+import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 import { MountPdfPages } from "../src/components/files/pdfPages.ts";
 
@@ -380,4 +383,77 @@ it.effect(
         ),
       ),
     ),
+);
+
+const { thread: _clampThread, ...clampTurn } = Turns.projection;
+const notesLinkApp = threadApp({
+  url: "/local/thread-1",
+  primary: {
+    shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Notes thread" })] },
+    workspace: { files: { "docs/notes.md": "# Notes\n\nThe second line.\n" } },
+    threads: {
+      timelines: {
+        "thread-1": {
+          projection: {
+            ...clampTurn,
+            runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+            visibleTurnItems: clampTurn.visibleTurnItems.map((row) =>
+              row.sourceItemId === "answer-1"
+                ? {
+                    ...row,
+                    item: {
+                      ...row.item,
+                      text: "See [notes](docs/notes.md#L3).",
+                    } as typeof row.item,
+                  }
+                : row,
+            ),
+          },
+        },
+      },
+    },
+  },
+});
+
+it.effect(
+  "Open in panel keeps the rendered Markdown picked over a line link's source, as apps/web (#64283)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("See", { exact: false })).toExist();
+      yield* play.mounted(
+        Locator.and(Locator.className("t3-chat-markdown"), Locator.text("See", { exact: false })),
+        DrawChatMarkdown,
+        {
+          _tag: "chip",
+          target: {
+            anchorId: "t3-chat-file-label-1",
+            path: "/workspace/codething-mvp/docs/notes.md",
+            targetPath: "/workspace/codething-mvp/docs/notes.md:3",
+            line: 3,
+            column: null,
+            isDirectory: false,
+            relativePath: "docs/notes.md:3",
+            media: null,
+          },
+          gesture: "open",
+          x: 0,
+          y: 0,
+        },
+      );
+      // The line link shows the file's source at that line until the rendered view is picked.
+      const dialog = HtmlLocator.role("dialog");
+      yield* play.click(
+        Locator.inside(dialog, HtmlLocator.role("button", { name: "Show rendered markdown" })),
+      );
+      yield* play
+        .expect(
+          Locator.inside(dialog, HtmlLocator.role("button", { name: "Show markdown source" })),
+        )
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Open in panel" }));
+      yield* play.expect(dialog).toBeAbsent();
+      yield* play.expect(HtmlLocator.role("tab", { name: /notes\.md/ })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Show markdown source" })).toExist();
+    }).pipe(Effect.provide(notesLinkApp)),
 );
