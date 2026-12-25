@@ -135,59 +135,37 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
 
-  const ancestorFolders = (resolvedCwd: string) => {
-    const folders: Array<string> = [];
-    let current = resolvedCwd;
-    while (true) {
-      folders.push(current);
-      const parent = path.dirname(current);
-      if (parent === current) return folders;
-      current = parent;
-    }
-  };
-
-  const readNegativeDiskState = (cwd: string, ancestors: ReadonlyArray<string>) =>
-    Effect.all({
-      realCwd: fileSystem.realPath(cwd),
-      hasGitEntry: Effect.forEach(ancestors, (folder) =>
-        fileSystem.exists(path.join(folder, ".git")),
-      ).pipe(Effect.map((entries) => entries.some(Boolean))),
-    }).pipe(Effect.orElseSucceed(() => null));
-
-  type DetectionCacheEntry =
-    | {
-        readonly found: true;
-        readonly handle: VcsDriverHandle;
-        readonly gitEntries: ReadonlyArray<boolean>;
+  // T3 unsets inherited GIT_DIR and GIT_WORK_TREE and refuses implicit bare repositories, so without
+  // a .git entry here or above Git finds nothing. Paths that cannot be read count as unknown.
+  const hasNoGitEntry = Effect.fn("VcsDriverRegistry.hasNoGitEntry")(
+    function* (cwd: string) {
+      let folder = yield* fileSystem.realPath(cwd);
+      while (!(yield* fileSystem.exists(path.join(folder, ".git")))) {
+        const parent = path.dirname(folder);
+        if (parent === folder) return true;
+        folder = parent;
       }
-    | {
-        readonly found: false;
-        readonly realCwd: string;
-        readonly ancestors: ReadonlyArray<string>;
-      };
+      return false;
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
-  const detectionCache = yield* Cache.makeWith<string, DetectionCacheEntry | null, VcsError>(
+  // A null handle is a cached "not a repository"; a null entry is one that must not be cached.
+  const detectionCache = yield* Cache.makeWith<
+    string,
+    | { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> }
+    | { readonly handle: null }
+    | null,
+    VcsError
+  >(
     (key) =>
       Effect.gen(function* () {
         const { cwd, kind } = parseDetectionCacheKey(key);
         const driver = yield* get(kind);
         const handle = yield* detectWithDriver(kind, driver, cwd);
-        if (handle === null) {
-          const realCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
-          if (realCwd === null) return null;
-          const ancestors = ancestorFolders(realCwd);
-          const hasGitEntry = yield* Effect.forEach(ancestors, (folder) =>
-            fileSystem.exists(path.join(folder, ".git")),
-          ).pipe(
-            Effect.map((entries) => entries.some(Boolean)),
-            Effect.orElseSucceed(() => true),
-          );
-          // Leave unreadable or redirected repos uncached so repairs are seen on the next probe.
-          if (hasGitEntry) return null;
-          return { found: false, realCwd, ancestors };
-        }
+        if (handle === null) return (yield* hasNoGitEntry(cwd)) ? { handle } : null;
         const disk = yield* readDiskState(cwd, handle.repository);
-        return { found: true, handle, gitEntries: disk?.gitEntries ?? [] };
+        return { handle, gitEntries: disk?.gitEntries ?? [] };
       }),
     {
       capacity: DETECTION_CACHE_CAPACITY,
@@ -210,26 +188,20 @@ const make = Effect.gen(function* () {
       const key = detectionCacheKey(input.cwd, kind);
       const cached = yield* Cache.get(detectionCache, key);
       if (cached === null) return null;
-      if (!cached.found) {
-        const disk = yield* readNegativeDiskState(input.cwd, cached.ancestors);
-        if (disk !== null && disk.realCwd === cached.realCwd && !disk.hasGitEntry) {
-          return null;
+      if (cached.handle === null) {
+        if (yield* hasNoGitEntry(input.cwd)) return null;
+      } else {
+        const disk = yield* readDiskState(input.cwd, cached.handle.repository);
+        if (
+          disk?.repositoryOnDisk &&
+          disk.gitEntries.length === cached.gitEntries.length &&
+          disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
+        ) {
+          return cached.handle;
         }
-        yield* Cache.invalidate(detectionCache, key);
-        const refreshed = yield* Cache.get(detectionCache, key);
-        return refreshed !== null && refreshed.found ? refreshed.handle : null;
-      }
-      const disk = yield* readDiskState(input.cwd, cached.handle.repository);
-      if (
-        disk?.repositoryOnDisk &&
-        disk.gitEntries.length === cached.gitEntries.length &&
-        disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
-      ) {
-        return cached.handle;
       }
       yield* Cache.invalidate(detectionCache, key);
-      const refreshed = yield* Cache.get(detectionCache, key);
-      return refreshed !== null && refreshed.found ? refreshed.handle : null;
+      return (yield* Cache.get(detectionCache, key))?.handle ?? null;
     },
   );
 
