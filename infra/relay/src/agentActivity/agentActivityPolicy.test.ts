@@ -200,6 +200,25 @@ describe("shared agent activity policy", () => {
       }),
     ).toBeNull();
 
+    // A second request on a thread that already waits, as when another subagent asks.
+    const first = { ...attentionRow, waitRequestId: "first" };
+    const later = "1970-01-01T00:01:00.000Z";
+    const second = { ...first, waitRequestId: "second", updatedAt: later };
+    const between = (previous: typeof attentionRow, following: typeof attentionRow) =>
+      AgentActivityAlerts.alertForAttentionTransition({
+        previousAggregate: { ...base, activities: [previous] },
+        nextAggregate: { ...base, activities: [following] },
+        preferences,
+      });
+    expect(between(first, second)).toEqual({ title: "Blocked thread", body: "Approval: Project" });
+    // The first request returns once the second is answered.
+    expect(between(second, first)).toBeNull();
+    // A new title or a host restart moves the time of the same request.
+    expect(between(first, { ...first, updatedAt: later })).toBeNull();
+    // A host from before the id, on either side of its update.
+    expect(between(attentionRow, { ...attentionRow, updatedAt: later })).toBeNull();
+    expect(between(attentionRow, second)).toBeNull();
+
     const doneRow = { ...base.activities[0]!, phase: "completed" as const, status: "Done" };
     const next = { ...base, activeCount: 0, activities: [attentionRow, doneRow] };
     expect(

@@ -387,15 +387,21 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
   const ownRequest = input.thread.value.pendingRuntimeRequest;
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
+  const waitRequestId =
+    subagentWait?.requestId ??
+    (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null);
   return {
     projectId: input.thread.value.projectId,
     state: snoozedCompletion(input.thread.value, state)
       ? null
-      : sanitizeRelayAgentActivityState(state),
+      : sanitizeRelayAgentActivityState(
+          // The relay tells a second request on a waiting thread from the first by this id.
+          state !== null && isWaitingPhase(state.phase) && waitRequestId !== null
+            ? { ...state, waitRequestId }
+            : state,
+        ),
     subagentWait,
-    waitRequestId:
-      subagentWait?.requestId ??
-      (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
+    waitRequestId,
     reason: "snapshot",
   };
 }

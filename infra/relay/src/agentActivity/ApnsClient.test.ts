@@ -148,6 +148,7 @@ describe("ApnsClient", () => {
         activities: ["a", "b", "c", "d", "e"].map((id) => ({
           ...state.activities[0]!,
           threadId: ThreadId.make(id),
+          waitRequestId: "request",
           projectTitle: "界".repeat(200),
           threadTitle: "界".repeat(200),
         })),
@@ -168,6 +169,7 @@ describe("ApnsClient", () => {
       const sent = JSON.parse(payload.aps["content-state"].props) as typeof longState;
       expect(sent.activities.map((row) => row.threadId)).toEqual(["a", "b", "c", "d", "e"]);
       expect(sent.activities[0]?.threadTitle).toMatch(/^界+\.\.\.$/);
+      expect(sent.activities[0]).not.toHaveProperty("waitRequestId");
     }).pipe(Effect.provide(layerTest)),
   );
 

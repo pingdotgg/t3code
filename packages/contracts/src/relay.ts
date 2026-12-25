@@ -141,6 +141,8 @@ export const RelayAgentActivityState = Schema.Struct({
   detail: Schema.optional(TrimmedNonEmptyString),
   modelTitle: TrimmedNonEmptyString,
   updatedAt: TrimmedNonEmptyString,
+  /** The request a waiting thread waits on. Hosts from before this field leave it out. */
+  waitRequestId: Schema.optional(Schema.String),
   deepLink: TrimmedNonEmptyString,
 });
 export type RelayAgentActivityState = typeof RelayAgentActivityState.Type;
@@ -154,6 +156,8 @@ export const RelayAgentActivityAggregateRow = Schema.Struct({
   phase: RelayAgentAwarenessPhase,
   status: TrimmedNonEmptyString,
   updatedAt: TrimmedNonEmptyString,
+  /** The request a waiting thread waits on. Hosts from before this field leave it out. */
+  waitRequestId: Schema.optional(Schema.String),
   deepLink: TrimmedNonEmptyString,
 });
 export type RelayAgentActivityAggregateRow = typeof RelayAgentActivityAggregateRow.Type;

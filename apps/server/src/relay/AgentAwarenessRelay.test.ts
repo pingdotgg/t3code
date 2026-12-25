@@ -380,10 +380,14 @@ describe("AgentAwarenessRelay", () => {
       yield* setShell(sibling);
       yield* relay.publishThread(SECOND_THREAD_ID);
       assert.equal(publications[3]?.state?.updatedAt, DateTime.formatIso(later));
+      // The relay tells the second request from the first by its id.
+      assert.equal(publications[3]?.state?.waitRequestId, "sibling-request");
       yield* setShell({ ...sibling, activityRunStatus: null, pendingRuntimeRequest: null });
       yield* relay.publishThread(SECOND_THREAD_ID);
       assert.equal(publications[4]?.state?.phase, "waiting_for_approval");
       assert.equal(publications[4]?.state?.updatedAt, publications[1]?.state?.updatedAt);
+      assert.equal(publications[4]?.state?.waitRequestId, publications[1]?.state?.waitRequestId);
+      assert.notEqual(publications[4]?.state?.waitRequestId, "sibling-request");
 
       yield* setShell(waitingChild({ pendingRuntimeRequest: null }));
       yield* relay.publishThread(CHILD_THREAD_ID);
