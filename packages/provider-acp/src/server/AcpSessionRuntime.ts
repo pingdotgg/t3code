@@ -37,7 +37,6 @@ import {
   findSessionConfigOption,
   parseSessionModeState,
   sessionUpdateIsReplay,
-  type BufferedSessionConfig,
   type SessionLoadGate,
   type AcpSessionModeState,
 } from "./runtimeModel.ts";
@@ -184,27 +183,7 @@ export interface AcpSessionRuntimeStartResult {
     | EffectAcpSchema.NewSessionResponse
     | EffectAcpSchema.ResumeSessionResponse;
   readonly modelConfigId: string | undefined;
-  /** Last picker value for config-only agents, without inventing a legacy catalog. */
-  readonly lastPickerModel?: string;
   readonly acceptsHttpMcpServers?: boolean;
-}
-
-export function withCurrentModel(
-  setup: AcpSessionRuntimeStartResult,
-  model: string | undefined,
-): AcpSessionRuntimeStartResult {
-  const { models } = setup.sessionSetupResult;
-  if (model === undefined) return setup;
-  // A fresh snapshot also identifies a report that reasserted the same model
-  // while a different model was being requested.
-  if (models == null) return { ...setup, lastPickerModel: model };
-  return {
-    ...setup,
-    sessionSetupResult: {
-      ...setup.sessionSetupResult,
-      models: { ...models, currentModelId: model },
-    },
-  };
 }
 
 export interface AcpSessionActivationOptions {
@@ -378,12 +357,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const configOptionsRef = yield* SubscriptionRef.make(sessionConfigOptionsFromSetup(undefined));
   const initializeStateRef = yield* Ref.make<AcpInitializeState>({ _tag: "NotStarted" });
   const startStateRef = yield* Ref.make<AcpStartState>({ _tag: "NotStarted" });
-  const startupMetadataRef = yield* Ref.make<
-    ReadonlyArray<{
-      readonly notification: EffectAcpSchema.SessionNotification;
-      readonly config: BufferedSessionConfig | undefined;
-    }>
-  >([]);
+  const startupMetadataRef = yield* Ref.make<ReadonlyArray<EffectAcpSchema.SessionNotification>>(
+    [],
+  );
   const notificationSemaphore = yield* Semaphore.make(1);
   const terminationErrorRef = yield* Ref.make<Option.Option<EffectAcpErrors.AcpError>>(
     Option.none(),
@@ -642,25 +618,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   const acp = yield* Effect.service(EffectAcpClient.AcpClient).pipe(Effect.provide(acpContext));
 
-  // Setup and loads are serialized. Switch generations in the reader, not when
-  // the waiting fiber resumes: one chunk can contain both a reply and an update.
-  let setupGeneration = 0;
-  const markSetupReply = EffectAcpProtocol.onResponseReceived(() => {
-    setupGeneration++;
-  });
-  const bufferConfig = (
-    configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
-    previous?: BufferedSessionConfig,
-  ): BufferedSessionConfig => {
-    const value = findModelConfigOption(configOptions)?.currentValue;
-    return {
-      generation: setupGeneration,
-      configOptions,
-      // Withdrawal drops the picker, but not the last model it reported.
-      model: value === undefined ? previous?.model : { generation: setupGeneration, value },
-    };
-  };
-
   // Counts applied `config_option_update`s; see setConfigOption.
   const configOptionUpdates = yield* Ref.make(0);
   const processSessionUpdate = (notification: EffectAcpSchema.SessionNotification) =>
@@ -695,22 +652,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const startState = yield* Ref.get(startStateRef);
         if (startState._tag === "Starting") {
           if (isStartupMetadataUpdate(notification)) {
-            yield* Ref.update(startupMetadataRef, (current) => {
-              const { sessionId, update } = notification;
-              const previous = current.find(
-                (entry) =>
-                  entry.notification.sessionId === sessionId &&
-                  entry.notification.update.sessionUpdate === update.sessionUpdate,
-              );
-              const config =
-                update.sessionUpdate === "config_option_update"
-                  ? bufferConfig(update.configOptions, previous?.config)
-                  : undefined;
-              return [
-                ...current.filter((entry) => entry !== previous),
-                { notification, config },
-              ].slice(-maxStartupMetadataUpdates);
-            });
+            yield* Ref.update(startupMetadataRef, (current) =>
+              [
+                ...current.filter(
+                  (previous) =>
+                    previous.sessionId !== notification.sessionId ||
+                    previous.update.sessionUpdate !== notification.update.sessionUpdate,
+                ),
+                notification,
+              ].slice(-maxStartupMetadataUpdates),
+            );
           }
           return;
         }
@@ -718,11 +669,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           if (notification.update.sessionUpdate === "config_option_update") {
             const candidateConfigOptions = notification.update.configOptions;
             yield* Ref.update(sessionLoadGateRef, (current) =>
-              Option.isSome(current) && current.value.sessionId === notification.sessionId
-                ? Option.some({
-                    ...current.value,
-                    candidate: bufferConfig(candidateConfigOptions, current.value.candidate),
-                  })
+              Option.isSome(current)
+                ? Option.some({ ...current.value, candidateConfigOptions })
                 : current,
             );
           }
@@ -857,12 +805,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       | EffectAcpSchema.LoadSessionResponse
       | EffectAcpSchema.NewSessionResponse
       | EffectAcpSchema.ResumeSessionResponse,
-    model?: string,
   ): Effect.fn.Return<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError> {
     const current = yield* getStartedState;
     yield* Ref.set(modeStateRef, parseSessionModeState(sessionSetupResult));
     yield* SubscriptionRef.set(configOptionsRef, sessionConfigOptionsFromSetup(sessionSetupResult));
-    const setup = {
+    const nextState = {
       sessionId,
       initializeResult: current.initializeResult,
       sessionSetupResult,
@@ -872,26 +819,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         options.acceptsUnadvertisedHttpMcp,
       ),
     } satisfies AcpStartedState;
-    const nextState = withCurrentModel(setup, model);
     yield* Ref.set(startStateRef, { _tag: "Started", result: nextState });
     return nextState;
   });
 
-  const latestModel = (
-    config: BufferedSessionConfig | undefined,
-    reply: AcpSessionRuntimeStartResult["sessionSetupResult"],
-  ) =>
-    config?.model?.generation === setupGeneration
-      ? config.model.value
-      : (findModelConfigOption(reply.configOptions)?.currentValue ?? config?.model?.value);
-
-  const runLoadSession = <A>(
+  const runLoadSession = (
     loadPayload: EffectAcpSchema.LoadSessionRequest,
-    accept: (
-      reply: EffectAcpSchema.LoadSessionResponse,
-      model: string | undefined,
-    ) => Effect.Effect<A, EffectAcpErrors.AcpError>,
-  ) =>
+  ): Effect.Effect<EffectAcpSchema.LoadSessionResponse, EffectAcpErrors.AcpError> =>
     sessionLoadSemaphore.withPermits(1)(
       Effect.gen(function* () {
         yield* Ref.set(sessionLoadGateRef, Option.some({ sessionId: loadPayload.sessionId }));
@@ -909,7 +843,6 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
                 }),
               ),
           }),
-          markSetupReply,
           Effect.tap((result) =>
             logRequest({
               method: "session/load",
@@ -922,22 +855,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             logRequest({ method: "session/load", payload: loadPayload, status: "failed", cause }),
           ),
         );
-        // Only the handoff takes the notification permit. The reader must stay
-        // free to process updates while the RPC or its request logger is pending.
-        return yield* notificationSemaphore.withPermit(
-          Effect.gen(function* () {
-            const gate = yield* Ref.getAndSet(sessionLoadGateRef, Option.none());
-            const config = Option.getOrUndefined(gate)?.candidate;
-            const configOptions =
-              config?.generation === setupGeneration
-                ? config.configOptions
-                : (response.configOptions ?? config?.configOptions);
-            return yield* accept(
-              configOptions === undefined ? response : { ...response, configOptions },
-              latestModel(config, response),
-            );
-          }),
-        );
+        const gate = yield* Ref.get(sessionLoadGateRef);
+        const candidateConfigOptions = Option.isSome(gate)
+          ? gate.value.candidateConfigOptions
+          : undefined;
+        return response.configOptions == null && candidateConfigOptions !== undefined
+          ? { ...response, configOptions: candidateConfigOptions }
+          : response;
       }).pipe(Effect.ensuring(Ref.set(sessionLoadGateRef, Option.none()))),
     );
 
@@ -1158,7 +1082,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...additionalDirectories,
             mcpServers: sessionMcpServers(initializeResult),
           } satisfies EffectAcpSchema.LoadSessionRequest;
-          sessionSetupResult = yield* runLoadSession(loadPayload, (reply) => Effect.succeed(reply));
+          sessionSetupResult = yield* runLoadSession(loadPayload);
         } else if (initializeResult.agentCapabilities?.sessionCapabilities?.resume != null) {
           const resumePayload = {
             sessionId,
@@ -1169,9 +1093,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           sessionSetupResult = yield* runLoggedRequest(
             "session/resume",
             resumePayload,
-            withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)).pipe(
-              markSetupReply,
-            ),
+            withStartupTimeout("session/resume", acp.agent.resumeSession(resumePayload)),
           );
         } else {
           return yield* new EffectAcpErrors.AcpRequestError({
@@ -1189,9 +1111,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const created = yield* runLoggedRequest(
           "session/new",
           createPayload,
-          withStartupTimeout("session/new", acp.agent.createSession(createPayload)).pipe(
-            markSetupReply,
-          ),
+          withStartupTimeout("session/new", acp.agent.createSession(createPayload)),
         );
         sessionId = created.sessionId;
         sessionSetupResult = created;
@@ -1248,42 +1168,21 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         case "NotStarted":
           return [
             startOnce.pipe(
-              Effect.flatMap((result) =>
+              Effect.tap((result) =>
                 notificationSemaphore.withPermit(
                   Effect.gen(function* () {
                     const error = yield* Ref.get(terminationErrorRef);
                     if (Option.isSome(error)) {
                       return yield* error.value;
                     }
+                    yield* Ref.set(startStateRef, { _tag: "Started", result });
                     const metadata = yield* Ref.getAndSet(startupMetadataRef, []);
-                    const reply = result.sessionSetupResult;
-                    const picker = findModelConfigOption(reply.configOptions);
-                    const root = metadata.filter(
-                      ({ notification, config }) =>
-                        notification.sessionId === result.sessionId &&
-                        (config === undefined ||
-                          picker === undefined ||
-                          config.generation === setupGeneration),
-                    );
-                    const config = root.find((entry) => entry.config !== undefined)?.config;
-                    const setup =
-                      config === undefined
-                        ? reply
-                        : { ...reply, configOptions: config.configOptions };
-                    const started = withCurrentModel(
-                      {
-                        ...result,
-                        sessionSetupResult: setup,
-                        modelConfigId: extractModelConfigId(setup),
-                      },
-                      latestModel(config, reply),
-                    );
-                    yield* Ref.set(startStateRef, { _tag: "Started", result: started });
-                    for (const { notification } of root) {
-                      yield* processSessionUpdate(notification);
+                    for (const notification of metadata) {
+                      if (notification.sessionId === result.sessionId) {
+                        yield* processSessionUpdate(notification);
+                      }
                     }
-                    yield* Deferred.succeed(deferred, started);
-                    return started;
+                    yield* Deferred.succeed(deferred, result);
                   }),
                 ),
               ),
@@ -1487,10 +1386,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             ...sessionSetupFields(started.initializeResult),
             mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
           } satisfies EffectAcpSchema.LoadSessionRequest;
-          return runLoadSession(requestPayload, (reply, model) =>
-            adoptSession(sessionId, reply, model),
-          );
+          return runLoadSession(requestPayload);
         }),
+        Effect.flatMap((response) => adoptSession(sessionId, response)),
       ),
     resumeSession: (sessionId, activationOptions) =>
       start.pipe(

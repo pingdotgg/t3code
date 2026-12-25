@@ -3078,34 +3078,27 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         } | null>(null);
         const activeSessionSetup =
           yield* Ref.make<AcpSessionRuntime.AcpSessionRuntimeStartResult | null>(null);
-        // A live picker can disappear. Keep the legacy fallback in sync with this session only.
-        const recordSessionModel = (sessionId: string, model: string) =>
-          Ref.update(activeSessionSetup, (setup) =>
-            setup?.sessionId === sessionId
-              ? AcpSessionRuntime.withCurrentModel(setup, model)
-              : setup,
-          );
-        // The runtime replays startup metadata and can prefer a notification over
-        // an in-flight write's response. Read the picker it actually accepted.
-        const recordLivePicker = Effect.fnUntraced(function* (
-          target: AcpSessionRuntime.AcpSessionRuntime["Service"],
-          sessionId: string,
-          write?: {
-            readonly before: AcpSessionRuntime.AcpSessionRuntimeStartResult | null;
-            readonly model: string | undefined;
-          },
-        ) {
-          const snapshot = yield* Ref.get(activeSessionSetup);
-          const picker = findModelConfigOption(yield* target.getConfigOptions);
-          yield* Ref.update(activeSessionSetup, (setup) => {
-            // Each report replaces the snapshot, including one received during the read.
-            if (runtime !== target || setup !== snapshot || setup?.sessionId !== sessionId)
+        const recordSessionModel = (model: string) =>
+          Ref.update(activeSessionSetup, (setup) => {
+            const models = setup?.sessionSetupResult.models;
+            if (setup === null || models == null || models.currentModelId === model) {
               return setup;
-            // An in-flight report wins, even if a later notification removed the picker.
-            const applied = write?.before === setup ? write.model : undefined;
-            return AcpSessionRuntime.withCurrentModel(setup, picker?.currentValue ?? applied);
+            }
+            return {
+              ...setup,
+              sessionSetupResult: {
+                ...setup.sessionSetupResult,
+                models: { ...models, currentModelId: model },
+              },
+            };
           });
-        });
+        // An agent can withdraw its model picker; the session model must outlive it.
+        const recordPickerModel = (
+          configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+        ) => {
+          const picker = findModelConfigOption(configOptions);
+          return picker?.type === "select" ? recordSessionModel(picker.currentValue) : Effect.void;
+        };
         const lastPublishedCatalogKey = yield* Ref.make<{
           readonly epoch: number;
           readonly key: string | null;
@@ -3166,7 +3159,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           agentRequests.clear();
           nativeChildren.clear();
           yield* Ref.set(activeSessionSetup, setup);
-          yield* recordLivePicker(runtime, setup.sessionId);
           yield* resetPublishedCatalogKey;
         });
         const activeSelection = yield* Ref.make<ModelSelection | null>(null);
@@ -9085,9 +9077,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 });
                 yield* flavor.onAvailableCommandsUpdate?.(advertisedCommands) ?? Effect.void;
               }
-              if (notification.update.sessionUpdate === "config_option_update") {
-                const picker = findModelConfigOption(notification.update.configOptions);
-                if (picker) yield* recordSessionModel(notification.sessionId, picker.currentValue);
+              if (
+                notification.update.sessionUpdate === "config_option_update" &&
+                notification.sessionId === (yield* Ref.get(activeSessionSetup))?.sessionId
+              ) {
+                yield* recordPickerModel(notification.update.configOptions);
               }
               if (
                 notification.update.sessionUpdate === "config_option_update" ||
@@ -10025,16 +10019,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           )
             return;
           const option = findModelConfigOption(yield* runtime.getConfigOptions);
-          const setup = yield* Ref.get(activeSessionSetup);
-          const models = setup?.sessionSetupResult.models;
-          // A live picker can omit the model the session is already running.
-          const current = option?.currentValue ?? models?.currentModelId ?? setup?.lastPickerModel;
+          const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
+          // A picker can omit the model the session is already running.
+          const current = option?.type === "select" ? option.currentValue : models?.currentModelId;
           if (current === model) return;
           const available =
             option?.type === "select"
               ? flattenSelectChoices(option.options).some((choice) => choice.value === model)
               : models?.availableModels.some((choice) => choice.modelId === model);
-          if (available === false || (available === undefined && current !== undefined)) {
+          if (available === false) {
             return yield* new AcpModelSelectionError({
               model: modelSelection.model,
               cause: EffectAcpErrors.AcpRequestError.invalidParams(
@@ -10052,25 +10045,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           yield* Ref.set(activeSelection, null);
           const requestedModel = modelSelection.model;
-          const target = runtime;
-          const writeOption = Effect.fnUntraced(function* (
-            write: ReturnType<typeof target.setConfigOption>,
-            fallbackModel?: string,
-          ) {
-            const before = yield* Ref.get(activeSessionSetup);
-            const response = yield* write;
-            // A picker can disappear between the reply and the live read.
-            yield* recordLivePicker(target, startResult.sessionId, {
-              before,
-              model: findModelConfigOption(response.configOptions)?.currentValue ?? fallbackModel,
-            });
-          });
-          const setConfigOption = (id: string, value: string | boolean) =>
-            writeOption(target.setConfigOption(id, value));
-          const setMode: typeof runtime.setMode = (modeId) =>
-            target
-              .setMode(modeId)
-              .pipe(Effect.tap(recordLivePicker(target, startResult.sessionId)));
           // Invalid params is the agent refusing the value, and the runtime
           // raises the same code when the session's model option does not offer
           // it. Other failures, such as sign-in or a lost connection, keep their
@@ -10084,9 +10058,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Stored catalog choices can expire; explicitly configured custom IDs
             // are validated by the agent instead.
             const isCustomModel = flavor.customModels?.includes(requestedModel) === true;
-            const modelOption = findModelConfigOption(yield* target.getConfigOptions);
-            const before = yield* Ref.get(activeSessionSetup);
-            const modelState = before?.sessionSetupResult.models;
+            const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
+            const modelState = startResult.sessionSetupResult.models;
             if (modelOption?.type === "select") {
               if (
                 !isCustomModel &&
@@ -10096,28 +10069,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ) {
                 return false;
               }
-              yield* writeOption(
-                target.setConfigOption(modelOption.id, requestedModel, {
+              yield* runtime
+                .setConfigOption(modelOption.id, requestedModel, {
                   resendCurrentValue: flavor.alwaysSetModel === true,
-                }),
-                requestedModel,
-              ).pipe(Effect.mapError(rejectedModel));
-              return true;
-            }
-            if (
-              modelState == null ||
-              (!isCustomModel &&
-                !modelState.availableModels.some((model) => model.modelId === requestedModel))
+                })
+                .pipe(Effect.mapError(rejectedModel));
+            } else if (
+              modelState != null &&
+              (isCustomModel ||
+                modelState.availableModels.some((model) => model.modelId === requestedModel))
             ) {
+              if (modelState.currentModelId !== requestedModel) {
+                yield* runtime.setSessionModel(requestedModel).pipe(Effect.mapError(rejectedModel));
+              }
+            } else {
               return false;
             }
-            if (modelState.currentModelId !== requestedModel) {
-              yield* target.setSessionModel(requestedModel).pipe(Effect.mapError(rejectedModel));
-            }
-            yield* recordLivePicker(target, startResult.sessionId, {
-              before,
-              model: requestedModel,
-            });
+            yield* recordSessionModel(requestedModel);
             return true;
           });
           let modelPending = false;
@@ -10129,7 +10097,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 modelSelection,
               })
               .pipe(Effect.mapError(rejectedModel));
-            if (applied !== undefined) yield* recordSessionModel(startResult.sessionId, applied);
+            if (applied !== undefined) yield* recordSessionModel(applied);
           } else if (requestedModel.length > 0 && !(yield* applyCatalogModel())) {
             // The catalog can follow another picked option (a provider switch), so retry the
             // model after those apply. Without one, reject before changing the agent's settings.
@@ -10226,7 +10194,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               if (!advertisedValues.includes(selection.value)) continue;
             }
-            yield* setConfigOption(selection.id, selection.value).pipe(
+            yield* runtime.setConfigOption(selection.id, selection.value).pipe(
               Effect.catchTags({
                 AcpRequestError: (error) =>
                   error.code === -32602
@@ -10252,12 +10220,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
             );
             if (!advertisedValues.includes(selection.value)) continue;
-            yield* setConfigOption(selection.id, selection.value);
+            yield* runtime.setConfigOption(selection.id, selection.value);
           }
           const policyMode = flavor.sessionModeForPolicy?.(runtimePolicy);
           const modeLocked = flavor.lockSessionModeToPolicy && policyMode !== undefined;
           if (policyMode !== undefined) {
-            yield* setMode(policyMode);
+            yield* runtime.setMode(policyMode);
           }
           const modeState = yield* runtime.getModeState;
           if (
@@ -10267,7 +10235,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             modeState?.availableModes.some((mode) => mode.id === modeSelection.value) === true &&
             modeState.currentModeId !== modeSelection.value
           ) {
-            yield* setMode(modeSelection.value);
+            yield* runtime.setMode(modeSelection.value);
           }
           const effectiveModeState = yield* runtime.getModeState;
           const effectiveConfigOptions = yield* runtime.getConfigOptions;
@@ -10297,7 +10265,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               isAcpPlanModeId(mode.id),
             );
             if (planMode !== undefined && effectiveModeState?.currentModeId !== planMode.id) {
-              yield* setMode(planMode.id);
+              yield* runtime.setMode(planMode.id);
             }
             for (const option of planSensitiveOptions) {
               const choices = option.options.flatMap((entry) =>
@@ -10305,7 +10273,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
               const requested = choices.find(isAcpPlanModeId);
               if (requested !== undefined && option.currentValue !== requested) {
-                yield* setConfigOption(option.id, requested);
+                yield* runtime.setConfigOption(option.id, requested);
               }
             }
           } else {
@@ -10319,7 +10287,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   (mode) => mode.id === nativeBuild.modeId,
                 ) === true
               ) {
-                yield* setMode(nativeBuild.modeId);
+                yield* runtime.setMode(nativeBuild.modeId);
               }
               for (const saved of nativeBuild.configOptions) {
                 const option = effectiveConfigOptions.find(
@@ -10335,7 +10303,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
                 );
                 if (option.currentValue !== saved.value && choices.includes(saved.value)) {
-                  yield* setConfigOption(option.id, saved.value);
+                  yield* runtime.setConfigOption(option.id, saved.value);
                 }
               }
               nativeBuildConfigurationBySessionId.delete(startResult.sessionId);
@@ -12146,6 +12114,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 providerThreadId: turnInput.providerThread.id,
               });
             }
+            yield* recordPickerModel(yield* runtime.getConfigOptions);
             yield* validateModelSelection(turnInput.modelSelection);
             yield* Ref.set(lastTurnRoute, {
               threadId: turnInput.threadId,

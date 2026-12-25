@@ -766,17 +766,16 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
-    it.effect.each(["empty", "partial", "legacy"] as const)(
-      "continues on the current model when the %s picker omits it",
-      (picker) =>
+    it.effect.each(["config", "legacy"] as const)(
+      "keeps the current model when a %s catalog omits it",
+      (catalog) =>
         Effect.gen(function* () {
           const model = "current";
-          const choices = picker === "empty" ? [] : ["other"];
           const { controller } = yield* openPicks({
             storedModel: model,
             turnModels: [model, model],
             runtime:
-              picker === "legacy"
+              catalog === "legacy"
                 ? { models: { currentModelId: model, availableModels: [] } }
                 : {
                     configOptions: [modelOpt("model", model, false, [model])],
@@ -784,132 +783,38 @@ describe("AcpRegistryAdapter", () => {
                       ctrl
                         .emitSessionUpdate({
                           sessionUpdate: "config_option_update",
-                          configOptions: [modelOpt("model", model, false, choices)],
+                          configOptions: [modelOpt("model", model, false, [])],
                         })
                         .pipe(Effect.as(END_TURN)),
                   },
           });
           assert.lengthOf(controller.prompts(), 2);
-          assert.isEmpty(controller.configWrites());
-          assert.isEmpty(controller.modelWrites());
+          assert.isEmpty([...controller.configWrites(), ...controller.modelWrites()]);
         }).pipe(Effect.provide(layerTest)),
     );
 
-    it.effect.each([
-      { legacy: true, next: "initial" },
-      { legacy: true, next: "changed" },
-      { legacy: false, next: "initial" },
-      { legacy: false, next: "changed" },
-    ] as const)(
-      "uses the last reported model when requesting $next after the picker disappears (legacy: $legacy)",
-      ({ legacy, next }) =>
+    it.effect.each(["initial", "changed"] as const)(
+      "checks %s against the last picker model after the agent withdraws the picker",
+      (next) =>
         Effect.gen(function* () {
           const { controller } = yield* openPicks({
             storedModel: "initial",
             turnModels: ["initial", next],
             ...(next === "initial" ? { rejectedModel: next } : {}),
             runtime: {
-              ...(legacy
-                ? { models: { currentModelId: "initial", availableModels: [] } }
-                : { configOptions: [modelOpt("model", "initial", false, ["initial"])] }),
-              onPrompt: Effect.fn("picker.onPrompt")(function* (_p, _o, ctrl) {
-                yield* ctrl.emitSessionUpdate({
-                  sessionUpdate: "config_option_update",
-                  configOptions: [modelOpt("model", "changed", false, ["changed"])],
-                });
-                yield* ctrl.emitSessionUpdate({
-                  sessionUpdate: "config_option_update",
-                  configOptions: [],
-                });
+              models: { currentModelId: "initial", availableModels: [] },
+              onPrompt: Effect.fn("pickers.onPrompt")(function* (_p, _o, ctrl) {
+                for (const configOptions of [[modelOpt("model", "changed")], []]) {
+                  yield* ctrl.emitSessionUpdate({
+                    sessionUpdate: "config_option_update",
+                    configOptions,
+                  });
+                }
                 return END_TURN;
               }),
             },
           });
           assert.lengthOf(controller.prompts(), next === "initial" ? 1 : 2);
-          assert.isEmpty(controller.modelWrites());
-        }).pipe(Effect.provide(layerTest)),
-    );
-
-    it.effect.each(["initial", "other", undefined] as const)(
-      "only trusts a model write after withdrawal if no conflicting report arrived (%s)",
-      (reported) =>
-        Effect.gen(function* () {
-          const { controller } = yield* openPicks({
-            turnModels: ["requested"],
-            ...(reported === undefined ? {} : { rejectedModel: "requested" }),
-            runtime: {
-              models: { currentModelId: "initial", availableModels: [] },
-              configOptions: [modelOpt("model", "initial", false, ["requested"])],
-              onSetConfigOption: Effect.fn("picker.onWrite")(function* (_id, _value, ctrl) {
-                if (reported !== undefined) {
-                  yield* ctrl.emitSessionUpdate({
-                    sessionUpdate: "config_option_update",
-                    configOptions: [modelOpt("model", reported, false, [])],
-                  });
-                }
-                yield* ctrl.emitSessionUpdate({
-                  sessionUpdate: "config_option_update",
-                  configOptions: [],
-                });
-                return { configOptions: [] };
-              }),
-            },
-          });
-          assert.lengthOf(controller.prompts(), reported === undefined ? 1 : 0);
-          assert.deepEqual(controller.configWrites(), [{ configId: "model", value: "requested" }]);
-        }).pipe(Effect.provide(layerTest)),
-    );
-
-    it.effect.each([
-      { source: "startup", next: "initial" },
-      { source: "startup", next: "changed" },
-      { source: "provider response", next: "initial" },
-      { source: "provider response", next: "changed" },
-    ] as const)(
-      "uses the last $source picker value when requesting $next after withdrawal",
-      ({ source, next }) =>
-        Effect.gen(function* () {
-          const models = { currentModelId: "initial", availableModels: [] };
-          const changed = modelOpt("model", "changed", false, ["changed"]);
-          const { controller } = yield* openPicks({
-            turnModels: ["default", next],
-            ...(next === "initial" ? { rejectedModel: next } : {}),
-            ...(source === "provider response"
-              ? { storedOptions: [{ id: "provider", value: "other" }] }
-              : {}),
-            runtime: {
-              models,
-              ...(source === "startup"
-                ? {
-                    onStart: Effect.fn("picker.onStart")(function* (ctrl) {
-                      yield* ctrl.emitSessionUpdate({
-                        sessionUpdate: "config_option_update",
-                        configOptions: [changed],
-                      });
-                      return {
-                        ...startResult(ctrl.sessionId, defaultAcpInitializeResult()),
-                        sessionSetupResult: { sessionId: ctrl.sessionId, models },
-                      };
-                    }),
-                  }
-                : {
-                    configOptions: [
-                      selectOpt("provider", "_provider", "first", ["first", "other"]),
-                    ],
-                    onSetConfigOption: () => Effect.succeed({ configOptions: [changed] }),
-                  }),
-              onPrompt: (_p, _o, ctrl) =>
-                ctrl
-                  .emitSessionUpdate({ sessionUpdate: "config_option_update", configOptions: [] })
-                  .pipe(Effect.as(END_TURN)),
-            },
-          });
-          assert.lengthOf(controller.prompts(), next === "initial" ? 1 : 2);
-          assert.deepEqual(
-            controller.configWrites(),
-            source === "startup" ? [] : [{ configId: "provider", value: "other" }],
-          );
-          assert.isEmpty(controller.modelWrites());
         }).pipe(Effect.provide(layerTest)),
     );
 
@@ -930,8 +835,6 @@ describe("AcpRegistryAdapter", () => {
               : { configOptions: [modelOpt("model", "hermes", false, ["hermes"])] }),
             ...(duringTurn
               ? {
-                  // The live picker takes precedence over the initial session model.
-                  models: { currentModelId: model, availableModels: [] },
                   onPrompt: (_p, _o, ctrl) =>
                     ctrl
                       .emitSessionUpdate({
