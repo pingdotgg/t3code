@@ -599,6 +599,10 @@ export const SQLITE_FULL = 13;
 // Without room for that the WAL can never be emptied, so the disk stays full and every start fails.
 const requireCheckpointRoom = Effect.fn("requireCheckpointRoom")(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // FTS5 may still hold most of a new index in memory until commit. Opening a
+  // savepoint flushes pending terms while the outer migration can still roll back.
+  yield* sql`SAVEPOINT migration_search_flush`;
+  yield* sql`RELEASE migration_search_flush`;
   const [db] = yield* sql<{
     file: string;
     page_count: number;
