@@ -8,9 +8,9 @@ const unpatchedFs = () =>
   process.getBuiltinModule("node:fs");
 
 /**
- * Removes a worktree's folder whole or not at all. Every file first moves into a folder beside it;
- * one that cannot move, or a directory still being written into, moves everything back. `mark`
- * names that folder, so `undoStoppedRemoval` can move the files back for a killed worker.
+ * Removes a worktree's folder, or puts it back. Everything first moves into a folder beside it,
+ * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
+ * all moves back, except over anything new: that stays, and the older copy is left aside.
  */
 export function removeWorktreeContents(worktreePath: string, mark: string, serverPid: number) {
   const fs = unpatchedFs();
@@ -25,10 +25,13 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   };
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
   const movedLinks: string[] = [];
+  let movingBack = false;
+  let leftAside = 0;
   const moveTree = (from: string, to: string) => {
     const { mode } = fs.statSync(from);
     // Moving back, a directory that was never removed is already there and keeps its mode.
     const created = fs.mkdirSync(to, { recursive: true }) !== undefined;
+    const leftAsideBefore = leftAside;
     const entries = fs.readdirSync(from, { withFileTypes: true });
     // `.git` moves last, so a worktree whose move was killed is still one.
     entries.sort((a, b) => Number(a.name === ".git") - Number(b.name === ".git"));
@@ -36,14 +39,17 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       stopWithServer();
       const source = NodePath.join(from, entry.name);
       const target = NodePath.join(to, entry.name);
-      if (entry.isDirectory()) moveTree(source, target);
+      const existing = movingBack ? fs.lstatSync(target, { throwIfNoEntry: false }) : undefined;
+      // Only a real directory is entered: a link in its place can lead outside the worktree.
+      if (existing && !(entry.isDirectory() && existing.isDirectory())) leftAside++;
+      else if (entry.isDirectory()) moveTree(source, target);
       else {
         fs.renameSync(source, target);
         if (entry.isSymbolicLink()) movedLinks.push(target);
       }
     }
     if (created) fs.chmodSync(to, mode);
-    fs.rmdirSync(from);
+    if (leftAside === leftAsideBefore) fs.rmdirSync(from);
   };
   // Beside the worktree, so the moves stay on its filesystem.
   const aside = fs.mkdtempSync(`${worktreePath}.removing-`);
@@ -51,12 +57,14 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     fs.writeFileSync(mark, aside, { flush: true });
     moveTree(worktreePath, aside);
   } catch (cause) {
+    movingBack = true;
     try {
       // First, because the mark is only found through it.
       const gitFile = NodePath.join(aside, ".git");
-      if (fs.existsSync(gitFile)) {
+      const gitTarget = NodePath.join(worktreePath, ".git");
+      if (fs.existsSync(gitFile) && !fs.lstatSync(gitTarget, { throwIfNoEntry: false })) {
         fs.mkdirSync(worktreePath, { recursive: true });
-        fs.renameSync(gitFile, NodePath.join(worktreePath, ".git"));
+        fs.renameSync(gitFile, gitTarget);
       }
       moveTree(aside, worktreePath);
       fs.rmSync(mark, { force: true });
@@ -65,6 +73,12 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       throw new Error(`could not put back the files moved to '${aside}'`, {
         cause: new AggregateError([cause, restoreCause]),
       });
+    }
+    if (leftAside > 0) {
+      throw new Error(
+        `kept what was written to '${worktreePath}' during the removal; the older copies are in '${aside}'`,
+        { cause },
+      );
     }
     throw cause;
   }
