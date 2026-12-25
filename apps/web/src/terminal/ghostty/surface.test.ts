@@ -505,7 +505,11 @@ describe("GhosttyTerminalSurface visibility", () => {
   });
 
   it("sends each edit on Android while the keyboard composes a word", async () => {
-    vi.stubGlobal("navigator", { platform: "Linux armv81", userAgent: "Mozilla/5.0 (Android 14)" });
+    // Chrome's desktop site on an Android tablet.
+    vi.stubGlobal("navigator", {
+      platform: "Linux armv81",
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/157.0.0.0 Safari/537.36",
+    });
     const harness = createHarness();
     const surface = await harness.create();
     surface.focus();

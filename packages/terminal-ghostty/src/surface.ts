@@ -710,7 +710,10 @@ export class GhosttyTerminalSurface {
   private compositionInputToSuppress: string | null = null;
   private compositionSuppressionTimer: number | null = null;
   // Android keyboards compose every Latin word, so its letters reach the program only after a space.
-  private readonly sendsCompositionAsTyped = /Android/i.test(navigator.userAgent);
+  // Chrome's desktop site, the default on large tablets, drops "Android" from the user agent, but only
+  // Android reports this platform.
+  private readonly sendsCompositionAsTyped =
+    /Android/i.test(navigator.userAgent) || navigator.platform === "Linux armv81";
   private compositionSent = "";
   private cursorOn = true;
   private renderedCursorY: number | null = null;
@@ -1803,8 +1806,6 @@ export class GhosttyTerminalSurface {
       this.compositionInputToSuppress = null;
       this.compositionSuppressionTimer = null;
     }, 100);
-    // The echo of text sent while composing was drawn without updating the screen reader's line.
-    if (this.sendsCompositionAsTyped) this.requestRender();
   };
 
   private readonly onInput = (event: Event) => {
