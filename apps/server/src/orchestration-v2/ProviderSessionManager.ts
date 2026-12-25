@@ -4034,7 +4034,7 @@ export const layerWithOptions = (
                 (workspaceChanged ||
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
-                // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
+                // Pins such as a listening dev server must not keep a new turn on stale settings or directory.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
@@ -4109,7 +4109,7 @@ export const layerWithOptions = (
               const superseded =
                 adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
               if (requestIdleRelease && adapter.superseded && superseded) {
-                // A model-list edit lets the running turn finish, then reopens on the new catalog.
+                // A settings edit lets the running turn finish, then reopens on the new settings.
                 yield* adapter.superseded.pipe(
                   Effect.andThen(Deferred.succeed(superseded, undefined)),
                   Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),

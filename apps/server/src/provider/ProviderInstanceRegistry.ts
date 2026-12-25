@@ -9,7 +9,11 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { providerInstanceConfigEnabledFlag } from "@t3tools/contracts/settings";
+import {
+  providerInstanceConfigEnabledFlag,
+  resolveProviderInstanceEnabled,
+  secretSettingsFields,
+} from "@t3tools/contracts/settings";
 import {
   secretReferencesInSettings,
   withSettingsSecrets,
@@ -87,19 +91,74 @@ const withoutPresentation = ({
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
 
-// Only a catalog edit can leave an old provider alive. Never delay a credential,
-// permission, executable, environment, disable or removal change.
-function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean {
-  const omitModels = (config: unknown) => {
-    // The first custom model turns an implicit default instance into an explicit config.
-    if (config == null) return {};
-    if (typeof config !== "object" || Array.isArray(config)) return config;
-    const { customModels: _models, ...rest } = config as Record<string, unknown>;
-    return rest;
-  };
+const configSecretFields = <R>(driver: AnyProviderDriver<R> | undefined): ReadonlyArray<string> =>
+  driver !== undefined &&
+  "fields" in driver.configSchema &&
+  typeof driver.configSchema.fields === "object" &&
+  driver.configSchema.fields !== null
+    ? secretSettingsFields(
+        driver.configSchema as { readonly fields: Readonly<Record<string, Schema.Top>> },
+      )
+    : [];
+
+const sameSensitiveEnvironment = (
+  a: ProviderInstanceConfig,
+  b: ProviderInstanceConfig,
+): boolean => {
+  const isSensitive = (variable: ProviderInstanceEnvironment[number]) =>
+    variable.sensitive || typeof variable.value !== "string";
+  const sensitiveNames = new Set(
+    [...(a.environment ?? []), ...(b.environment ?? [])]
+      .filter(isSensitive)
+      .map((variable) => variable.name),
+  );
+  if (sensitiveNames.size === 0) return true;
+  const select = (entry: ProviderInstanceConfig) =>
+    (entry.environment ?? []).filter(
+      (variable) => isSensitive(variable) || sensitiveNames.has(variable.name),
+    );
+  return Equal.equals(select(a), select(b));
+};
+
+const sameConfigSecrets = <R>(
+  driver: AnyProviderDriver<R> | undefined,
+  a: ProviderInstanceConfig,
+  b: ProviderInstanceConfig,
+): boolean => {
+  const valueAt = (config: unknown, field: string): unknown =>
+    config !== null && typeof config === "object" && !Array.isArray(config)
+      ? (config as Readonly<Record<string, unknown>>)[field]
+      : undefined;
   return (
+    configSecretFields(driver).every((field) =>
+      Equal.equals(valueAt(a.config, field) ?? "", valueAt(b.config, field) ?? ""),
+    ) &&
+    Equal.equals(
+      driver === undefined ? [] : secretReferencesInSettings(driver.configSchema, a.config),
+      driver === undefined ? [] : secretReferencesInSettings(driver.configSchema, b.config),
+    )
+  );
+};
+
+const sensitiveSecrets = (secrets: InstanceSecrets) => ({
+  environment: secrets.environment.filter((variable) => variable.sensitive),
+  config: secrets.config,
+});
+
+// Runtime edits on an enabled same-driver instance drain running turns instead of cutting them
+// off; disabling, switching drivers, or changing usage access or credentials closes immediately.
+function canDrainReplacement<R>(
+  driver: AnyProviderDriver<R> | undefined,
+  a: ProviderInstanceConfig,
+  b: ProviderInstanceConfig,
+): boolean {
+  return (
+    a.driver === b.driver &&
+    resolveProviderInstanceEnabled(a) &&
+    resolveProviderInstanceEnabled(b) &&
     a.usageAccess === b.usageAccess &&
-    runtimeEqual({ ...a, config: omitModels(a.config) }, { ...b, config: omitModels(b.config) })
+    sameSensitiveEnvironment(a, b) &&
+    sameConfigSecrets(driver, a, b)
   );
 }
 
@@ -533,15 +592,22 @@ const makeReconcile = <R>(input: {
       for (const live of draining) {
         const id = live.instance.instanceId;
         const next = configMap[id];
-        if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
+        if (
+          next &&
+          !rebuild.has(id) &&
+          blockedReason(next.driver) === undefined &&
+          canDrainReplacement(driversById.get(live.entry.driver), live.entry, next)
+        ) {
+          continue;
+        }
         draining.delete(live);
         yield* Scope.close(live.scope, Exit.void);
       }
 
-      // New sessions see the replacement while open sessions finish on the old catalog.
+      // New sessions see the replacement while open sessions finish on the old settings.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
-      const catalogChanges = new Map<ProviderInstanceId, LiveEntry>();
+      const drained = new Map<ProviderInstanceId, LiveEntry>();
       for (const [instanceId, live] of previousEntries) {
         if (!nextKeys.has(instanceId)) {
           removedIds.push(instanceId);
@@ -553,13 +619,18 @@ const makeReconcile = <R>(input: {
           (nextEntry !== undefined && !runtimeEqual(live.entry, nextEntry))
         ) {
           replacedIds.add(instanceId);
-          if (nextEntry && !rebuild.has(instanceId) && catalogOnly(live.entry, nextEntry)) {
-            catalogChanges.set(instanceId, live);
+          if (
+            nextEntry &&
+            !rebuild.has(instanceId) &&
+            blockedReason(nextEntry.driver) === undefined &&
+            canDrainReplacement(driversById.get(live.entry.driver), live.entry, nextEntry)
+          ) {
+            drained.set(instanceId, live);
           }
         }
       }
-      // Keep the published catalog available until its replacement is ready.
-      const retiredIds = [...removedIds, ...replacedIds].filter((id) => !catalogChanges.has(id));
+      // Keep the published instance available until its replacement is ready.
+      const retiredIds = [...removedIds, ...replacedIds].filter((id) => !drained.has(id));
       if (retiredIds.length > 0) {
         const remaining = new Map(previousEntries);
         for (const id of retiredIds) remaining.delete(id);
@@ -683,7 +754,7 @@ const makeReconcile = <R>(input: {
         yield* Ref.set(state.entries, builtEntries);
         // Stop admission on every old adapter before waiting for any driver's finalizers.
         const closing: Array<Scope.Closeable> = [];
-        for (const live of catalogChanges.values()) {
+        for (const live of drained.values()) {
           if (yield* live.drain(() => draining.delete(live))) draining.add(live);
           else closing.push(live.scope);
         }
@@ -691,7 +762,9 @@ const makeReconcile = <R>(input: {
         for (const live of draining) {
           const id = live.instance.instanceId;
           const secrets = builtEntries.get(id)?.secrets ?? failedSecrets.get(id);
-          if (!secrets || Equal.equals(live.secrets, secrets)) continue;
+          if (!secrets || Equal.equals(sensitiveSecrets(live.secrets), sensitiveSecrets(secrets))) {
+            continue;
+          }
           draining.delete(live);
           closing.push(live.scope);
         }
