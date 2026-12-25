@@ -168,7 +168,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           : sql`
               SELECT aggregate_kind, stream_id, sequence, 1 FROM (
                 SELECT aggregate_kind, stream_id, sequence FROM orchestration_events
-                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                ORDER BY aggregate_kind DESC, stream_id DESC, stream_version DESC
                 LIMIT 1
               )
             `;
@@ -186,13 +186,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               (
                 SELECT sequence FROM orchestration_events
                 WHERE aggregate_kind = heads.aggregate_kind AND stream_id < heads.stream_id
-                ORDER BY stream_id DESC, sequence DESC
+                ORDER BY stream_id DESC, stream_version DESC
                 LIMIT 1
               ),
               (
                 SELECT sequence FROM orchestration_events
                 WHERE aggregate_kind < heads.aggregate_kind
-                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                ORDER BY aggregate_kind DESC, stream_id DESC, stream_version DESC
                 LIMIT 1
               )
             )
@@ -234,8 +234,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               WHEN event.event_type = 'run.updated'
                 AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
-              WHEN event.sequence = (
-                SELECT MAX(newer.sequence) FROM orchestration_events AS newer
+              WHEN event.stream_version = (
+                SELECT MAX(newer.stream_version) FROM orchestration_events AS newer
                 WHERE newer.aggregate_kind = event.aggregate_kind
                   AND newer.stream_id = event.stream_id
               ) THEN 0
