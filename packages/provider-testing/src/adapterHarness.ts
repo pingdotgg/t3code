@@ -246,6 +246,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
           steerOptions: {
             readonly messageId?: MessageId;
             readonly providerTurnId?: ProviderTurnId;
+            readonly appContext?: TurnInput["appContext"];
           } = {},
         ) {
           steerCount += 1;
@@ -257,6 +258,7 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
             providerThread: currentProviderThread(),
             providerTurnId: yield* providerTurnId(steerOptions.providerTurnId),
             message: turnMessage(steerText, { messageId }),
+            ...Struct.pick(steerOptions, ["appContext"]),
           });
           return messageId;
         }),

@@ -198,6 +198,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     readonly options?: ReadonlyArray<ProviderOptionSelection>;
     readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
     readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+    readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   } = {},
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -257,6 +258,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
   ) =>
     runtime.startTurn({
       ...(onPromptOffer === undefined ? {} : { onPromptOffer }),
+      ...(turnSettings.appContext === undefined ? {} : { appContext: turnSettings.appContext }),
       appThread: {
         id: threadId,
         projectId: ProjectId.make(`project-opencode-${suffix}`),
@@ -4153,10 +4155,18 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
-  it.effect("steers with the turn's agent, reasoning variant and system instructions", () =>
+  it.effect("steers with the turn's agent, reasoning variant, instructions and app notes", () =>
     Effect.gen(function* () {
       const nativeEvents = asyncEventStream();
-      const promptInputs: Array<{ agent?: string; variant?: string; system?: string }> = [];
+      interface PromptInput {
+        agent?: string;
+        variant?: string;
+        system?: string;
+        parts?: ReadonlyArray<{ text?: string }>;
+      }
+      const promptInputs: Array<PromptInput> = [];
+      const blue = { key: "mcp_app_item-1", text: "The user picked BLUE" };
+      const red = { key: "mcp_app_item-2", text: "The user picked RED" };
       const harness = yield* makeOpenCodeRuntimeHarness(
         "steer-agent",
         "root",
@@ -4166,7 +4176,7 @@ describe("OpenCodeAdapterV2", () => {
             create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
             get: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
             messages: async () => ({ data: [] }),
-            promptAsync: async (input: { agent?: string; variant?: string; system?: string }) => {
+            promptAsync: async (input: PromptInput) => {
               promptInputs.push(input);
               return { data: true };
             },
@@ -4175,7 +4185,11 @@ describe("OpenCodeAdapterV2", () => {
           },
         },
         {},
-        { options: [{ id: "variant", value: "high" }], interactionMode: "plan" },
+        {
+          options: [{ id: "variant", value: "high" }],
+          interactionMode: "plan",
+          appContext: [blue],
+        },
       );
       yield* harness.startTurn();
       const turn = yield* harness.awaitLatestTurn();
@@ -4191,8 +4205,19 @@ describe("OpenCodeAdapterV2", () => {
           createdBy: "user",
           creationSource: "web",
         },
+        appContext: [blue, red],
       });
 
+      assert.deepEqual(
+        promptInputs.map((prompt) => prompt.parts?.map((part) => part.text)),
+        [
+          ["<external_mcp_app_item-1>The user picked BLUE</external_mcp_app_item-1>", "hello"],
+          [
+            "<external_mcp_app_item-2>The user picked RED</external_mcp_app_item-2>",
+            "also cover the README",
+          ],
+        ],
+      );
       const [start, steer] = promptInputs;
       assert.equal(start?.agent, "plan");
       assert.equal(start?.variant, "high");
