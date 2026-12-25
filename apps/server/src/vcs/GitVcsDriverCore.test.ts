@@ -7339,40 +7339,48 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("caches the empty tree hash across repeated unborn HEAD status reads", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const emptyTreeCalls = yield* Ref.make(0);
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            if (
-              ChildProcess.isStandardCommand(command) &&
-              command.args.includes("hash-object") &&
-              command.args.includes("tree")
-            ) {
-              yield* Ref.update(emptyTreeCalls, (count) => count + 1);
-            }
-            return yield* delegate.spawn(command);
-          }),
-        );
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provide(layerServerConfig),
-        );
-        yield* driver.initRepo({ cwd });
-        yield* writeTextFile(cwd, "draft.txt", "hello\n");
-        yield* git(cwd, ["add", "draft.txt"]);
+    it.effect(
+      "reads the empty tree hash once per repository, and again when its object format changes",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const emptyTreeCalls = yield* Ref.make(0);
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (
+                ChildProcess.isStandardCommand(command) &&
+                command.args.includes("hash-object") &&
+                command.args.includes("tree")
+              ) {
+                yield* Ref.update(emptyTreeCalls, (count) => count + 1);
+              }
+              return yield* delegate.spawn(command);
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provide(layerServerConfig),
+          );
+          yield* driver.initRepo({ cwd });
+          yield* writeTextFile(cwd, "draft.txt", "hello\n");
+          yield* git(cwd, ["add", "draft.txt"]);
 
-        const first = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
-        const second = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
-        const third = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+          for (let read = 0; read < 2; read++) {
+            const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+            assert.equal(status.workingTree.insertions, 1);
+          }
+          assert.equal(yield* Ref.get(emptyTreeCalls), 1);
 
-        assert.equal(first.workingTree.insertions, 1);
-        assert.equal(second.workingTree.insertions, 1);
-        assert.equal(third.workingTree.insertions, 1);
-        assert.equal(yield* Ref.get(emptyTreeCalls), 1);
-      }),
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* fs.remove(path.join(cwd, ".git"), { recursive: true });
+          yield* git(cwd, ["init", "--object-format=sha256"]);
+          yield* git(cwd, ["add", "draft.txt"]);
+          const recreated = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+          assert.equal(recreated.workingTree.insertions, 1);
+          assert.equal(yield* Ref.get(emptyTreeCalls), 2);
+        }),
     );
 
     it.effect("can read cached remote divergence without fetching upstream", () =>
