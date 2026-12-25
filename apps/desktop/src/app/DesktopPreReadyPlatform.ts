@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeWorkerThreads from "node:worker_threads";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -12,6 +13,7 @@ import * as Electron from "electron";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
+import type { DesktopWaylandOutputWorkerData } from "./DesktopWaylandOutputWorker.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
@@ -51,6 +53,28 @@ function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron
     Electron.app.off("child-process-gone", keepAliveAfterLastGpuFallback);
     Electron.app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
   });
+}
+
+// Until the compositor advertises an output, Chromium's Wayland setup spins on this thread before
+// ready, and its platform is already fixed. Only another thread can notice and replace the process.
+function watchForWaylandWithoutOutputs(isDevelopment: boolean): void {
+  // Chromium uses an inherited WAYLAND_SOCKET instead of the named one, and it can't be shared.
+  if (process.env.WAYLAND_SOCKET) return;
+  try {
+    const worker = new NodeWorkerThreads.Worker(
+      NodePath.join(__dirname, "app", "DesktopWaylandOutputWorker.cjs"),
+      {
+        workerData: {
+          args: process.argv.slice(1),
+          // The dev runner owns restarts of the dev app.
+          canRestart: Boolean(process.env.DISPLAY) && !isDevelopment,
+        } satisfies DesktopWaylandOutputWorkerData,
+      },
+    );
+    worker.unref();
+    worker.on("error", () => undefined);
+    Electron.app.once("ready", () => void worker.terminate());
+  } catch {}
 }
 
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
@@ -95,6 +119,9 @@ export const make = Effect.gen(function* () {
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
     if (linux !== null) {
+      if (readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland") {
+        watchForWaylandWithoutOutputs(linux.isDevelopment);
+      }
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,

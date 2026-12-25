@@ -24,6 +24,7 @@ import {
 import type { IssueAddress } from "./WorkflowForge.ts";
 import {
   type AgentLaunch,
+  agentMessageId,
   type AgentModel,
   AgentResult,
   AgentTurn,
@@ -246,10 +247,11 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         };
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
+  const keyOf = (key: string) => `${run.runId}/${name}/${key}`;
   const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
     agents
       .start({
-        key: `${run.runId}/${name}/${key}`,
+        key: keyOf(key),
         origin: { runId: run.runId, workflow: run.workflow, step: name },
         title: options.title ?? `${run.workflow}: ${name}`,
         // Only the step's own `thread` is refused them; a correction on the thread it made is not.
@@ -375,7 +377,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       `agent/${name}/${round}/start`,
       AgentTurn,
       Effect.andThen(
-        run.store.stepStarted(run.runId, name, "agent"),
+        run.store.stepStarted(run.runId, name, "agent", agentMessageId(keyOf(`${round}`))),
         start(`${round}`, options.brief, options.thread),
       ),
     );
@@ -419,12 +421,19 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         name,
         `agent/${name}/${round}/correct/${correction}`,
         AgentTurn,
-        start(
-          `${round}/correct/${correction}`,
-          misfit === undefined
-            ? "Your turn ended without an accepted result. Do not redo the work: call `t3_submit_output` now with the result of what you did."
-            : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`t3_submit_output\` again with a corrected result.`,
-          threadOf(turn),
+        Effect.andThen(
+          run.store.stepMessage(
+            run.runId,
+            name,
+            agentMessageId(keyOf(`${round}/correct/${correction}`)),
+          ),
+          start(
+            `${round}/correct/${correction}`,
+            misfit === undefined
+              ? "Your turn ended without an accepted result. Do not redo the work: call `t3_submit_output` now with the result of what you did."
+              : `The result you submitted does not fit: ${misfit}\nDo not redo the work: call \`t3_submit_output\` again with a corrected result.`,
+            threadOf(turn),
+          ),
         ),
       );
       if (corrected.failed !== undefined) {
