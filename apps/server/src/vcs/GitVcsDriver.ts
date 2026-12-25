@@ -1344,39 +1344,51 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.orElseSucceed(() => []),
     );
 
-  // Errs towards true, which costs a capture: a switch in the second `previous` was taken counts.
-  const mayHaveSwitchedBranches = Effect.fnUntraced(function* (input: {
+  // Oldest first. Null when the reflog no longer shows where it stood at `checkpoint`.
+  const switchesSince = (
+    checkpoint: { readonly head: string; readonly message: string },
+    headMoves: Effect.Success<ReturnType<typeof readHeadMoves>>,
+  ) => {
+    const [, markedAt, markedCount] = HEAD_MARK_TRAILER_PATTERN.exec(checkpoint.message) ?? [];
+    const oldestMarked = headMoves.findLastIndex((move) => move.at === markedAt);
+    // -1 when the scan ended inside the marked second, so the count cannot be placed.
+    const since =
+      oldestMarked === HEAD_MOVES_SCAN_LIMIT - 1 ? -1 : oldestMarked - Number(markedCount) + 1;
+    if (headMoves[since]?.to !== checkpoint.head) return null;
+    return headMoves
+      .slice(0, since)
+      .map((move, index) => ({ ...move, from: headMoves[index + 1]!.to }))
+      .filter((move) => move.reason.startsWith("checkout: moving from ") && move.from !== move.to)
+      .toReversed();
+  };
+
+  // Whether a capture after `previousCheckpointRef` would work out a turn start of its own, which
+  // the checkpoint another thread took cannot stand in for.
+  const hasSwitchedBranches = Effect.fnUntraced(function* (input: {
     readonly cwd: string;
     readonly checkpointRef: string;
     readonly previousCheckpointRef: string;
   }) {
     const refs = yield* execute({
-      operation: "GitVcsDriver.checkpoints.mayHaveSwitchedBranches",
+      operation: "GitVcsDriver.checkpoints.hasSwitchedBranches",
       cwd: input.cwd,
       args: [
         "for-each-ref",
-        "--format=%(refname) %(committerdate:unix) %(parent)",
+        "--format=%(refname) %(parent)%0a%(contents)%00",
         input.checkpointRef,
         input.previousCheckpointRef,
       ],
     });
     const checkpoints = new Map(
-      refs.stdout.split("\n").map((line) => {
-        const [ref = "", capturedAt = "", ...parents] = line.trim().split(" ");
-        return [ref, { capturedAt: Number(capturedAt), parents }] as const;
+      refs.stdout.split("\0").map((message) => {
+        const [ref = "", head = "", turnStart] = message.trim().split("\n", 1)[0]!.split(" ");
+        return [ref, { head, turnStart, message }] as const;
       }),
     );
-    // A second parent is the turn start of the thread the checkpoint was captured for.
-    if ((checkpoints.get(input.checkpointRef)?.parents.length ?? 0) > 1) return true;
+    if (checkpoints.get(input.checkpointRef)?.turnStart !== undefined) return true;
     const previous = checkpoints.get(input.previousCheckpointRef);
     if (previous === undefined) return false;
-    const moves = (yield* readHeadMoves(input.cwd)).filter(
-      (move) => Number(move.at) >= previous.capturedAt,
-    );
-    return (
-      moves.length === HEAD_MOVES_SCAN_LIMIT ||
-      moves.some((move) => move.reason.startsWith("checkout: moving from "))
-    );
+    return (switchesSince(previous, yield* readHeadMoves(input.cwd)) ?? []).length > 0;
   });
 
   // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
@@ -2695,24 +2707,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           headMark === undefined || previous === null
             ? null
             : yield* Effect.gen(function* () {
-                const { commit, tree, capturedAt, head: previousHead } = previous;
-                const [, markedAt, markedCount] =
-                  HEAD_MARK_TRAILER_PATTERN.exec(previous.message) ?? [];
-                const oldestMarked = headMoves.findLastIndex((move) => move.at === markedAt);
-                // -1 when the scan ended inside the marked second, so the count cannot be placed.
-                const since =
-                  oldestMarked === HEAD_MOVES_SCAN_LIMIT - 1
-                    ? -1
-                    : oldestMarked - Number(markedCount) + 1;
-                if (headMoves[since]?.to !== previousHead) return null;
-                const switches = headMoves
-                  .slice(0, since)
-                  .map((move, index) => ({ ...move, from: headMoves[index + 1]!.to }))
-                  .filter(
-                    (move) =>
-                      move.reason.startsWith("checkout: moving from ") && move.from !== move.to,
-                  )
-                  .toReversed();
+                const { commit, tree, capturedAt } = previous;
+                const switches = switchesSince(previous, headMoves) ?? [];
                 const landedOn = switches.at(-1)?.to;
                 if (landedOn === undefined) return null;
 
@@ -3153,7 +3149,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }
       if (
         input.previousCheckpointRef !== undefined &&
-        (yield* mayHaveSwitchedBranches({
+        (yield* hasSwitchedBranches({
           cwd: input.cwd,
           checkpointRef: input.fromCheckpointRef,
           previousCheckpointRef: input.previousCheckpointRef,

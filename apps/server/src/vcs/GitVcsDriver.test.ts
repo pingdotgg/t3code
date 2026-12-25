@@ -2404,8 +2404,21 @@ it.effect("copies a checkpoint under another name without making a commit", () =
       });
     assert.isTrue(yield* copyAfter(2, 7));
     assert.isTrue(yield* copyAfter(1, 8));
-    yield* git(["checkout", "--quiet", "-b", "switched"]);
+    const outputOf = (args: ReadonlyArray<string>) =>
+      git(args).pipe(Effect.map((result) => result.stdout.trim()));
+    const other = yield* outputOf(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "other"]);
+    yield* git(["checkout", "--quiet", "--detach", other]);
     assert.isFalse(yield* copyAfter(2, 9));
+    // A slow capture is committed after a switch it did not see, so its date cannot tell.
+    const message = yield* outputOf(["log", "-1", "--format=%B", ref(2)]);
+    const slow = yield* driver.execute({
+      operation: "checkpoint-test",
+      cwd,
+      args: ["commit-tree", `${ref(2)}^{tree}`, "-p", `${ref(2)}^`, "-m", message],
+      env: { GIT_COMMITTER_DATE: "@4102444800 +0000" },
+    });
+    yield* git(["update-ref", ref(3), slow.stdout.trim()]);
+    assert.isFalse(yield* copyAfter(3, 9));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

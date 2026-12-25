@@ -330,6 +330,7 @@ it.effect("threads waiting on a folder share the next snapshot instead of taking
       const waiting = yield* Effect.forEach(["a", "b", "c", "d", "e"], (name) =>
         capture(scopeFor(name, cwd)),
       );
+      const own = yield* capture(switched);
       yield* TestClock.adjust("20 seconds");
       assert.strictEqual((yield* Fiber.join(first)).status, "ready");
       assert.deepEqual(yield* Ref.get(calls), ["snapshot", "snapshot"]);
@@ -338,18 +339,19 @@ it.effect("threads waiting on a folder share the next snapshot instead of taking
       yield* checkpoints
         .captureBaseline({ scope: scopeFor("first", cwd), ordinalWithinScope: 1 })
         .pipe(Effect.andThen(record("next turn")), Effect.forkChild({ startImmediately: true }));
-      const own = yield* capture(switched);
       yield* TestClock.adjust("20 seconds");
       assert.deepEqual(yield* Ref.get(calls), [
         "snapshot",
         "snapshot",
         "next turn",
         ...Array.from({ length: 4 }, () => "copy"),
+        "declined",
         "snapshot",
       ]);
       for (const fiber of waiting) assert.strictEqual((yield* Fiber.join(fiber)).status, "ready");
       yield* TestClock.adjust("20 seconds");
       assert.strictEqual((yield* Fiber.join(own)).status, "ready");
+      assert.isTrue((yield* Ref.get(refs)).has(switchedRef));
 
       // A rewind of a folder inside this one, under its own lock, makes the snapshot out of date.
       yield* Ref.set(calls, []);
