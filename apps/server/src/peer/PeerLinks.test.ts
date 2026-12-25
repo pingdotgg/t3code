@@ -556,6 +556,41 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("keeps a link that is renewed while its credential is being checked", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const beforeRead = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+      const secrets = Layer.effect(
+        ServerSecretStore.ServerSecretStore,
+        Effect.map(ServerSecretStore.ServerSecretStore, (store) => ({
+          ...store,
+          get: (name: string) =>
+            Ref.getAndSet(beforeRead, Effect.void).pipe(
+              Effect.flatten,
+              Effect.andThen(store.get(name)),
+            ),
+        })),
+      ).pipe(Layer.provide(ServerSecretStore.layer));
+      const a = yield* makeA(laptop, secrets);
+      const link = Effect.gen(function* () {
+        const { credential } = yield* b.auth.issuePairingCredential();
+        yield* a.links.link({ url: b.url, pairingCode: credential, access: "auto" });
+      }).pipe(Effect.orDie);
+      yield* link;
+
+      yield* Ref.set(beforeRead, link);
+      const kept = yield* a.links.linkUnlessLinked({
+        url: b.url,
+        pairingCode: "unused",
+        access: "auto",
+      });
+      expect(kept.alreadyLinked).toBe(true);
+      yield* probe(a);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect(
   "refuses to link itself, plain http off this machine and the tailnet, or a peer that cannot hold a linked agent to its limits",
   () =>

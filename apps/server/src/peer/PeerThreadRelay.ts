@@ -127,6 +127,32 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
 
+  /** Why the link cannot be used, under its stored name. */
+  const failLink = Effect.fn("PeerThreadRelay.failLink")(function* (
+    environmentId: PeerLinkThreadInput["environmentId"],
+    error: PeerLinkError,
+  ) {
+    const link = yield* links.get(environmentId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PeerLinkThreadReadError({
+            reason: "unreachable",
+            label: null,
+            message: "This environment could not read its links.",
+            cause,
+          }),
+      ),
+    );
+    if (Option.isNone(link)) {
+      return yield* new PeerLinkThreadReadError({
+        reason: "unknown_link",
+        label: null,
+        message: "This environment is no longer linked to the one this thread is on.",
+      });
+    }
+    return yield* fromLinkError(error, link.value.label);
+  });
+
   /**
    * Asks the linked environment for `route` of the thread. The response stays open until the
    * scope closes, which is what ends a stream the client stopped listening to.
@@ -152,28 +178,10 @@ const make = Effect.gen(function* () {
         message: links.disabled,
       });
     }
-    const link = yield* links.get(input.environmentId).pipe(
-      Effect.mapError(
-        (error) =>
-          new PeerLinkThreadReadError({
-            reason: "unreachable",
-            label: null,
-            message: "This environment could not read its links.",
-            cause: error,
-          }),
-      ),
-    );
-    if (Option.isNone(link)) {
-      return yield* new PeerLinkThreadReadError({
-        reason: "unknown_link",
-        label: null,
-        message: "This environment is no longer linked to the one this thread is on.",
-      });
-    }
-    const { label } = link.value;
     const resolved = yield* links
       .resolve(input.environmentId)
-      .pipe(Effect.mapError((error) => fromLinkError(error, label)));
+      .pipe(Effect.catch((error) => failLink(input.environmentId, error)));
+    const { label } = resolved.link;
     if (resolved.capabilities.linkThreadStream !== true) {
       return yield* fromStatus(404, undefined, label);
     }
