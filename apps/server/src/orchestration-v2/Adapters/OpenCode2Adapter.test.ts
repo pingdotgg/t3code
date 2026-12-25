@@ -1587,6 +1587,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("gives a native subagent's session T3 Code's instructions", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed([
+        ...bgLaunch(CHILD).slice(0, -1),
+        ...req("session.instructions.entry.put", {
+          sessionID: CHILD,
+          key: "t3-code",
+          value: "<any>",
+        }),
+        ...bgLaunch(CHILD).slice(-1),
+        returnedRunning(),
+        execOk(),
+      ]);
+      const turn = yield* thread.turn("hi").pipe(Effect.timeout("3 seconds"), TestClock.withLive);
+      assert.equal(turn.terminal.status, "completed");
+    }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
