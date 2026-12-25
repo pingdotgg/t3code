@@ -8,7 +8,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import * as Effect from "effect/Effect";
 
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
-import { isAgentContextMessage } from "./NotificationMailbox.ts";
+import { agentContextMessage, isAgentContextMessage } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
@@ -56,6 +56,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
         : [];
     const promptMessages = [...carriedSteers, providerMessage];
     const parts = promptMessages.map((part) => ({
+      message: part,
       createdBy: part.createdBy,
       asContext: isAgentContextMessage(
         part,
@@ -81,7 +82,9 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {
       promptText,
-      agentMessages: parts.flatMap((part) => (part.asContext ? [part.text] : [])),
+      agentMessages: parts.flatMap((part) =>
+        part.asContext ? [agentContextMessage(part.message, part.text)] : [],
+      ),
       promptAttachments,
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };

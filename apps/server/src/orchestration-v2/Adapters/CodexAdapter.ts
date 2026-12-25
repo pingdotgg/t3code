@@ -176,7 +176,6 @@ import {
 import {
   buildCodexAdditionalContext,
   buildCodexAgentMessageContext,
-  isCodexAgentMessageKey,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
@@ -563,6 +562,35 @@ function codexSkillMentionText(text: string): string {
 
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
   return text.matchAll(SKILL_MENTION_PATTERN).some((match) => skillNames.has(match[2] ?? ""));
+}
+
+/**
+ * Moves agent messages that cannot go as context into the prompt: all of them on a Codex without
+ * `takesContext`, and a short one that may name a skill, which Codex loads only from user input.
+ */
+function withInlineAgentMessages(
+  message: ProviderAdapter.ProviderAdapterTurnMessage,
+  takesContext: boolean,
+): ProviderAdapter.ProviderAdapterTurnMessage {
+  const { agentMessages, ...prompt } = message;
+  if (agentMessages === undefined) return message;
+  const asContext = agentMessages.filter(
+    ({ text, reference }) =>
+      takesContext && (reference !== text || text.search(SKILL_MENTION_PATTERN) === -1),
+  );
+  const inline = agentMessages.filter((entry) => !asContext.includes(entry));
+  if (inline.length === 0) return message;
+  const userText =
+    prompt.text !== "" && prompt.createdBy === "user"
+      ? `User message:\n${prompt.text}`
+      : prompt.text;
+  return {
+    ...prompt,
+    text: [...inline.map(({ reference }) => reference), userText]
+      .filter((part) => part !== "")
+      .join("\n\n"),
+    ...(asContext.length === 0 ? {} : { agentMessages: asContext }),
+  };
 }
 
 const BACKGROUND_COMMAND_DETAIL_COMMAND_MAX_LENGTH = 200;
@@ -1005,15 +1033,6 @@ function codexTurnTrigger(
   return undefined;
 }
 
-// MCP-written app context must be quoted input, not developer instructions.
-const codexAppContext = (appContext: ProviderAdapter.ProviderAdapterTurnInput["appContext"]) =>
-  Object.fromEntries(
-    (appContext ?? []).map((entry) => [
-      entry.key,
-      { kind: "untrusted" as const, value: entry.text },
-    ]),
-  );
-
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
@@ -1053,8 +1072,14 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
             getModelSelectionStringOptionValue(input.modelSelection, "cyberAccessProgram"),
             input.cyberAccess.defaultProgram,
           ].find(isCodexCyberAccessProgram);
+    // MCP-written app context must be quoted user input, not developer instructions.
     const untrustedContext = {
-      ...codexAppContext(input.appContext),
+      ...Object.fromEntries(
+        (input.appContext ?? []).map((entry) => [
+          entry.key,
+          { kind: "untrusted" as const, value: entry.text },
+        ]),
+      ),
       ...input.agentMessageContext,
     };
     const t3Context =
@@ -2704,6 +2729,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
+        // Before 0.173 a steer without additionalContext drops the active entries, and the next one
+        // with context shows them to the model again. Before 0.171 a compaction loses them mid-turn.
+        let takesAgentMessageContext = false;
+        // What Codex holds as active, which excludes the app notes a steer sent as user input.
+        const activeContextByThread = new Map<
+          string,
+          NonNullable<CodexTurnStartParams["additionalContext"]>
+        >();
         let supportsRestartSteerReceipts = false;
         let supportsCompactionThreshold = false;
         let supportsMcpToolRefresh = false;
@@ -2712,14 +2745,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const restoreAdditionalContext = Effect.fn("CodexAdapter.restoreAdditionalContext")(
           function* (threadId: string) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            // Restored entries become user input, which would keep agent messages for good.
-            const entries = Object.entries(context ?? {}).filter(
-              ([key]) => !isCodexAgentMessageKey(key),
-            );
-            if (entries.length === 0) return;
+            if (!context) return;
             yield* client.request("thread/inject_items", {
               threadId,
-              items: entries.map(([key, entry]) =>
+              items: Object.entries(context).map(([key, entry]) =>
                 entry.kind === "untrusted"
                   ? {
                       type: "message",
@@ -2804,6 +2833,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
+              takesAgentMessageContext =
+                parsedVersion.major > 0 ||
+                parsedVersion.minor > 173 ||
+                (parsedVersion.minor === 173 && parsedVersion.prerelease.length === 0);
               supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
               // The first 0.163 prereleases still take only a boolean.
               supportsCompactionThreshold =
@@ -5063,37 +5096,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
-        /**
-         * Codex loads skills only from user input, so the ones an agent's message names go there.
-         * A turn start must not wait for the skill list: until the workspace's is known every name
-         * goes along, and Codex ignores the ones that are not skills.
-         */
-        const agentSkillMentions = (
-          message: ProviderAdapter.ProviderAdapterTurnMessage,
-          skillNames: ReadonlySet<string> | undefined,
-        ): ReadonlyArray<string> => {
-          // T3 sends delegated results itself; a report that names a skill does not ask for it.
-          if (message.agentMessages === undefined || message.creationSource === "server") return [];
-          const mentioned = new Set(
-            message.agentMessages.flatMap((text) =>
-              Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => match[2] ?? ""),
-            ),
-          );
-          return [...mentioned]
-            .filter((name) => skillNames === undefined || skillNames.has(name))
-            .map((name) => `$${name}`);
-        };
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
-          agentSkills: ReadonlyArray<string> = [],
         ) {
-          yield* waitForMentionedPlugin([...agentSkills, message.text].join(" "));
+          yield* waitForMentionedPlugin(message.text);
           const inputItems: Array<CodexSchema.V2UserInput> = [];
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: [agentSkills.join(" "), codexSkillMentionText(message.text)]
-              .filter((part) => part !== "")
-              .join("\n\n"),
+            text: codexSkillMentionText(message.text),
             attachments: message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
@@ -9656,10 +9666,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
-              agentMessageContext: buildCodexAgentMessageContext(
-                turnInput.attemptId,
-                turnInput.message.agentMessages ?? [],
-              ),
+              ...(turnInput.message.agentMessages === undefined
+                ? {}
+                : {
+                    agentMessageContext: buildCodexAgentMessageContext(
+                      turnInput.attemptId,
+                      turnInput.message.agentMessages.map(({ text }) => text),
+                    ),
+                  }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
@@ -9668,6 +9682,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               updated.set(threadId, pendingTurn);
               return updated;
             });
+            if (turnStartParams.additionalContext)
+              activeContextByThread.set(threadId, turnStartParams.additionalContext);
+            else activeContextByThread.delete(threadId);
             yield* Ref.update(additionalContextByThread, (current) => {
               const next = new Map(current);
               if (turnStartParams.additionalContext)
@@ -9741,10 +9758,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : yield* toCodexInput(
                       withRestartGoalContext(turnInput.message, activeGoal),
                       turnInput.modelSelection.model,
-                      agentSkillMentions(
-                        turnInput.message,
-                        skillNamesByCwd.get(turnInput.runtimePolicy.cwd ?? ""),
-                      ),
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
@@ -10567,21 +10580,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           takesAgentMessagesAsContext: true,
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           reportsSteerAcceptance: true,
-          startTurn: (turnInput) => {
+          startTurn: (startInput) => {
             const continuation =
-              turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
-            const goalCommand = !continuation ? parseCodexGoalCommand(turnInput.message) : null;
-            if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
-            const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
+              startInput.restartContinuationOfRunId !== undefined || startInput.resume === true;
+            const goalCommand = !continuation ? parseCodexGoalCommand(startInput.message) : null;
+            if (goalCommand !== null) return runGoalCommand(startInput, goalCommand);
+            const nativeThreadId = startInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {
-              const promptInput = toCodexInput(
-                turnInput.message,
-                turnInput.modelSelection.model,
-                agentSkillMentions(
-                  turnInput.message,
-                  skillNamesByCwd.get(turnInput.runtimePolicy.cwd ?? ""),
-                ),
-              );
+              const turnInput = {
+                ...startInput,
+                message: withInlineAgentMessages(startInput.message, takesAgentMessageContext),
+              };
               yield* rejectIfRetired;
               const continuesRestartGoal =
                 nativeThreadId != null && (yield* continuesRestartLoad(turnInput, nativeThreadId));
@@ -10608,7 +10617,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 goalsPausedForWake.has(nativeThreadId) &&
                 goalsByNativeThread.get(nativeThreadId)?.status === "paused"
               ) {
-                return yield* activateGoal(turnInput, nativeThreadId, promptInput);
+                return yield* activateGoal(
+                  turnInput,
+                  nativeThreadId,
+                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
               if (nativeThreadId != null) {
@@ -10616,7 +10629,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
               yield* startNativeTurn(
                 turnInput,
-                turnInput.resume !== true ? yield* promptInput : [],
+                turnInput.resume !== true
+                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  : [],
                 continuesRestartGoal,
               );
             }).pipe(
@@ -10630,16 +10645,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterTurnStartError({
                     driver: CODEX_PROVIDER,
-                    threadId: turnInput.threadId,
-                    providerThreadId: turnInput.providerThread.id,
-                    runId: turnInput.runId,
+                    threadId: startInput.threadId,
+                    providerThreadId: startInput.providerThread.id,
+                    runId: startInput.runId,
                     cause,
                   }),
               ),
             );
           },
           steerTurn: Effect.fn("CodexAdapter.steerTurn")(
-            function* (turnInput) {
+            function* (steerInput) {
+              const turnInput = {
+                ...steerInput,
+                message: withInlineAgentMessages(steerInput.message, takesAgentMessageContext),
+              };
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
               const latestTurnId = latestRunTurnId(turnInput.providerTurnId);
               const held = heldGoalTurn(turnInput.providerThread, latestTurnId);
@@ -10665,20 +10684,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
               // Codex loads skills only from turn/start; turn/steer ignores even a typed skill item.
               // Declining runs the message as the next turn.
-              const steerCwd = activeTurn.input.runtimePolicy.cwd;
-              const agentMentions = agentSkillMentions(turnInput.message, undefined);
-              const agentSkillNames =
-                agentMentions.length === 0
-                  ? undefined
-                  : (skillNamesByCwd.get(steerCwd ?? "") ??
-                    (yield* readSkillNames(steerCwd, agentMentions.join(" "))));
               if (
-                (turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
-                  mentionsCodexSkill(
-                    turnInput.message.text,
-                    yield* readSkillNames(steerCwd, turnInput.message.text),
-                  )) ||
-                agentSkillMentions(turnInput.message, agentSkillNames).length > 0
+                turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
+                mentionsCodexSkill(
+                  turnInput.message.text,
+                  yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, turnInput.message.text),
+                )
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver: CODEX_PROVIDER,
@@ -10693,19 +10704,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
               );
-              // A steer's context replaces the turn's, and Codex before 0.175 reads a missing one as
-              // empty, then shows dropped entries again later. So every steer repeats what was sent.
-              const steerContext = {
-                ...codexAppContext(turnInput.appContext),
-                ...buildCodexAgentMessageContext(
-                  turnInput.message.messageId,
-                  turnInput.message.agentMessages ?? [],
-                ),
-              };
+              // A steer's context replaces the active set, so one with agent messages repeats it.
+              const steerContext =
+                turnInput.message.agentMessages === undefined
+                  ? undefined
+                  : {
+                      ...activeContextByThread.get(threadId),
+                      ...buildCodexAgentMessageContext(
+                        turnInput.message.messageId,
+                        turnInput.message.agentMessages.map(({ text }) => text),
+                      ),
+                    };
+              // Codex can cut a long additionalContext value, so notes the thread has not been sent
+              // go as quoted user input, the way restoreAdditionalContext resends them.
               const sentContext = (yield* Ref.get(additionalContextByThread)).get(threadId);
-              const activeContext = { ...sentContext, ...steerContext };
-              const hasUnsentContext = Object.entries(steerContext).some(
-                ([key, entry]) => sentContext?.[key]?.value !== entry.value,
+              const unsentNotes = (turnInput.appContext ?? []).filter(
+                (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
               // Register before sending: Codex can record the steer before it answers the request.
               const clientUserMessageId = turnInput.message.messageId;
@@ -10727,10 +10741,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 .request("turn/steer", {
                   clientUserMessageId,
                   expectedTurnId: activeTurn.nativeTurnId,
-                  input: codexInput,
-                  ...(Object.keys(activeContext).length > 0
-                    ? { additionalContext: activeContext }
-                    : {}),
+                  input: [
+                    ...unsentNotes.map((entry) => ({
+                      type: "text" as const,
+                      text: `<external_${entry.key}>${entry.text}</external_${entry.key}>`,
+                    })),
+                    ...codexInput,
+                  ],
+                  ...(steerContext === undefined ? {} : { additionalContext: steerContext }),
                   threadId,
                 })
                 .pipe(
@@ -10745,10 +10763,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : Effect.void,
                   ),
                 );
-              if (hasUnsentContext) {
-                yield* Ref.update(additionalContextByThread, (current) =>
-                  new Map(current).set(threadId, { ...current.get(threadId), ...steerContext }),
-                );
+              if (steerContext !== undefined) activeContextByThread.set(threadId, steerContext);
+              if (unsentNotes.length > 0) {
+                yield* Ref.update(additionalContextByThread, (current) => {
+                  const next = new Map(current);
+                  next.set(threadId, {
+                    ...current.get(threadId),
+                    ...Object.fromEntries(
+                      unsentNotes.map((entry) => [
+                        entry.key,
+                        { kind: "untrusted" as const, value: entry.text },
+                      ]),
+                    ),
+                  });
+                  return next;
+                });
               }
             },
             (effect, turnInput) =>

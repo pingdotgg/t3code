@@ -69,7 +69,12 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.call(Provider.startTurn, {
           threadId: parent,
           text: "",
-          agentMessages: [/FOUND_BUG_42/],
+          agentMessages: [
+            {
+              text: /FOUND_BUG_42/,
+              reference: /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/,
+            },
+          ],
         }),
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(parent)),
@@ -107,7 +112,7 @@ describe("Spec: Delegated Completion Delivery", () => {
         Story.call(Provider.steerTurn, {
           threadId: parent,
           text: "",
-          agentMessages: [/RESULT_ONE/],
+          agentMessages: [{ text: /RESULT_ONE/ }],
           delegatedCompletion: true,
         }),
         Story.fail(Provider.steerTurn, Provider.steerDeclined()),

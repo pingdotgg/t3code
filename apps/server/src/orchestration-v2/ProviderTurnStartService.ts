@@ -2270,7 +2270,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: [turnContext, ...agentMessages, userText]
+              userText: [turnContext, ...agentMessages.map(({ text }) => text), userText]
                 .filter((part) => part !== "")
                 .join("\n\n"),
               attachments: promptAttachments,

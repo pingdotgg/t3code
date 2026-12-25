@@ -1618,63 +1618,89 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
 
   it.effect("[#65516] sends other agents' messages whole, outside the user input Codex keeps", () =>
     Effect.gen(function* () {
-      const release = yield* Deferred.make<void>();
-      const { thread, controller } = yield* openCodexHarness({
-        scenario: "agent-message-context",
-        client: {
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            Deferred.await(release).pipe(
-              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
-            ),
-        },
+      const deliver = Effect.fn("deliverAgentMessages")(function* (version: string) {
+        const release = yield* Deferred.make<void>();
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: `agent-message-context-${version}`,
+          client: {
+            userAgent: `T3 Code/${version}`,
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Deferred.await(release).pipe(
+                Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+              ),
+          },
+        });
+        const agentMessages = [{ text: report, reference: "READ_REPORT" }];
+        const turn = yield* thread.startTurn("", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          agentMessages,
+        });
+        yield* turn.awaitStarted();
+        yield* turn.steer("Typed by the user.", { appContext: [{ key: "app_note", text: note }] });
+        yield* turn.steer("", { agentMessages: [{ text: "Stop.", reference: "Stop." }] });
+        yield* Deferred.succeed(release, undefined);
+        yield* turn.awaitTerminal();
+        yield* (yield* thread.startTurn("", { agentMessages })).awaitTerminal();
+        yield* (yield* thread.startTurn("", {
+          agentMessages: [{ text: "Run $zebra-probe.", reference: "Run $zebra-probe." }],
+        })).awaitTerminal();
+        assert.isFalse(controller.requests().some(({ method }) => method === "skills/list"));
+        return controller
+          .requests()
+          .filter(({ method }) => method === "turn/start" || method === "turn/steer")
+          .map(({ params }) => {
+            const { input, additionalContext } =
+              params as typeof CodexClient.V2TurnStartParams.Type;
+            const entries = Object.entries(additionalContext ?? {}).toSorted(([a], [b]) =>
+              a < b ? -1 : 1,
+            );
+            return {
+              texts: input.map((item) => (item.type === "text" ? item.text : item.type)),
+              keys: entries.map(([key]) => key),
+              values: entries.map(([, { value }]) => value),
+              kinds: new Set(entries.map(([, { kind }]) => kind)),
+            };
+          });
       });
       const report = "Übergabe – 完了 🎉 ".repeat(600);
-      const turn = yield* thread.startTurn("", {
-        createdBy: "agent",
-        creationSource: "mcp",
-        agentMessages: [report],
-      });
-      yield* turn.awaitStarted();
-      yield* turn.steer("Typed by the user.");
-      yield* turn.steer("", { agentMessages: ["Stop after this step."] });
-      yield* Deferred.succeed(release, undefined);
-      yield* turn.awaitTerminal();
-      yield* (yield* thread.startTurn("", { agentMessages: [report] })).awaitTerminal();
-      yield* (yield* thread.startTurn("", {
-        agentMessages: ["Then run $zebra-probe."],
-      })).awaitTerminal();
+      const note = "filtered row ".repeat(1_000);
+      const quotedNote = `<external_app_note>${note}</external_app_note>`;
 
-      const [first, userSteer, steer, second, skill] = controller
-        .requests()
-        .filter(({ method }) => method === "turn/start" || method === "turn/steer")
-        .map(({ params }) => {
-          const { input, additionalContext } = params as typeof CodexClient.V2TurnStartParams.Type;
-          const messages = Object.entries(additionalContext ?? {})
-            .filter(([key]) => key.startsWith("agent_message_"))
-            .toSorted(([a], [b]) => (a < b ? -1 : 1));
-          return { input, keys: messages.map(([key]) => key), values: messages.map(([, v]) => v) };
-        });
+      const [first, userSteer, steer, second, skill] = yield* deliver("0.173.0");
       assert.isDefined(first);
       assert.isDefined(steer);
-      assert.isDefined(second);
       // turn/steer rejects an empty list, so an empty text stands in for the prompt.
-      assert.deepEqual(first.input, [{ type: "text", text: "" }]);
-      assert.deepEqual(steer.input, [{ type: "text", text: "" }]);
-      assert.equal(first.values.map(({ value }) => value).join(""), report);
-      // Older Codex versions silently cut longer values.
-      assert.isTrue(first.values.every(({ value }) => Buffer.byteLength(value) <= 4_000));
-      assert.isTrue(first.values.every(({ kind }) => kind === "untrusted"));
-      // Codex before 0.175 drops what any steer omits, then shows it to the model again later.
-      assert.deepEqual(userSteer?.keys, first.keys);
-      // Codex loads skills only from user input, and a turn start does not wait for their list.
-      assert.deepEqual(skill?.input, [{ type: "text", text: "$zebra-probe" }]);
-      assert.isFalse(controller.requests().some(({ method }) => method === "skills/list"));
-      // A steer's context replaces the turn's, so it repeats the message that started the turn.
-      assert.includeMembers(steer.keys, first.keys);
-      assert.isTrue(steer.values.some(({ value }) => value === "Stop after this step."));
+      assert.deepEqual(first.texts, [""]);
+      assert.equal(first.values.join(""), report);
+      // Codex silently cuts longer values.
+      assert.isTrue(first.values.every((value) => Buffer.byteLength(value) <= 4_000));
+      assert.deepEqual([...first.kinds], ["untrusted"]);
+      // A steer without context leaves Codex's entries active, so the user's carries none.
+      assert.deepEqual(userSteer?.texts, [quotedNote, "Typed by the user."]);
+      assert.deepEqual(userSteer?.keys, []);
+      // A steer's context replaces the active set. The note already went as user input.
+      assert.deepEqual(steer.texts, [""]);
+      assert.sameMembers(steer.values, [...first.values, "Stop."]);
       // Codex skips an entry it already has, so the same text sent again needs new keys.
-      assert.equal(second.values.map(({ value }) => value).join(""), report);
-      assert.isFalse(second.keys.some((key) => first.keys.includes(key)));
+      assert.equal(second?.values.join(""), report);
+      assert.isFalse(second?.keys.some((key) => first.keys.includes(key)));
+      // Codex loads skills only from user input.
+      assert.deepEqual(skill?.texts, ["Run $zebra-probe."]);
+
+      // Before 0.173 the context would be shown twice, or lost to a compaction during the turn.
+      const older = yield* deliver("0.172.0");
+      assert.deepEqual(
+        older.map(({ texts }) => texts),
+        [
+          ["READ_REPORT"],
+          [quotedNote, "Typed by the user."],
+          ["Stop."],
+          ["READ_REPORT"],
+          ["Run $zebra-probe."],
+        ],
+      );
+      assert.isTrue(older.every(({ keys }) => keys.length === 0));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -2759,19 +2785,11 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
         });
-        const { terminal } = yield* thread.turn("work", {
-          modelSelection,
-          agentMessages: ["AGENT_UPDATE"],
-        });
+        const { terminal } = yield* thread.turn("work", { modelSelection });
         assert.equal(terminal.status, "completed");
         if (restores) {
           yield* Deferred.await(restoreRequested);
           assert.deepEqual(wireOrder, ["item/completed", "turn/completed", "thread/inject_items"]);
-          const restore = controller
-            .requests()
-            .find((request) => request.method === "thread/inject_items");
-          // A restored entry becomes user input, which Codex never compacts away.
-          assert.notInclude(JSON.stringify(restore?.params), "AGENT_UPDATE");
         } else {
           assert.isFalse(
             controller.requests().some((request) => request.method === "thread/inject_items"),

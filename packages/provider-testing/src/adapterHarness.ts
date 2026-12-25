@@ -217,7 +217,7 @@ export interface StartTurnOptions {
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
   readonly carriedSteerMessageIds?: ReadonlyArray<MessageId>;
-  readonly agentMessages?: ReadonlyArray<string>;
+  readonly agentMessages?: ProviderAdapter.ProviderAdapterTurnMessage["agentMessages"];
 }
 
 export interface TurnHandle {
@@ -247,7 +247,7 @@ export interface TurnHandle {
       readonly providerTurnId?: ProviderTurnId;
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
-      readonly agentMessages?: ReadonlyArray<string>;
+      readonly agentMessages?: ProviderAdapter.ProviderAdapterTurnMessage["agentMessages"];
     },
   ) => Effect.Effect<MessageId, ProviderAdapter.ProviderAdapterError | AdapterHarnessWaitError>;
   readonly awaitRequest: (

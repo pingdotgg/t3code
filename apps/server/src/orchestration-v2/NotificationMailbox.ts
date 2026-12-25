@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 
 export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
@@ -36,6 +37,30 @@ export function isAgentContextMessage(
     (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
     withMessageSenderNote(message, message.text) !== message.text
   );
+}
+
+function threadMessageReference(message: PromptMessage): string {
+  const read = {
+    threadId: message.threadId,
+    itemId:
+      "messageId" in message
+        ? message.id
+        : IdAllocator.derive.userTurnItem({ messageId: message.id }),
+    maxCharsPerItem: 20_000,
+  };
+  return `Read the message with t3_thread_read ${JSON.stringify(read)}`;
+}
+
+/** `text` is the message as the provider would read it in a prompt. */
+export function agentContextMessage(message: PromptMessage, text: string) {
+  if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
+    return { text, reference: delegatedCompletionText(message.delegatedCompletion.taskIds) };
+  }
+  const reference = threadMessageReference(message);
+  // t3_thread_read returns the stored text without attached composer records.
+  return message.context?.records.length || reference.length >= message.text.length
+    ? { text, reference: text }
+    : { text, reference: withMessageSenderNote(message, reference) };
 }
 
 export function isLaunchCompletion(

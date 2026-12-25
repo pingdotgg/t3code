@@ -22,7 +22,11 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
-import { isAgentContextMessage, isLaunchCompletion } from "./NotificationMailbox.ts";
+import {
+  agentContextMessage,
+  isAgentContextMessage,
+  isLaunchCompletion,
+} from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -456,7 +460,7 @@ export const layer: Layer.Layer<
               message: {
                 messageId: message.id,
                 ...(isAgentContextMessage(message, loaded.session.value, false)
-                  ? { text: "", agentMessages: [text] }
+                  ? { text: "", agentMessages: [agentContextMessage(message, text)] }
                   : { text }),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

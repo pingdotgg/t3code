@@ -682,7 +682,11 @@ describe("Regressions: Steering & Stop Safety", () => {
       } as const;
       const steer = (text: string, expected: RegExp) => [
         Story.when(Thread.send(t, text, sender)),
-        Story.call(Provider.steerTurn, { threadId: t, text: "", agentMessages: [expected] }),
+        Story.call(Provider.steerTurn, {
+          threadId: t,
+          text: "",
+          agentMessages: [{ text: expected }],
+        }),
         Story.succeed(Provider.steerTurn),
         Story.emit(Provider.steerUpdated(t, { status: "pending" })),
       ];
@@ -698,7 +702,10 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.call(Provider.startTurn, {
           threadId: t,
           text: "replacement",
-          agentMessages: [/worker[^\n]*\n\nupdate one$/, /worker[^\n]*\n\n(long update ){200}$/],
+          agentMessages: [
+            { text: /worker[^\n]*\n\nupdate one$/, reference: /update one$/ },
+            { text: /worker[^\n]*\n\n(long update ){200}$/, reference: /t3_thread_read / },
+          ],
         }),
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(t)),
@@ -706,7 +713,11 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.emit(Provider.turnCompleted(t)),
         Story.runs(t, ["completed"]),
         Story.when(Thread.send(t, "next", sender)),
-        Story.call(Provider.startTurn, { threadId: t, text: "", agentMessages: [/next$/] }),
+        Story.call(Provider.startTurn, {
+          threadId: t,
+          text: "",
+          agentMessages: [{ text: /next$/ }],
+        }),
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(t)),
         Story.runs(t, ["completed", "running"]),

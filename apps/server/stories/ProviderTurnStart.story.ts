@@ -503,7 +503,13 @@ describe("Regressions: Provider turn startup", () => {
       Story.call(Provider.startTurn, {
         threadId: thread,
         text: "",
-        agentMessages: [/inter-thread-sender[^\n]*\n\nMARKER_UPDATE_BODY/],
+        agentMessages: [
+          {
+            text: /inter-thread-sender[^\n]*\n\nMARKER_UPDATE_BODY/,
+            reference:
+              /inter-thread-sender[^\n]*\n\n[^\n]*t3_thread_read .*"itemId":"turn-item:message:/,
+          },
+        ],
       }),
       Story.succeed(Provider.startTurn),
     );
