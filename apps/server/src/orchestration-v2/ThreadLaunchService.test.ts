@@ -913,27 +913,27 @@ it.live("a chosen thread or task title names the branch without asking a model",
 it.live("a new worktree's setup script starts on the branch the thread keeps", () =>
   withGitRepo("launch-setup-branch-", ({ repo, git }) =>
     Effect.gen(function* () {
+      const setupStarted = yield* Deferred.make<void>();
       const setupBranch = yield* Deferred.make<string>();
       const fixture = makeLaunchFixture({
         workspaceRoot: repo,
-        // A setup script that does not wait for the name always starts before it is ready.
+        // The name is still pending when setup opens its terminal.
         generateBranchName: () =>
-          Deferred.await(setupBranch).pipe(
-            Effect.timeoutOption("1 second"),
-            Effect.as({ branch: "generated-branch" }),
-          ),
-        runSetup: ({ worktreePath }) =>
-          git
-            .execute({
-              operation: "launch-test",
-              cwd: worktreePath,
-              args: ["branch", "--show-current"],
-            })
-            .pipe(
-              Effect.orDie,
-              Effect.flatMap(({ stdout }) => Deferred.succeed(setupBranch, stdout.trim())),
-              Effect.as({ status: "no-script" as const }),
+          Deferred.await(setupStarted).pipe(Effect.as({ branch: "generated-branch" })),
+        runSetup: ({ worktreePath, canWriteCommand }) =>
+          Deferred.succeed(setupStarted, undefined).pipe(
+            Effect.andThen(canWriteCommand!),
+            Effect.andThen(
+              git.execute({
+                operation: "launch-test",
+                cwd: worktreePath,
+                args: ["branch", "--show-current"],
+              }),
             ),
+            Effect.orDie,
+            Effect.flatMap(({ stdout }) => Deferred.succeed(setupBranch, stdout.trim())),
+            Effect.as({ status: "no-script" as const }),
+          ),
       });
       yield* Effect.gen(function* () {
         const launches = yield* ThreadLaunch.ThreadLaunchService;
