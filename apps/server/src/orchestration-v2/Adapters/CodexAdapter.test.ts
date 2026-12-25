@@ -1635,12 +1635,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         agentMessages: [report],
       });
       yield* turn.awaitStarted();
+      yield* turn.steer("Typed by the user.");
       yield* turn.steer("", { agentMessages: ["Stop after this step."] });
       yield* Deferred.succeed(release, undefined);
       yield* turn.awaitTerminal();
       yield* (yield* thread.startTurn("", { agentMessages: [report] })).awaitTerminal();
+      yield* (yield* thread.startTurn("", {
+        agentMessages: ["Then run $zebra-probe."],
+      })).awaitTerminal();
 
-      const [first, steer, second] = controller
+      const [first, userSteer, steer, second, skill] = controller
         .requests()
         .filter(({ method }) => method === "turn/start" || method === "turn/steer")
         .map(({ params }) => {
@@ -1660,6 +1664,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       // Older Codex versions silently cut longer values.
       assert.isTrue(first.values.every(({ value }) => Buffer.byteLength(value) <= 4_000));
       assert.isTrue(first.values.every(({ kind }) => kind === "untrusted"));
+      // Codex before 0.175 drops what any steer omits, then shows it to the model again later.
+      assert.deepEqual(userSteer?.keys, first.keys);
+      // Codex loads skills only from user input, and a turn start does not wait for their list.
+      assert.deepEqual(skill?.input, [{ type: "text", text: "$zebra-probe" }]);
+      assert.isFalse(controller.requests().some(({ method }) => method === "skills/list"));
       // A steer's context replaces the turn's, so it repeats the message that started the turn.
       assert.includeMembers(steer.keys, first.keys);
       assert.isTrue(steer.values.some(({ value }) => value === "Stop after this step."));
