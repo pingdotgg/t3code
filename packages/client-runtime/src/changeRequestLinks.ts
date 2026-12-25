@@ -191,6 +191,8 @@ export function pullRequestReferenceHostTarget(
   reference: Pick<PullRequestRef, "host" | "repository" | "number">,
   identity: RepositoryIdentity | null | undefined,
 ): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
+  // Only a forge's public host can be foreign: a self-hosted host has no public definition, and
+  // stays the project's.
   const definition =
     reference.host === undefined
       ? undefined
