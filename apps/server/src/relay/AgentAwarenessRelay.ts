@@ -398,15 +398,20 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     input.pendingSubagentRequest !== null &&
     (childAskedLater || state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase);
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
+  const waitRequestId =
+    subagentWait?.requestId ??
+    (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null);
   return {
     projectId: input.thread.value.projectId,
     state: snoozedCompletion(input.thread.value, state)
       ? null
-      : sanitizeRelayAgentActivityState(state),
+      : sanitizeRelayAgentActivityState(
+          state !== null && isWaitingPhase(state.phase) && waitRequestId !== null
+            ? { ...state, waitRequestId }
+            : state,
+        ),
     subagentWait,
-    waitRequestId:
-      subagentWait?.requestId ??
-      (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
+    waitRequestId,
     reason: "snapshot",
   };
 }

@@ -81,9 +81,11 @@ const decodeApnsErrorResponseJson = Schema.decodeUnknownOption(
   ),
 );
 function contentState(state: RelayAgentActivityAggregateState) {
+  // The card does not show the request ids, and APNs limits the payload to 4 KB.
+  const activities = state.activities.map(({ waitRequestId: _waitRequestId, ...row }) => row);
   return {
     name: LIVE_ACTIVITY_NAME,
-    props: JSON.stringify(state),
+    props: JSON.stringify({ ...state, activities }),
   };
 }
 

@@ -428,11 +428,12 @@ describe("AgentAwarenessRelay", () => {
       shells.set(CHILD_THREAD_ID, waitingChild({ pendingRuntimeRequest: null }));
       yield* relay.publishThread(CHILD_THREAD_ID);
       assert.deepEqual(
-        publications.map(({ state }) => [state?.phase, state?.updatedAt]),
-        ["12:01:00", "12:02:00", "12:01:00"].map((time) => [
-          "waiting_for_approval",
-          DateTime.formatIso(at(time)),
-        ]),
+        publications.map(({ state }) => [state?.phase, state?.waitRequestId, state?.updatedAt]),
+        [
+          ["waiting_for_approval", "own", DateTime.formatIso(at("12:01:00"))],
+          ["waiting_for_approval", "child", DateTime.formatIso(at("12:02:00"))],
+          ["waiting_for_approval", "own", DateTime.formatIso(at("12:01:00"))],
+        ],
       );
     }),
   );

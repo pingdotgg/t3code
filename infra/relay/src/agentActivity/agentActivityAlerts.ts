@@ -67,18 +67,25 @@ function alertAllowedForPhase(
 // A missing baseline is a replay, not a transition that should buzz the phone.
 export function attentionTransitionRows(input: TransitionInput) {
   if (input.previousAggregate === null) return [];
-  const attentionTimes = new Map(
+  const previouslyAttention = new Map(
     input.previousAggregate.activities
       .filter((row) => isAttentionPhase(row.phase))
-      .map((row) => [rowKey(row), row.updatedAt]),
+      .map((row) => [rowKey(row), row]),
   );
   return input.nextAggregate.activities.filter((row) => {
     if (!isAttentionPhase(row.phase) || !alertAllowedForPhase(input.preferences, row.phase)) {
       return false;
     }
-    // The host keeps a wait's time while it lasts, so a newer one is another request.
-    const alertedAt = attentionTimes.get(rowKey(row));
-    return alertedAt === undefined || row.updatedAt > alertedAt;
+    const previous = previouslyAttention.get(rowKey(row));
+    if (previous === undefined) return true;
+    // Only the id tells another request apart: a rename or a host restart moves the time too.
+    // An earlier request that returns once a later one is answered has its earlier time.
+    return (
+      row.waitRequestId !== undefined &&
+      previous.waitRequestId !== undefined &&
+      row.waitRequestId !== previous.waitRequestId &&
+      row.updatedAt > previous.updatedAt
+    );
   });
 }
 
