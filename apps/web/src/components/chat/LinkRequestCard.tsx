@@ -144,7 +144,7 @@ function PendingLinkRequest(props: {
             : gt`Link ${{ target }} to this environment`}
         </p>
         {item.reason.trim() ? (
-          <p dir={textDirection(item.reason)} className="text-start text-sm text-muted-foreground">
+          <p dir={textDirection(item.reason)} className="text-sm text-muted-foreground">
             {item.reason}
           </p>
         ) : null}

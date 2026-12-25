@@ -199,8 +199,6 @@ function PendingSecretRequestForm(props: {
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
       : reference.trim().length > 0;
   const link = secretRequestLink(item);
-  const labelDirection = textDirection(item.label);
-  const reasonDirection = textDirection(item.reason);
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
@@ -208,7 +206,7 @@ function PendingSecretRequestForm(props: {
         <Text
           className="font-t3-bold text-base text-foreground"
           numberOfLines={1}
-          style={{ writingDirection: labelDirection }}
+          style={{ writingDirection: textDirection(item.label) }}
         >
           {withTextDirectionMark(item.label)}
         </Text>
@@ -216,7 +214,7 @@ function PendingSecretRequestForm(props: {
           <Text
             className="font-sans text-sm leading-5 text-foreground-muted"
             selectable
-            style={{ writingDirection: reasonDirection }}
+            style={{ writingDirection: textDirection(item.reason) }}
           >
             {withTextDirectionMark(item.reason)}
           </Text>
@@ -344,7 +342,9 @@ function PendingSecretRequestForm(props: {
         <Pressable
           accessibilityRole="button"
           className="min-h-11 flex-1 flex-row items-center gap-1.5"
-          onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}
+          onPress={() =>
+            Dialog.alert(withTextDirectionMark(item.label), secretRequestPrivacyNote(item, m))
+          }
         >
           <SymbolView
             name={PRIVATE_SYMBOL}

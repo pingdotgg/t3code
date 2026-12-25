@@ -287,17 +287,14 @@ function PendingSecretRequestForm(props: {
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
         <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
         {multiple ? (
-          <p
-            dir={labelDirection}
-            className="flex-1 truncate text-start text-sm font-medium text-foreground"
-          >
+          <p dir={labelDirection} className="flex-1 truncate text-sm font-medium text-foreground">
             {item.label}
           </p>
         ) : (
           <label
             dir={labelDirection}
             htmlFor={inputId(0)}
-            className="flex-1 truncate text-start text-sm font-medium text-foreground"
+            className="flex-1 truncate text-sm font-medium text-foreground"
           >
             {item.label}
           </label>
@@ -325,7 +322,7 @@ function PendingSecretRequestForm(props: {
             padding="compact"
             touchBackdrop
           >
-            <p dir={labelDirection} className="text-start text-sm font-medium wrap-anywhere">
+            <p dir={labelDirection} className="text-sm font-medium wrap-anywhere">
               {item.label}
             </p>
             <p className="text-xs text-muted-foreground">{privacyNote}</p>
@@ -336,7 +333,7 @@ function PendingSecretRequestForm(props: {
         {reason.before !== "" || reason.link !== null ? (
           <p
             dir={textDirection(item.reason)}
-            className="min-w-0 px-1 text-start text-sm wrap-anywhere whitespace-pre-line text-muted-foreground"
+            className="min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground"
           >
             {reason.before}
             {reason.link !== null ? (
@@ -498,7 +495,7 @@ function SecretRequestField(props: {
       <label
         dir={textDirection(props.label)}
         htmlFor={props.id}
-        className="px-1 text-start text-xs font-medium wrap-anywhere text-muted-foreground"
+        className="px-1 text-xs font-medium wrap-anywhere text-muted-foreground"
       >
         {props.label}
       </label>

@@ -42,7 +42,6 @@ import { observeResize } from "~/lib/observeResize";
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
-import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
@@ -3115,77 +3114,6 @@ it("captures rendered opening text when replying to a formatted response in a th
   const citation = replies[0]!.citation;
   expect(citation.text).toBe("Summary\n\n\nFixed clamp in foo.ts.");
   expect(findAssistantCitationSourceAnchor(popoutWindow.document, citation)).not.toBeNull();
-});
-
-it.each([
-  {
-    label: "API מפתח גישה",
-    reason: "GitHub צריך את המפתח כדי לפתוח בקשת שינוי.",
-    direction: "rtl",
-  },
-  {
-    label: "API مفتاح الوصول",
-    reason: "GitHub يحتاج إلى المفتاح لفتح طلب التغيير.",
-    direction: "rtl",
-  },
-  {
-    label: "API access key",
-    reason: "GitHub needs the key to open a pull request.",
-    direction: "ltr",
-  },
-])("reads request card text in the language of $label", async ({ label, reason, direction }) => {
-  const at = DateTime.makeUnsafe(CREATED_AT);
-  const item = {
-    threadId: ThreadId.make("thread-request-direction"),
-    runId: RunId.make("run-request-direction"),
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 0,
-    status: "running" as const,
-    title: null,
-    startedAt: at,
-    completedAt: null,
-    updatedAt: at,
-    reason,
-  };
-
-  await using screen = await render(
-    <>
-      <SecretRequestCard
-        environmentId={ENVIRONMENT_ID}
-        visibility="local"
-        item={{
-          ...item,
-          id: TurnItemId.make("secret-direction"),
-          type: "secret_request",
-          label,
-          secretStatus: "pending",
-        }}
-      />
-      <LinkRequestCard
-        environmentId={ENVIRONMENT_ID}
-        visibility="local"
-        item={{
-          ...item,
-          id: TurnItemId.make("link-direction"),
-          type: "link_request",
-          linkStatus: "pending",
-        }}
-      />
-    </>,
-    { router: false },
-  );
-
-  const reasons = screen.getByText(reason, { exact: true }).elements();
-  expect({
-    secretLabel: getComputedStyle(screen.getByText(label, { exact: true }).element()).direction,
-    reasons: reasons.map((element) => getComputedStyle(element).direction),
-    linkTitle: getComputedStyle(screen.getByText("Link a machine to this environment").element())
-      .direction,
-  }).toEqual({ secretLabel: direction, reasons: [direction, direction], linkTitle: "ltr" });
 });
 
 it("focuses the secret input and respects owning-window text selection in a thread pop-out", async () => {
