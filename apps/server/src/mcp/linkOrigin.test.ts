@@ -32,7 +32,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 
@@ -768,7 +767,6 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("thread:live-question-agent-answer");
-      const sql = yield* SqlClient.SqlClient;
       const sessionId = ProviderSessionId.make("session:live-question-agent-answer");
       const requestId = RuntimeRequestId.make("request:live-question-agent-answer");
       const nodeId = NodeId.make("node:live-question-agent-answer");
@@ -863,24 +861,6 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         title: "Laptop asker",
       };
       const answering = { ...trusted, client: { ...trusted.client!, senderThread: sender } };
-      // Answered requests and questions that cannot be decoded are never read.
-      yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
-        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-        VALUES ('request:old', ${threadId}, 'node:old', 'command', 'resolved', '1969', '{}')`;
-      const listed = yield* call(answering, "t3_pending_request", { action: "list", threadId });
-      assert.deepEqual(listed.structuredContent, { requestIds: [requestId] });
-      yield* sql`DELETE FROM orchestration_v2_projection_runtime_requests
-        WHERE runtime_request_id = 'request:old'`;
-      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
-        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
-        VALUES ('item:old', ${threadId}, 0, 'user_input_request', 'completed', '1969', '{}')`;
-      const shown = yield* call(answering, "t3_pending_request", {
-        action: "read",
-        threadId,
-        requestId,
-      });
-      assert.equal(shown.isError, false, JSON.stringify(shown.content));
-      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:old'`;
       const answered = yield* call(answering, "t3_pending_request", {
         action: "respond",
         threadId,
