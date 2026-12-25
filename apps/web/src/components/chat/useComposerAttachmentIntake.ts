@@ -40,6 +40,8 @@ import {
 import {
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
+  nextAttachmentAddition,
+  rankAttachments,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
@@ -177,6 +179,8 @@ export function useComposerAttachmentIntake(input: {
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
+      /** From `nextAttachmentAddition`, for files that were read after the user added them. */
+      readonly addition?: number;
     },
   ): Promise<{ readonly inserted: boolean; readonly staged: number }> => {
     const notStaged = { inserted: false, staged: 0 };
@@ -197,6 +201,7 @@ export function useComposerAttachmentIntake(input: {
     // large image is being compressed, and the attachments and errors belong
     // to the thread the paste happened in.
     const threadId = activeThreadId;
+    const addition = options?.addition ?? nextAttachmentAddition();
     const imageAttachmentsGetChips =
       !options?.skipImageInlineChip &&
       (options?.selection !== undefined ||
@@ -230,9 +235,11 @@ export function useComposerAttachmentIntake(input: {
         file.type === mimeType
           ? file
           : new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
+      const id = randomUUID();
+      rankAttachments([{ id }], addition);
       return {
         type: "file",
-        id: randomUUID(),
+        id,
         name: attachmentFile.name.trim() ? attachmentFile.name : "file",
         mimeType,
         sizeBytes: attachmentFile.size,
@@ -488,6 +495,7 @@ export function useComposerAttachmentIntake(input: {
       imageSourceKeys.add(sourceKey);
       return { id: randomUUID(), name: file.name.trim() ? file.name : "image", file, hidden };
     });
+    rankAttachments(preparingImages, addition);
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
     if (questionAttachmentTarget)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, acceptedImages.length);

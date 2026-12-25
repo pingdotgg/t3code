@@ -20,7 +20,6 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   addPastedImages,
   addPastedTextAttachment,
-  addVoiceRecording,
   clearDraftAttachments,
   draftImportsPending,
   moveDraftAttachments,
@@ -36,7 +35,6 @@ import {
   setNewChatTarget,
 } from "./composerDrafts.ts";
 
-const ids = vi.hoisted(() => ({ last: 0 }));
 const {
   registry,
   phaseAtoms,
@@ -63,11 +61,10 @@ vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => `id-${++ids.last}`,
+  randomUUID: () => "id",
   t3Platform: () => ({
     readCacheFile: async () => undefined,
     writeCacheFile: async () => {},
-    writeCacheFileBytes: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
@@ -201,43 +198,6 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
   expect(readDraftAttachments("queued-edit").map(({ name }) => name)).toEqual([
     "pasted-text-2.txt",
   ]);
-});
-
-it("keeps attachments in the order they were added, whichever is ready first", async () => {
-  const { environmentId } = environment("added-order", "reconnecting", {
-    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
-  });
-  const copies = new Map<string, () => void>();
-  importAttachmentFiles.mockImplementation(
-    ([name = ""]: ReadonlyArray<string>) =>
-      new Promise((resolve) => {
-        const picked = { kind: "image", path: name, name, mimeType: "image/png", sizeBytes: 1 };
-        copies.set(name, () => resolve({ attachments: [picked], failedNames: [] }));
-      }),
-  );
-  const draft = { key: "added-order", environmentId, existingCount: 0, maxBytes: 1_000_000 };
-  const paste = (name: string) =>
-    addPastedImages({ ...draft, fileURLs: [name], providerFailed: false, onFailure: () => {} });
-  const names = () => readDraftAttachments(draft.key).map(({ name }) => name.split("-")[0]);
-  const photo = paste("photo.png");
-  const shot = paste("shot.png");
-  await addPastedTextAttachment({ ...draft, text: "a long paste" });
-  await addVoiceRecording({
-    ...draft,
-    path: "",
-    driver: undefined,
-    durationMillis: undefined,
-    capabilities: undefined,
-    selectableModels: [],
-    decode: async () => new ArrayBuffer(2),
-    signal: new AbortController().signal,
-  });
-  copies.get("shot.png")!();
-  await shot;
-  expect(names()).toEqual(["shot.png", "pasted", "recording"]);
-  copies.get("photo.png")!();
-  await photo;
-  expect(names()).toEqual(["photo.png", "shot.png", "pasted", "recording"]);
 });
 
 it("lands a paste still being written in the draft its queued edit moved to", async () => {

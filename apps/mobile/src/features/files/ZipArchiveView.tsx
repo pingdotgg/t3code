@@ -11,7 +11,11 @@ import {
   errorDisplayMessage,
   Marked,
 } from "@t3tools/client-runtime/errors";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import {
+  formatAttachmentSize,
+  nextAttachmentAddition,
+  rankAttachments,
+} from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
@@ -728,6 +732,7 @@ async function addZipEntryToDraft(input: {
   readonly signal: AbortSignal;
 }) {
   const { entry, signal } = input;
+  const addition = nextAttachmentAddition();
   const file = await writeGeneratedAttachmentFile({
     bytes: entry.bytes,
     attachment: { name: entry.name, mimeType: entry.mimeType },
@@ -745,6 +750,7 @@ async function addZipEntryToDraft(input: {
       await removePersistedComposerAttachmentFile(attachment.fileUri);
       signal.throwIfAborted();
     }
+    rankAttachments([attachment], addition);
     // Rejected attachments are cleaned up by the draft store.
     if (appendComposerDraftAttachments(input.draftKey, [attachment], { appendReference: true }))
       throw new Error(

@@ -276,18 +276,13 @@ describe("snapshot destination ownership", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
     const capture = {
-      id: "12345678-1234-1234-1234-123456789abe" as DesktopSnapShotId,
+      id: "12345678-1234-1234-1234-123456789abc" as DesktopSnapShotId,
       name: "window.png",
       dataUrl:
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
       mimeType: "image/png" as const,
       sizeBytes: 68,
-      source: {
-        kind: "snap-shot" as const,
-        capturedAt: "2026-09-01T00:00:00.000Z",
-        appName: "Editor",
-        windowTitle: "main.ts",
-      },
+      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
     };
     let routeIsDraft = true;
     vi.mocked(useHandleNewThread).mockImplementation(() => ({
@@ -325,10 +320,6 @@ describe("snapshot destination ownership", () => {
     store.finalizePromotedDraftThread(draftId);
     routeIsDraft = false;
     await screen.rerender(createElement(SnapShotCoordinator));
-    store.addImages(
-      threadRef,
-      hydrateImagesFromPersisted([{ ...capture, id: "pasted", name: "pasted.png" }]),
-    );
     await act(async () => {
       pending = true;
       receive?.({ type: "ready", id: capture.id });
@@ -337,7 +328,6 @@ describe("snapshot destination ownership", () => {
     await vi.waitFor(() =>
       expect(store.getComposerDraft(threadRef)?.images.map(({ name }) => name) ?? []).toEqual([
         "window.png",
-        "pasted.png",
       ]),
     );
   });

@@ -13,6 +13,7 @@ import type { AtomCommand } from "./runtime.ts";
 import {
   insertInAddedOrder,
   previewFileMimeType,
+  rankAttachments,
   runAttachmentUploadCycle,
 } from "./attachments.ts";
 
@@ -130,7 +131,12 @@ describe("previewFileMimeType", () => {
   });
 });
 
-it("puts a failed send's attachments back in the order they were sent", () => {
-  const sent = insertInAddedOrder([{ id: "from-before-reload" }], [{ id: "pasted" }]);
-  expect(insertInAddedOrder([], sent)).toEqual(sent);
+it("keeps attachments in the order they were added, whichever is ready first", () => {
+  const id = (name: string) => ({ id: name });
+  rankAttachments([id("slow"), id("slow-too")]);
+  const held = insertInAddedOrder([id("before-reload")], [id("fast")]);
+  const all = insertInAddedOrder(held, [id("slow"), id("slow-too")]);
+  expect(all.map((item) => item.id)).toEqual(["before-reload", "slow", "slow-too", "fast"]);
+  // A failed send puts back what it held, in the order it was sent.
+  expect(insertInAddedOrder([], all)).toEqual(all);
 });

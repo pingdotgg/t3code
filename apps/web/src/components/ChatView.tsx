@@ -3,6 +3,7 @@ import {
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { nextAttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
@@ -3792,6 +3793,7 @@ export default function ChatView(props: ChatViewProps) {
     const composer = composerRef.current;
     if (!canAttachPreviewFile || !composer?.acceptsNewAttachments) return;
     const draftKey = composer.getAttachmentTargetKey();
+    const addition = nextAttachmentAddition();
     // Claims the clicked draft so it cannot be sent or stashed while the file is read.
     pendingDraftWork.begin(draftKey);
     let staged = false;
@@ -3806,6 +3808,7 @@ export default function ChatView(props: ChatViewProps) {
       const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
         focus: false,
         reservedDraftKey: draftKey,
+        addition,
       });
       if (staging) {
         staged = await staging;

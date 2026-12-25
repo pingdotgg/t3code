@@ -127,6 +127,7 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import {
   fileAttachmentTooLargeMessage,
+  nextAttachmentAddition,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
@@ -651,6 +652,7 @@ export function PreviewView({
     artifact: SavedCaptureArtifact,
   ): Promise<string | null> => {
     const wrongChat = gt`Open the chat this capture came from and try again.`;
+    const addition = nextAttachmentAddition();
     const name = artifact.path.split(/[\\/]/).pop() || "capture";
     const limit = composerRef?.current?.attachmentLimitFor(captureThreadRef, {
       name,
@@ -688,7 +690,9 @@ export function PreviewView({
       if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
       file = new File([artifact.blob], name, { type: artifact.mimeType });
     }
-    const staging = composerRef?.current?.attachFilesToThread(captureThreadRef, [file]);
+    const staging = composerRef?.current?.attachFilesToThread(captureThreadRef, [file], {
+      addition,
+    });
     if (!staging) return wrongChat;
     // The composer reports why its intake declined the file; this only keeps the toast honest.
     return (await staging) ? null : gt`The chat isn't ready to accept input right now.`;

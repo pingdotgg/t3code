@@ -382,6 +382,7 @@ export function useComposerStash(input: {
     let unrestoredFileNames: string[] = [];
     const expiredFileNames: string[] = [];
     const stashedFiles = entry.files ?? [];
+    rankAttachments([...entry.attachments, ...stashedFiles], -1);
     if (stashedFiles.length > 0) {
       // The composer's attachment refs lag a render behind the store, so an
       // overlapping restore would plan against files the store already holds.
@@ -529,7 +530,6 @@ export function useComposerStash(input: {
           countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
-      rankAttachments(entry.attachments, -1);
       const pending = hydrateImagesFromPersisted(entry.attachments).filter((image) => {
         const key = composerImageDedupKey(image);
         if (existingIds.has(image.id) || existingDedupKeys.has(key)) return false;

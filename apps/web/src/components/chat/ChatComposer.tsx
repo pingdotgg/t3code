@@ -1,5 +1,6 @@
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
+import { nextAttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
@@ -435,7 +436,11 @@ export interface ChatComposerHandle {
   attachFilesToThread: (
     threadRef: ScopedThreadRef,
     files: File[],
-    options?: { readonly focus?: boolean; readonly reservedDraftKey?: string },
+    options?: {
+      readonly focus?: boolean;
+      readonly reservedDraftKey?: string;
+      readonly addition?: number;
+    },
   ) => Promise<boolean> | null;
   getAttachmentTargetKey: () => string;
   /** The largest such file `threadRef`'s composer stages, or why it can't; null for another thread. */
@@ -2407,9 +2412,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
-    attachAudio: async (wav) => {
+    attachAudio: async (wav, addition) => {
       const file = recordingFile(wav);
-      const { staged } = await stageComposerAttachments([file]);
+      const { staged } = await stageComposerAttachments([file], { addition });
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
       saveVoiceRecording(file);
     },
@@ -4236,6 +4241,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const takeImage = !bypassAutoAttachment && wslImagePasteReader(clipboardData, options.trusted);
     if (takeImage) {
       const draftKey = attachmentTargetKeyRef.current;
+      const addition = nextAttachmentAddition();
       void pendingDraftWork.stageAttachment(draftKey, async () => {
         const png = await takeImage().catch(() => null);
         // An empty clipboard is a no-op and must not invalidate an already queued send.
@@ -4244,7 +4250,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return false;
         if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
         const file = new File([Uint8Array.from(png)], "image.png", { type: "image/png" });
-        const result = await stageComposerAttachments([file]);
+        const result = await stageComposerAttachments([file], { addition });
         return result.staged > 0;
       });
       return { handled: true };
@@ -4391,11 +4397,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const attachDroppedThreadFile = useEffectEvent(
-    async (file: File) => (await stageComposerAttachments([file])).staged > 0,
+    async (file: File, addition: number) =>
+      (await stageComposerAttachments([file], { addition })).staged > 0,
   );
   const importDroppedThread = useEffectEvent(
     async (ref: ScopedThreadRef, isActive: () => boolean) => {
       const targetKey = attachmentTargetKey;
+      const addition = nextAttachmentAddition();
       pendingDraftWork.begin(targetKey);
       const loadingToast = toastManager.add({
         type: "loading",
@@ -4419,7 +4427,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             return threadContextAttachment(ref.environmentId, result.value);
           },
           isActive,
-          attach: attachDroppedThreadFile,
+          attach: (file) => attachDroppedThreadFile(file, addition),
           onLimitReached: () => {
             if (activeThreadId) {
               setThreadError(

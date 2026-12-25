@@ -2962,7 +2962,7 @@ function toHydratedThreadDraft(
     })) ?? [];
 
   const images = hydrateImagesFromPersisted(persistedDraft.attachments);
-  rankAttachments(images, 0);
+  rankAttachments([...images, ...files], 0);
   const hydratedImageIds = new Set(images.map((image) => image.id));
 
   return {
@@ -4069,7 +4069,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                         [...accepted, ...replacements.values()].map(fileContextReference),
                       )
                     : prompt,
-                  files: [...retained, ...accepted],
+                  files: insertInAddedOrder(retained, accepted),
                 },
               },
             };
