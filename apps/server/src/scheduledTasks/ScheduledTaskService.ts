@@ -1059,29 +1059,56 @@ export const layer = Layer.effect(
       threadId: ThreadId,
       freshSession: boolean,
     ) {
-      const { runs: queuedRuns, providerThreads } = freshSession
-        ? yield* threadManagement.getThreadRecords(threadId, ["runs", "providerThreads"], {
-            runStatuses: ["queued"],
-            providerThreadsWithPendingBackgroundTasksOnly: true,
-          })
+      const {
+        thread,
+        runs: queuedRuns,
+        providerThreads,
+        providerSessions,
+      } = freshSession
+        ? yield* threadManagement.getThreadRecords(
+            threadId,
+            ["runs", "providerThreads", "providerSessions"],
+            {
+              runStatuses: ["queued"],
+              providerThreadsWithPendingBackgroundTasksOnly: true,
+            },
+          )
         : {
             ...(yield* threadManagement.getThreadRecords(threadId, ["runs"], {
               runStatuses: ["queued"],
             })),
             providerThreads: [],
+            providerSessions: [],
           };
       const queued = queuedRuns.filter((run) => run.status === "queued");
+      const sessionsById = new Map(
+        providerSessions.map((session) => [session.id, session] as const),
+      );
       // A fresh session leaves the previous one alive, so an occurrence still waiting on its
-      // background work would resume beside the next one.
+      // background work would resume beside the next one. Ignore rows from a replaced provider
+      // or a session already stopped/errored so orphaned rosters cannot deadlock future ticks.
       const awaitingRunIds = new Set(
         freshSession
-          ? providerThreads.flatMap((providerThread) =>
-              (providerThread.pendingBackgroundTasks ?? []).flatMap((task) =>
+          ? providerThreads.flatMap((providerThread) => {
+              if (providerThread.providerInstanceId !== thread.modelSelection.instanceId) {
+                return [];
+              }
+              const session =
+                providerThread.providerSessionId === null
+                  ? undefined
+                  : sessionsById.get(providerThread.providerSessionId);
+              if (
+                session !== undefined &&
+                (session.status === "stopped" || session.status === "error")
+              ) {
+                return [];
+              }
+              return (providerThread.pendingBackgroundTasks ?? []).flatMap((task) =>
                 task.runId !== undefined && backgroundWorkHoldsCompletion([task])
                   ? [task.runId]
                   : [],
-              ),
-            )
+              );
+            })
           : [],
       );
       const awaiting =

@@ -1825,6 +1825,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   ),
   /** The fresh scheduled session whose question this message answers, which it continues. */
   askingProviderThreadId: Schema.optional(ProviderThreadId),
+  /** The provider session whose background work triggered this continuation wake. */
+  continuationProviderThreadId: Schema.optional(ProviderThreadId),
 });
 export type OrchestrationV2ConversationMessage = typeof OrchestrationV2ConversationMessage.Type;
 
@@ -3976,6 +3978,8 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
     notification: Schema.optional(OrchestrationV2Notification),
+    /** Provider session whose background work triggered this continuation wake. */
+    continuationProviderThreadId: Schema.optional(ProviderThreadId),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
     ...OrchestrationV2CreationFields,

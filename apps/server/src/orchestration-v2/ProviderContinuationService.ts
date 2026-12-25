@@ -273,6 +273,7 @@ export const layer = Layer.effectDiscard(
               outcome: "updated",
               summary: "Background activity updated",
             },
+            continuationProviderThreadId: request.providerThreadId,
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
             createdBy: "agent",
@@ -280,7 +281,7 @@ export const layer = Layer.effectDiscard(
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
           .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
-        yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
+        const outcome = yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: (error) =>
@@ -289,9 +290,26 @@ export const layer = Layer.effectDiscard(
                 providerThreadId: request.providerThreadId,
                 projectId: error.projectId,
                 instanceId: error.instanceId,
-              }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
+              }).pipe(
+                Effect.andThen(request.clearIfCurrent?.() ?? Effect.void),
+                Effect.as(Option.none<Orchestrator.OrchestratorV2DispatchResult>()),
+              ),
           }),
         );
+        // A no-op dispatch (e.g. a wake retired by /clear or a provider switch) never starts a run, so release the wake latch outside dispatchIfCurrent.
+        if (
+          Option.isSome(outcome) &&
+          !outcome.value.storedEvents.some(
+            ({ event }) =>
+              (event.type === "run.created" && event.payload.userMessageId === messageId) ||
+              (event.type === "message.updated" && event.payload.id === messageId) ||
+              (event.type === "turn-item.updated" &&
+                event.payload.type === "user_message" &&
+                event.payload.messageId === messageId),
+          )
+        ) {
+          yield* request.clearIfCurrent?.() ?? Effect.void;
+        }
       },
     );
 

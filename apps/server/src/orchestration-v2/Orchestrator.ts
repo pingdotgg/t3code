@@ -1305,13 +1305,16 @@ function followsCurrentConversation(
         | "notification"
         | "delegatedCompletion"
         | "followsThreadSelection"
+        | "continuationProviderThreadId"
       >
     | undefined,
 ): boolean {
   return (
-    message?.delegatedCompletion !== undefined ||
-    message?.followsThreadSelection === true ||
-    (message?.notification?.source.kind === "monitor" && !isBufferedProviderNotification(message))
+    message?.continuationProviderThreadId === undefined &&
+    (message?.delegatedCompletion !== undefined ||
+      message?.followsThreadSelection === true ||
+      (message?.notification?.source.kind === "monitor" &&
+        !isBufferedProviderNotification(message)))
   );
 }
 
@@ -1873,10 +1876,21 @@ function askingScheduledSession(
     : undefined;
 }
 
+function isRetiredContinuationProviderThread(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "turnItems">,
+  providerThread: OrchestrationV2ProviderThread,
+): boolean {
+  return (
+    providerThread.providerInstanceId !== projection.thread.modelSelection.instanceId ||
+    providerThreadPredatesBoundary(providerThread, contextBoundaryOrdinal(projection))
+  );
+}
+
 /**
- * Wakes and fresh starts act on the active session; a message continues the conversation. A
- * delegated task's completion goes back to the session its dispatching run ran on, and a resumed
- * run stays on its own.
+ * Wakes and fresh starts act on the active session unless a provider continuation names the
+ * same-provider session whose background work completed; a message continues the conversation.
+ * A delegated task's completion goes back to the session its dispatching run ran on, and a
+ * resumed run stays on its own.
  */
 function dispatchProviderThread(
   projection: Pick<
@@ -1885,12 +1899,30 @@ function dispatchProviderThread(
   >,
   message: Pick<
     OrchestrationV2ConversationMessage,
-    "notification" | "delegatedCompletion" | "askingProviderThreadId"
+    | "notification"
+    | "delegatedCompletion"
+    | "askingProviderThreadId"
+    | "continuationProviderThreadId"
   > &
     Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "usageLimitContinuationOfRunId">,
   freshContext: boolean,
 ): OrchestrationV2ProviderThread | undefined {
-  if (freshContext || message.notification !== undefined) {
+  if (freshContext) {
+    return projection.providerThreads.find(
+      (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+    );
+  }
+  if (message.continuationProviderThreadId !== undefined) {
+    const continuation = projection.providerThreads.find(
+      (candidate) => candidate.id === message.continuationProviderThreadId,
+    );
+    if (continuation !== undefined) {
+      return isRetiredContinuationProviderThread(projection, continuation)
+        ? undefined
+        : continuation;
+    }
+  }
+  if (message.notification !== undefined) {
     return projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
@@ -3107,9 +3139,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
+      const isStaleContinuationWake = (
+        current: Pick<
+          OrchestrationV2ThreadProjection,
+          "thread" | "messages" | "providerThreads" | "runs" | "turnItems"
+        >,
+        run: OrchestrationV2Run,
+      ): boolean => {
+        const message = current.messages.find((candidate) => candidate.id === run.userMessageId);
+        if (message?.continuationProviderThreadId === undefined) return false;
+        const target = current.providerThreads.find(
+          (candidate) => candidate.id === message.continuationProviderThreadId,
+        );
+        return target !== undefined && isRetiredContinuationProviderThread(current, target);
+      };
       while (
         storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
+        (isStalePullRequestWatchWake(projection, storedQueuedRun) ||
+          isStaleContinuationWake(projection, storedQueuedRun))
       ) {
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
@@ -3320,9 +3367,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
       // Read at delivery: another instance may have compacted since this run reserved its session.
       const retiredByCompaction = yield* readProviderThreadsRetiredByCompaction(projection);
+      const isTargetedContinuation =
+        queuedMessage.continuationProviderThreadId !== undefined &&
+        storedProviderThread.id === queuedMessage.continuationProviderThreadId;
       // A run queued before a fresh run started is bound to the conversation that run left behind.
+      // A targeted provider continuation always stays on the session whose background work woke it.
       const followsLatestContext =
         !freshContext &&
+        !isTargetedContinuation &&
         (followsCurrent ||
           storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
           providerThreadPredatesBoundary(storedProviderThread, contextBoundary) ||
@@ -3404,10 +3456,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rewindStarts.set(threadId, start);
         return;
       }
-      const selectionChanged = !modelSelectionsEqual(
-        projection.thread.modelSelection,
-        queuedRun.modelSelection,
-      );
+      const selectionChanged =
+        !isTargetedContinuation &&
+        !modelSelectionsEqual(projection.thread.modelSelection, queuedRun.modelSelection);
       const activeProviderDiffers =
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
@@ -3531,6 +3582,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const coveredRuns =
         freshContext ||
+        isTargetedContinuation ||
         canResumeAcrossInstances ||
         latestHandoffRun === undefined ||
         // A schedule's private run can be the latest one here while the conversation is elsewhere.
@@ -3547,6 +3599,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const needsFullContext = deliveryProviderThread.nativeThreadRef === null;
       const inheritedItems =
         !freshContext &&
+        !isTargetedContinuation &&
         !canResumeAcrossInstances &&
         needsFullContext &&
         contextBoundary === 0 &&
@@ -7903,6 +7956,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly idleCompaction?: OrchestrationV2ConversationMessage["idleCompaction"];
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
+    readonly continuationProviderThreadId?: OrchestrationV2ConversationMessage["continuationProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
   }) {
@@ -8053,6 +8107,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(input.askingProviderThreadId === undefined
             ? {}
             : { askingProviderThreadId: input.askingProviderThreadId }),
+          ...(input.continuationProviderThreadId === undefined
+            ? {}
+            : { continuationProviderThreadId: input.continuationProviderThreadId }),
           ...(input.notification === undefined ? {} : { notification: input.notification }),
           ...(input.scheduledTaskId === undefined
             ? {}
@@ -8845,18 +8902,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    const requestedContinuationProviderThread =
+      command.continuationProviderThreadId === undefined
+        ? undefined
+        : projection.providerThreads.find(
+            (candidate) => candidate.id === command.continuationProviderThreadId,
+          );
+    if (
+      requestedContinuationProviderThread !== undefined &&
+      isRetiredContinuationProviderThread(projection, requestedContinuationProviderThread)
+    ) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: yield* DateTime.now,
+        payload: projection.thread,
+      });
+      return;
+    }
     const destination = command.modelSelection ?? projection.thread.modelSelection;
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
+    const continuationNeedsHistory =
+      requestedContinuationProviderThread !== undefined &&
+      requestedContinuationProviderThread.firstRunOrdinal !== null &&
+      !projection.runs.some(
+        (run) =>
+          run.providerThreadId === requestedContinuationProviderThread.id &&
+          run.status !== "queued",
+      );
     // A provider switch or a steer changing models can create a new native thread.
     // Its handoff reaches back to the last delivery on that thread.
     if (
       command.idleCompaction === undefined &&
-      (projection.contextTransfers.some(
-        (transfer) =>
-          transfer.targetThreadId === command.threadId &&
-          (transfer.type === "fork" || transfer.type === "merge_back"),
-      ) ||
+      (continuationNeedsHistory ||
+        projection.contextTransfers.some(
+          (transfer) =>
+            transfer.targetThreadId === command.threadId &&
+            (transfer.type === "fork" || transfer.type === "merge_back"),
+        ) ||
         [
           askingSession ??
             dispatchProviderThread(projection, command, command.freshContext === true),
@@ -9194,7 +9281,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       projection = applyToProjection(projection, event);
     }
-    let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    const continuationModelSelection =
+      requestedContinuationProviderThread === undefined
+        ? undefined
+        : projection.runs.findLast(
+            (run) =>
+              run.providerThreadId === requestedContinuationProviderThread.id &&
+              run.status !== "queued",
+          )?.modelSelection;
+    let modelSelection =
+      command.modelSelection ?? continuationModelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -9387,6 +9483,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     if (
+      command.continuationProviderThreadId !== undefined &&
+      (command.notification === undefined ||
+        command.createdBy !== "agent" ||
+        (command.creationSource !== "server" && command.creationSource !== "provider"))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Provider continuations must be server- or provider-created notifications.",
+      });
+    }
+    if (
       command.notification !== undefined &&
       (command.createdBy !== "agent" ||
         (command.creationSource !== "server" && command.creationSource !== "provider") ||
@@ -9531,6 +9639,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         active !== undefined &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
+        (requestedContinuationProviderThread === undefined ||
+          active.providerThreadId === requestedContinuationProviderThread.id) &&
         (!goalNotice || providerThread.goal?.status === "active") &&
         (!launchNotice ||
           unattendedSteerAllowed(
@@ -9669,6 +9779,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               modelSelection),
         delegatedCompletion,
         askingProviderThreadId,
+        ...(command.continuationProviderThreadId === undefined
+          ? {}
+          : { continuationProviderThreadId: command.continuationProviderThreadId }),
         ...(notification === undefined ? {} : { notification }),
         targetRunId: dispatchMode.targetRunId,
         messageId: command.messageId,
@@ -9745,6 +9858,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A message that names no model runs on the thread's pick when it starts, not a copy from now.
     const followsThreadSelection =
       command.modelSelection === undefined &&
+      requestedContinuationProviderThread === undefined &&
       (command.scheduledTaskId !== undefined ||
         (shouldQueue &&
           !followsCurrentConversation(incomingMessage) &&
@@ -9755,6 +9869,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queueBehindRun !== steerFollowUpSource &&
       steerWhenReadyRunId === undefined &&
       command.modelSelection === undefined &&
+      requestedContinuationProviderThread === undefined &&
       queuedRunStop === undefined &&
       !followsCurrentConversation(incomingMessage) &&
       !isBufferedProviderNotification(incomingMessage)
@@ -10075,6 +10190,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
         ...(askingProviderThreadId === undefined ? {} : { askingProviderThreadId }),
+        ...(command.continuationProviderThreadId === undefined
+          ? {}
+          : { continuationProviderThreadId: command.continuationProviderThreadId }),
         ...(notification === undefined ? {} : { notification }),
       };
       const emitEvent = emit(events, command);
@@ -10258,9 +10376,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
     const now = yield* DateTime.now;
+    const isTargetedContinuation =
+      requestedContinuationProviderThread !== undefined &&
+      activeProviderThread?.id === requestedContinuationProviderThread.id;
     if (
-      !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
-      projection.thread.providerInstanceId !== modelSelection.instanceId
+      !isTargetedContinuation &&
+      (!modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
+        projection.thread.providerInstanceId !== modelSelection.instanceId)
     ) {
       yield* emit(
         events,
@@ -10544,6 +10666,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
         ...(askingProviderThreadId === undefined ? {} : { askingProviderThreadId }),
+        ...(command.continuationProviderThreadId === undefined
+          ? {}
+          : { continuationProviderThreadId: command.continuationProviderThreadId }),
         ...(notification === undefined ? {} : { notification }),
       };
       const turnItem: OrchestrationV2TurnItem = {
@@ -11429,6 +11554,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       updatedAt: now,
       ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
       ...(askingProviderThreadId === undefined ? {} : { askingProviderThreadId }),
+      ...(command.continuationProviderThreadId === undefined
+        ? {}
+        : { continuationProviderThreadId: command.continuationProviderThreadId }),
       ...(notification === undefined ? {} : { notification }),
     };
     const turnItem: OrchestrationV2TurnItem = {
