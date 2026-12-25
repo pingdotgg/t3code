@@ -127,7 +127,7 @@ export interface AggregateOptions {
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
-  /** Sessions T3 Code ran, by the provider's own id. A subagent's records carry their parent's. */
+  /** Sessions T3 Code ran, by the provider's own id. Claude's subagents carry their parent's. */
   readonly t3Sessions?: ReadonlySet<string>;
 }
 
