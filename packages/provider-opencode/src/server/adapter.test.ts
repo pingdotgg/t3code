@@ -3123,6 +3123,62 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect("rewinding a native fork to its start keeps the inherited conversation", () =>
+    Effect.gen(function* () {
+      const history = [
+        nUser("parent", "remember this"),
+        nAsst("reply", [{ type: "text", text: "remembered" }]),
+        nUser("child", "edit this"),
+      ];
+      let retained = history;
+      const { session, thread } = yield* openHarness({
+        session: {
+          messages: async ({ sessionID }: { sessionID: string }) =>
+            ok(sessionID === "rewound" ? retained : history),
+          fork: async ({ messageID }: { messageID?: string }) => {
+            if (messageID === undefined) return ok(sess("fork"));
+            retained = history.slice(
+              0,
+              history.findIndex(({ info }) => info.id === messageID),
+            );
+            return ok(sess("rewound"));
+          },
+        },
+      });
+      const providerThread = yield* session.forkThread({
+        sourceProviderThread: thread.currentProviderThread(),
+        targetThreadId: ThreadId.make("child-thread"),
+      });
+      const dropped = { ...pTurn("dropped-turn", 1, "never-sent"), promptDropped: true as const };
+      const rewind = (...turns: ReadonlyArray<OrchestrationV2ProviderTurn>) =>
+        session.rollbackThread({
+          providerThread,
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("child-start"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: turns.map((turn) => ({
+            ...turn,
+            providerThreadId: providerThread.id,
+          })),
+        });
+      const result = yield* rewind(dropped, pTurn("child-turn", 2, "child"));
+      assert.deepEqual(
+        result.messages.map((message) => message.text),
+        ["remember this", "remembered"],
+      );
+      assert.equal(
+        (yield* rewind(pTurn("child-turn", 1, null)).pipe(Effect.flip))._tag,
+        "ProviderAdapterRollbackThreadError",
+      );
+      assert.equal(
+        (yield* rewind(dropped)).providerThread.nativeThreadRef?.nativeId,
+        providerThread.nativeThreadRef?.nativeId,
+      );
+    }),
+  );
+
   it.effect.each([false, true])(
     "rewinds by forking history and validating the retained boundary (invalid=%s)",
     (invalid) =>

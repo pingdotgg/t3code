@@ -64,7 +64,11 @@ export function ComposerUsageLimits(props: {
       : null;
   const now = report ? Date.parse(report.createdAt) : props.openedAt;
   const close = (
-    <Pressable onPress={props.onClose} layout={{ padding: 4 }}>
+    <Pressable
+      onPress={props.onClose}
+      accessibilityTitle={m(msg("Dismiss usage limits"))}
+      layout={{ padding: 4 }}
+    >
       <Icon name="xmark" size={14} color={theme.muted} />
     </Pressable>
   );
