@@ -1,0 +1,86 @@
+diff --git a/lib/syntax.js b/lib/syntax.js
+index dffbaf1..c0efe84 100644
+--- a/lib/syntax.js
++++ b/lib/syntax.js
+@@ -110,7 +110,7 @@ function tokenizeEmailAutolink(effects, ok, nok) {
+    * @type {State}
+    */
+   function start(code) {
+-    if (!gfmAtext(code) || !previousEmail.call(self, self.previous) || previousUnbalanced(self.events)) {
++    if (!gfmAtext(code) || !previousEmail.call(self, self.previous)) {
+       return nok(code);
+     }
+     effects.enter('literalAutolink');
+@@ -205,7 +205,9 @@ function tokenizeEmailAutolink(effects, ok, nok) {
+   function emailDomainAfter(code) {
+     // Domain must not be empty, must include a dot, and must end in alphabetical.
+     // Source: <https://github.com/github/cmark-gfm/blob/ef1cfcb/extensions/autolink.c#L332>.
+-    if (data && dot && asciiAlpha(self.previous)) {
++    // Checked only for a whole address: after an unclosed `[`, this walks back to it, and doing
++    // that at every word makes the paragraph quadratic.
++    if (data && dot && asciiAlpha(self.previous) && !previousUnbalanced(self.events)) {
+       effects.exit('literalAutolinkEmail');
+       effects.exit('literalAutolink');
+       return ok(code);
+@@ -295,7 +297,7 @@ function tokenizeProtocolAutolink(effects, ok, nok) {
+    * @type {State}
+    */
+   function protocolStart(code) {
+-    if ((code === 72 || code === 104) && previousProtocol.call(self, self.previous) && !previousUnbalanced(self.events)) {
++    if ((code === 72 || code === 104) && previousProtocol.call(self, self.previous)) {
+       effects.enter('literalAutolink');
+       effects.enter('literalAutolinkHttp');
+       buffer += String.fromCodePoint(code);
+@@ -347,7 +349,7 @@ function tokenizeProtocolAutolink(effects, ok, nok) {
+     if (code === 47) {
+       effects.consume(code);
+       if (seen) {
+-        return afterProtocol;
++        return previousUnbalanced(self.events) ? nok : afterProtocol;
+       }
+       seen = true;
+       return protocolSlashesInside;
+diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
+index 904e272..6a0fae0 100644
+--- a/dev/lib/syntax.js
++++ b/dev/lib/syntax.js
+@@ -113,8 +113,7 @@ function tokenizeEmailAutolink(effects, ok, nok) {
+   function start(code) {
+     if (
+       !gfmAtext(code) ||
+-      !previousEmail.call(self, self.previous) ||
+-      previousUnbalanced(self.events)
++      !previousEmail.call(self, self.previous)
+     ) {
+       return nok(code)
+     }
+@@ -221,7 +220,9 @@ function tokenizeEmailAutolink(effects, ok, nok) {
+   function emailDomainAfter(code) {
+     // Domain must not be empty, must include a dot, and must end in alphabetical.
+     // Source: <https://github.com/github/cmark-gfm/blob/ef1cfcb/extensions/autolink.c#L332>.
+-    if (data && dot && asciiAlpha(self.previous)) {
++    // Checked only for a whole address: after an unclosed `[`, this walks back to it, and doing
++    // that at every word makes the paragraph quadratic.
++    if (data && dot && asciiAlpha(self.previous) && !previousUnbalanced(self.events)) {
+       effects.exit('literalAutolinkEmail')
+       effects.exit('literalAutolink')
+       return ok(code)
+@@ -325,8 +326,7 @@ function tokenizeProtocolAutolink(effects, ok, nok) {
+   function protocolStart(code) {
+     if (
+       (code === codes.uppercaseH || code === codes.lowercaseH) &&
+-      previousProtocol.call(self, self.previous) &&
+-      !previousUnbalanced(self.events)
++      previousProtocol.call(self, self.previous)
+     ) {
+       effects.enter('literalAutolink')
+       effects.enter('literalAutolinkHttp')
+@@ -384,7 +384,7 @@ function tokenizeProtocolAutolink(effects, ok, nok) {
+       effects.consume(code)
+ 
+       if (seen) {
+-        return afterProtocol
++        return previousUnbalanced(self.events) ? nok : afterProtocol
+       }
+ 
+       seen = true
