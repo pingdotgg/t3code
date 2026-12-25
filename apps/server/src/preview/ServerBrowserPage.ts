@@ -38,6 +38,7 @@ const SCREENSHOT_TIMEOUT_MS = 3_000;
 // Bound isolated-world JPEG shrinking so a JS dialog or busy page falls back instead of dropping stills.
 const SHRINK_STILL_TIMEOUT_MS = 500;
 const WAIT_POLL_MS = 100;
+const FRAME_TEXT_PROBE_MS = 500;
 export const DIAGNOSTIC_BUFFER_LIMIT = 200;
 
 export class ServerBrowserOperationError extends Schema.TaggedError<ServerBrowserOperationError>()(
@@ -1571,6 +1572,39 @@ export const evaluate = async (
   return value;
 };
 
+const frameHasText = (frame: Frame, text: string) =>
+  frame
+    .evaluate(`(document.body?.innerText ?? "").includes(${JSON.stringify(text)})`)
+    .then((found) => found === true);
+
+// A document can't tell that the <iframe> around it is hidden, and innerText then still returns its text.
+const isFrameVisible = async (page: Page, frame: Frame) => {
+  for (let current: Frame | null = frame; current && current !== page.mainFrame();) {
+    await using element = await current.frameElement();
+    if (!(await element.isVisible())) return false;
+    current = current.parentFrame();
+  }
+  return true;
+};
+
+// A navigation can destroy a context mid-check; that counts as not yet.
+const showsText = async (page: Page, text: string) => {
+  if (await frameHasText(page.mainFrame(), text).catch(() => false)) return true;
+  const found = await Promise.all(
+    page
+      .frames()
+      .filter((frame) => frame !== page.mainFrame())
+      .map((frame) =>
+        // A frame that never answers must not keep the other conditions from being checked again.
+        answered(
+          frameHasText(frame, text).then((has) => has && isFrameVisible(page, frame)),
+          FRAME_TEXT_PROBE_MS,
+        ),
+      ),
+  );
+  return found.includes(true);
+};
+
 export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
@@ -1578,13 +1612,7 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
   const checks: Array<() => Promise<boolean>> = [];
   if (locator !== null) checks.push(async () => (await locator.count()) > 0);
   if (text !== undefined) {
-    // A navigation can destroy the context mid-check; that counts as not yet.
-    checks.push(() =>
-      page
-        .evaluate(`(document.body?.innerText ?? "").includes(${JSON.stringify(text)})`)
-        .then((found) => found === true)
-        .catch(() => false),
-    );
+    checks.push(() => showsText(page, text));
   }
   if (urlIncludes !== undefined) checks.push(async () => page.url().includes(urlIncludes));
   // `count()` and `evaluate()` take no timeout; a stalled check would hold the tab's control queue.
