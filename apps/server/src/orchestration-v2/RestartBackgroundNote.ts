@@ -387,14 +387,31 @@ export function carriesAwaitedWorkOf(
   );
 }
 
+function awaitedWorkOwners(
+  source: Pick<OrchestrationV2Run, "id" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  return (source.restartCancelledBackgroundWork ?? [])
+    .filter(isAwaitedWork)
+    .map((work) => work.runId ?? source.id);
+}
+
 /** The runs whose awaited work a continuation of `source` redoes, or none when `source` has its own. */
 export function otherLostWorkOwners(
   source: Pick<OrchestrationV2Run, "id" | "restartCancelledBackgroundWork">,
 ): ReadonlyArray<RunId> {
-  const owners = (source.restartCancelledBackgroundWork ?? [])
-    .filter(isAwaitedWork)
-    .map((work) => work.runId ?? source.id);
+  const owners = awaitedWorkOwners(source);
   return owners.includes(source.id) ? [] : owners;
+}
+
+/**
+ * The runs whose work the continuation of `source` carries on. Lost work is recorded on the
+ * thread's latest run, so a completed source can be linked only to restart an earlier run's work.
+ */
+export function restartContinuedRunIds(
+  source: Pick<OrchestrationV2Run, "id" | "status" | "restartCancelledBackgroundWork">,
+): ReadonlyArray<RunId> {
+  const owners = awaitedWorkOwners(source);
+  return source.status === "completed" && owners.length > 0 ? owners : [source.id, ...owners];
 }
 
 export function runOutcome(
