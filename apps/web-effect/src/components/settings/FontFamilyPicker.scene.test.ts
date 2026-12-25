@@ -21,4 +21,10 @@ describe("FontFamilyPicker", () => {
       "__default__",
     ]);
   });
+
+  it("finds an installed font typed without its accents, as apps/web (#64520)", () => {
+    assert.deepStrictEqual(fontPickerItems(["Inter", "Crème Mono"], "creme", "SF Pro", "default"), [
+      "Crème Mono",
+    ]);
+  });
 });

@@ -43,13 +43,12 @@ export function fontPickerItems(
   defaultFamily: string,
   defaultLabel: string,
 ): ReadonlyArray<string> {
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
+  const matches = (family: string) =>
+    needle.length === 0 || foldSearchText(family).includes(needle);
   return [
-    ...(defaultFamily.toLowerCase().includes(needle) ||
-    foldSearchText(defaultLabel).includes(foldSearchText(needle))
-      ? [DEFAULT_FONT_VALUE]
-      : []),
-    ...families.filter((family) => needle.length === 0 || family.toLowerCase().includes(needle)),
+    ...(matches(defaultFamily) || matches(defaultLabel) ? [DEFAULT_FONT_VALUE] : []),
+    ...families.filter(matches),
   ];
 }
 
