@@ -1793,6 +1793,30 @@ it("folds large logs containing thread links in both focused and redirected past
   expect(editor.element().textContent).not.toContain("retrying build job");
 });
 
+it.each(["typed", "pasted"] as const)(
+  "text %s while the composer is not focused goes below a divider that ends the draft",
+  async (how) => {
+    const thread = threadWithHistory(`divider-${how}`, 1);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    await userEvent.keyboard("---");
+    await vi.waitFor(() => expect(editor.element().querySelector("hr")).not.toBeNull());
+    (editor.element() as HTMLElement).blur();
+    if (how === "typed") await userEvent.keyboard("hello");
+    else {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "hello");
+      document.body.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    }
+    await expect.element(editor).toHaveTextContent("hello");
+    expect(Array.from(editor.element().children, (node) => node.tagName)).toEqual(["HR", "P"]);
+  },
+);
+
 // ChatView calls this once per render, so its calls count the screen's renders.
 vi.mock(import("~/components/ChatView.logic"), async (original) => {
   const logic = await original();
