@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
+import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
@@ -23,7 +24,13 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
 
-import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import {
+  gitCommandDuration,
+  gitCommandsTotal,
+  increment,
+  metricAttributes,
+  withMetrics,
+} from "../observability/Metrics.ts";
 import * as ServerConfig from "../config.ts";
 import * as NonBlockingSpawner from "../process/NonBlockingSpawner.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -123,6 +130,22 @@ const gitMetricOperations = new Set([
   "GitVcsDriver.listWorkspaceFiles",
   "GitVcsDriver.resolveGitCommonDir",
 ]);
+
+const metricOperation = (operation: string) =>
+  gitMetricOperations.has(operation) ? operation : "other";
+
+/** The span of one command. Git's carry `git.operation`, and `git.failed` after a failed exit. */
+export const GIT_SPAN = "VcsProcess.spawn";
+
+/** Counts a Git command that ran in the checkpoint worker, as `VcsProcess` counts its own. */
+export const recordGitCommand = (operation: string, outcome: string, duration: Duration.Duration) =>
+  Effect.andThen(
+    Metric.update(
+      Metric.withAttributes(gitCommandDuration, metricAttributes({ operation })),
+      duration,
+    ),
+    increment(gitCommandsTotal, { operation, outcome }),
+  );
 
 /**
  * Append after inherited entries without changing argv or the user's config.
@@ -318,11 +341,14 @@ export const make = Effect.gen(function* () {
     return semaphore.withPermits(1);
   };
 
-  const spawn = Effect.fn("VcsProcess.spawn")(function* (
+  const spawn = Effect.fn(GIT_SPAN)(function* (
     input: VcsProcessInput,
     baseError: VcsProcessErrorContext,
   ) {
     let failedExit = false;
+    if (input.command === "git") {
+      yield* Effect.annotateCurrentSpan("git.operation", metricOperation(input.operation));
+    }
     const execution = processRunner
       .run({
         command: input.command,
@@ -360,7 +386,7 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.tap((result) => {
           failedExit = result.code === null || (!input.allowNonZeroExit && result.code !== 0);
-          return Effect.void;
+          return failedExit ? Effect.annotateCurrentSpan("git.failed", true) : Effect.void;
         }),
         Effect.mapError(
           Match.valueTags({
@@ -397,7 +423,7 @@ export const make = Effect.gen(function* () {
             counter: gitCommandsTotal,
             timer: gitCommandDuration,
             attributes: {
-              operation: gitMetricOperations.has(input.operation) ? input.operation : "other",
+              operation: metricOperation(input.operation),
             },
             outcomeAttributes: (outcome) => ({
               outcome: outcome === "success" && failedExit ? "failure" : outcome,

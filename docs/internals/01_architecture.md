@@ -67,6 +67,12 @@ an outbox effect, ordered behind the thread's earlier effects. Until that captur
 checkpoint as pending, and command decisions still see the run as `waiting`, so steers, queued
 turns, rollback and restore line up behind the capture.
 
+On Linux the capture's Git commands and file reads run in a
+[worker process](../../apps/server/src/checkpointing/CheckpointWorker.ts). Each step needs several
+event loop turns, so on a busy server's loop a capture would take seconds and hold up the next run.
+The server keeps the folder lock and does the work itself while the worker is not ready, so nothing
+may rely on in-memory Git driver state being shared between a capture and the server.
+
 Checkpoints use hidden Git refs so workspace snapshots never add commits to the user's branch.
 Reverting a checkpoint must coordinate workspace state with the provider conversation: if the
 provider cannot roll back its conversation, reject the revert before touching the filesystem.

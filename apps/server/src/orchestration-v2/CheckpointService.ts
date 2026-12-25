@@ -35,6 +35,7 @@ import * as Semaphore from "effect/Semaphore";
 import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+import * as CheckpointWorker from "../checkpointing/CheckpointWorker.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -392,6 +393,7 @@ export const layer: Layer.Layer<
   CheckpointServiceV2,
   Effect.gen(function* () {
     const checkpointStore = yield* CheckpointStore.CheckpointStore;
+    const worker = yield* CheckpointWorker.CheckpointWorker;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -458,16 +460,16 @@ export const layer: Layer.Layer<
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
       function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
         let prepare: Effect.Effect<void, CheckpointStoreError> | undefined;
-        const capture = checkpointStore.captureCheckpoint(
-          baseline
-            ? input
-            : {
-                ...input,
-                onStagingTimeout: (job) => {
-                  prepare = job;
-                },
-              },
-        );
+        const postTurn: CheckpointStore.CaptureCheckpointInput = {
+          ...input,
+          onStagingTimeout: (job) => {
+            prepare = job;
+          },
+        };
+        // A baseline stays here: what a composer prepared for it is in this process's memory.
+        const capture = baseline
+          ? checkpointStore.captureCheckpoint(input)
+          : worker.captureCheckpoint(postTurn, checkpointStore.captureCheckpoint(postTurn));
         const bounded: Effect.Effect<
           CheckpointStore.CheckpointRange | null,
           CheckpointStoreError | Cause.TimeoutError
@@ -856,23 +858,22 @@ export const layer: Layer.Layer<
             toCheckpointRef: checkpointRef,
             ...(range === undefined || range === null ? {} : { range }),
           };
+          const diffInput = {
+            ...refs,
+            fallbackFromToHead: false,
+            ignoreWhitespace: false,
+            format: "numstat" as const,
+            // An earlier checkpoint can predate a nested folder getting its own scope.
+            ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+          };
           // A pull or rebase can change thousands of files the turn did not write.
           const files =
             !previousExists || range?.unchanged === true
               ? []
               : yield* Effect.all(
                   [
-                    checkpointStore.diffCheckpoints({
-                      ...refs,
-                      fallbackFromToHead: false,
-                      ignoreWhitespace: false,
-                      format: "numstat",
-                      // An earlier checkpoint can predate a nested folder getting its own scope.
-                      ...(input.excludePaths === undefined
-                        ? {}
-                        : { excludePaths: input.excludePaths }),
-                    }),
-                    checkpointStore.listAuthoredPaths(refs).pipe(
+                    worker.diffCheckpoints(diffInput, checkpointStore.diffCheckpoints(diffInput)),
+                    worker.listAuthoredPaths(refs, checkpointStore.listAuthoredPaths(refs)).pipe(
                       Effect.catch((cause) =>
                         Effect.logWarning("orchestration V2 checkpoint authored paths failed", {
                           scopeId: input.scope.id,
@@ -1297,6 +1298,7 @@ export const layer: Layer.Layer<
     const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = Effect.fn(
       "CheckpointService.captureBaseline",
     )(function* (input) {
+      yield* worker.warm;
       const repositories =
         input.thread === undefined
           ? []

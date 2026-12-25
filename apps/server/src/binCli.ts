@@ -19,6 +19,7 @@ import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.
 import type { appCommand } from "./cli/app.ts";
 import type { authCommand } from "./cli/auth.ts";
 import type { browserCommand } from "./cli/browser.ts";
+import type { checkpointWorkerCommand } from "./cli/checkpointWorker.ts";
 import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
 import type { mcpCommand } from "./cli/connect.ts";
 import type { doctorCommand } from "./cli/doctor.ts";
@@ -150,6 +151,7 @@ type LoadedCliSubcommand =
   | typeof traceCommand
   | typeof doctorCommand
   | typeof policyCommand
+  | typeof checkpointWorkerCommand
   | typeof triageCommand
   | typeof connectCommand
   | typeof connectUnavailableCommand;
@@ -290,6 +292,11 @@ function makeSubcommandEntries(
       name: "__claude-history",
       unlisted: true,
       load: () => import("./cli/claudeHistory.ts").then((m) => m.claudeHistoryCommand),
+    },
+    {
+      name: "__checkpoint-worker",
+      unlisted: true,
+      load: () => import("./cli/checkpointWorker.ts").then((m) => m.checkpointWorkerCommand),
     },
     {
       name: "__speech-worker",
