@@ -488,8 +488,11 @@ describe("AcpRegistryAdapter", () => {
               ctrl,
               u.toolCall("sched-1", { title: "schedule", kind: "other", status: "in_progress" }),
               u.toolCall("sched-2", { title: "schedule", kind: "other", status: "in_progress" }),
+              u.toolCall("sched-3", { title: "sleep", kind: "execute", status: "in_progress" }),
             );
             yield* Deferred.await(promptCancelled);
+            // agy ends a cancelled command before its prompt returns, then again after.
+            yield* emit(ctrl, u.tool("sched-3", { status: "failed" }));
             return { stopReason: "cancelled" as const };
           }),
         },
@@ -504,6 +507,7 @@ describe("AcpRegistryAdapter", () => {
         reg.controller(),
         u.tool("sched-1", { status: "cancelled" }),
         u.tool("sched-2", { status: "completed" }),
+        u.tool("sched-3", { status: "failed", rawOutput: { stdout: "cancelled" } }),
       );
       yield* reg.awaitMarker("late cancelled updates received");
       assert.lengthOf(reg.offers, 0, "cancelled tools must not trigger a wake");

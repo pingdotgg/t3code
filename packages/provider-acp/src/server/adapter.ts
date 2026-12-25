@@ -3528,7 +3528,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const continuationClosed = yield* Ref.make(false);
         // Quarantine stopped-run events so they cannot wake or attach to later runs.
         const stoppedRunQuarantine = yield* Ref.make(false);
-        // Tools a steering restart already settled; their late end is not new work to wake for.
+        // Tools of a turn a steering restart ended; their late or repeated end is not new work to wake for.
         const interruptedToolCallIds = yield* Ref.make<{
           readonly sessionId: string;
           readonly ids: ReadonlySet<string>;
@@ -10478,7 +10478,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly keepUnawaitedTools?: boolean;
           },
         ) {
-          const interruptedForegroundIds = new Set<string>();
           for (const tool of context.tools.values()) {
             if (options.keepUnawaitedTools && context.unawaitedToolCallIds.has(tool.toolCallId)) {
               continue;
@@ -10486,13 +10485,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running" || status === "waiting") {
               yield* emitTool(context, tool, "interrupted");
-              if (extractSubagentUpdate(tool) === undefined) {
-                interruptedForegroundIds.add(tool.toolCallId);
-              }
             }
           }
-          if (options.terminalizeSubagents) yield* terminalizeOpenSubagents(context, "interrupted");
-          return interruptedForegroundIds;
+          if (!options.terminalizeSubagents) return;
+          yield* terminalizeOpenSubagents(context, "interrupted");
         });
 
         const terminalizeOpenForegroundTools = Effect.fnUntraced(function* (
@@ -10675,7 +10671,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* terminalizeOpenForegroundTools(context);
           } else if (settledStatus === "interrupted" || settledStatus === "cancelled") {
             // Nothing owns a cancelled turn's open tools afterwards, not even the agent's exit.
-            const interruptedIds = yield* terminalizeOpenRunOwnedItems(context, {
+            yield* terminalizeOpenRunOwnedItems(context, {
               terminalizeSubagents: directStopQuarantine,
               keepUnawaitedTools: keepsHeldWork,
             });
@@ -10686,10 +10682,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               postSettleContinuationEnabled &&
               !followsAgentWorkState
             ) {
-              yield* Ref.set(interruptedToolCallIds, {
-                sessionId: context.nativeThreadId,
-                ids: interruptedIds,
-              });
+              // Ended tools count too: an agent can report the same end before and after the prompt returns.
+              const ids = new Set<string>();
+              for (const tool of context.tools.values()) {
+                if (extractSubagentUpdate(tool) === undefined) ids.add(tool.toolCallId);
+              }
+              yield* Ref.set(interruptedToolCallIds, { sessionId: context.nativeThreadId, ids });
             }
           }
           if (directStopQuarantine) {
