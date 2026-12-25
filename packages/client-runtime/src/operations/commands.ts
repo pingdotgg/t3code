@@ -345,7 +345,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
     if (Exit.isSuccess(exit)) return exit.value;
     if (!isLostTransportCause(exit.cause) || resends >= MAX_LOST_TRANSPORT_RESENDS)
       return yield* exit;
-    const replacement = yield* Effect.raceFirst(
+    const replacement = yield* Effect.raceAllFirst([
       SubscriptionRef.changes(supervisor.session).pipe(
         Stream.filter(
           (session) =>
@@ -359,7 +359,8 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
         Stream.runHead,
         Effect.as(Option.none()),
       ),
-    );
+      (supervisor.closed ?? Effect.never).pipe(Effect.as(Option.none())),
+    ]);
     if (Option.isNone(replacement)) return yield* exit;
   }
 });
