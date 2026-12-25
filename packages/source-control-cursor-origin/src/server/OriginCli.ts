@@ -55,7 +55,7 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
   httpStatus: Schema.optional(Schema.Int),
   /** When a rate-limited request may be sent again, in epoch milliseconds. */
   retryAt: Schema.optional(Schema.Number),
-  /** The request went out but its answer never fully arrived, so a write may have landed. */
+  /** The command ran or the request went out, but no full answer came back. */
   outcomeUnknown: Schema.optional(Schema.Boolean),
   cause: Schema.optional(Schema.Defect()),
 }) {
@@ -170,13 +170,20 @@ function classifyOriginFailure(input: {
   readonly stderr: string;
 }): OriginCliError {
   const text = `${input.stderr}\n${input.stdout}`;
-  // The CLI keeps such a login and tries again next time, though it also suggests a new one.
-  if (/could not be refreshed/iu.test(text))
+  const cliMessage =
+    input.stderr
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0)
+      ?.replace(/^Error:\s*/u, "") ?? "Cursor Origin CLI command failed.";
+  // A token that could not be renewed, or a key that cannot be used right now. The CLI keeps the
+  // login and tries it again next time, though it also suggests a new one.
+  if (/could not be refreshed|login is kept/iu.test(text))
     return new OriginCliError({
       operation: input.operation,
       cwd: input.cwd,
       reason: "failed",
-      detail: "Cursor Origin CLI could not renew its sign-in. Try again in a moment.",
+      detail: cliMessage,
     });
   const reason: OriginCliError["reason"] =
     /not authenticated|not (?:logged|signed) in|origin auth login|unauthenticated|unauthorized/iu.test(
@@ -188,10 +195,6 @@ function classifyOriginFailure(input: {
         : /\bnot[_ ]found\b/iu.test(text)
           ? "not-found"
           : "failed";
-  const firstLine = input.stderr
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
   return new OriginCliError({
     operation: input.operation,
     cwd: input.cwd,
@@ -201,9 +204,7 @@ function classifyOriginFailure(input: {
         ? UNAUTHENTICATED_DETAIL
         : input.operation === "authToken"
           ? "Cursor Origin CLI could not hand over a session token. Check `origin auth status`."
-          : (errorBodyMessage(input.stdout) ??
-            firstLine?.replace(/^Error:\s*/u, "") ??
-            "Cursor Origin CLI command failed."),
+          : (errorBodyMessage(input.stdout) ?? cliMessage),
   });
 }
 
@@ -260,6 +261,8 @@ interface OriginApiInput {
   readonly body?: unknown;
 }
 
+type OriginRequest = OriginApiInput & Required<Pick<OriginApiInput, "method">>;
+
 export class OriginCli extends Context.Service<
   OriginCli,
   {
@@ -311,35 +314,29 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.mapError((cause) => {
-          const missing =
-            cause._tag === "VcsProcessSpawnError" &&
-            cause.cause instanceof PlatformError.PlatformError &&
-            cause.cause.reason._tag === "NotFound";
           const failure = { operation: input.operation, cwd: input.cwd, cause };
-          if (missing)
+          if (cause._tag === "VcsProcessSpawnError") {
+            const missing =
+              cause.cause instanceof PlatformError.PlatformError &&
+              cause.cause.reason._tag === "NotFound";
             return new OriginCliError({
               ...failure,
-              reason: "missing-tool",
-              detail: "Cursor Origin CLI (`origin`) is required but not available on PATH.",
+              reason: missing ? "missing-tool" : "failed",
+              detail: missing
+                ? "Cursor Origin CLI (`origin`) is required but not available on PATH."
+                : "Cursor Origin CLI could not be run.",
             });
-          if (cause._tag === "VcsProcessTimeoutError")
-            return new OriginCliError({
-              ...failure,
-              reason: "failed",
-              detail: "Cursor Origin CLI did not answer in time.",
-              outcomeUnknown: true,
-            });
-          if (cause._tag === "VcsProcessOutputLimitError")
-            return new OriginCliError({
-              ...failure,
-              reason: "failed",
-              detail: TOO_LARGE_DETAIL,
-              outcomeUnknown: true,
-            });
+          }
           return new OriginCliError({
             ...failure,
             reason: "failed",
-            detail: "Cursor Origin CLI could not be run.",
+            detail:
+              cause._tag === "VcsProcessTimeoutError"
+                ? "Cursor Origin CLI did not answer in time."
+                : cause._tag === "VcsProcessOutputLimitError"
+                  ? TOO_LARGE_DETAIL
+                  : "Cursor Origin CLI stopped before it answered.",
+            outcomeUnknown: true,
           });
         }),
       );
@@ -378,9 +375,9 @@ const make = Effect.gen(function* () {
     return yield* classifyOriginFailure({ ...read, ...result });
   });
 
-  // The CLI's session, kept a few minutes or until Origin refuses it. One read at a time, so a burst of
-  // requests on a cold server reads it once; a failed read is shared for a few seconds, so a burst
-  // while signed out does not queue CLI processes per request either.
+  // The CLI's session, kept a few minutes or until Origin refuses it. One read at a time, so a
+  // burst of requests on a cold server reads it once; a failed read is shared for a few seconds,
+  // so a burst while signed out does not queue CLI processes per request either.
   const sessionLock = yield* Semaphore.make(1);
   let session: Result.Result<OriginSession, OriginCliError> | null = null;
   let sessionExpiresAt = 0;
@@ -404,11 +401,17 @@ const make = Effect.gen(function* () {
           session = null;
       }),
     );
+  const forgetFailedSession = sessionLock.withPermits(1)(
+    Effect.sync(() => {
+      if (session !== null && Result.isFailure(session)) session = null;
+    }),
+  );
 
-  const sendWithToken = (input: OriginApiInput, token: Redacted.Redacted<string>) => {
-    const request = HttpClientRequest.make(input.method ?? "GET")(
-      `${API_BASE_URL}${input.path}`,
-    ).pipe(HttpClientRequest.bearerToken(token), HttpClientRequest.acceptJson);
+  const sendWithToken = (input: OriginRequest, token: Redacted.Redacted<string>) => {
+    const request = HttpClientRequest.make(input.method)(`${API_BASE_URL}${input.path}`).pipe(
+      HttpClientRequest.bearerToken(token),
+      HttpClientRequest.acceptJson,
+    );
     return httpClient
       .execute(
         input.body === undefined ? request : HttpClientRequest.bodyJsonUnsafe(request, input.body),
@@ -451,13 +454,9 @@ const make = Effect.gen(function* () {
       );
   };
 
-  const sendThroughCli = (input: OriginApiInput) => {
+  const sendThroughCli = (input: OriginRequest) => {
     const { cwd, operation } = input;
-    return requestThroughCli((request) => run({ cwd, operation, ...request }), {
-      method: input.method ?? "GET",
-      path: input.path,
-      body: input.body,
-    }).pipe(
+    return requestThroughCli((request) => run({ cwd, operation, ...request }), input).pipe(
       Effect.flatMap((answer) => {
         switch (answer.kind) {
           case "response":
@@ -482,7 +481,7 @@ const make = Effect.gen(function* () {
 
   /** Sends once with the current session and returns the body of a successful answer. */
   const attempt = Effect.fnUntraced(
-    function* (input: OriginApiInput, current: OriginSession) {
+    function* (input: OriginRequest, current: OriginSession) {
       const { status, headers, body } = yield* current.kind === "bearer"
         ? sendWithToken(input, current.token)
         : sendThroughCli(input);
@@ -496,27 +495,28 @@ const make = Effect.gen(function* () {
         now: yield* Clock.currentTimeMillis,
       });
     },
-    (effect, _input, current) =>
+    (effect, input, current) =>
       effect.pipe(
         Effect.tapError((error) =>
           error.reason === "unauthenticated" ? forgetSession(current) : Effect.void,
+        ),
+        Effect.mapError((error) =>
+          error.outcomeUnknown && input.method !== "GET"
+            ? new OriginCliError({
+                ...error,
+                detail: `${error.detail} The change may have been made, so check before you retry.`,
+              })
+            : error,
         ),
       ),
   );
 
   const api: OriginCli["Service"]["api"] = Effect.fn("OriginCli.api")(function* (input, schema) {
+    const request: OriginRequest = { ...input, method: input.method ?? "GET" };
     const answer = yield* currentSession(input.cwd).pipe(
-      Effect.flatMap((current) => attempt(input, current)),
+      Effect.flatMap((current) => attempt(request, current)),
       // `origin auth login` may have replaced a refused session; read it again once.
       Effect.retry({ times: 1, while: (error) => error.reason === "unauthenticated" }),
-      Effect.mapError((error) =>
-        error.outcomeUnknown && (input.method ?? "GET") !== "GET"
-          ? new OriginCliError({
-              ...error,
-              detail: `${error.detail} The change may have been made, so check before you retry.`,
-            })
-          : error,
-      ),
     );
     const body = answer.trim().length === 0 ? "{}" : answer;
     return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(body).pipe(
@@ -560,11 +560,20 @@ const make = Effect.gen(function* () {
   );
 
   const viewer: OriginCli["Service"]["viewer"] = Effect.fn("OriginCli.viewer")(function* (cwd) {
+    const [, early] = yield* Effect.all(
+      [
+        currentSession(cwd).pipe(
+          Effect.tap(({ kind }) =>
+            kind === "bearer" ? Effect.forkIn(warmUp, scope) : Effect.void,
+          ),
+        ),
+        authStatus(cwd),
+      ],
+      { concurrency: "unbounded" },
+    );
     // `origin auth status` names no account once the login's token has lapsed, and does not renew
-    // it. Reading the session does, so that comes first.
-    const current = yield* currentSession(cwd);
-    if (current.kind === "bearer") yield* Effect.forkIn(warmUp, scope);
-    const status = yield* authStatus(cwd);
+    // it. Reading the session has done that by now, so the status is worth asking for again.
+    const status = early.authenticated && !early.account ? yield* authStatus(cwd) : early;
     const account = status.account?.email?.trim();
     if (account) return account;
     return yield* new OriginCliError({
@@ -600,10 +609,14 @@ const make = Effect.gen(function* () {
   });
 
   const personalNamespace: OriginCli["Service"]["personalNamespace"] = (cwd) =>
-    api(
-      { cwd, operation: "personalNamespace", path: "/v1/origin/namespaces" },
-      OriginNamespaceListSchema,
-    ).pipe(
+    // Discovery asks once the CLI reports a login, which a failure kept from just before predates.
+    forgetFailedSession.pipe(
+      Effect.andThen(
+        api(
+          { cwd, operation: "personalNamespace", path: "/v1/origin/namespaces" },
+          OriginNamespaceListSchema,
+        ),
+      ),
       Effect.flatMap((list) => {
         const slug = list.namespaces?.find((entry) => entry.namespace.type === "user")?.namespace
           .slug;

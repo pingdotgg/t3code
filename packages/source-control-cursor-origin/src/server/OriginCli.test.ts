@@ -35,7 +35,7 @@ const keyBoundOrigin = (
   api: (input: SourceControlProcessInput) => Effect.Effect<SourceControlProcessOutput>,
   status: (renewed: boolean) => Record<string, unknown> = () => SIGNED_IN,
 ) => {
-  // `auth token` and `api` renew a lapsed token before they do anything else.
+  // `auth token` renews a lapsed token before it answers.
   let renewed = false;
   return OriginCli.layer.pipe(
     Layer.provideMerge(
@@ -43,15 +43,17 @@ const keyBoundOrigin = (
         process: {
           run: (input) => {
             const [command, subcommand, flag, fields] = input.args;
-            renewed ||= command === "api" || subcommand === "token";
             if (command === "api") return api(input);
             if (command === "--version") return Effect.succeed(processOutput("2026.12.10"));
             if (subcommand === "token")
-              return Effect.succeed(
-                failed(
-                  2,
-                  "Error: This login's access token is bound to a DPoP key on this machine and cannot be used as a standalone bearer token.\nUse `origin api` for authenticated Origin API requests, or authenticate with `origin auth login --no-dpop`.",
-                ),
+              return Effect.yieldNow.pipe(
+                Effect.map(() => {
+                  renewed = true;
+                  return failed(
+                    2,
+                    "Error: This login's access token is bound to a DPoP key on this machine and cannot be used as a standalone bearer token.\nUse `origin api` for authenticated Origin API requests, or authenticate with `origin auth login --no-dpop`.",
+                  );
+                }),
               );
             if (flag === "--json" && fields !== undefined)
               return Effect.succeed(
@@ -127,6 +129,9 @@ describe("a login bound to a key on this machine", () => {
       assert.strictEqual(cutOff.reason, "failed");
       assert.strictEqual(cutOff.cause, "Error: ECONNRESET: The socket was closed.");
 
+      const resent = yield* Effect.flip(read("/resent-then-cut-off"));
+      assert.strictEqual(resent.reason, "failed");
+
       const notRenewed = yield* Effect.flip(read("/not-renewed"));
       assert.strictEqual(notRenewed.reason, "failed");
 
@@ -154,6 +159,14 @@ describe("a login bound to a key on this machine", () => {
             case "/cut-off":
               return Effect.succeed(
                 failed(1, `${verbose("200 OK")}Error: ECONNRESET: The socket was closed.\n`),
+              );
+            case "/resent-then-cut-off":
+              // A 401 that shows this machine's clock is off makes the CLI sign and send again.
+              return Effect.succeed(
+                failed(
+                  1,
+                  `${verbose("401 Unauthorized")}> GET /v1/origin/example HTTP/1.1\n>\nError: ECONNRESET: The socket was closed.\n`,
+                ),
               );
             case "/not-renewed":
               return Effect.succeed(
@@ -197,7 +210,9 @@ describe("a login bound to a key on this machine", () => {
     }).pipe(
       Effect.provide(
         keyBoundOrigin(() =>
-          Effect.succeed(failed(1, "Error: Not authenticated. Run `origin auth login`.")),
+          Effect.succeed(
+            failed(1, `${verbose("401 Unauthorized")}Error: origin api: HTTP 401 Unauthorized\n`),
+          ),
         ),
       ),
     ),

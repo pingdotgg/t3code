@@ -28,44 +28,44 @@ type OriginCliAnswer =
 
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+/** A request `--verbose` reports: `> ` lines closed by a bare `>`. */
+const SENT_REQUEST = /^> .* HTTP\/\S+\n(?:> .*\n)*>\n/mu;
+/** A response's head: `< ` lines closed by a bare `<`. */
+const RESPONSE_HEAD = /^< HTTP\/\S+ (\d{3}).*\n((?:< .*\n)*)<\n/mu;
+
 /**
- * The last response head on stderr, or null before one is complete: `< ` lines closed by a bare
- * `<`. `rest` is what follows it.
+ * What stderr reports after the last request, or null when none was sent. The CLI signs and sends
+ * a request again when a 401 shows that this machine's clock is off, so an earlier answer is void.
  */
-function parseVerboseHead(stderr: string) {
-  const block = [...stderr.matchAll(/^< HTTP\/\S+ (\d{3}).*\n((?:< .*\n)*)<\r?\n/gmu)].at(-1);
-  if (block === undefined) return null;
+function parseTrace(stderr: string) {
+  const answer = stderr.split(SENT_REQUEST).slice(1).at(-1);
+  if (answer === undefined) return null;
+  const block = RESPONSE_HEAD.exec(answer);
+  if (block === null) return { head: null, rest: answer };
   const headers: Record<string, string> = {};
   for (const [, name = "", value = ""] of (block[2] ?? "").matchAll(/^< ([^:\n]+):(.*)$/gmu))
     headers[name.toLowerCase()] = value.trim();
   return {
-    status: Number(block[1]),
-    headers,
-    rest: stderr.slice(block.index + block[0].length),
+    head: { status: Number(block[1]), headers },
+    rest: answer.slice(block.index + block[0].length),
   };
 }
 
 function readAnswer(output: SourceControlProcessOutput): OriginCliAnswer {
-  const head = parseVerboseHead(output.stderr);
-  if (head === null)
-    return /^>/mu.test(output.stderr)
-      ? {
-          kind: "lost",
-          answered: false,
-          cause: output.stderr.replace(/^>.*\n?/gmu, "").trim(),
-        }
-      : { kind: "unsent", output };
-  const { status, headers, rest } = head;
+  const trace = parseTrace(output.stderr);
+  if (trace === null) return { kind: "unsent", output };
+  const { head, rest } = trace;
+  if (head === null) return { kind: "lost", answered: false, cause: rest.trim() };
   // A refused request's body is on stderr, ahead of the CLI's own summary.
-  if (!isSuccessStatus(status))
+  if (!isSuccessStatus(head.status))
     return {
       kind: "response",
-      response: { status, headers, body: rest.replace(/^Error: origin api:.*$/mu, "") },
+      response: { ...head, body: rest.replace(/^Error: origin api:.*$/mu, "") },
     };
   // The head prints before the body is read, so a connection lost in between still shows a
   // success. Its missing body must not pass for an empty answer.
   return output.exitCode === 0
-    ? { kind: "response", response: { status, headers, body: output.stdout } }
+    ? { kind: "response", response: { ...head, body: output.stdout } }
     : { kind: "lost", answered: true, cause: rest.trim() };
 }
 
@@ -79,7 +79,7 @@ export const requestThroughCli = Effect.fnUntraced(function* <E>(
   // caller needs to know at once, so the CLI is stopped when the refusal arrives.
   const rateLimited = yield* Deferred.make<OriginCliAnswer>();
   const decoder = new TextDecoder();
-  let received = "";
+  let received: string | null = "";
   const hasBody = request.body !== undefined;
   const exchange = run({
     args: [
@@ -92,10 +92,14 @@ export const requestThroughCli = Effect.fnUntraced(function* <E>(
     ],
     ...(hasBody ? { stdin: encodeBody(request.body) } : {}),
     onStderrChunk: (chunk) => {
+      if (received === null) return;
       received += decoder.decode(chunk, { stream: true });
-      const head = parseVerboseHead(received);
-      if (head?.status !== 429) return;
-      const response = { status: head.status, headers: head.headers, body: "" };
+      const head = parseTrace(received)?.head;
+      // Only a 401 can be followed by another answer.
+      if (!head || head.status === 401) return;
+      received = null;
+      if (head.status !== 429) return;
+      const response = { ...head, body: "" };
       Deferred.doneUnsafe(rateLimited, Exit.succeed({ kind: "response", response }));
     },
   }).pipe(Effect.map(readAnswer));

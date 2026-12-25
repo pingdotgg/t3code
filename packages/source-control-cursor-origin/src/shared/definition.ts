@@ -14,34 +14,29 @@ export const CURSOR_ORIGIN_WEB_BASE_URL = "https://cursor.com/codebase";
 
 const CHECKOUT_COMMAND = /^origin\s+pr\s+checkout\s+(.+)$/i;
 /**
- * Where a repository's pages start. The CLI prints `/origin`, which redirects to `/codebase`.
- * `pulls/inbox` is the viewer's review inbox, not a repository.
+ * What follows the root of Origin's pages. The CLI prints `/origin`, which redirects to
+ * `/codebase`. `pulls/inbox` is the viewer's review inbox, not a repository.
  */
-const PAGE_ROOT = String.raw`^/(?:codebase|origin)/(?!pulls/inbox(?:/|$))`;
-const CHANGE_REQUEST_PATH = new RegExp(
-  String.raw`${PAGE_ROOT}([^/]+/[^/]+)/pull/(\d+)(?:/|$)`,
-  "u",
-);
-const REPOSITORY_PAGE_PATH = new RegExp(
-  String.raw`${PAGE_ROOT}([^/]+/[^/]+?)(?:/(?:tree|blob|commits?|pulls?)(?:/|$)|/?$)`,
-  "u",
-);
+const PAGE_PATH = /^\/(?:codebase|origin)\/(?!pulls\/inbox(?:\/|$))(.+)$/u;
+const CHANGE_REQUEST_PAGE = /^([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
+const REPOSITORY_PAGE = /^([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/u;
 
 const KIND = SourceControlProviderKind.make("cursor-origin");
 
-const cursorPagePath = (url: URL) =>
-  (url.protocol === "https:" || url.protocol === "http:") &&
-  /^(?:www\.)?cursor\.com$/iu.test(url.hostname)
-    ? url.pathname
-    : "";
+function matchOriginPage(url: URL, page: RegExp) {
+  if (!/^https?:$/u.test(url.protocol) || !/^(?:www\.)?cursor\.com$/u.test(url.hostname))
+    return null;
+  const path = PAGE_PATH.exec(url.pathname)?.[1];
+  return path === undefined ? null : page.exec(path);
+}
 
 /** `owner/repo` as a repository's cursor.com page spells it. */
 export const repositoryPathFromPage = (url: URL) =>
-  REPOSITORY_PAGE_PATH.exec(cursorPagePath(url))?.[1] ?? null;
+  matchOriginPage(url, REPOSITORY_PAGE)?.[1] ?? null;
 
 /** A cursor.com page names a repository on Origin's git host, which is what projects key under. */
 export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
-  const match = CHANGE_REQUEST_PATH.exec(cursorPagePath(url));
+  const match = matchOriginPage(url, CHANGE_REQUEST_PAGE);
   const repository = match?.[1];
   const number = Number(match?.[2]);
   return repository && Number.isSafeInteger(number) && number > 0
