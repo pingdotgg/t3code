@@ -683,6 +683,78 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  { action: "interrupting a later turn keeps", holdQueue: undefined, row: "running" },
+  { action: "Stop on a later turn ends", holdQueue: true, row: "interrupted" },
+] as const)("$action the row of a task an earlier turn delegated", ({ holdQueue, row }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:interrupt-later");
+    const now = yield* DateTime.now;
+    const apply = (key: string, event: Omit<OrchestrationV2DomainEvent, "id" | "threadId">) =>
+      projections.apply({
+        ...event,
+        id: EventId.make(`event:interrupt-later:${key}`),
+        threadId,
+      } as OrchestrationV2DomainEvent);
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "first", "start_immediately");
+    yield* delegate(threadId, "child task");
+    const first = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    yield* apply("first-run", {
+      type: "run.updated",
+      runId: first.id,
+      occurredAt: now,
+      payload: { ...first, status: "completed", completedAt: now },
+    });
+    yield* send(threadId, "second", "start_immediately");
+    const started = yield* orchestrator.getThreadProjection(threadId);
+    const second = started.runs.at(-1)!;
+    const attempt = started.attempts.find((candidate) => candidate.runId === second.id)!;
+    yield* apply("second-run", {
+      type: "run.updated",
+      runId: second.id,
+      occurredAt: now,
+      payload: { ...second, status: "running", startedAt: now, activeAttemptId: attempt.id },
+    });
+    yield* apply("second-attempt", {
+      type: "run-attempt.updated",
+      occurredAt: now,
+      payload: { ...attempt, status: "running", startedAt: now },
+    });
+    yield* apply("second-turn", {
+      type: "provider-turn.updated",
+      occurredAt: now,
+      payload: {
+        id: ProviderTurnId.make("provider-turn:interrupt-later"),
+        providerThreadId: second.providerThreadId!,
+        nodeId: second.rootNodeId!,
+        runAttemptId: attempt.id,
+        nativeTurnRef: null,
+        ordinal: 2,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("interrupt-later"),
+      threadId,
+      runId: second.id,
+      ...(holdQueue === undefined ? {} : { holdQueue }),
+    });
+    const { runs, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(runs.at(-1)?.status, "interrupted");
+    assert.deepEqual(
+      turnItems.flatMap((item) => (item.type === "subagent" ? [item.status] : [])),
+      [row],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "stopDelegatedTasks skips idle completed children while still stopping active follow-ups and grandchildren",
   () =>
