@@ -12739,7 +12739,7 @@
   "7f4a7f1cd7a19fab": "Andere",
   "054926746d29dbb6": [{ "i": 1, "v": "v" }, " war ", { "t": "Plural", "i": 2, "d": { "b": { "one": { "t": "C3", "i": 3, "c": [{ "i": 4, "v": "n" }, " Tag"] }, "other": [{ "i": 3, "v": "v" }, " Tage"] }, "t": "p" } }, " lang dein Hauptmodell."],
   "5b86a138f04b229c": [{ "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " genauso lang."],
-  "769bc0f5ff12bc22": ["Du hast Agenten im Wert von mindestens", " ", { "t": "Key", "i": 1, "c": { "t": "Count", "i": 2 } }, " ", "genutzt."],
+  "839557b7f03fdb2f": ["Du hast in T3 Code Agenten im Wert von mindestens", " ", { "t": "Key", "i": 1, "c": { "t": "Count", "i": 2 } }, " ", "genutzt."],
   "52bcfdb1a008b8a7": ["Du warst treu bei ", { "i": 1, "v": "v" }, ", aber", " ", { "i": 2, "v": "v" }, " bekam", " ", { "i": 3, "v": "v" }, " des Werts. Spitzentag:", " ", { "t": "b", "i": 4, "c": { "i": 5, "v": "v" } }, " ", "am ", { "i": 6, "v": "v" }, "."],
   "00e95c414163ad1d": [{ "i": 1, "v": "v" }, " zu API-Preisen. Spitzentag:", " ", { "t": "b", "i": 2, "c": { "i": 3, "v": "v" } }, " ", "am ", { "i": 4, "v": "v" }, "."],
   "2a18d781d432d334": [{ "i": 1, "v": "v" }, ", zu API-Preisen. Nicht das, was du bezahlt hast."],

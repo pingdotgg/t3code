@@ -213,7 +213,7 @@ function machinesStory({
   spend,
 }: WrappedReport): "share" | "atLeast" | "place" | "most" | null {
   if (!machines || !spend) return null;
-  if (machines.list.every(({ countsOtherTools }) => countsOtherTools)) return "share";
+  if (machines.list.every(({ isComplete }) => isComplete)) return "share";
   if (machines.countsOtherTools) return "atLeast";
   if (spend.topPercent !== undefined) return "place";
   return machines.list.length > 1 ? "most" : null;
@@ -1560,7 +1560,7 @@ export function SpendSlide({ report, vp }: SlideProps) {
           <Key>
             <Count to={Math.round(spend.totalUsd)} fmt={(n) => format.dollars(n, locale)} />
           </Key>{" "}
-          worth of agents.
+          worth of agents in T3 Code.
         </T>
       }
       line={
@@ -1830,6 +1830,7 @@ export function MachinesSlide({ report, vp }: SlideProps) {
             usd: sum(({ usd }) => usd),
             t3Usd: sum(({ t3Usd }) => t3Usd),
             countsOtherTools: others.some(({ countsOtherTools }) => countsOtherTools),
+            isComplete: others.every(({ isComplete }) => isComplete),
           },
         ]
       : []),
@@ -1956,7 +1957,7 @@ export function MachinesSlide({ report, vp }: SlideProps) {
               >
                 <MachineArt
                   kind={machine.kind}
-                  lit={machine.countsOtherTools ? machine.t3Usd / machine.usd : 1}
+                  lit={machine.t3Usd / machine.usd}
                   height={Math.max(0, tallest) * machine.scale}
                   delay={420 + index * 110}
                 />
@@ -1997,7 +1998,8 @@ export function MachinesSlide({ report, vp }: SlideProps) {
                 >
                   {format.dollars(machine.usd, locale)}
                 </div>
-                {!machines.countsOtherTools ? null : (
+                {!machines.countsOtherTools ||
+                (machine.countsOtherTools && !machine.isComplete) ? null : (
                   <div style={{ color: "var(--hg-accent)" }}>
                     {machine.countsOtherTools ? (
                       <T>

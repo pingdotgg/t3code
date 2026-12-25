@@ -212,7 +212,8 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       const readUsage = (source: WrappedMachineSource, sinceAt: number): UsageSummary | null => {
         const { environmentId, label } = source;
         const session = get(options.sessionStateAtom(environmentId));
-        if (session._tag !== "Success" || !canReadWrapped(session)) return null;
+        if (session._tag === "Success" && !canReadWrapped(session)) return null;
+        // As with its history, a machine that is offline counts what was read from it before.
         const result = get(
           options.server.usageSummary({
             environmentId,
@@ -220,12 +221,16 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             input: { sinceDay: utcDay(sinceAt), untilDay: utcDay(LAST_AT), timeZone: "UTC" },
           }),
         );
-        if (result._tag === "Initial" || result.waiting) isCounting = true;
+        if (session._tag === "Success" && (result._tag === "Initial" || result.waiting)) {
+          isCounting = true;
+        }
         if (result._tag !== "Success") return null;
         const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
         if (isScanning) isCounting = true;
         for (const { instanceId, driver } of unansweredUsageAccessRequests({
-          canAnswer: sessionGrantsScope(session.value, AuthProvidersManageScope),
+          canAnswer:
+            session._tag === "Success" &&
+            sessionGrantsScope(session.value, AuthProvidersManageScope),
           summary: result.value,
           config: get(options.server.configValueAtom(environmentId)),
         })) {

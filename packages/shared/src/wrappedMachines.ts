@@ -19,6 +19,8 @@ export interface WrappedMachine {
   /** API-price USD in every tool, or T3 Code's alone when nothing else could be read. */
   readonly usd: number;
   readonly countsOtherTools: boolean;
+  /** False when a provider T3 Code used there was not read, so more was spent and the share is off. */
+  readonly isComplete: boolean;
 }
 
 export interface WrappedMachines {
@@ -115,6 +117,11 @@ export function wrappedMachines(
         t3Usd,
         usd,
         countsOtherTools: spend.size > 0,
+        isComplete:
+          spend.size > 0 &&
+          Array.from(inT3).every(
+            ([provider, usd]) => provider === null || spend.has(provider) || usd < 1,
+          ),
       };
     })
     .filter(({ usd }) => usd >= 1)

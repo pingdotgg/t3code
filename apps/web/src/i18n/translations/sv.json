@@ -12229,7 +12229,7 @@
   "7f4a7f1cd7a19fab": "Övriga",
   "054926746d29dbb6": [{ "i": 1, "v": "v" }, " var din huvudmodell i ", { "t": "Plural", "i": 2, "d": { "b": { "one": { "t": "C3", "i": 3, "c": [{ "i": 4, "v": "n" }, " dag"] }, "other": [{ "i": 3, "v": "v" }, " dagar"] }, "t": "p" } }, "."],
   "5b86a138f04b229c": ["Det var ", { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, " också."],
-  "769bc0f5ff12bc22": ["Du körde agenter för minst", " ", { "t": "Key", "i": 1, "c": { "t": "Count", "i": 2 } }, "."],
+  "839557b7f03fdb2f": ["Du körde agenter i T3 Code för minst", " ", { "t": "Key", "i": 1, "c": { "t": "Count", "i": 2 } }, "."],
   "52bcfdb1a008b8a7": ["Du höll fast vid ", { "i": 1, "v": "v" }, ", men ", { "i": 2, "v": "v" }, " fick ", { "i": 3, "v": "v" }, " av pengarna. Toppdag:", " ", { "t": "b", "i": 4, "c": { "i": 5, "v": "v" } }, " ", "den ", { "i": 6, "v": "v" }, "."],
   "00e95c414163ad1d": [{ "i": 1, "v": "v" }, " till API-priser. Toppdag:", " ", { "t": "b", "i": 2, "c": { "i": 3, "v": "v" } }, " ", "den ", { "i": 4, "v": "v" }, "."],
   "2a18d781d432d334": [{ "i": 1, "v": "v" }, ", till API-priser. Inte vad du betalade."],

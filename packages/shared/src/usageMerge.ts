@@ -350,7 +350,7 @@ interface ProviderSpend {
 /** What one computer's own history adds up to. Environments that read the same folder are one. */
 export interface ComputerUsage {
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
-  /** Only providers whose history could be read, and the part T3 Code ran. */
+  /** Only providers whose history could be read, even if there was none, and the part T3 Code ran. */
   readonly spend: ReadonlyMap<UsageProviderKind, ProviderSpend>;
 }
 
@@ -381,9 +381,7 @@ export function usageByComputer(
     spend.set(provider, { usd: known.usd + more.usd, t3Usd: known.t3Usd + more.t3Usd });
   };
   for (const environment of current) {
-    const read = environment.summary.sources.filter(
-      ({ status }) => status === "ok" || status === "partial",
-    );
+    const read = environment.summary.sources.filter(({ status }) => status !== "failed");
     const computer = {
       environmentIds: [environment.environmentId],
       folders: new Set(read.map(({ fingerprint }) => sourceKey(fingerprint))),

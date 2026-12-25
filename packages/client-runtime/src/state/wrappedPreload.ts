@@ -31,12 +31,12 @@ const PRELOAD_DELAY = "3 seconds";
 
 /**
  * Reads and saves the year of every connected machine soon after the app opens, so Wrapped starts
- * without a wait. Reading an older server's threads is a large download, so phones leave it to the
- * start page, and so does everyone after one failed read. Returns its cleanup.
+ * without a wait. Reading an older server's threads is a large download, so that waits for the start
+ * page, and so does everyone after one failed read. Returns its cleanup.
  */
 export function preloadWrapped(
   registry: AtomRegistry.AtomRegistry,
-  options: WrappedAtomOptions & { readonly olderServers: boolean },
+  options: WrappedAtomOptions,
 ): () => void {
   const delayAtom = Atom.make(Effect.sleep(PRELOAD_DELAY));
   const settled = new Set<EnvironmentId>();
@@ -44,7 +44,7 @@ export function preloadWrapped(
     if (get(delayAtom)._tag !== "Success") return;
     for (const [environmentId, { connection, serverConfig }] of get(options.presentationsAtom)) {
       if (settled.has(environmentId) || connection.phase !== "connected" || !serverConfig) continue;
-      if (!options.olderServers && !serverConfig.environment.capabilities.wrappedHistory) continue;
+      if (!serverConfig.environment.capabilities.wrappedHistory) continue;
       const session = get(options.sessionStateAtom(environmentId));
       if (session._tag !== "Success" || !canReadWrapped(session)) continue;
       const result = get(options.server.wrappedHistory({ environmentId, input: {} }));

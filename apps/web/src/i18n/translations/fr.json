@@ -12548,7 +12548,7 @@
   "7f4a7f1cd7a19fab": "Autres",
   "054926746d29dbb6": [{ "i": 1, "v": "v" }, " a été votre modèle principal pendant ", { "t": "Plural", "i": 2, "d": { "b": { "one": { "t": "C3", "i": 3, "c": [{ "i": 4, "v": "n" }, " jour"] }, "other": [{ "i": 3, "v": "v" }, " jours"] }, "t": "p" } }, "."],
   "5b86a138f04b229c": ["Tout comme ", { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
-  "769bc0f5ff12bc22": ["Vous avez utilisé au moins", " ", { "t": "Key", "i": 1, "c": { "t": "Count", "i": 2 } }, " ", "d’agents."],
+  "839557b7f03fdb2f": ["Vous avez utilisé au moins", " ", { "t": "Key", "i": 1, "c": { "t": "Count", "i": 2 } }, " ", "d’agents dans T3 Code."],
   "52bcfdb1a008b8a7": ["Vous avez choisi ", { "i": 1, "v": "v" }, ", mais", " ", { "i": 2, "v": "v" }, " a pris", " ", { "i": 3, "v": "v" }, " du budget. Pic :", " ", { "t": "b", "i": 4, "c": { "i": 5, "v": "v" } }, " ", "le ", { "i": 6, "v": "v" }, "."],
   "00e95c414163ad1d": [{ "i": 1, "v": "v" }, " aux tarifs API. Pic :", " ", { "t": "b", "i": 2, "c": { "i": 3, "v": "v" } }, " ", "le ", { "i": 4, "v": "v" }, "."],
   "2a18d781d432d334": [{ "i": 1, "v": "v" }, ", aux tarifs API. Pas ce que vous avez payé."],

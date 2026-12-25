@@ -12447,7 +12447,7 @@
   "7f4a7f1cd7a19fab": "Outros",
   "054926746d29dbb6": [{ "i": 1, "v": "v" }, " foi seu modelo principal por ", { "t": "Plural", "i": 2, "d": { "b": { "one": { "t": "C3", "i": 3, "c": [{ "i": 4, "v": "n" }, " dia"] }, "other": [{ "i": 3, "v": "v" }, " dias"] }, "t": "p" } }, "."],
   "5b86a138f04b229c": ["Assim como ", { "t": "b", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
-  "769bc0f5ff12bc22": ["Você rodou pelo menos", " ", { "t": "Key", "i": 1, "c": { "t": "Count", "i": 2 } }, " ", "em agentes."],
+  "839557b7f03fdb2f": ["Você rodou pelo menos", " ", { "t": "Key", "i": 1, "c": { "t": "Count", "i": 2 } }, " ", "em agentes no T3 Code."],
   "52bcfdb1a008b8a7": ["Você ficou com ", { "i": 1, "v": "v" }, ", mas ", { "i": 2, "v": "v" }, " ficou com ", { "i": 3, "v": "v" }, " do dinheiro. Pico:", " ", { "t": "b", "i": 4, "c": { "i": 5, "v": "v" } }, " ", "em ", { "i": 6, "v": "v" }, "."],
   "00e95c414163ad1d": [{ "i": 1, "v": "v" }, " a preços de API. Pico:", " ", { "t": "b", "i": 2, "c": { "i": 3, "v": "v" } }, " ", "em ", { "i": 4, "v": "v" }, "."],
   "2a18d781d432d334": [{ "i": 1, "v": "v" }, ", a preços de API. Não o que você pagou."],

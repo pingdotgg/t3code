@@ -22,6 +22,7 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useConnectionController } from "../connection/useConnectionController";
 import { environmentCatalog } from "../../connection/catalog";
@@ -301,6 +302,9 @@ export function WrappedRouteScreen() {
         }}
       >
         <UsageAccessCard prompts={live.accessPrompts} />
+        <View className="mt-6">
+          <Button label={gt`Back`} fullWidth onPress={handleClose} />
+        </View>
       </ScrollView>
     );
   }

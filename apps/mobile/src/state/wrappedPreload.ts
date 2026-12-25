@@ -11,5 +11,4 @@ export const wrappedSources = {
   server: serverEnvironment,
 };
 
-export const startWrappedPreload = () =>
-  preloadWrapped(appAtomRegistry, { ...wrappedSources, olderServers: false });
+export const startWrappedPreload = () => preloadWrapped(appAtomRegistry, wrappedSources);
