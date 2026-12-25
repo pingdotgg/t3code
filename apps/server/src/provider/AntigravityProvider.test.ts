@@ -328,47 +328,54 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("offers Auto only while the signed-in session advertises agy's own Auto", () =>
+  it.effect("retains Antigravity Auto across incomplete sessions until the account changes", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness();
+      const email = yield* Ref.make<string | undefined>("first@example.com");
+      const harness = yield* makeHarness({ readAccountEmail: Ref.get(email) });
       yield* harness.initialize;
       const supportedModes = harness.provider.snapshot.getSnapshot.pipe(
         Effect.map((snapshot) => snapshot.supportedRuntimeModes),
       );
       const withoutAuto = ["approval-required", "auto-accept-edits", "full-access"];
-      const startedWithAuto = {
-        ...started,
-        sessionSetupResult: {
-          ...sessionSetupResult,
-          modes: {
-            currentModeId: "default",
-            availableModes: [
-              { id: "default", name: "Default" },
-              { id: "auto", name: "Auto" },
-            ],
-          },
-        },
-      };
-      expect(yield* supportedModes).toEqual(withoutAuto);
-      yield* harness.provider.onSessionStarted(startedWithAuto);
-      expect(yield* supportedModes).toEqual([
-        "approval-required",
-        "auto-accept-edits",
-        "auto",
-        "full-access",
-      ]);
-      yield* harness.provider.onSessionStarted(started);
-      expect(yield* supportedModes).toEqual(withoutAuto);
-      yield* harness.provider.onSessionStarted(startedWithAuto);
-      yield* harness.provider.onSignedOut;
-      expect(yield* supportedModes).toEqual(withoutAuto);
       const withAuto: ReadonlyArray<RuntimeMode> = [
         "approval-required",
         "auto-accept-edits",
         "auto",
         "full-access",
       ];
+      const startedWithModes = (ids: ReadonlyArray<string>) => ({
+        ...started,
+        sessionSetupResult: {
+          ...sessionSetupResult,
+          modes: {
+            currentModeId: "default",
+            availableModes: ids.map((id) => ({ id, name: id })),
+          },
+        },
+      });
+      const startedWithAuto = startedWithModes(["default", "accept-edits", "auto", "plan"]);
+      const degraded = startedWithModes(["default", "accept-edits", "plan"]);
+      expect(yield* supportedModes).toEqual(withoutAuto);
+      yield* harness.provider.onSessionStarted(startedWithAuto);
+      expect(yield* supportedModes).toEqual(withAuto);
+      yield* harness.provider.onSessionStarted(degraded);
+      expect(yield* supportedModes).toEqual(withAuto);
+      yield* Ref.set(email, undefined);
+      yield* harness.provider.onSessionStarted(started);
+      expect(yield* supportedModes).toEqual(withAuto);
+      yield* Ref.set(email, "second@example.com");
+      yield* harness.provider.snapshot.refresh;
+      yield* harness.provider.onSessionStarted(degraded);
+      expect(yield* supportedModes).toEqual(withoutAuto);
+      yield* harness.provider.onSessionStarted(startedWithAuto);
+      yield* harness.provider.onSignedIn;
+      expect(yield* supportedModes).toEqual(withoutAuto);
+      yield* harness.provider.onSessionStarted(startedWithAuto);
+      yield* harness.provider.onSignedOut;
+      expect(yield* supportedModes).toEqual(withoutAuto);
       expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([
+        withAuto,
+        withoutAuto,
         withAuto,
         withoutAuto,
         withAuto,
