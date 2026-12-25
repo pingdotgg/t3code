@@ -26,6 +26,12 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
+const rootLineage = (rootThreadId: ThreadId) => ({
+  parentThreadId: null,
+  relationshipToParent: null,
+  rootThreadId,
+});
+
 it.effect("expires orphaned runtime requests before command readiness", () => {
   const threadId = ThreadId.make("thread_recovery_requests");
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
@@ -37,7 +43,7 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
     },
   );
   const projection = {
-    thread: { id: threadId },
+    thread: { id: threadId, lineage: rootLineage(threadId) },
     runtimeRequests: [
       {
         id: RuntimeRequestId.make("request_orphaned"),
@@ -102,7 +108,7 @@ it.effect("preserves async questions across startup and shutdown", () => {
   const nodeId = NodeId.make("async-recovery-node");
   const requestId = RuntimeRequestId.make("async-recovery-request");
   const projection = {
-    thread: { id: threadId },
+    thread: { id: threadId, lineage: rootLineage(threadId) },
     runtimeRequests: [
       {
         id: requestId,
@@ -159,7 +165,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [],
       providerThreads: [
@@ -280,7 +286,7 @@ it.effect(
       null;
 
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [],
       providerThreads: [
@@ -382,7 +388,7 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
   const projection = {
-    thread: { id: threadId },
+    thread: { id: threadId, lineage: rootLineage(threadId) },
     runtimeRequests: [],
     providerSessions: [],
     providerThreads: [],
@@ -443,7 +449,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [],
       providerThreads: [],
@@ -847,7 +853,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [
         {
@@ -1014,7 +1020,7 @@ it.effect("cancels workflow members and child roots without run ids after restar
     providerInstanceId,
   };
   const parentProjection = {
-    thread: { id: parentThreadId, providerInstanceId },
+    thread: { id: parentThreadId, providerInstanceId, lineage: rootLineage(parentThreadId) },
     runs: [],
     attempts: [],
     nodes: [
@@ -1030,7 +1036,7 @@ it.effect("cancels workflow members and child roots without run ids after restar
   } as unknown as OrchestrationV2ThreadProjection;
   const childProjection = {
     ...parentProjection,
-    thread: { id: childThreadId, providerInstanceId },
+    thread: { id: childThreadId, providerInstanceId, lineage: rootLineage(childThreadId) },
     nodes: [
       {
         id: childRootId,
@@ -1114,7 +1120,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [
         {
@@ -1313,7 +1319,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId, providerInstanceId: codexInstanceId },
+      thread: { id: threadId, providerInstanceId: codexInstanceId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [],
       providerThreads: [
@@ -1433,7 +1439,7 @@ it.effect(
     let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
       null;
     const projection = {
-      thread: { id: threadId },
+      thread: { id: threadId, lineage: rootLineage(threadId) },
       runtimeRequests: [],
       providerSessions: [],
       providerThreads: [
@@ -1601,7 +1607,7 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
   const projection = {
-    thread: { id: threadId, providerInstanceId: claudeInstanceId },
+    thread: { id: threadId, providerInstanceId: claudeInstanceId, lineage: rootLineage(threadId) },
     runtimeRequests: [],
     providerSessions: [],
     providerThreads: [

@@ -25,7 +25,11 @@ it("uses the thread provider for stale background work without provider threads"
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
     null;
   const projection = {
-    thread: { id: threadId, providerInstanceId },
+    thread: {
+      id: threadId,
+      providerInstanceId,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+    },
     runtimeRequests: [],
     providerSessions: [],
     providerThreads: [],
