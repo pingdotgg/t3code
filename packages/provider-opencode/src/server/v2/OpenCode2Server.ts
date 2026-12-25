@@ -16,7 +16,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "../OpenCodeServerOwner.ts";
-import * as OpenCode2Client from "./OpenCode2Client.ts";
+import * as OpenCode2Client from "./OpenCode2ClientService.ts";
 
 const INFO_TIMEOUT_MS = 5_000;
 
@@ -24,6 +24,8 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly url: string;
   readonly version: string;
   readonly external: boolean;
+  /** What a server T3 started inherits. An external one has its own. */
+  readonly environment: NodeJS.ProcessEnv;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
 }
@@ -38,6 +40,8 @@ export class OpenCode2Server extends Context.Service<
     readonly forget: Effect.Effect<void>;
     /** Stops an owned server no one is borrowing; a configured server is not T3's to stop. */
     readonly closeIdle: Effect.Effect<void>;
+    /** Whether a borrow would reuse a server instead of starting one. */
+    readonly isRunning: Effect.Effect<boolean>;
     /** Each newly verified connection; borrowing a running server publishes nothing. */
     readonly connections: Stream.Stream<OpenCode2Connection>;
   }
@@ -157,7 +161,13 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   ) {
     const api = yield* opencode.connect({ baseUrl: url, password });
     const version = yield* verifyServer(api.client, input.environment);
-    return { ...api, url, version, external } satisfies OpenCode2Connection;
+    return {
+      ...api,
+      url,
+      version,
+      external,
+      environment: input.environment,
+    } satisfies OpenCode2Connection;
   });
   let latest: OpenCode2Connection | undefined;
   const verified = yield* Effect.acquireRelease(
@@ -186,6 +196,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
         latest = undefined;
       }),
       closeIdle: Effect.void,
+      isRunning: Effect.succeed(true),
       connections,
     });
   }
@@ -209,6 +220,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     }),
     forget: Effect.void,
     closeIdle: owner.closeIdle,
+    isRunning: owner.isRunning,
     connections,
   });
 });

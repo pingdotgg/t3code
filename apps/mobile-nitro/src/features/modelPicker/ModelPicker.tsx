@@ -1,18 +1,17 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
-import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
+import {
+  isReasoningSelect,
+  selectableProviderOptionChoices,
+} from "@t3tools/client-runtime/model-traits";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  managedRuntimeModeDenial,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderOptionDescriptor,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
@@ -24,7 +23,7 @@ import {
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import {
   createContext,
@@ -67,9 +66,10 @@ import {
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   buildModelOptions,
   findModelOption,
@@ -163,6 +163,7 @@ export function useModelSummary(ref: ThreadRef) {
   const effort = optionDescriptors(current, selection).find(isReasoningSelect);
   return {
     driver: current?.driver ?? null,
+    iconUrl: current?.providerIconUrl ?? null,
     label: current?.shortName ?? selection?.model ?? m(msg("Model")),
     effortLabel: getProviderOptionCurrentLabel(effort, selection),
   };
@@ -171,7 +172,9 @@ export function useModelSummary(ref: ThreadRef) {
 type RailRowMap = {
   rail: {
     readonly id: Rail;
+    readonly title: string;
     readonly driver: string | null;
+    readonly iconUrl: string | null;
     readonly selected: boolean;
   };
 };
@@ -180,6 +183,7 @@ type MainRowMap = {
   header: {
     readonly title: string;
     readonly driver: string | null;
+    readonly iconUrl: string | null;
     readonly icon: string | null;
   };
   model: {
@@ -234,6 +238,7 @@ function RailItemView(props: RailRowMap["rail"]) {
     <View layout={{ alignItems: "center", paddingBottom: 6 }}>
       <Pressable
         onPress={() => actions?.current.selectRail(props.id)}
+        accessibilityTitle={props.title}
         layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
         style={{
           background: props.selected ? theme.groupedCard : theme.screenClear,
@@ -248,7 +253,12 @@ function RailItemView(props: RailRowMap["rail"]) {
             color={props.selected ? theme.foreground : theme.secondary}
           />
         ) : (
-          <ProviderIcon driver={props.driver} size={24} opacity={props.selected ? 1 : 0.72} />
+          <ProviderIcon
+            driver={props.driver}
+            iconUrl={props.iconUrl}
+            size={24}
+            opacity={props.selected ? 1 : 0.72}
+          />
         )}
       </Pressable>
     </View>
@@ -274,7 +284,9 @@ function SectionHeaderView(props: MainRowMap["header"]) {
       }}
     >
       {props.icon !== null ? <Icon name={props.icon} size={13} color={theme.secondary} /> : null}
-      {props.driver !== null ? <ProviderIcon driver={props.driver} size={15} /> : null}
+      {props.driver !== null ? (
+        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={15} />
+      ) : null}
       <Text
         fontSize={13}
         fontWeight="semibold"
@@ -314,12 +326,18 @@ function ModelRowView(props: MainRowMap["model"]) {
             minHeight: 48,
           }}
         >
-          {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
+          {props.showProvider ? (
+            <ProviderIcon
+              driver={props.option.driver}
+              iconUrl={props.option.providerIconUrl}
+              size={20}
+            />
+          ) : null}
           <Text
             fontSize={16}
             fontWeight={props.selected ? "semibold" : "medium"}
             color={theme.foreground}
-            numberOfLines={1}
+            numberOfLines={2}
             iosRenderer="label"
             ellipsizeMode="tail"
             layout={{ flexShrink: 1 }}
@@ -363,6 +381,15 @@ function ModelRowView(props: MainRowMap["model"]) {
         </Pressable>
         <Pressable
           onPress={() => actions?.current.toggleFavorite(props.option)}
+          accessibilityTitle={
+            props.favorite
+              ? m(
+                  msg`Remove from favorites: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`,
+                )
+              : m(
+                  msg`Add to favorites: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`,
+                )
+          }
           layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
         >
           <Icon
@@ -476,7 +503,13 @@ function OptionToggleRow(props: {
         {props.label}
       </Text>
       <View layout={{ flexGrow: 1 }} />
-      <SwitchGlyph classic on={props.value} disabled={false} />
+      <Switch
+        inRow
+        value={props.value}
+        trackColor={theme.online}
+        accessibilityTitle={props.label}
+        onChange={props.onChange}
+      />
     </Pressable>
   );
 }
@@ -507,7 +540,7 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
           <OptionMenuRow
             label={item.label}
             value={valueLabel}
-            items={item.options.map((option) => ({
+            items={selectableProviderOptionChoices(item).map((option) => ({
               id: option.id,
               title: option.label,
               on: option.id === selectedValue,
@@ -621,7 +654,8 @@ function EmptyView(props: { readonly message: string }) {
 function ModelPickerContent() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("top", "bottom", "left", "right");
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
   const sheetSize = useViewControllerSize(useRootContext());
   const target = useAtomValue(targetAtom);
   const query = useAtomValue(queryAtom);
@@ -772,7 +806,9 @@ function ModelPickerContent() {
         isContentEqualByType: {
           rail: (left, right) =>
             left.data.id === right.data.id &&
+            left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
+            left.data.iconUrl === right.data.iconUrl &&
             left.data.selected === right.data.selected,
         },
       }),
@@ -785,10 +821,13 @@ function ModelPickerContent() {
           header: (left, right) =>
             left.data.title === right.data.title &&
             left.data.driver === right.data.driver &&
+            left.data.iconUrl === right.data.iconUrl &&
             left.data.icon === right.data.icon,
           model: (left, right) =>
             left.data.option.key === right.data.option.key &&
             left.data.option.label === right.data.option.label &&
+            left.data.option.providerLabel === right.data.option.providerLabel &&
+            left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
             left.data.selected === right.data.selected &&
@@ -818,7 +857,7 @@ function ModelPickerContent() {
       .join("|"),
   ].join("\0");
   const pinsOptions =
-    !searching && sheetSize.height - insets.top - insets.bottom >= PINNED_OPTIONS_MIN_HEIGHT;
+    !searching && sheetSize.height - insets.top - bottomInset >= PINNED_OPTIONS_MIN_HEIGHT;
 
   const optionsState: OptionsState = {
     descriptors,
@@ -833,14 +872,22 @@ function ModelPickerContent() {
     {
       type: "rail" as const,
       key: "favorites",
-      data: { id: "favorites" as Rail, driver: null, selected: rail === "favorites" },
+      data: {
+        id: "favorites" as Rail,
+        title: m(msg({ context: "section heading for favorite models" })`Favorites`),
+        driver: null,
+        iconUrl: null,
+        selected: rail === "favorites",
+      },
     },
     ...groups.map((group) => ({
       type: "rail" as const,
       key: `provider:${group.providerKey}`,
       data: {
         id: group.providerKey as Rail,
+        title: group.providerLabel,
         driver: group.driver as string | null,
+        iconUrl: group.providerIconUrl,
         selected: rail === group.providerKey,
       },
     })),
@@ -870,6 +917,7 @@ function ModelPickerContent() {
         data: {
           title: m(msg({ context: "section heading for favorite models" })`Favorites`),
           driver: null,
+          iconUrl: null,
           icon: "star.fill",
         },
       });
@@ -880,6 +928,7 @@ function ModelPickerContent() {
         data: {
           title: activeGroup.providerLabel,
           driver: activeGroup.driver,
+          iconUrl: activeGroup.providerIconUrl,
           icon: null,
         },
       });
@@ -962,7 +1011,7 @@ function ModelPickerContent() {
             />
           </View>
           <View
-            layout={{ width: 1, marginTop: insets.top + 8, marginBottom: insets.bottom + 8 }}
+            layout={{ width: 1, marginTop: insets.top + 8, marginBottom: bottomInset + 8 }}
             style={{ background: dividerColor }}
           />
           {/* The models scroll in their own list; the options sit under it, outside any scroll view. */}
@@ -1001,7 +1050,7 @@ function ModelPickerContent() {
               ) : null}
             </View>
             {pinsOptions ? (
-              <OptionsCardView state={optionsState} bottomInset={insets.bottom} />
+              <OptionsCardView state={optionsState} bottomInset={bottomInset} />
             ) : null}
           </View>
           {insets.top > 0 ? (
@@ -1018,10 +1067,10 @@ function ModelPickerContent() {
               }}
             />
           ) : null}
-          {insets.bottom > 0 ? (
+          {bottomInset > 0 ? (
             <View
               isUserInteractionEnabled={false}
-              layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: insets.bottom }}
+              layout={{ position: "absolute", left: 0, right: 0, bottom: 0, height: bottomInset }}
               style={{
                 background: {
                   type: "linear-gradient",

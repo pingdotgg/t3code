@@ -1,10 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  ProviderInstanceId,
   ProviderReplayEntry,
   type ProviderReplayTranscript,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -65,6 +65,9 @@ const operationOf = (
     };
   if (method === "GET" && path === "/api/experimental/job")
     return { type: "job.list", input: query };
+  const cancelJob = /^\/api\/experimental\/job\/([^/]+)\/cancel$/.exec(path);
+  if (method === "POST" && cancelJob !== null)
+    return { type: "job.cancel", input: { id: decodeURIComponent(cancelJob[1]!) } };
   const shell = /^\/api\/shell(?:\/([^/]+)(\/output)?)?$/.exec(path);
   if (shell !== null) {
     const input = { ...(shell[1] === undefined ? {} : { id: shell[1] }), ...query };
@@ -80,6 +83,11 @@ const operationOf = (
   if (method === "POST" && path === "/api/session") return { type: "session.create", input: body };
   if (method === "GET" && path === "/api/session/active") return { type: "session.active" };
   if (method === "GET" && path === "/api/command") return { type: "command.list", input: query };
+  if (method === "GET" && path === "/api/mcp") return { type: "mcp.list", input: query };
+  const connectMcp = /^\/api\/experimental\/mcp\/([^/]+)\/connect$/.exec(path);
+  if (method === "POST" && connectMcp !== null) {
+    return { type: "mcp.connect", input: { server: connectMcp[1], ...query } };
+  }
   const mcp = /^\/api\/experimental\/mcp\/([^/]+)$/.exec(path);
   if (mcp !== null && method === "PUT") {
     return { type: "mcp.add", input: { server: mcp[1], ...query, ...(body as object) } };
@@ -108,6 +116,7 @@ const operationOf = (
     if (method === "DELETE" && rest === "") return { type: "session.remove", input };
     if (method === "PATCH" && rest === "") return { type: "session.update", input };
     if (method === "POST" && rest === "/prompt") return { type: "session.prompt", input };
+    if (method === "POST" && rest === "/background") return { type: "session.background", input };
     if (method === "POST" && rest === "/command") return { type: "session.command", input };
     if (method === "POST" && rest === "/compact") return { type: "session.compact", input };
     if (method === "POST" && rest === "/interrupt") return { type: "session.interrupt", input };
@@ -123,6 +132,7 @@ const operationOf = (
       return { type: "session.revert.commit", input };
     }
     if (method === "DELETE" && rest === "/revert") return { type: "session.revert.clear", input };
+    if (method === "GET" && rest === "/inbox") return { type: "session.inbox.list", input };
     const inbox = /^\/inbox\/([^/]+)$/.exec(rest);
     if (method === "DELETE" && inbox !== null) {
       const inboxID = decodeURIComponent(inbox[1] ?? "");
@@ -176,9 +186,13 @@ const replayHttpClient = (
           raw === undefined ? undefined : decodeJson(raw),
         );
         // HTTP streams and requests use separate connections; deliver prior recorded inbound data before matching requests.
-        if (operation.type !== "event.subscribe") await controller.untilInboundDelivered();
-        if (operation.type === "session.prompt") onPrompt?.(operation.input);
-        await controller.expectOutbound(operation);
+        if (operation.type === "session.prompt") {
+          await controller.untilInboundDelivered();
+          onPrompt?.(operation.input);
+        }
+        await controller.expectOutbound(operation, {
+          waitForInbound: operation.type !== "event.subscribe",
+        });
         if (operation.type === "event.subscribe") {
           controller.exited = false;
           const encoder = new TextEncoder();
@@ -256,6 +270,7 @@ export const replayServer = (
       url: BASE_URL,
       version: transcript.version,
       external: options?.external ?? false,
+      environment: {},
       ...(options?.external ? {} : { processExit: options?.processExit ?? Effect.never }),
     };
     const borrowers = options?.borrowers;
@@ -275,6 +290,7 @@ export const replayServer = (
             ),
       forget: Effect.void,
       closeIdle: Effect.void,
+      isRunning: Effect.succeed(true),
       connections: Stream.never,
     });
   });
@@ -379,7 +395,7 @@ export const openCode2ReplayAdapter = (
 
 export const OpenCode2OrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
   OpenCode2ReplayTranscript,
-  OpenCodeReplayTranscriptDecodeError
+  OpenCodeReplayTranscriptDecodeError | Effect.Error<ReturnType<typeof replayServer>>
 > = {
   driver: OPENCODE_PROVIDER,
   decodeTranscript: (transcript: ProviderReplayTranscript) =>

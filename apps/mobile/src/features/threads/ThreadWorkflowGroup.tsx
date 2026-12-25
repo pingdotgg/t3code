@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isActiveSubagentStatus,
@@ -7,7 +8,8 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
-import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages, select } from "gt-react-native";
@@ -47,6 +49,8 @@ export function ThreadWorkflowGroup(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: OrchestrationV2Subagent;
   readonly group: SubagentWorkflowGroup;
+  readonly selectedPhase?: string | null;
+  readonly onSelectPhase?: (phase: string | null) => void;
   readonly onOpen: (threadId: ThreadId) => void;
   readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;
   /** Renders a member's descendants, flattened parent-first, under the member's row. */
@@ -57,7 +61,13 @@ export function ThreadWorkflowGroup(props: {
   const m = useMessages();
   // Members run on the workflow's provider instance.
   const provider = useSubagentProvider(props.environmentId, props.subagent);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const isControlled = props.selectedPhase !== undefined;
+  const selected = isControlled ? props.selectedPhase : localSelected;
+  const setSelected = (next: string | null) => {
+    props.onSelectPhase?.(next);
+    if (!isControlled) setLocalSelected(next);
+  };
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
@@ -334,7 +344,10 @@ function useElapsedLabel(timing: ElapsedTiming): string | null {
     running && timing.startedAt ? Date.parse(timing.startedAt) : null,
   );
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const elapsedMs = deriveSubagentElapsedMs(timing, nowMs);
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
-  return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);
+  return running
+    ? formatLiveDuration(elapsedMs, messages, locale)
+    : formatDuration(elapsedMs, messages);
 }

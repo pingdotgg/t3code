@@ -273,12 +273,27 @@ it.each([
   ]);
 });
 
+it("joins soft line breaks when an insight appears only inside a code block", () => {
+  const text = "```text\n`★ Insight ─────`\n```\n\nWrapped\nprose.";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "`★ Insight ─────`\n",
+    "Wrapped prose.",
+  ]);
+});
+
 it("matches plain-text paragraph and line-break splitting across user and assistant messages", () => {
   expect(searchableMessageSegments({ role: "user", text: "", streaming: false })).toEqual([]);
   expect(
     searchableMessageSegments({
       role: "user",
       text: "\nFirst line\nSecond line\n\n\nNext paragraph: 10:30\n",
+      streaming: false,
+    }),
+  ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      text: "\r\nFirst line\r\nSecond line\r\n\r\n\r\nNext paragraph: 10:30\r\n",
       streaming: false,
     }),
   ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
@@ -308,6 +323,71 @@ it("matches plain-text paragraph and line-break splitting across user and assist
     }),
   ).toEqual(["First", "Second", "Item"]);
 });
+
+it.each([
+  ["Read `x` then\n`y_z` too", ["Read x then", " y_z too"], ["Read x then y_z too"]],
+  ["Use `a``b` here", ["Use a``b here"], ["Use a``b here"]],
+  ["`a`_b_`c`", ["abc"], ["abc"]],
+])("renders identifiers and code spans in %j as chat shows them", (text, user, assistant) => {
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+    assistant,
+  );
+});
+
+it.each([
+  [
+    "[info] build [ok]\n[warn] slow",
+    ["[info] build [ok]", " [warn] slow"],
+    ["[info] build [ok] [warn] slow"],
+  ],
+  ["See [docs](x) now", ["See docs now"], ["See docs now"]],
+  ["See [docs] now\n\n[docs]: x", ["See docs now"], ["See docs now"]],
+  ['Try :codex-followup[Run]{prompt="retry"}', ["Try Run"], ["Try Run"]],
+])(
+  "keeps literal brackets in %j and still parses links and directives",
+  (text, user, assistant) => {
+    expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+    expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+      assistant,
+    );
+  },
+);
+
+it.each([
+  ["+12 ms\n-3 ms", ["+12 ms", " -3 ms"], ["+12 ms -3 ms"]],
+  ["- 1 item\n+ 2 item", ["1 item", "2 item"], ["1 item", "2 item"]],
+  ["-1\n---", ["-1"], ["-1"]],
+  ["Total\n-\n5", ["Total", "5"], ["Total", "5"]],
+])(
+  "keeps signed numbers in %j as text and still parses list and heading markers",
+  (text, user, assistant) => {
+    expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+    expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+      assistant,
+    );
+  },
+);
+
+it.each([
+  [
+    "err: a -> b\nwarn: c | d && e",
+    ["err: a -> b", " warn: c | d && e"],
+    ["err: a -> b warn: c | d && e"],
+  ],
+  ["a|b\n-|-\n1|2", ["a", "b", "1", "2"], ["a", "b", "1", "2"]],
+  ["a | b\n| --- | --- |\n| 1 | 2 |", ["a", "b", "1", "2"], ["a", "b", "1", "2"]],
+  ["a\n> quote", ["a", "quote"], ["a", "quote"]],
+  ["a &amp; b", ["a & b"], ["a & b"]],
+])(
+  "keeps shell operators in %j as text and still parses tables, quotes and entities",
+  (text, user, assistant) => {
+    expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+    expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+      assistant,
+    );
+  },
+);
 
 it("skips the hidden delimiter row of a one-column table without pipes", () => {
   expect(

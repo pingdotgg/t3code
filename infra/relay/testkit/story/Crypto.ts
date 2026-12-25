@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Test key generation (Ed25519/P-256/RSA) needs Node crypto.
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   RelayAgentActivityState,
   RelayEnvironmentLinkScope,
@@ -246,6 +246,7 @@ export const signHostCreateProof = (input: {
   readonly host: TestHostIdentity;
   readonly nowSeconds: number;
   readonly address: string;
+  readonly hostName?: string;
   readonly managedTunnelsEnabled?: boolean;
 }) =>
   input.host.signJwt(
@@ -261,7 +262,12 @@ export const signHostCreateProof = (input: {
       action: "create",
       address: input.address,
       managedTunnelsEnabled: input.managedTunnelsEnabled ?? true,
-      reported: { hostName: "build-box", platform: "linux", arch: "x64", version: "1.0.0" },
+      reported: {
+        hostName: input.hostName ?? "build-box",
+        platform: "linux",
+        arch: "x64",
+        version: "1.0.0",
+      },
     },
     { typ: RELAY_HOST_REQUEST_TYP },
   );
@@ -334,7 +340,7 @@ export const makeActivityState = (
 export const signActivityPublishProof = (input: {
   readonly host: TestHostIdentity;
   readonly threadId: string;
-  readonly state: RelayAgentActivityState;
+  readonly state: RelayAgentActivityState | null;
   readonly nowSeconds: number;
   readonly jti?: string;
 }) =>

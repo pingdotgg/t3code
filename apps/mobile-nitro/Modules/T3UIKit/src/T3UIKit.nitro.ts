@@ -188,8 +188,17 @@ export declare class T3UIKit extends HybridObject {
     toastMessage: string,
   ): Promise<void>;
 
-  /** An alert with a text field; resolves the text, or undefined when cancelled. */
-  prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
+  /**
+   * An alert with a text field; resolves the text, or undefined when cancelled. An empty `message`
+   * or `placeholder` shows none.
+   */
+  prompt(
+    title: string,
+    message: string,
+    placeholder: string,
+    initialValue: string,
+    confirmTitle: string,
+  ): Promise<string | undefined>;
 
   /**
    * An alert of secret fields that stay out of autofill, suggestions and password saving; its
@@ -249,7 +258,8 @@ export declare class T3UIKit extends HybridObject {
 
   /**
    * Copies `file://` URLs (pasted or dropped images) into the cache like the photo picker's picks,
-   * fitting images to the options; the originals are left alone.
+   * fitting images to the options; the originals are left alone. A document the iOS composer
+   * staged for a paste is moved instead, and keeps its staged `<uuid>-<name>` as its name.
    */
   importAttachmentFiles(
     fileURLs: string[],
@@ -348,10 +358,17 @@ export declare class T3UIKit extends HybridObject {
   hideVoicePill(): void;
 
   /**
-   * Syncs the native chrome palette. Android also switches its bottom navigation style; iOS takes
-   * only the TextInput colors.
+   * Syncs the native chrome palette from a JSON config. Android also takes the navigation colors
+   * and connection state; iOS takes only the TextInput colors.
    */
   setAndroidNavigationStyle(style: string): void;
+
+  /**
+   * How far, in points/dp, above the window's bottom edge the app's tab bar ends where it sits
+   * beside content rather than below it: the iPhone Duo's rail, or an Android split's sidebar.
+   * Bottom chrome beside it lines up with it. Undefined while no bar sits beside content.
+   */
+  bottomBarLine(): number | undefined;
 
   /**
    * iOS hardware/chrome posture: `"phone"`, `"pad"`, `"duo-folded"`, `"duo-unfolded-portrait"`,

@@ -359,6 +359,14 @@ describe("promptStashStore", () => {
         await stopped;
         expect(seenByB("rejected-image")?.unreadableImageNames).toHaveLength(1);
         expect(tabA.store.getState().entries[0]?.attachments).toEqual(finalized);
+        // Tab B's orphan-cleared view stays in memory and must not overwrite storage.
+        tabB.store.getState().stashEntry(makeEntry({ id: "tab-b-after-reject" }));
+        const storedAfterTabB = (
+          JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string).state
+            .entries as PromptStashEntry[]
+        ).find((entry) => entry.id === "rejected-image");
+        expect(storedAfterTabB?.pendingImageCount).toBe(1);
+        expect(storedAfterTabB?.unreadableImageNames ?? []).toEqual([]);
 
         // A tab opened while another is saving reads the entry as saving too.
         stashPendingInA("opened-mid-save");

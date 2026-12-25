@@ -1,4 +1,5 @@
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -6,7 +7,8 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { FetchHttpClient, type HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -18,7 +20,9 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { vi } from "vite-plus/test";
 
 export class ClientStoryStepError extends Schema.TaggedError<ClientStoryStepError>()(
@@ -53,6 +57,7 @@ import { EnvironmentQueryStore } from "../../src/state/queryPersistence.ts";
 import * as ShellSnapshotLoader from "../../src/state/shellSnapshotHttp.ts";
 import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
 import * as ThreadSnapshotLoader from "../../src/state/threadSnapshotHttp.ts";
+import * as ClientState from "../../src/state/clientState.ts";
 import {
   FakeWebSocket,
   makeFakeHost,
@@ -115,7 +120,11 @@ export type StoryRuntimeServices =
   | ThreadHistoryController.ThreadHistoryController
   | PullRequestDiffLoader.PullRequestDiffLoader
   | PullRequestRoutingPermissions
-  | SecureRandom.SecureRandom;
+  | SecureRandom.SecureRandom
+  | ClientStateServices;
+
+// The sync engines each app builds over its connections.
+type ClientStateServices = Layer.Success<ReturnType<typeof ClientState.layer>>;
 
 export interface ClientStoryState {
   readonly hosts: Map<EnvironmentId, FakeHost>;
@@ -323,15 +332,19 @@ const runStory = Effect.fn("ClientStory.run")(function* (
       layerDeterministicRandom,
       ...(options.extraLayer === undefined ? [] : [options.extraLayer]),
     );
-    const fullLayer = Layer.mergeAll(
-      ShellSnapshotLoader.layer,
-      BoundedThreadSnapshotHttp.layer,
-      ThreadHistoryController.layer,
-      PullRequestDiffLoader.layer,
-      SecureRandom.layerWebCrypto,
-    ).pipe(
+    const fullLayer = ClientState.layer().pipe(
       Layer.provideMerge(
-        ConnectionLayer.layerWithOptions(connectionOptions).pipe(Layer.provideMerge(baseDeps)),
+        Layer.mergeAll(
+          ShellSnapshotLoader.layer,
+          BoundedThreadSnapshotHttp.layer,
+          ThreadHistoryController.layer,
+          PullRequestDiffLoader.layer,
+          SecureRandom.layerWebCrypto,
+        ).pipe(
+          Layer.provideMerge(
+            ConnectionLayer.layerWithOptions(connectionOptions).pipe(Layer.provideMerge(baseDeps)),
+          ),
+        ),
       ),
     );
     const ctx = yield* Layer.buildWithScope(fullLayer, nextScope).pipe(
@@ -645,7 +658,7 @@ export const createHostStore = <T>(label: string, create: () => Effect.Effect<T>
 
 export const makeAtomRuntime = <R = never>(
   state: ClientStoryState,
-  extraLayer?: Layer.Layer<R>,
+  extraLayer?: Layer.Layer<R, never, StoryRuntimeServices>,
 ): Effect.Effect<Atom.AtomRuntime<StoryRuntimeServices | R, never>> =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
@@ -656,7 +669,7 @@ export const makeAtomRuntime = <R = never>(
       Layer.succeed(Scheduler.Scheduler, scheduler),
     );
     return Atom.runtime(
-      extraLayer === undefined ? base : Layer.mergeAll(base, extraLayer),
+      extraLayer === undefined ? base : extraLayer.pipe(Layer.provideMerge(base)),
     ) as Atom.AtomRuntime<StoryRuntimeServices | R, never>;
   });
 
@@ -765,8 +778,13 @@ export const recordRpcStream = <Item = unknown>(
     };
   });
 
-export const useFakePollingTimers = (): Effect.Effect<void, never, Scope.Scope> =>
+/** `withDate` also moves `Date.now`, which decides when a cached query answer is stale. */
+export const useFakePollingTimers = (withDate = false): Effect.Effect<void, never, Scope.Scope> =>
   Effect.acquireRelease(
-    Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+    Effect.sync(() =>
+      vi.useFakeTimers({
+        toFake: withDate ? ["setTimeout", "clearTimeout", "Date"] : ["setTimeout", "clearTimeout"],
+      }),
+    ),
     () => Effect.sync(() => vi.useRealTimers()),
   ).pipe(Effect.asVoid);

@@ -12,8 +12,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -35,6 +37,7 @@ const EXPORT_WORKSPACES = [
   "packages/provider-pi",
   "packages/provider-muse",
   "packages/provider-opencode",
+  "packages/provider-copilot",
   "packages/provider-cursor",
   "packages/provider-fx",
   "packages/provider-kiro",
@@ -46,6 +49,7 @@ const EXPORT_WORKSPACES = [
   "packages/source-control-definitions",
   "packages/source-control-azure-devops",
   "packages/source-control-bitbucket",
+  "packages/source-control-bitbucket-data-center",
   "packages/source-control-forgejo",
   "packages/source-control-gitcafe",
   "packages/source-control-github",
