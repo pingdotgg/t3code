@@ -30,4 +30,4 @@ Run the [Kiro CLI](https://kiro.dev/docs/cli/) (V3 engine) in T3 Code with your 
 
 ## Limitations
 
-Kiro can't write T3 Code's titles, commit messages, PR descriptions, or branch names. T3 Code uses another ready provider for those.
+- **Not supported**: T3 Code text generation (titles, commit messages, PR descriptions, branch names). Pick another provider for those in **Settings → Threads → Text generation model**.

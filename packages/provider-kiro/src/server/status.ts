@@ -87,7 +87,6 @@ const snapshot = (
     slashCommands: [COMPACT_SLASH_COMMAND],
     probe,
   }),
-  // The driver has no text generation; the server falls back to a provider that does.
   supportsTextGeneration: false,
 });
 
