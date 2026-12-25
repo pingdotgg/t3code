@@ -19,6 +19,7 @@ import androidx.media3.ui.PlayerView
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
+import com.margelo.nitro.renderer.ListScrollActivity
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
@@ -86,6 +87,7 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
         controllerShowTimeoutMs = CONTROLS_TIMEOUT_MS
       }
   private var player: ExoPlayer? = null
+  private var attached = false
   private var url = ""
   private var playWhenReady = false
   private var positionMs = 0L
@@ -118,7 +120,7 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
     this.url = url
     playWhenReady = autoplay
     positionMs = 0L
-    if (isAttachedToWindow) open()
+    if (attached) open()
   }
 
   fun setPlaying(playing: Boolean) {
@@ -129,13 +131,19 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    open()
+    attached = true
+    if (playWhenReady) open() else ListScrollActivity.whenIdle(::settle)
   }
 
   override fun onDetachedFromWindow() {
-    release()
+    attached = false
+    setPlaying(false)
+    ListScrollActivity.whenIdle(::settle)
     super.onDetachedFromWindow()
   }
+
+  /** Building and releasing a player block the main thread, so a scrolling list does neither. */
+  private fun settle() = if (attached) open() else release()
 
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(visibility)
@@ -149,7 +157,15 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
     applyAudio(next)
     applyLoop(next)
     next.addListener(this)
-    next.setMediaItem(MediaItem.fromUri(url), positionMs)
+    try {
+      next.setMediaItem(MediaItem.fromUri(url), positionMs)
+    } catch (_: RuntimeException) {
+      // Media3 throws here for a streaming format it has no module for, such as DASH.
+      release()
+      // Posted: on first mount, React attaches the error listener after this view.
+      post { reportError(PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) }
+      return
+    }
     // A url that resolves while the app is hidden must not start playing there.
     next.playWhenReady = playWhenReady && windowVisibility == View.VISIBLE
     next.prepare()
@@ -187,8 +203,10 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
     playerView.keepScreenOn = isPlaying
   }
 
-  override fun onPlayerError(error: PlaybackException) {
-    onError?.callAndForget("Could not play video (${error.errorCodeName}).")
+  override fun onPlayerError(error: PlaybackException) = reportError(error.errorCode)
+
+  private fun reportError(code: Int) {
+    onError?.callAndForget("Could not play video (${PlaybackException.getErrorCodeName(code)}).")
   }
 
   private fun reportReady() {
