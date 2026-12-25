@@ -1240,6 +1240,7 @@ function providerGoalFromCodex(goal: CodexThreadGoal): OrchestrationV2ProviderGo
   return {
     objective,
     status: CODEX_GOAL_STATUSES[goal.status],
+    startedAt: DateTime.formatIso(DateTime.makeUnsafe(goal.createdAt * 1_000)),
     tokensUsed: Math.max(0, goal.tokensUsed),
     tokenBudget: goal.tokenBudget ?? null,
     timeUsedSeconds: Math.max(0, goal.timeUsedSeconds),
@@ -8367,7 +8368,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 completedTurn: input.goalHoldTurn,
                 next: yield* Deferred.make<ActiveCodexTurnContext | undefined>(),
               });
-              // A continuation turn would only report that the delegated task is still running.
+              // A continuation turn would only report that the awaited work is still running.
               const claimed = waitsForWake ? claimGoalHold(nativeThreadId, event) : undefined;
               if (claimed !== undefined) {
                 yield* pauseClaimedGoal(nativeThreadId, claimed, true).pipe(Effect.forkIn(scope));
@@ -8796,6 +8797,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   continuationRequests !== undefined &&
                   parent.subagent === null &&
                   (input.status === "completed" || input.status === "failed") &&
+                  !(yield* Ref.get(interruptingNativeTurns)).has(input.nativeTurnId) &&
                   !(yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(parent.nativeTurnId) &&
                   (parentNativeThreadId == null || !turnContinuations.has(parentNativeThreadId)) &&
                   ![...(yield* Ref.get(activeTurns)).values()].some(
@@ -10839,17 +10841,36 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       (candidate) => candidate.providerThread.id === turnInput.providerThread.id,
                     )
                   : undefined);
+              // Finished root turns that still have subagents running, or commands those left behind.
+              const outlivedRoots = new Set(
+                requestedInput.requestRuntimeRestart === true
+                  ? [...activeTurnContexts, ...settledTurnContexts]
+                      .filter((context) =>
+                        isSubagentOfProviderThread(context, requestedInput.providerThread.id),
+                      )
+                      .map((context) => rootCodexTurn(context).owner)
+                      .filter((owner) => !activeTurnContexts.includes(owner))
+                  : [],
+              );
+              const outlivedItsRoot = (context: ActiveCodexTurnContext) =>
+                isSubagentOfProviderThread(context, requestedInput.providerThread.id) &&
+                outlivedRoots.has(rootCodexTurn(context).owner);
+              // These have no active root turn to confirm Stop for them.
+              const outlivingSubagents = activeTurnContexts.filter(outlivedItsRoot);
               const lineageRoots = Array.from(
                 new Set([
                   ...(activeTurn === undefined ? [] : [activeTurn]),
                   ...(startingRetry === undefined ? [] : [startingRetry.context]),
                   ...goalTurns,
+                  ...outlivingSubagents,
                 ]),
               );
               const inLineage = (context: ActiveCodexTurnContext) =>
                 lineageRoots.some(
                   (root) => context === root || isDescendantCodexTurn(context, root),
-                );
+                ) ||
+                // Not the whole thread: late cleanup must spare subagents of turns started after Stop.
+                outlivedItsRoot(context);
               const interruptTargetContexts = [
                 ...(activeTurn === undefined ? [] : [activeTurn]),
                 ...activeTurnContexts.filter(
@@ -11253,7 +11274,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   );
                   // A rejected delayed interrupt can outlive its caller. The native turn
                   // still needs to confirm completion, just as for a repeated Stop.
-                  return Cause.hasInterruptsOnly(exit.cause) || joinedPendingStop || waitingForStart
+                  return Cause.hasInterruptsOnly(exit.cause) ||
+                    joinedPendingStop ||
+                    waitingForStart ||
+                    outlivingSubagents.length > 0
                     ? Effect.flatMap(deferToActiveRoots, (deferred) =>
                         deferred ? Effect.void : abandon,
                       )
