@@ -2322,6 +2322,34 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps the reset time when an ACP agent rejects a prompt for exceeding quota", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: "test-agent",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            Effect.fail(
+              acpRequestError({
+                code: -32003,
+                message: "Weekly limit reached",
+                data: { resetsAt: "2026-10-09T09:00:00Z" },
+              }),
+            ),
+        },
+      });
+      const { terminal } = yield* reg.thread.turn("test prompt");
+      assert.equal(terminal.status, "failed");
+      assert.deepEqual(terminal.failure, {
+        class: "usage_limit",
+        code: "-32003",
+        message: "Weekly limit reached",
+        retryable: null,
+        resetAt: "2026-10-09T09:00:00.000Z",
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     {
       failure: "a lost session reported in the message",

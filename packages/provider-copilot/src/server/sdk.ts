@@ -26,6 +26,14 @@ type SdkRpc = SdkClient["rpc"];
 
 type SdkAgents = Awaited<ReturnType<SdkRpc["agents"]["discover"]>>["agents"];
 
+type SdkSignIn = SdkRpc["account"]["authenticate"];
+type SdkSignInRequest = Parameters<SdkSignIn["begin"]>[0];
+export type CopilotSignInRequest = Extract<
+  SdkSignInRequest,
+  { readonly kind: "gitHub" | "gitHubEnterpriseCloud" }
+>;
+export type CopilotSignInStep = Awaited<ReturnType<SdkSignIn["advance"]>>;
+
 export type CopilotEvent = CopilotSdkModule.SessionEvent;
 export type CopilotEventOf<Type extends CopilotEvent["type"]> = Extract<
   CopilotEvent,
@@ -168,7 +176,17 @@ export interface CopilotClientHandle {
   readonly auth: () => Promise<{
     readonly isAuthenticated: boolean;
     readonly login?: string | undefined;
+    /** Where the login comes from: `user` is one Copilot saved itself. */
+    readonly authType?: Awaited<ReturnType<SdkClient["getAuthStatus"]>>["authType"];
   }>;
+  readonly beginSignIn: (request: CopilotSignInRequest) => Promise<string>;
+  /** Waits for the user once their page or code is out. `allowPlaintext` answers only that step. */
+  readonly advanceSignIn: (flowId: string, allowPlaintext?: boolean) => Promise<CopilotSignInStep>;
+  readonly cancelSignIn: (flowId: string) => Promise<void>;
+  /** Makes a saved account the one new runtimes use; signing in alone keeps the previous one. */
+  readonly useAccount: (accountId: string) => Promise<void>;
+  /** Removes the login Copilot saved. It refuses one that belongs to `gh` or a token. */
+  readonly signOut: () => Promise<void>;
   readonly account: () => Promise<{
     readonly plan: string | undefined;
     readonly quotaReset: string | undefined;
@@ -228,7 +246,7 @@ export function copilotFailureMessage({ reason, operation }: CopilotSdkError): s
     case "unsupported_version":
       return "This GitHub Copilot CLI version is not compatible with T3 Code. Run `copilot update`, then try again.";
     case "not_signed_in":
-      return "GitHub Copilot is not signed in. Run `copilot login` in a terminal, then try again.";
+      return "GitHub Copilot is not signed in. Sign in from Settings > Providers, then try again.";
     case "session_missing":
       return "GitHub Copilot no longer has this conversation.";
     case "request_failed":
@@ -311,14 +329,18 @@ const resolveCopilotExecutable = Effect.fn("CopilotSdk.resolveExecutable")(funct
   return yield* new CopilotSdkError({ operation: "resolve", reason: "not_installed" });
 });
 
+const GITHUB_TOKEN = /^(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)$/iu;
+
+/** Whether an instance's environment brings its own token, which Copilot puts before any login. */
+export const hasGitHubToken = (environment: NodeJS.ProcessEnv): boolean =>
+  Object.entries(environment).some(([name, value]) => GITHUB_TOKEN.test(name) && value?.trim());
+
 export const copilotInstanceEnvironment = Effect.fn("CopilotSdk.instanceEnvironment")(function* (
   environment: ProviderInstanceEnvironment | undefined,
 ) {
   // A token inherited from the server would override the CLI login on every instance.
   const baseEnv = Object.fromEntries(
-    Object.entries(yield* HostProcess.Environment).filter(
-      ([name]) => !/^(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN)$/iu.test(name),
-    ),
+    Object.entries(yield* HostProcess.Environment).filter(([name]) => !GITHUB_TOKEN.test(name)),
   );
   return yield* mergeProviderInstanceEnvironment(environment, baseEnv);
 });
@@ -508,6 +530,27 @@ function sessionHandle(
   };
 }
 
+/** For helpers that need only their prompt: no tools, and nothing from the user's setup. */
+export const COPILOT_ISOLATED_SESSION: CopilotSessionOptions = {
+  enableConfigDiscovery: false,
+  tools: { availableTools: [] },
+  mcp: { disabledServers: ["github-mcp-server"] },
+  skills: { enabled: false },
+  hooks: { enableRepositoryHooks: false },
+  instructions: { skipCustomInstructions: true },
+  state: {
+    memory: { enabled: false },
+    infiniteSessions: { enabled: false },
+    skipEmbeddingRetrieval: true,
+    enableCrossSessionStore: false,
+  },
+  systemMessage: {
+    mode: "replace",
+    content:
+      "You write short pieces of text for a coding app. Reply with only what the request asks for.",
+  },
+};
+
 /** Without this flag the runtime ignores the rules a company sets for its Copilot users. */
 const underCompanyPolicy = <Options extends CopilotSessionOptions>(options: Options) => ({
   ...options,
@@ -591,7 +634,33 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     version: async () => (await client.getStatus()).version,
     auth: async () => {
       const auth = await client.getAuthStatus();
-      return { isAuthenticated: auth.isAuthenticated, login: auth.login };
+      return {
+        isAuthenticated: auth.isAuthenticated,
+        login: auth.login,
+        authType: auth.authType,
+      };
+    },
+    beginSignIn: async (request) => (await client.rpc.account.authenticate.begin(request)).flowId,
+    advanceSignIn: (flowId, allowPlaintext) =>
+      client.rpc.account.authenticate.advance({
+        flowId,
+        ...(allowPlaintext === undefined ? {} : { allowPlaintext }),
+      }),
+    cancelSignIn: async (flowId) => {
+      await client.rpc.account.authenticate.cancel({ flowId });
+    },
+    useAccount: async (accountId) => {
+      // Only a session can select an account, and Copilot remembers the choice.
+      const session = await client.createSession(COPILOT_ISOLATED_SESSION);
+      try {
+        await session.rpc.account.setActive({ accountId });
+      } finally {
+        await session.disconnect();
+        await client.deleteSession(session.sessionId);
+      }
+    },
+    signOut: async () => {
+      await client.rpc.account.logoutCurrent();
     },
     account: async () => {
       const { authInfo } = await client.rpc.account.getCurrentAuth();
