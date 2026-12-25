@@ -2,7 +2,7 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useMemo } from "react";
 
-import { useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { useImageAssetUrlState, useRefreshAssetUrl, useVideoPlaybackUrl } from "../../state/assets";
 import {
   isAbsolutePath,
   isAudioPreviewFile,
@@ -44,5 +44,6 @@ export function useWorkspaceFileAssetUrlState(props: {
   // An open file stays on screen through a dropped connection.
   const state = useImageAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);
-  return { ...state, resource, refresh };
+  const resolveVideoUrl = useVideoPlaybackUrl(props.environmentId, resource, state);
+  return { ...state, resource, refresh, resolveVideoUrl };
 }

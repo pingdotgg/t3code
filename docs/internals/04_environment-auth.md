@@ -174,3 +174,14 @@ also serves the files that page loads (styles, scripts, images, media, fonts and
 the page's own folder and the folders below it. It serves no hidden file, and no file that a link
 in that folder points to outside it. Because `filesystem:read` is checked only at mint time, an
 issued URL remains valid until it expires even if the session or grant is revoked.
+
+A video's URL comes with a second one for playing it on another device. It serves a smaller copy
+that the host's ffmpeg makes
+([`VideoRenditions.ts`](../../apps/server/src/assets/VideoRenditions.ts)): AV1 for clients that say
+they play it, H.264 for the rest. The URL is pinned to the format and the file's revision instead
+of its identity: an edited video needs a new URL, so its bytes can be cached and a seek can never
+mix two versions. Its expiry is rounded up to the clock hour to keep the URL the same for that
+long, so it can outlive a revoked session by up to two hours instead of one. Saving, sharing and
+clients on the host's own machine use the original. Keep the copy a complete MP4 at a plain URL.
+HLS or Media Source playback would remove the browser's own Download control, and a file still
+being written reports the wrong duration.

@@ -21,6 +21,7 @@ import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon"
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import { VIDEO_SAVE_ORIGINAL_PARAM } from "@t3tools/shared/video";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -47,6 +48,7 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
+import * as VideoRenditions from "./VideoRenditions.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -208,6 +210,26 @@ const layerNoRepositoryIdentities = Layer.succeed(
   }),
 );
 
+/** Stands in for ffmpeg: a video's copy is whatever lies beside it as `<path>.copy`. */
+const layerVideoRenditions = Layer.effect(
+  VideoRenditions.VideoRenditions,
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const open = Effect.fnUntraced(function* (source: VideoRenditions.VideoRenditionRequest) {
+      const path = `${source.path}.copy`;
+      const exists = yield* fileSystem.exists(path).pipe(Effect.orDie);
+      return exists ? { path, etag: '"copy"' } : null;
+    });
+    return VideoRenditions.VideoRenditions.of({
+      open,
+      status: (source) => Effect.map(open(source), (copy) => (copy ? "ready" : "unknown")),
+      prepare: (source) => Effect.map(open(source), (copy) => (copy ? "ready" : "preparing")),
+      formatsInUse: Effect.succeed([]),
+      prepareAhead: () => Effect.void,
+    });
+  }),
+);
+
 const layerTest = Layer.mergeAll(
   TestClock.layer(),
   NodeHttpPlatform.layer,
@@ -224,6 +246,7 @@ const layerTest = Layer.mergeAll(
     Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
   ),
   WorkspacePreviewRevisions.layer,
+  layerVideoRenditions,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) => {
@@ -2034,6 +2057,76 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         expect(yield* Effect.promise(() => unchanged.text())).toBe("");
       }),
     ),
+  );
+
+  it.effect("streams a video's smaller copy and downloads its original", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const shared = yield* Layer.build(
+          Layer.mergeAll(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+        );
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-video-playback-" }),
+        );
+        const video = path.join(root, "demo.webm");
+        yield* fs.writeFileString(video, "original");
+        const issue = issueAssetUrl({
+          resource: { _tag: "media-file", threadId: ThreadId.make("thread-video"), path: video },
+        }).pipe(Effect.provide(shared));
+        const issued = yield* issue;
+        expect(issued.playbackReady).toBe(false);
+        const playbackUrl = `http://localhost${issued.playbackRelativeUrl}`;
+
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          { disableLogger: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const send = Effect.fnUntraced(function* (url: string, init?: RequestInit) {
+          const response = yield* Effect.promise(() => handler(new Request(url, init)));
+          const body = yield* Effect.promise(() => response.text());
+          return { status: response.status, headers: response.headers, body };
+        });
+
+        expect((yield* send(playbackUrl, { method: "HEAD" })).status).toBe(202);
+        expect((yield* send(playbackUrl)).status).toBe(404);
+        yield* fs.writeFileString(`${video}.copy`, "small");
+        expect((yield* send(playbackUrl, { method: "HEAD" })).status).toBe(200);
+        expect((yield* issue).playbackReady).toBe(true);
+
+        // A browser sends the validator back with every seek; ignoring it resends the whole file.
+        const seek = yield* send(playbackUrl, {
+          headers: { range: "bytes=2-", "if-range": '"copy"' },
+        });
+        expect(seek).toMatchObject({ status: 206, body: "all" });
+        expect(seek.headers.get("content-type")).toBe("video/mp4");
+        expect(seek.headers.get("vary")).toContain("Accept");
+        expect(seek.headers.get("cache-control")).toMatch(/^private, max-age=[1-9]\d+, immutable$/);
+        const stale = yield* send(playbackUrl, {
+          headers: { range: "bytes=2-", "if-range": '"other"' },
+        });
+        expect(stale).toMatchObject({ status: 200, body: "small" });
+        // Android's player also starts without a range.
+        expect((yield* send(playbackUrl)).body).toBe("small");
+
+        const saveUrl = `${playbackUrl}?${VIDEO_SAVE_ORIGINAL_PARAM}`;
+        expect((yield* send(saveUrl, { headers: { range: "bytes=0-" } })).body).toBe("small");
+        const saved = yield* send(saveUrl);
+        expect(saved.body).toBe("original");
+        expect(saved.headers.get("content-disposition")).toBe('attachment; filename="demo.webm"');
+        expect(saved.headers.get("cache-control")).toBe("private, no-store");
+        // Resuming would continue the original with bytes of the copy.
+        expect(saved.headers.get("accept-ranges")).toBe("none");
+
+        yield* fs.writeFileString(video, "edited original");
+        expect((yield* send(playbackUrl, { method: "HEAD" })).status).toBe(404);
+        expect((yield* send(playbackUrl)).status).toBe(404);
+        expect((yield* issue).playbackRelativeUrl).not.toBe(issued.playbackRelativeUrl);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(

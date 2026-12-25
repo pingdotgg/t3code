@@ -116,6 +116,8 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
   return (
     <MediaVideoPlayer
       src={src}
+      playback={assetUrl._tag === "Success" ? assetUrl.playback : undefined}
+      revision={assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined}
       label={item.name}
       sourceFailed={assetUrl._tag === "Failure"}
       originalUrl={item.originalUrl}

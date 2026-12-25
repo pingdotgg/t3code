@@ -28,6 +28,12 @@ const localMediaEnvironment = Atom.make((get) => {
 export const assetEnvironment = createAssetEnvironmentAtoms(
   connectionAtomRuntime,
   localMediaEnvironment,
+  {
+    acceptsAv1:
+      typeof document !== "undefined" &&
+      document.createElement("video").canPlayType('video/mp4; codecs="av01.0.08M.08, opus"') ===
+        "probably",
+  },
 );
 
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({

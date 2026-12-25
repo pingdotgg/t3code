@@ -75,6 +75,10 @@ In the desktop app, open **Settings → Environments → Add environment → SSH
 - Revoke unused SSH sessions in **Settings → Sharing & access** or `t3 auth session revoke <id>`.
 - If you open the T3 Code app on the host itself while a server started over SSH uses the host's default T3 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer T3 Code version is left running, and the app explains how to stop it.
 
+## Videos on a remote environment
+
+With [FFmpeg](https://ffmpeg.org/download.html) on the host's `PATH`, videos you open from another device play from a smaller copy, so they start sooner and buffer less. Downloading still saves the original. If you install FFmpeg later, restart T3 Code on the host.
+
 ## Browser on a remote environment
 
 Browser tabs belong to the host environment so you and your agents share them from any device.

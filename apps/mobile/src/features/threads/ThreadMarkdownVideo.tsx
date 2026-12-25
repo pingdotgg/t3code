@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
 import { createContext, useContext } from "react";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
-import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
+import { useAssetUrlState, useVideoPlaybackUrl } from "../../state/assets";
 import {
   mediaVideoPreviewUri,
   mediaVideoThumbnailKey,
@@ -29,18 +29,22 @@ export function ThreadMarkdownVideo(props: {
     "environmentId" in source ? source.environmentId : null,
     "resource" in source ? source.resource : null,
   );
-  const refreshAssetUrl = useRefreshAssetUrl(
+  const resolvePlaybackUrl = useVideoPlaybackUrl(
     "environmentId" in source ? source.environmentId : null,
     "resource" in source ? source.resource : null,
+    visible ? asset : null,
   );
-  const uri = mediaVideoPreviewUri(source, asset._tag === "Success" ? asset.url : null);
+  // The poster comes from the smaller copy too, when there is one.
+  const url =
+    asset._tag === "Success" ? (asset.playback?.ready ? asset.playback.url : asset.url) : null;
+  const uri = mediaVideoPreviewUri(source, url);
   return (
     <MediaVideoPlayer
       key={thumbnailKey}
       uri={uri}
       resolvePlaybackUri={
         "resource" in source
-          ? async () => mediaVideoPreviewUri(source, await refreshAssetUrl())
+          ? async () => mediaVideoPreviewUri(source, await resolvePlaybackUrl())
           : undefined
       }
       name={source.name}

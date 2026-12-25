@@ -83,6 +83,8 @@ export type AssetResource = typeof AssetResource.Type;
 
 export const AssetCreateUrlInput = Schema.Struct({
   resource: AssetResource,
+  /** The client plays AV1 video with Opus sound, which makes a video's smaller copy smaller still. */
+  acceptsAv1: Schema.optionalKey(Schema.Boolean),
 });
 export type AssetCreateUrlInput = typeof AssetCreateUrlInput.Type;
 
@@ -92,12 +94,21 @@ export const AssetImageDimensions = Schema.Struct({
 });
 export type AssetImageDimensions = typeof AssetImageDimensions.Type;
 
+// The signed token carries the workspace root and path, base64-encoded.
+const AssetRelativeUrl = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(16_384),
+  Schema.isPattern(/^\/api\/assets\/(?!\.{1,2}\/)[\w.-]+\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s]+$/u),
+);
+
 export const AssetCreateUrlResult = Schema.Struct({
-  // The signed token carries the workspace root and path, base64-encoded.
-  relativeUrl: TrimmedNonEmptyString.check(
-    Schema.isMaxLength(16_384),
-    Schema.isPattern(/^\/api\/assets\/(?!\.{1,2}\/)[\w.-]+\/(?!(?:\.|%2[eE]){1,2}$)[^/\\?#\s]+$/u),
-  ),
+  relativeUrl: AssetRelativeUrl,
+  /**
+   * For a video: the smaller copy that streams well to another device. HEAD answers 200 once it
+   * can be played, 202 while it is being made and 404 when only `relativeUrl` will do.
+   */
+  playbackRelativeUrl: Schema.optionalKey(AssetRelativeUrl),
+  /** The copy at `playbackRelativeUrl` can be played now, so there is no need to ask with HEAD. */
+  playbackReady: Schema.optionalKey(Schema.Boolean),
   expiresAt: Schema.Number,
   sourcePath: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),

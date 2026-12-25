@@ -30,6 +30,7 @@ import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
 import { createEnvironmentQueryAtomFamily, createRuntimeCommand } from "./runtime.ts";
+import type { VideoPlayback } from "./videoPlayback.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
@@ -53,6 +54,8 @@ export type AssetUrlState =
   | {
       readonly _tag: "Success";
       readonly url: string;
+      /** For a video: the smaller copy the host has or can make. */
+      readonly playback?: VideoPlayback | undefined;
       readonly expiresAt: number;
       readonly sourcePath?: string;
       readonly imageDimensions?: AssetImageDimensions;
@@ -92,9 +95,13 @@ export function assetUrlStateFromResult(
   if (httpBaseUrl === null || result._tag !== "Success") return { _tag: "Loading" };
   const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   if (url === null) return { _tag: "Failure" };
+  const { playbackRelativeUrl, playbackReady = false } = result.value;
+  const playbackUrl =
+    playbackRelativeUrl === undefined ? null : resolveAssetUrl(httpBaseUrl, playbackRelativeUrl);
   return {
     _tag: "Success",
     url,
+    ...(playbackUrl !== null ? { playback: { url: playbackUrl, ready: playbackReady } } : {}),
     expiresAt: result.value.expiresAt,
     ...(result.value.sourcePath !== undefined ? { sourcePath: result.value.sourcePath } : {}),
     ...(result.value.imageDimensions !== undefined
@@ -282,8 +289,10 @@ export function createAssetEnvironmentAtoms<R, E>(
     readonly environmentId: EnvironmentId;
     readonly httpBaseUrl: string;
   } | null>,
+  mintOptions?: Omit<AssetCreateUrlInput, "resource">,
 ) {
-  const execute = Effect.fn("assets.createUrl")(function* (input: AssetCreateUrlInput) {
+  const execute = Effect.fn("assets.createUrl")(function* (target: AssetCreateUrlInput) {
+    const input = { ...target, ...mintOptions };
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const minter = yield* AssetUrlMinter.AssetUrlMinter;
     const result = yield* minter.mint(input).pipe(Effect.result);
@@ -309,7 +318,11 @@ export function createAssetEnvironmentAtoms<R, E>(
       return yield* error;
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     // Map the full cause so retry defects and interruption survive.
-    const asset = yield* registry
+    const {
+      playbackRelativeUrl: _url,
+      playbackReady: _ready,
+      ...asset
+    } = yield* registry
       .run(local.environmentId, minter.mint(input))
       .pipe(Effect.catchCause((cause) => Effect.failCause(Cause.map(cause, () => error))));
     return { ...asset, relativeUrl: new URL(asset.relativeUrl, local.httpBaseUrl).href };

@@ -63,11 +63,14 @@ import {
   HEADER_IMAGE_EXTENSIONS,
   mediaFileRevision,
   openMediaFile,
+  readFileRevision,
   readImageDimensionsFromHeader,
   readImageDimensionsFromOpenFile,
   realPathWithoutNativeResolver,
   type OpenMediaFile,
 } from "./MediaFile.ts";
+import * as VideoRenditions from "./VideoRenditions.ts";
+import { VideoRenditionFormat } from "./videoRenditionPlan.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -76,6 +79,7 @@ export const ASSET_ROUTE_PREFIX = "/api/assets";
 const ASSET_TOKEN_TTL_MS = 60 * 60 * 1000;
 const PROJECT_FAVICON_TOKEN_BUCKET_MS = 30 * 60 * 1000;
 const HTML_ATTACHMENT_TOKEN_BUCKET_MS = 30 * 60 * 1000;
+const VIDEO_PLAYBACK_TOKEN_BUCKET_MS = 60 * 60 * 1000;
 const PROJECT_FAVICON_VERSION_PREFIX = "v";
 const PROJECT_FAVICON_ICNS_MIN_SIZE = 96;
 const INLINE_VIDEO_MIME_TYPE_PATTERN = /^video\/[\w!#$&^.+-]+$/i;
@@ -156,6 +160,15 @@ const AssetClaimsSchema = Schema.Union([
   }),
   Schema.Struct({
     version: Schema.Literal(1),
+    kind: Schema.Literal("video-playback"),
+    filePath: Schema.String,
+    revision: Schema.String,
+    format: VideoRenditionFormat,
+    fileName: Schema.String,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
     kind: Schema.Literal("attachment"),
     attachmentId: Schema.String,
     download: Schema.optionalKey(Schema.Boolean),
@@ -224,6 +237,13 @@ export type ResolvedAsset =
       readonly file?: OpenMediaFile;
       readonly renderIntent?: "mcp-app" | "file-preview";
       readonly mcpAppDocumentProof?: string;
+    }
+  | {
+      readonly kind: "video-playback";
+      readonly source: VideoRenditions.VideoRenditionRequest;
+      readonly file: OpenMediaFile;
+      readonly fileName: string;
+      readonly expiresAt: number;
     }
   | {
       readonly kind: "bytes";
@@ -624,6 +644,7 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
 
 export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (input: {
   readonly resource: AssetResource;
+  readonly acceptsAv1?: boolean;
   readonly workspaceRoot?: string;
   readonly projectFaviconPath?: string;
   /** Where a cloned project's checkout stands, while the clone tracker still knows it. */
@@ -638,6 +659,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   let sourcePath: string | undefined;
   let imageDimensions: ImageDimensions | null = null;
   let fileRevision: string | undefined;
+  let video: VideoRenditions.VideoSource | undefined;
 
   switch (input.resource._tag) {
     case "media-file": {
@@ -786,6 +808,16 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         expiresAt,
       };
       fileName = input.resource.fileName ?? path.basename(attachmentPath);
+      if (isVideo) {
+        const filePath = yield* canonicalPath(attachmentPath).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        const revision = filePath === null ? null : yield* readFileRevision(filePath);
+        if (filePath !== null && revision !== null) {
+          video = { path: filePath, revision };
+          fileRevision = revision;
+        }
+      }
       break;
     }
     case "project-favicon": {
@@ -978,14 +1010,54 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       Math.ceil(expiresAt / HTML_ATTACHMENT_TOKEN_BUCKET_MS) * HTML_ATTACHMENT_TOKEN_BUCKET_MS;
     claims = { ...claims, expiresAt };
   }
-  const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
+  if (
+    claims.kind === "media-file-exact" &&
+    !claims.download &&
+    fileRevision !== undefined &&
+    isWorkspaceVideoPreviewPath(claims.filePath)
+  ) {
+    video = { path: claims.filePath, revision: fileRevision };
+  }
   const signer = yield* AssetSigner.AssetSigner;
-  const signature = yield* signer
-    .sign(encodedPayload)
-    .pipe(
+  const signUrl = (encodedPayload: string, name: string) =>
+    signer.sign(encodedPayload).pipe(
+      Effect.map(
+        (signature) =>
+          `${ASSET_ROUTE_PREFIX}/${encodedPayload}.${signature}/${encodeURIComponent(name)}`,
+      ),
       Effect.mapError((cause) => new AssetSigningKeyLoadError({ resource: input.resource, cause })),
     );
-  const token = `${encodedPayload}.${signature}`;
+  const encodedPayload = base64UrlEncode(encodeAssetClaims(claims));
+  const relativeUrl = yield* signUrl(encodedPayload, fileName);
+  const rendition =
+    video === undefined
+      ? undefined
+      : { ...video, format: input.acceptsAv1 ? ("av1" as const) : ("h264" as const) };
+  const renditionStatus =
+    rendition === undefined
+      ? "unavailable"
+      : yield* (yield* VideoRenditions.VideoRenditions).status(rendition);
+  const playbackRelativeUrl =
+    rendition === undefined || renditionStatus === "unavailable"
+      ? undefined
+      : yield* signUrl(
+          base64UrlEncode(
+            encodeAssetClaims({
+              version: 1,
+              kind: "video-playback",
+              filePath: rendition.path,
+              revision: rendition.revision,
+              format: rendition.format,
+              fileName,
+              // A stable URL lets a video opened again play from the browser's cache.
+              expiresAt:
+                Math.ceil(expiresAt / VIDEO_PLAYBACK_TOKEN_BUCKET_MS) *
+                VIDEO_PLAYBACK_TOKEN_BUCKET_MS,
+            }),
+          ),
+          // Players that trust the extension must see the copy's format, not the original's.
+          "playback.mp4",
+        );
   const mcpAppDocumentProof =
     claims.kind === "attachment" && claims.mcpAppDocumentId !== undefined
       ? yield* signer
@@ -997,8 +1069,11 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           )
       : undefined;
   return {
-    relativeUrl: `${ASSET_ROUTE_PREFIX}/${token}/${encodeURIComponent(fileName)}`,
+    relativeUrl,
     expiresAt,
+    ...(playbackRelativeUrl !== undefined
+      ? { playbackRelativeUrl, playbackReady: renditionStatus === "ready" }
+      : {}),
     ...(sourcePath !== undefined ? { sourcePath } : {}),
     ...(imageDimensions !== null ? { imageDimensions } : {}),
     ...(fileRevision !== undefined ? { fileRevision } : {}),
@@ -1058,6 +1133,18 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       ...(Option.isSome(mcpAppDocumentProof)
         ? { mcpAppDocumentProof: mcpAppDocumentProof.value }
         : {}),
+    } satisfies ResolvedAsset;
+  }
+
+  if (claims.kind === "video-playback") {
+    const file = yield* openMediaFile(claims.filePath).pipe(Effect.orElseSucceed(() => null));
+    if (file === null || mediaFileRevision(file.info) !== claims.revision) return null;
+    return {
+      kind: "video-playback",
+      source: { path: claims.filePath, revision: claims.revision, format: claims.format },
+      file,
+      fileName: claims.fileName,
+      expiresAt: claims.expiresAt,
     } satisfies ResolvedAsset;
   }
 

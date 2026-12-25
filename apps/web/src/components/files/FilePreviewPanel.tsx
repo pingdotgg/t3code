@@ -544,6 +544,7 @@ function WorkspaceVideoPreview(props: {
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
       <MediaVideoPlayer
         src={latestUrl}
+        playback={assetUrl._tag === "Success" ? assetUrl.playback : undefined}
         sourceFailed={assetUrl._tag === "Failure"}
         label={props.name}
         revision={revision}

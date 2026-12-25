@@ -149,6 +149,7 @@
     "./state/connections": "./src/state/connections.ts",
     "./state/entities": "./src/state/entities.ts",
     "./state/filesystem": "./src/state/filesystem.ts",
+    "./state/video-playback": "./src/state/videoPlayback.ts",
     "./state/git": "./src/state/git.ts",
     "./state/command-output": "./src/state/commandOutput.ts",
     "./state/guest-share": "./src/state/guestShare.ts",
