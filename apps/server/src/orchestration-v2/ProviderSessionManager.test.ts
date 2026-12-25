@@ -36,6 +36,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -3394,6 +3395,55 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
       Effect.scoped,
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 still offers a thread's prompt suggestion after a restart",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const { threadId, offered } = yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const projectId = yield* idAllocator.allocate.project({
+          fixtureName: "suggestion-restart",
+        });
+        const threadId = yield* idAllocator.allocate.thread({
+          fixtureName: "suggestion-restart",
+          projectId,
+        });
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const events = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+        yield* Queue.offer(events, {
+          type: "prompt_suggestion.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          runId: idAllocator.derive.run({ threadId, ordinal: 1 }),
+          text: "Add tests for subtract",
+        });
+        const offered = yield* manager
+          .subscribePromptSuggestion(threadId)
+          .pipe(Stream.filter(Predicate.isNotNull), Stream.runHead, Effect.map(Option.getOrThrow));
+        return { threadId, offered };
+      }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
+
+      yield* Effect.gen(function* () {
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        assert.equal((yield* projectionStore.getThread(threadId)).id, threadId);
+        const restored = yield* manager.subscribePromptSuggestion(threadId).pipe(Stream.runHead);
+        assert.deepEqual(Option.getOrThrow(restored), offered);
+      }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
+    }).pipe(Effect.provide(layerTestDatabase)),
 );
 
 it.effect(
