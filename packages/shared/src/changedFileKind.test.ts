@@ -6,6 +6,12 @@ describe("classifyChangedFile", () => {
   it.each([
     ["App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "generated"],
     ["go.work.sum", "generated"],
+    ["apps/mobile/generated-uniwind-default-theme-variables.json", "generated"],
+    ["apps/mobile/generated-uniwind-theme-names.json", "generated"],
+    ["apps/mobile/generated-uniwind-themes.css", "generated"],
+    ["apps/mobile/uniwind-types.d.ts", "generated"],
+    ["apps/mobile/scripts/generate-uniwind-themes.mts", "code"],
+    ["apps/mobile/global.css", "code"],
     ["MODULE.bazel.lock", "generated"],
     ["pixi.lock", "generated"],
     ["gen/user_pb.d.ts", "generated"],

@@ -30,6 +30,9 @@ const GENERATED_FILES = new Set([
   "deno.lock",
   "flake.lock",
   "gemfile.lock",
+  "generated-uniwind-default-theme-variables.json",
+  "generated-uniwind-theme-names.json",
+  "generated-uniwind-themes.css",
   "go.sum",
   "go.work.sum",
   "gradle.lockfile",
@@ -46,6 +49,7 @@ const GENERATED_FILES = new Set([
   "podfile.lock",
   "poetry.lock",
   "pubspec.lock",
+  "uniwind-types.d.ts",
   "uv.lock",
   "yarn.lock",
 ]);
