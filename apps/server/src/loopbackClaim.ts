@@ -31,8 +31,17 @@ export const claimLoopback = Effect.fn("loopbackClaim.claimLoopback")(function* 
       const claim = NodeNet.createServer({ noDelay: true }, (socket) =>
         server.emit("connection", socket),
       );
-      claim.once("error", (cause) => resume(Effect.fail(new LoopbackClaimError({ port, cause }))));
-      claim.listen(port, "127.0.0.1", () => resume(Effect.succeed(claim)));
+      const onError = (cause: Error) =>
+        resume(Effect.fail(new LoopbackClaimError({ port, cause })));
+      claim.once("error", onError);
+      claim.listen(port, "127.0.0.1", () => {
+        claim.off("error", onError);
+        resume(Effect.succeed(claim));
+      });
+      return Effect.sync(() => {
+        claim.off("error", onError);
+        claim.close();
+      });
     }),
     // Handed-off sockets belong to `server`; waiting for them here would stall its own shutdown.
     (claim) => Effect.sync(() => claim.close()),
