@@ -27,7 +27,5 @@ export function closeRightPanel(
     });
   }
   closeThreadDevTools(threadRef);
-  const panels = useRightPanelStore.getState();
-  panels.setMaximized(threadRef, false);
-  panels.close(threadRef);
+  useRightPanelStore.getState().close(threadRef);
 }

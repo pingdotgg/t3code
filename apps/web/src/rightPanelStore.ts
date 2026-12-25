@@ -538,6 +538,7 @@ const updateThreadStateMap = (
     !next.isOpen &&
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
+    next.maximized === undefined &&
     !next.dismissedDeviceSurfaceIds?.length &&
     next.proactiveDiffTurnId === undefined &&
     next.proactiveSubagentsKey === undefined &&
@@ -607,7 +608,13 @@ const automaticUpdate = (
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): Partial<RightPanelStoreState> => ({
-  ...updateThread(state, threadKey, updater),
+  ...updateThread(state, threadKey, (current) => {
+    const next = updater(current);
+    if (current.isOpen || !next.isOpen || next.maximized === undefined) return next;
+    // The user did not ask for this open, so it must not cover the chat.
+    const { maximized: _maximized, ...rest } = next;
+    return rest;
+  }),
 });
 
 // A side chat pane has no panel of its own, so its panel actions open in its parent's panel.
