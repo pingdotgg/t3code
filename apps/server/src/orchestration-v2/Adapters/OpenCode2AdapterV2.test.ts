@@ -79,6 +79,7 @@ import {
   textEnded,
   toolOk,
 } from "./OpenCode2AdapterV2.harness.testkit.ts";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { offerNotRecorded } from "@t3tools/provider-testing/promptOffer";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
@@ -10423,6 +10424,180 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         ),
       );
       assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
+    }),
+  );
+
+  const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
+  const greetSkill = {
+    location: { directory: WORK },
+    data: [{ id: "greet", name: "greet", path: "/greet/SKILL.md", content: "Hi." }],
+  };
+  const wakeWithReport = [
+    execOk(CHILD),
+    childReport("msg_report", "CHILD_OK"),
+    execStart(),
+    delivered("msg_report"),
+  ];
+  const forkBefore = (id: string, type: "user" | "synthetic") => [
+    ...(["user", "synthetic"] as const).flatMap((listed) =>
+      req(
+        "message.list",
+        { sessionID: SESSION, limit: "100", type: listed },
+        {
+          data: listed === type ? [{ id, time: { created: 1 }, text: "x", type }] : [],
+          cursor: {},
+        },
+      ),
+    ),
+    ...req("session.fork", { sessionID: SESSION, before: id }, { data: sessionInfo({ id: FORK }) }),
+    ...req("session.update", "<any>"),
+  ];
+
+  it.effect("forks before the wake that the next turn joined", () =>
+    Effect.gen(function* () {
+      const offered = yield* Deferred.make<void>();
+      const { thread } = yield* openResumed([
+        ...backgroundLaunch(CHILD),
+        execOk(),
+        ...wakeWithReport,
+        ...promptSeq(),
+        textEnded("msg_reply", "CHILD_OK"),
+        execOk(),
+        ...forkBefore("msg_report", "synthetic"),
+      ]).pipe(
+        Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+          offer: () => Deferred.succeed(offered, undefined).pipe(Effect.asVoid),
+          take: Effect.never,
+        }),
+      );
+      const first = yield* thread.turn("hi");
+      yield* Deferred.await(offered);
+      assert.equal((yield* thread.turn("next")).terminal.status, "completed");
+      const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
+    }),
+  );
+
+  it.effect("forks before a steer that reached OpenCode ahead of the next turn's prompt", () =>
+    Effect.gen(function* () {
+      const looking = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...req("skill.list", "<any>", greetSkill),
+          ...steerSeq(STEER_ID, "early"),
+          execStart(),
+          delivered(STEER_ID),
+          ...promptSeq(),
+          textEnded("msg_reply", "Done"),
+          execOk(),
+          ...forkBefore(STEER_ID, "user"),
+        ],
+        {
+          beforeResponse: (path) =>
+            path === "/api/skill"
+              ? Deferred.succeed(looking, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+        },
+      );
+      const first = yield* thread.turn("hi");
+      const next = yield* thread.turn("$greet next").pipe(Effect.forkChild);
+      const { providerTurn } = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.ordinal === 2,
+      );
+      yield* Deferred.await(looking);
+      yield* harness.session.steerTurn({
+        threadId,
+        runId: RunId.make("run:early"),
+        providerThread: thread.currentProviderThread(),
+        providerTurnId: providerTurn.id,
+        message: AdapterHarness.turnMessage("early", { messageId: STEER_MSG_ID }),
+      });
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
+      const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
+    }),
+  );
+
+  it.effect("forks before the wake that a slash command joined", () =>
+    Effect.gen(function* () {
+      const offered = yield* Deferred.make<void>();
+      const { thread } = yield* openResumed([
+        ...backgroundLaunch(CHILD),
+        execOk(),
+        ...wakeWithReport,
+        ...req("command.list", "<any>", {
+          location: { directory: WORK },
+          data: [{ name: "quick" }],
+        }),
+        ...req("message.list", "<any>", { data: [], cursor: {} }),
+        ...req("session.command", { sessionID: SESSION, name: "quick", text: "" }),
+        textEnded("msg_reply", "Done"),
+        execOk(),
+        ...forkBefore("msg_report", "synthetic"),
+      ]).pipe(
+        Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+          offer: () => Deferred.succeed(offered, undefined).pipe(Effect.asVoid),
+          take: Effect.never,
+        }),
+      );
+      const first = yield* thread.turn("hi");
+      yield* Deferred.await(offered);
+      assert.equal((yield* thread.turn("/quick")).terminal.status, "completed");
+      const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
+    }),
+  );
+
+  it.effect("forks before a report delivered to a turn stopped ahead of its prompt", () =>
+    Effect.gen(function* () {
+      const looking = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...req("skill.list", "<any>", greetSkill),
+          ...interruptSeq(),
+          childReport("msg_report", "CHILD_OK"),
+          execStart(),
+          delivered("msg_report"),
+          execInt(),
+          ...forkBefore("msg_report", "synthetic"),
+        ],
+        {
+          beforeResponse: (path) =>
+            path === "/api/skill"
+              ? Deferred.succeed(looking, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+        },
+      );
+      const first = yield* thread.turn("hi");
+      const next = yield* thread.turn("$greet next").pipe(Effect.forkChild);
+      const { providerTurn } = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.ordinal === 2,
+      );
+      yield* Deferred.await(looking);
+      yield* harness.session.interruptTurn({
+        providerThread: thread.currentProviderThread(),
+        providerTurnId: providerTurn.id,
+      });
+      const stopped = yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) => e.providerTurn.id === providerTurn.id && e.providerTurn.status === "interrupted",
+      );
+      assert.isTrue(stopped.providerTurn.promptDropped);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(next);
+      const forked = yield* thread.fork({ providerTurnId: first.terminal.providerTurnId });
+      assert.equal(forked.nativeThreadRef?.nativeId, FORK);
     }),
   );
 

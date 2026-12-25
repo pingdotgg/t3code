@@ -58,7 +58,6 @@ import {
   reconcileOpenCodePromptAdmissionStatus,
 } from "./adapter.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { nUser, nAsst, openHarness, ok, sess, pTurn, testLayer } from "./adapter.testkit.ts";
 import { PROMPT_OFFERED_FIRST, tryPromptOffer } from "@t3tools/provider-testing/promptOffer";
 
 const encodeUnknownJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -254,8 +253,10 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     resume = false,
     turnKey = suffix,
     continuation?: { model?: string },
+    onPromptOffer?: ProviderAdapter.ProviderAdapterV2TurnInput["onPromptOffer"],
   ) =>
     runtime.startTurn({
+      ...(onPromptOffer === undefined ? {} : { onPromptOffer }),
       appThread: {
         id: threadId,
         projectId: ProjectId.make(`project-opencode-${suffix}`),
@@ -2862,6 +2863,15 @@ describe("OpenCodeAdapterV2", () => {
             ),
             "the foreground prompt retains its own output",
           );
+          const foreground = Array.from(events).findLast(
+            (event) => event.type === "provider_turn.updated",
+          );
+          // Fork and rollback cut before the wake, whose output this turn shows.
+          assert.equal(
+            foreground?.type === "provider_turn.updated" &&
+              foreground.providerTurn.nativeTurnRef?.nativeId,
+            "msg_background_result",
+          );
         } else {
           yield* push(user("msg_background_result"));
           yield* push(status("idle"));
@@ -5306,44 +5316,81 @@ describe("OpenCodeAdapterV2", () => {
 
   it.effect("sends no prompt whose offer cannot be recorded", () =>
     Effect.gen(function* () {
-      const { thread, promptIds } = yield* openHarness();
+      let sent = 0;
+      let turn = 0;
+      const nativeEvents = asyncEventStream();
+      const { startTurn } = yield* makeOpenCodeRuntimeHarness("offer", "ses_offer", {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        session: {
+          create: async () => ({ data: { id: "ses_offer", time: { created: 1, updated: 1 } } }),
+          messages: async () => ({ data: [] }),
+          promptAsync: async () => {
+            sent += 1;
+            return { data: true };
+          },
+          children: async () => ({ data: [] }),
+          abort: async () => ({ data: true }),
+        },
+      });
       const offer = yield* tryPromptOffer({
-        startTurn: (onPromptOffer) => thread.startTurn("hi", { onPromptOffer }),
-        sentPrompts: () => promptIds.length,
+        startTurn: (onPromptOffer) =>
+          startTurn("hi", undefined, undefined, false, `offer-${++turn}`, undefined, onPromptOffer),
+        sentPrompts: () => sent,
       });
       assert.deepEqual(offer, PROMPT_OFFERED_FIRST);
-    }).pipe(Effect.provide(testLayer)),
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
   it.effect("rewinding a native fork to its start keeps the inherited conversation", () =>
     Effect.gen(function* () {
+      const native = (id: string) => ({ data: { id, time: { created: 1, updated: 1 } } });
+      const nativeMessage = (id: string, role: "user" | "assistant", text: string) => ({
+        info: {
+          id,
+          role,
+          time: { created: 1, completed: 2 },
+          model: { providerID: "anthropic", modelID: "claude-sonnet" },
+        },
+        parts: [{ type: "text", text }],
+      });
       const history = [
-        nUser("parent", "remember this"),
-        nAsst("reply", [{ type: "text", text: "remembered" }]),
-        nUser("child", "edit this"),
+        nativeMessage("parent", "user", "remember this"),
+        nativeMessage("reply", "assistant", "remembered"),
+        nativeMessage("child", "user", "edit this"),
       ];
       let retained = history;
-      const { session, thread } = yield* openHarness({
+      const nativeEvents = asyncEventStream();
+      const harness = yield* makeOpenCodeRuntimeHarness("fork-start", "root", {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
         session: {
-          messages: async ({ sessionID }: { sessionID: string }) =>
-            ok(sessionID === "rewound" ? retained : history),
+          create: async () => native("root"),
+          get: async ({ sessionID }: { sessionID: string }) => native(sessionID),
+          update: async ({ sessionID }: { sessionID: string }) => native(sessionID),
+          children: async () => ({ data: [] }),
+          abort: async () => ({ data: true }),
+          messages: async ({ sessionID }: { sessionID: string }) => ({
+            data: sessionID === "rewound" ? retained : history,
+          }),
           fork: async ({ messageID }: { messageID?: string }) => {
-            if (messageID === undefined) return ok(sess("fork"));
+            if (messageID === undefined) return native("fork");
             retained = history.slice(
               0,
               history.findIndex(({ info }) => info.id === messageID),
             );
-            return ok(sess("rewound"));
+            return native("rewound");
           },
         },
       });
-      const providerThread = yield* session.forkThread({
-        sourceProviderThread: thread.currentProviderThread(),
+      const providerThread = yield* harness.runtime.forkThread({
+        sourceProviderThread: harness.providerThread,
         targetThreadId: ThreadId.make("child-thread"),
       });
-      const dropped = { ...pTurn("dropped-turn", 1, "never-sent"), promptDropped: true as const };
+      const dropped = {
+        ...providerTurn({ id: "dropped-turn", ordinal: 1, nativeId: "never-sent" }),
+        promptDropped: true as const,
+      };
       const rewind = (...turns: ReadonlyArray<OrchestrationV2ProviderTurn>) =>
-        session.rollbackThread({
+        harness.runtime.rollbackThread({
           providerThread,
           target: {
             type: "thread_start",
@@ -5355,20 +5402,25 @@ describe("OpenCodeAdapterV2", () => {
             providerThreadId: providerThread.id,
           })),
         });
-      const result = yield* rewind(dropped, pTurn("child-turn", 2, "child"));
+      const result = yield* rewind(
+        dropped,
+        providerTurn({ id: "child-turn", ordinal: 2, nativeId: "child" }),
+      );
       assert.deepEqual(
         result.messages.map((message) => message.text),
         ["remember this", "remembered"],
       );
       assert.equal(
-        (yield* rewind(pTurn("child-turn", 1, null)).pipe(Effect.flip))._tag,
+        (yield* rewind(providerTurn({ id: "child-turn", ordinal: 1, nativeId: null })).pipe(
+          Effect.flip,
+        ))._tag,
         "ProviderAdapterRollbackThreadError",
       );
       assert.equal(
         (yield* rewind(dropped)).providerThread.nativeThreadRef?.nativeId,
         providerThread.nativeThreadRef?.nativeId,
       );
-    }).pipe(Effect.provide(testLayer)),
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
   it("enforces non-interactive sandbox policy through OpenCode permissions", () => {
