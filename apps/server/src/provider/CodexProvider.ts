@@ -1,3 +1,4 @@
+import { PreviousModelCatalog } from "@t3tools/provider-core/server/managedProvider";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import * as Function from "effect/Function";
 import * as DateTime from "effect/DateTime";
@@ -11,6 +12,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as RcMap from "effect/RcMap";
+import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
@@ -53,6 +56,7 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { sameCodexCatalog } from "./codexModelCatalog.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
@@ -160,9 +164,17 @@ const CODEX_PRESENTATION = {
   reportsContextWindow: true,
 } as const;
 
+export interface CodexModelDiscovery extends Pick<ServerProvider, "auth" | "models"> {
+  readonly route: Redacted.Redacted<string | null> | undefined;
+  /** These models were not listed in the check that read this route. */
+  readonly routeAssumed: boolean;
+}
+
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;
+  readonly route?: CodexModelDiscovery["route"];
+  readonly discoveryError?: string | undefined;
   readonly endpointUnknown?: boolean | undefined;
   readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
@@ -844,17 +856,20 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
+  // A rejected list must not discard the account and route that already identified this CLI.
   const discovery = yield* Effect.all(
     [
-      withCodexDiscoveryDeadline(opened.listSkills(input.cwd), deadlineMs),
-      accountResponse.account?.type === "chatgpt"
-        ? requestCodexChatGptModels({
-            client,
-            codexHome: initialize.codexHome,
-            spawnedAtMs,
-            deadlineMs,
-          })
-        : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
+      Effect.result(withCodexDiscoveryDeadline(opened.listSkills(input.cwd), deadlineMs)),
+      Effect.result(
+        accountResponse.account?.type === "chatgpt"
+          ? requestCodexChatGptModels({
+              client,
+              codexHome: initialize.codexHome,
+              spawnedAtMs,
+              deadlineMs,
+            })
+          : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
+      ),
       // The shared catalog must exclude config from the server's launch project.
       withCodexDiscoveryDeadline(
         client.request("config/read", { includeLayers: false }),
@@ -892,18 +907,28 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     ],
     { concurrency: "unbounded" },
   );
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }, requirements] = discovery;
+  const [skills, list, { config, nativeUsage, rateLimits }, requirements] = discovery;
+  const discoveryError = Result.isFailure(list)
+    ? list.failure
+    : Result.isFailure(skills)
+      ? skills.failure
+      : undefined;
+  if (input.skipNativeUsage && discoveryError) return yield* discoveryError;
+  const skillsResponse = Result.isSuccess(skills) ? skills.success : undefined;
 
+  const route = codexRouteBaseUrl(config);
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
   return {
     account: accountResponse,
-    endpoint: config ? codexCustomEndpoint(config) : undefined,
+    endpoint: codexCustomEndpoint(config),
+    route: route === undefined ? undefined : Redacted.make(route),
     // A config that could not be read cannot rule out a custom endpoint.
     endpointUnknown: config === undefined,
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
-    models,
+    models: Result.isSuccess(list) ? list.success : undefined,
+    discoveryError: discoveryError?.message,
     serviceTier: config?.service_tier ?? undefined,
     daybreakEnabled: config === undefined ? undefined : cyberAccess?.daybreak === true,
     // An unread config cannot rule out an API key with the programs turned off.
@@ -1273,6 +1298,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
   managedAuth?: ServerProvider["auth"],
+  discovery?: Ref.Ref<CodexModelDiscovery | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
@@ -1321,22 +1347,27 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     Effect.result,
   );
 
-  if (Result.isFailure(probeResult)) {
-    const error = probeResult.failure;
-    const installed = !isCodexAppServerSpawnError(error);
-    const version = installed
-      ? yield* probeCodexCliVersion({
-          binaryPath: codexSettings.binaryPath,
-          homePath: codexSettings.homePath,
-          cwd: process.cwd(),
-          environment: resolvedEnvironment,
-        })
-      : null;
-    return buildServerProvider({
+  const previous = yield* PreviousModelCatalog;
+  const cached = discovery ? yield* Ref.get(discovery) : undefined;
+  const sameAccount = previous && cached && sameCodexCatalog(cached.auth, previous.auth, null);
+
+  if (Result.isFailure(probeResult) || Option.isNone(probeResult.success)) {
+    const error = Result.isFailure(probeResult) ? probeResult.failure : undefined;
+    const installed = !error || !isCodexAppServerSpawnError(error);
+    const version =
+      error && installed
+        ? yield* probeCodexCliVersion({
+            binaryPath: codexSettings.binaryPath,
+            homePath: codexSettings.homePath,
+            cwd: process.cwd(),
+            environment: resolvedEnvironment,
+          })
+        : null;
+    const failed = buildServerProvider({
       presentation: CODEX_PRESENTATION,
       enabled: codexSettings.enabled,
       checkedAt,
-      models: emptyModels,
+      models: installed && sameAccount ? previous.models : emptyModels,
       skills: [],
       slashCommands: CODEX_SLASH_COMMANDS,
       probe: {
@@ -1344,43 +1375,57 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         version,
         status: "error",
         auth: { status: "unknown" },
-        message: installed
-          ? `Codex app-server provider probe failed: ${error.message}.`
-          : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
-            (codexSettings.binaryPath === "codex"
-              ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
-              : " Make sure the configured executable exists and can be run."),
+        message: !error
+          ? "Timed out while checking Codex app-server provider status."
+          : installed
+            ? `Codex app-server provider probe failed: ${error.message}.`
+            : `Could not start Codex CLI (\`${codexSettings.binaryPath}\`). Check Settings → Providers → Codex → Binary path on the server.` +
+              (codexSettings.binaryPath === "codex"
+                ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
+                : " Make sure the configured executable exists and can be run."),
       },
     });
-  }
-
-  if (Option.isNone(probeResult.success)) {
-    return buildServerProvider({
-      presentation: CODEX_PRESENTATION,
-      enabled: codexSettings.enabled,
-      checkedAt,
-      models: emptyModels,
-      skills: [],
-      slashCommands: CODEX_SLASH_COMMANDS,
-      probe: {
-        installed: true,
-        version: null,
-        status: "error",
-        auth: { status: "unknown" },
-        message: "Timed out while checking Codex app-server provider status.",
-      },
-    });
+    return previous && installed ? { ...failed, modelsRetained: !!sameAccount } : failed;
   }
 
   const snapshot = probeResult.success.value;
-  const accountStatus = managedAuth
-    ? { status: "ready" as const, auth: managedAuth, message: undefined }
+  const accountStatus: ReturnType<typeof accountProbeStatus> = managedAuth
+    ? { status: "ready", auth: managedAuth }
     : accountProbeStatus(
         snapshot,
         codexSettings.homePath
           ? expandHomePath(codexSettings.homePath, yield* HostProcess.HomeDirectory)
           : undefined,
       );
+  const sameCatalog =
+    snapshot.models === undefined &&
+    sameAccount &&
+    (snapshot.route === undefined ||
+      cached.route === undefined ||
+      Equal.equals(snapshot.route, cached.route)) &&
+    sameCodexCatalog(cached.auth, accountStatus.auth, null) &&
+    sameCodexCatalog(previous.auth, accountStatus.auth, null);
+  const endpoint =
+    sameCatalog && snapshot.route === undefined ? cached.auth.endpoint : snapshot.endpoint;
+  const auth = {
+    ...accountStatus.auth,
+    ...(endpoint ? { endpoint } : {}),
+    ...(snapshot.endpointUnknown ? { endpointUnknown: true } : {}),
+  };
+  // An unread route can seed a cold fallback, but cannot displace a confirmed one.
+  const models = snapshot.models ?? (sameCatalog ? cached.models : undefined);
+  if (
+    discovery &&
+    models &&
+    (!cached?.route || (snapshot.models && (snapshot.route || cached.routeAssumed)))
+  ) {
+    yield* Ref.set(discovery, {
+      auth,
+      models,
+      route: snapshot.route,
+      routeAssumed: !snapshot.models,
+    });
+  }
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
     !snapshot.nativeUsage && !accountStatus.message
@@ -1399,14 +1444,14 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
-  return buildServerProvider({
+  const provider = buildServerProvider({
     presentation: snapshot.supportedRuntimeModes
       ? { ...CODEX_PRESENTATION, supportedRuntimeModes: snapshot.supportedRuntimeModes }
       : CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
     checkedAt,
     models: Function.pipe(
-      appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
+      appendCustomCodexModels(models ?? [], codexSettings.customModels),
       applyPreferredCodexDefaultModel,
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
@@ -1416,20 +1461,25 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     probe: {
       installed: true,
       version: snapshot.version ?? null,
-      status: snapshot.models === undefined ? "warning" : accountStatus.status,
-      auth: {
-        ...accountStatus.auth,
-        ...(snapshot.endpoint ? { endpoint: snapshot.endpoint } : {}),
-        ...(snapshot.endpointUnknown ? { endpointUnknown: true } : {}),
-      },
-      ...(accountStatus.message
-        ? { message: accountStatus.message }
+      ...(snapshot.discoveryError !== undefined
+        ? {
+            status: "error" as const,
+            message: `Codex app-server provider probe failed: ${snapshot.discoveryError}.`,
+          }
         : snapshot.models === undefined
-          ? { message: "Codex did not return its model catalog in time." }
-          : {}),
+          ? {
+              status: "warning" as const,
+              message: "Codex did not return its model catalog in time.",
+            }
+          : accountStatus),
+      auth,
       ...(managedAuth ? {} : { usageLimits }),
     },
   });
+  return (previous && snapshot.models === undefined) ||
+    (snapshot.models !== undefined && snapshot.discoveryError !== undefined)
+    ? { ...provider, modelsRetained: !!sameCatalog }
+    : provider;
 });
 
 // Each check starts a codex app-server whose startup work outlives the probe. Healthy and

@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -30,6 +31,8 @@ import {
 import type { ManagedServerProvider } from "./snapshot.ts";
 
 interface ProviderSnapshotState {
+  // A failed probe may report unknown auth while retaining the previous account’s models.
+  readonly retainedAuth?: ServerProvider["auth"] | undefined;
   readonly snapshot: ServerProvider;
   readonly enrichmentGeneration: number;
   // null preserves an explicitly cleared plan across probes and enrichment.
@@ -76,6 +79,11 @@ const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
   defaultValue: () => false,
 });
+
+export const PreviousModelCatalog = Context.Reference<ServerProvider | undefined>(
+  "t3/provider/PreviousModelCatalog",
+  { defaultValue: () => undefined },
+);
 
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
@@ -127,6 +135,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
    */
   readonly awaitEnrichmentOnRefresh?: boolean;
   readonly refreshInterval?: Duration.Input;
+  readonly modelCatalogMaxAge?: Duration.Duration;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
   /** Counts the first interval from the end of the startup check instead of from creation. */
   readonly delayFirstInterval?: boolean;
@@ -156,7 +165,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     published: true,
   });
   const settingsRef = yield* Ref.make(initialSettings);
-  const recheckPendingRef = yield* Ref.make(false);
+  const recheckPendingRef = yield* Ref.make<"catalog" | "interval" | false>(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const firstCheck = yield* Deferred.make<void>();
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
@@ -285,7 +294,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     nextSettings: Settings,
     options?: {
       readonly forceRefresh?: boolean;
-      readonly deferFailure?: boolean;
+      readonly check?: "catalog" | "interval";
       readonly deferPublish?: boolean;
     },
   ) {
@@ -293,7 +302,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const settingsChanged =
       options?.forceRefresh === true || input.haveSettingsChanged(previousSettings, nextSettings);
     // Nothing watches credential files, so any settings apply rechecks a failed sign-in.
-    const { snapshot: currentSnapshot } = yield* Ref.get(snapshotStateRef);
+    const {
+      snapshot: currentSnapshot,
+      retainedAuth,
+      enrichmentGeneration,
+    } = yield* Ref.get(snapshotStateRef);
     const forceRefresh =
       options?.forceRefresh === true ||
       (currentSnapshot.enabled && currentSnapshot.auth.status === "unauthenticated");
@@ -326,20 +339,44 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
     // A probe without usage must not erase a report published while its I/O was in flight.
     const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
+    const pending = options?.check && (yield* Ref.get(recheckPendingRef));
+    const check = pending || options?.check;
+    const deferFailure = check && !pending;
     const probedSnapshot = yield* input.checkProvider.pipe(
-      Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
+      Effect.provideService(DeferringFailedCheck, deferFailure ?? false),
+      Effect.provideService(
+        PreviousModelCatalog,
+        retainedAuth
+          ? { ...currentSnapshot, auth: retainedAuth }
+          : input.modelCatalogMaxAge && currentSnapshot.status === "ready"
+            ? currentSnapshot
+            : undefined,
+      ),
     );
-    // One failed periodic check over a ready provider is often transient; recheck before showing it.
+    const latest = yield* Ref.get(snapshotStateRef);
+    // A usage read switched accounts during this check, so the models it kept are the old account's.
+    const outdated =
+      probedSnapshot.modelsRetained && latest.enrichmentGeneration !== enrichmentGeneration;
+    // One failed check over a ready provider is often transient; recheck before showing it.
     if (
-      options?.deferFailure === true &&
-      probedSnapshot.status === "error" &&
-      probedSnapshot.auth.status !== "unauthenticated"
+      outdated ||
+      (deferFailure &&
+        probedSnapshot.modelsRetained !== false &&
+        (probedSnapshot.status === "error" ||
+          (check === "catalog" && probedSnapshot.modelsRetained)) &&
+        probedSnapshot.auth.status !== "unauthenticated" &&
+        latest.snapshot.enabled &&
+        latest.snapshot.status === "ready")
     ) {
-      const { snapshot } = yield* Ref.get(snapshotStateRef);
-      if (snapshot.enabled && snapshot.status === "ready") {
-        yield* Ref.set(recheckPendingRef, true);
-        return snapshot;
+      yield* Ref.set(recheckPendingRef, check || "interval");
+      yield* Queue.offer(refreshIntervalChanges, undefined);
+      // A missing list can still bring new defaults from a successful config read.
+      if (probedSnapshot.modelsRetained && !outdated) {
+        const retained = { ...latest.snapshot, models: probedSnapshot.models };
+        yield* publishEnrichedSnapshot(enrichmentGeneration, retained);
+        return retained;
       }
+      return latest.snapshot;
     }
     const deferPublish =
       options?.deferPublish === true &&
@@ -399,6 +436,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             { snapshot: next, generation: nextGeneration },
             {
               snapshot: next,
+              retainedAuth: next.modelsRetained ? (state.retainedAuth ?? previous) : undefined,
               enrichmentGeneration: nextGeneration,
               usageAuthLabel,
               checked: true,
@@ -407,8 +445,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           ] as const;
         });
         yield* Ref.set(settingsRef, nextSettings);
-        if (input.retryCheckSoon !== undefined) {
-          const retry = input.retryCheckSoon(snapshot);
+        if (pending || input.retryCheckSoon || input.modelCatalogMaxAge) {
+          const retry = input.retryCheckSoon?.(snapshot) ? "interval" : false;
           // Wake the interval loop so its next sleep matches this check, wherever the check ran.
           if ((yield* Ref.getAndSet(recheckPendingRef, retry)) !== retry) {
             yield* Queue.offer(refreshIntervalChanges, undefined);
@@ -502,6 +540,24 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
   });
 
+  const { modelCatalogMaxAge } = input;
+  const refreshModelCatalog = modelCatalogMaxAge
+    ? refreshSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const { snapshot } = yield* Ref.get(snapshotStateRef);
+          if (!snapshot.enabled || (snapshot.status !== "ready" && !snapshot.modelsRetained))
+            return;
+          const cutoff = DateTime.subtractDuration(yield* DateTime.now, modelCatalogMaxAge);
+          if (snapshot.checkedAt <= DateTime.formatIso(cutoff)) {
+            yield* applySnapshotBase(yield* input.getSettings, {
+              forceRefresh: true,
+              check: "catalog",
+            });
+          }
+        }),
+      )
+    : undefined;
+
   const canRefreshUsage = (snapshot: ServerProvider) => {
     if (!snapshot.enabled) return false;
     if (input.checkUsageLimits !== undefined) {
@@ -532,10 +588,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
         differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
       if (concurrentSwitch) return [null, state] as const;
+      const switchedFrom = (auth: ServerProvider["auth"]) =>
+        differs(probedAuth?.email?.toLowerCase(), auth.email?.toLowerCase()) ||
+        differs(probedAuth?.workspaceId, auth.workspaceId);
       const probedSwitched =
-        probedAuth !== undefined &&
-        (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
-          differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
+        switchedFrom(state.snapshot.auth) ||
+        (state.retainedAuth !== undefined && switchedFrom(state.retainedAuth));
       const usageLimits = probedSwitched
         ? probed
         : resolveUsageLimitsAfterProbe({
@@ -571,7 +629,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         }
       }
       const snapshot = withUsageLimits(
-        nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth },
+        probedSwitched && input.modelCatalogMaxAge
+          ? {
+              ...state.snapshot,
+              auth: nextAuth,
+              // Bare custom slugs may have borrowed the old account’s capabilities.
+              models: initialSnapshot.models,
+              modelsRetained: false,
+            }
+          : nextAuth === baseAuth
+            ? state.snapshot
+            : { ...state.snapshot, auth: nextAuth },
         usageLimits,
       );
       const usageAuthLabel = probedSwitched
@@ -589,7 +657,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const published = state.published || probedSwitched;
       return [
         published ? snapshot : null,
-        { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },
+        {
+          ...state,
+          snapshot,
+          retainedAuth: probedSwitched ? undefined : state.retainedAuth,
+          usageAuthLabel,
+          enrichmentGeneration,
+          published,
+        },
       ] as const;
     });
     if (next !== null) {
@@ -642,14 +717,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
 
   const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* (
-    deferFailure: boolean,
+    scheduledRecheck: boolean,
   ) {
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (!snapshot.enabled) return;
-    const usageRead = intervalUsageRead(snapshot);
+    // A deferred probe leaves a ready snapshot that would normally skip the full check.
+    const recheck = yield* Ref.get(recheckPendingRef);
+    // A picker or manual refresh may have completed the retry while this timer waited for the lock.
+    if (scheduledRecheck && !recheck) return;
+    const usageRead = recheck ? undefined : intervalUsageRead(snapshot);
     if (!usageRead) {
-      if (needsProviderRefresh(snapshot)) {
-        yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true, deferFailure });
+      if (recheck || needsProviderRefresh(snapshot)) {
+        yield* applySnapshotBase(yield* input.getSettings, {
+          forceRefresh: true,
+          check: "interval",
+        });
       }
       return;
     }
@@ -662,7 +744,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     // republish a snapshot that differs in checkedAt.
     if (
       !state.snapshot.enabled ||
-      (!intervalUsageRead(state.snapshot) && !needsProviderRefresh(state.snapshot))
+      (!(yield* Ref.get(recheckPendingRef)) &&
+        !intervalUsageRead(state.snapshot) &&
+        !needsProviderRefresh(state.snapshot))
     ) {
       return false;
     }
@@ -726,11 +810,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ? shouldRefreshOnInterval.pipe(
                   Effect.flatMap((shouldRefresh) =>
                     shouldRefresh
-                      ? Ref.set(recheckPendingRef, false).pipe(
-                          Effect.andThen(
-                            refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending)),
-                          ),
-                        )
+                      ? refreshSemaphore.withPermits(1)(refreshOnInterval(!!recheckPending))
                       : Effect.void,
                   ),
                 )
@@ -775,6 +855,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       Effect.tapError(Effect.logError),
       Effect.orDie,
     ),
+    refreshModelCatalog,
     applyUsageLimits,
     refreshUsage: () => refreshUsage(),
     get streamChanges() {

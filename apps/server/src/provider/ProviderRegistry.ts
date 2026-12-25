@@ -38,6 +38,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
+import { sameCodexCatalog } from "./codexModelCatalog.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -144,8 +145,8 @@ export class ProviderRegistry extends Context.Service<
     }) => Effect.Effect<void>;
 
     /**
-     * For an opened model picker: refetch a model manifest older than a few
-     * minutes. When it changed, recheck latest CLI versions and probe providers.
+     * On picker open, refresh stale provider catalogs. A manifest change also
+     * rechecks latest CLI versions and probes all providers.
      */
     readonly refreshModelCatalog: Effect.Effect<void>;
 
@@ -429,6 +430,7 @@ const retainsReadyCatalog = (
   status: ServerProvider["status"],
   models: ServerProvider["models"],
 ): boolean =>
+  nextProvider.modelsRetained === undefined &&
   nextProvider.enabled &&
   nextProvider.installed &&
   (status === "error" || status === "warning") &&
@@ -443,22 +445,49 @@ export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
 ): ServerProvider => {
+  // A usage-only switch can overtake the old account's queued copy of the same check.
+  if (
+    previousProvider?.modelsRetained === false &&
+    nextProvider.modelsRetained !== false &&
+    previousProvider.checkedAt === nextProvider.checkedAt &&
+    !sameCodexCatalog(previousProvider.auth, nextProvider.auth)
+  ) {
+    return previousProvider;
+  }
   if (
     !previousProvider ||
-    previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing
+    previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing ||
+    // A usage update or failed CLI probe can identify a different account or endpoint.
+    (nextProvider.driver === ProviderDriverKind.make("codex") &&
+      !nextProvider.auth.subscriptionSharing &&
+      nextProvider.installed &&
+      (nextProvider.modelsRetained === false ||
+        nextProvider.status === "warning" ||
+        (nextProvider.status === "error" &&
+          (nextProvider.auth.status !== "unknown" || nextProvider.auth.endpoint !== undefined))) &&
+      !nextProvider.modelsRetained &&
+      !sameCodexCatalog(previousProvider.auth, nextProvider.auth))
   ) {
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
-  // Folder catalogs were compared with the old machine catalog, so every folder rescans.
-  const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
-    ? previousProvider.workspaceSnapshots
-    : previousProvider.workspaceSnapshots?.map((snapshot) => ({
-        ...snapshot,
-        modelsPending: true,
-      }));
+  const models =
+    nextProvider.modelsRetained === undefined
+      ? mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models)
+      : nextProvider.models;
+  // A folder's models override the machine list even while its rescan is pending.
+  const previousWorkspaceSnapshots =
+    nextProvider.modelsRetained === false
+      ? previousProvider.workspaceSnapshots?.map(({ models: folderModels, ...snapshot }) =>
+          folderModels === undefined ? snapshot : { ...snapshot, modelsPending: true },
+        )
+      : Equal.equals(models, previousProvider.models)
+        ? previousProvider.workspaceSnapshots
+        : previousProvider.workspaceSnapshots?.map((snapshot) => ({
+            ...snapshot,
+            modelsPending: true,
+          }));
   const nextWorkspaceSnapshots = nextProvider.workspaceSnapshots;
   // A provider reports only folders its own sessions saw, so registry scans of other folders stay.
   const workspaceSnapshots =
@@ -1668,8 +1697,16 @@ export const layer = Layer.effect(
       yield* Ref.update(cacheGenerationRef, (generation) => generation + 1);
     });
 
+    const catalogSemaphore = yield* Semaphore.make(1);
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
       const { updatedAt } = yield* manifestService.refreshOnDemand;
+      if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) {
+        return yield* Effect.forEach(
+          yield* instanceRegistry.listInstances,
+          (instance) => instance.snapshot.refreshModelCatalog ?? Effect.void,
+          { concurrency: "unbounded", discard: true },
+        );
+      }
       // The first pass can be one that started before the fetch, so allow one more.
       for (let pass = 0; pass < 2; pass++) {
         if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;
@@ -1802,8 +1839,12 @@ export const layer = Layer.effect(
       runtimeModeLimits,
       invalidateModelCaches,
       refreshModelCatalog: refreshModelCatalog().pipe(
+        catalogSemaphore.withPermitsIfAvailable(1),
         Effect.catchCause(recoverRefreshFailure),
         Effect.asVoid,
+        // Other pickers rely on the streamed result even if the first client disconnects.
+        Effect.forkIn(serviceScope, { startImmediately: true }),
+        Effect.flatMap(Fiber.join),
       ),
       refreshUsageLimits: (instanceId, options) =>
         refreshUsageLimits(instanceId, options).pipe(
