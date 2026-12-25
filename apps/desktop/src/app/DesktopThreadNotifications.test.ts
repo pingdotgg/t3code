@@ -47,6 +47,7 @@ function setup(initial: Electron.ActivationArguments | null = null) {
   const native = {
     activate: null as null | ((details: Electron.ActivationArguments) => void),
     showLater: false,
+    mainActivations: 0,
   };
   const sent: Array<unknown> = [];
   const app = new NodeEvents.EventEmitter();
@@ -82,7 +83,9 @@ function setup(initial: Electron.ActivationArguments | null = null) {
         main: Effect.succeedSome(window),
       } as ElectronWindow.ElectronWindow["Service"]),
       Layer.succeed(DesktopWindow.DesktopWindow, {
-        activate: Effect.void,
+        activate: Effect.sync(() => {
+          native.mainActivations++;
+        }),
       } as unknown as DesktopWindow.DesktopWindow["Service"]),
       Layer.succeed(ElectronApp.ElectronApp, {
         on: (event: string, listener: () => void) =>
@@ -137,6 +140,12 @@ it.effect(
         assert.strictEqual(sent.length, 1);
         yield* service.setRendererReady(true);
         assert.strictEqual(sent.length, 2);
+        assert.strictEqual(native.mainActivations, 2);
+        // The renderer may raise a pop-out instead, so the main window stays as it is.
+        yield* service.show({ ...input, id: "5b0c9c0e-3f2a-4d0e-9a55-0f2f6f7f3c11" });
+        notifications[2]!.emit("click", {});
+        assert.strictEqual(sent.length, 3);
+        assert.strictEqual(native.mainActivations, 2);
       }),
     ).pipe(Effect.provide(layer));
   },

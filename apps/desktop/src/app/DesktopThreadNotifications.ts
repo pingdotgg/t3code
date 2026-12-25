@@ -96,20 +96,24 @@ const make = Effect.gen(function* () {
       else entry.notification.once("show", () => entry.notification.close());
     }
   };
-  const flush = Effect.sync(() => {
+  const flush = () => {
     if (!queued || !listening) return;
     listening.send(THREAD_NOTIFICATION_ACTIVATED_CHANNEL, queued);
     queued = null;
-  });
+  };
   const activate = (target: DesktopThreadNotificationTarget) => {
     if (activated.has(target.id)) return;
     remember(target.id);
     close(target.id);
     queued = target;
+    // A listening renderer raises the window that shows the thread, which can be a pop-out.
+    if (listening) {
+      flush();
+      return;
+    }
     void runPromise(
       desktopWindow.activate.pipe(
         Effect.catchCause((cause) => logWarning("failed to focus the desktop window", { cause })),
-        Effect.andThen(flush),
       ),
     );
   };
@@ -223,7 +227,7 @@ const make = Effect.gen(function* () {
           contents.removeListener("destroyed", stopListening);
         };
       }
-      yield* flush;
+      flush();
     }),
   });
 });

@@ -342,6 +342,7 @@ it("uses native Windows completion notifications without a persistent browser ba
   const show = vi.fn<(notification: DesktopThreadNotification) => Promise<boolean>>(
     async () => true,
   );
+  const revealWindow = vi.fn(async () => undefined);
   let activate: ((target: DesktopThreadNotificationTarget) => void) | undefined;
   using _bridge = stubGlobal("desktopBridge", {
     getClientPlatform: () => "win32",
@@ -354,6 +355,7 @@ it("uses native Windows completion notifications without a persistent browser ba
         return () => undefined;
       },
     },
+    revealWindow,
     onNotificationBadgeClear: () => () => undefined,
   });
   app.start();
@@ -376,6 +378,7 @@ it("uses native Windows completion notifications without a persistent browser ba
   expect(TestNotification.sent).toEqual([]);
   const shown = show.mock.calls[0]![0];
   activate!({ id: shown.id, environmentId: shown.environmentId, threadId: shown.threadId });
+  expect(revealWindow).toHaveBeenCalledTimes(1);
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/$environmentId/$threadId",
     params: { environmentId: "one", threadId: "thread" },

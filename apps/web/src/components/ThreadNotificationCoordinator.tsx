@@ -111,10 +111,10 @@ export function startThreadNotifications(
   const badged = new Set<string>();
   const macDesktop = window.desktopBridge?.getClientPlatform() === "darwin";
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
-  const nativeNotifications =
-    window.desktopBridge?.getClientPlatform() === "win32"
-      ? window.desktopBridge.threadNotifications
-      : undefined;
+  const windowsDesktop = window.desktopBridge?.getClientPlatform() === "win32";
+  const nativeNotifications = windowsDesktop
+    ? window.desktopBridge?.threadNotifications
+    : undefined;
   let notificationSequence = 0;
   let scopedProjectKeys: ReadonlySet<string> | null = null;
   const inProjectScope = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) =>
@@ -256,6 +256,7 @@ export function startThreadNotifications(
     const entry = pending.get(tag);
     if (entry) forgetNotification(tag, entry.notification);
     if (revealThreadPopout(threadRef)) return;
+    void window.desktopBridge?.revealWindow().catch(() => undefined);
     // A click that arrives after a restart finds no thread yet and opens the thread itself.
     const thread = watched.get(target.environmentId)?.previous.get(target.threadId)?.thread ?? null;
     void router.navigate({
@@ -367,8 +368,8 @@ export function startThreadNotifications(
           // Closing the previous banner must not withdraw its replacement with the same native ID.
           tag: windows || macDesktop ? `${tag}-${(notificationSequence += 1)}` : tag,
           silent: true,
-          // Windows drops clicks after a toast moves into Notification Center.
-          requireInteraction: kind === "completion" && windows,
+          // Electron on Windows drops clicks after a toast moves into Notification Center.
+          requireInteraction: kind === "completion" && windowsDesktop,
         });
         trackNotification(environmentId, thread, notification);
         notification.addEventListener("click", () => {
