@@ -22550,79 +22550,42 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   it.effect("settles a continuation whose wake turn a user turn absorbed", () =>
     Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const now = yield* DateTime.now;
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([
+        backgroundTaskStarted,
+        backgroundTaskNotification,
+        F.result({ result: "Kicked off the build in the background." }),
+      ]);
+      yield* h.awaitTerminal(1);
+      yield* h.claude.emitAndWait(F.init());
+      yield* h.claude.emitAndWait(F.assistantText(WAKE_ASSISTANT_TEXT));
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "toolu-wake-deploy", name: "Bash", input: { command: "deploy" } }),
+      );
+      yield* h.awaitContinuation(1);
 
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-claude-wake-absorbed-1"),
-          text: "Run the build in the background.",
-          attachments: [],
-        }),
+      yield* h.startTurn("Any update on the pull request?", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: "toolu-wake-deploy", content: "deployed" }),
       );
-      yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
-      yield* Queue.offer(harness.sdkMessages, wakeNotification);
-      yield* Queue.offer(harness.sdkMessages, turnOneResult);
-      yield* harness.awaitTerminal(1);
-      yield* harness.offerAndWait(wakeTurnInit);
-      yield* harness.offerAndWait(wakeAssistant);
-      yield* harness.awaitContinuation(1);
+      yield* h.finishTurn("Checks passed and the pull request is up to date.");
 
-      // Claude folds this prompt into the wake turn it already opened, so one result ends both.
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-claude-wake-absorbed-2"),
-          text: "Any update on the pull request?",
-          attachments: [],
-          providerTurnOrdinal: 2,
-        }),
-      );
-      yield* harness.until(() => harness.offeredMessages.length === 2);
-      yield* Queue.offer(
-        harness.sdkMessages,
-        makeResultFrame({
-          uuid: "00000000-0000-4000-8000-000000000140",
-          result: "Checks passed and the pull request is up to date.",
-        }),
-      );
-      yield* harness.awaitTerminal(2);
-
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make("attempt-claude-wake-absorbed-3"),
-          text: "Background task completed.",
-          attachments: [],
-          providerTurnOrdinal: 3,
-          messageCreatedBy: "agent",
-          messageCreationSource: "provider",
-        }),
-      );
-      yield* harness.awaitTerminal(3);
-      assert.equal(harness.terminalEvents()[2]?.status, "completed");
+      const wakeRun = yield* h.startWakeTurn("Background task completed.", {
+        providerTurnOrdinal: 3,
+      });
+      assert.equal((yield* h.awaitTerminal(3)).status, "completed");
+      const command = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((item) => item.type === "command_execution");
+      assert.equal(command?.runId, wakeRun.runId);
+      assert.equal(command?.status, "completed");
+      assert.include(encodeJsonString(command), "deployed");
       assert.isTrue(
-        harness.events.some(
-          (event) => event.type === "message.updated" && event.message.text === WAKE_ASSISTANT_TEXT,
-        ),
+        h.harness.eventsOf("message.updated").some((e) => e.message.text === WAKE_ASSISTANT_TEXT),
       );
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["before", "after"] as const)(
