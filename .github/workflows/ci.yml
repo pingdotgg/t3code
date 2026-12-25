@@ -444,7 +444,7 @@ jobs:
         run: python3 -B .github/scripts/stage-preview-bundle.test.py
 
       - name: Test release checks
-        run: node --test .github/scripts/asc-next-build-number.test.mjs .github/scripts/check-nightly-release.test.cjs .github/scripts/thread-transfer-report.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/workflow-credentials.test.cjs
+        run: node --test .github/scripts/*.test.mjs .github/scripts/*.test.cjs
 
       - name: Finish installing browser secret helper build libraries
         if: >-
@@ -457,6 +457,12 @@ jobs:
           cat "$RUNNER_TEMP/apt.log"
           test -s "$RUNNER_TEMP/apt-status" || { echo "::error::apt did not finish in 280s"; exit 1; }
           exit "$(cat "$RUNNER_TEMP/apt-status")"
+
+      - name: Restore fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: restore
+          suite: packages
 
       # `changes` lists the affected packages, or nothing when all of them are.
       - name: Test
@@ -475,6 +481,12 @@ jobs:
           for line in sys.stdin:
               sys.stdout.write(line.encode("ascii", "backslashreplace").decode("ascii"))
           '
+
+      - name: Save fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: save
+          suite: packages
 
       # `@t3tools/client-runtime#test` is remotely cached, so run the wire benchmark
       # uncached whenever client-runtime is in scope so `Check` always gets its artifact.
@@ -583,8 +595,20 @@ jobs:
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
 
+      - name: Restore fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: restore
+          suite: web-${{ matrix.shard }}
+
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: Save fork test results
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: save
+          suite: web-${{ matrix.shard }}
 
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
@@ -699,6 +723,13 @@ jobs:
           key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
+      - name: Restore fork test results
+        if: steps.changes.outputs.test_server != 'false'
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: restore
+          suite: server-${{ matrix.shard }}
+
       - name: Test
         if: steps.changes.outputs.test_server != 'false'
         env:
@@ -713,6 +744,13 @@ jobs:
           --uncached apps/server/benchmarks/transferBudgetV2.integration.test.ts
           --uncached apps/server/benchmarks/wireTransferBenchmark.integration.test.ts
           --verify-hits 1 apps/server
+
+      - name: Save fork test results
+        if: steps.changes.outputs.test_server != 'false'
+        uses: ./.github/actions/fork-test-results
+        with:
+          mode: save
+          suite: server-${{ matrix.shard }}
 
       - name: Save Vitest module cache
         if: github.event_name == 'push' && steps.changes.outputs.test_server != 'false'

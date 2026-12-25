@@ -1320,7 +1320,7 @@ function PullRequestCodeTab({
         beginComment(range, context, true),
     ),
     onPostRender: useStableCallback((fileContainer: HTMLElement, instance: object) => {
-      codeViewScroll.flush();
+      codeViewScroll.flushAfterRender();
       codeViewReveal.flush();
       // Containers are reused across files, so the flag is set or cleared on every render.
       fileContainer.toggleAttribute(
