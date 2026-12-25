@@ -1,4 +1,5 @@
 import { foldSearchText } from "@t3tools/shared/path";
+import { composerCodeBlockRanges } from "./composerEditor/codeFence.ts";
 import { rankModelPickerSearch, type ModelPickerSearchableModel } from "./modelSearch.ts";
 
 const COMPOSER_MODEL_MENTION_LIMIT = 8;
@@ -94,14 +95,22 @@ export function collectComposerModelMentions(
   return occurrences;
 }
 
-/** Writes each model mention as its label, for one-line plain text; an unknown model stays raw. */
+/**
+ * Writes each model mention as its label, for one-line plain text. An unknown model stays raw, and
+ * so does text in a code block.
+ */
 export function composerModelMentionsToPlainText(
   text: string,
   labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
 ): string {
+  const mentions = collectComposerModelMentions(text);
+  if (mentions.length === 0) return text;
+  const codeBlocks = composerCodeBlockRanges(text);
   let result = "";
   let cursor = 0;
-  for (const mention of collectComposerModelMentions(text)) {
+  for (const mention of mentions) {
+    if (codeBlocks.some(({ start, end }) => start <= mention.start && mention.start < end))
+      continue;
     const label = labelFor(mention.source, mention);
     if (label === undefined) continue;
     result += text.slice(cursor, mention.start) + label;
