@@ -7,19 +7,20 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type OrchestrationV2TurnItem,
-  type ProviderThreadId,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { T3UIKit } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useRef, useState } from "react";
 import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
 
@@ -34,11 +35,14 @@ import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { RequestError, RequestField } from "./RequestCards.tsx";
 
-interface McpSignInTarget {
-  readonly threadId: ThreadId;
-  readonly providerThreadId: ProviderThreadId;
-  readonly server: string;
-}
+type McpSignInTarget =
+  | {
+      readonly threadId: ThreadId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly server: string;
+    }
+  /** A server of the environment's or a project's, signed in from Settings → Tools; T3 keeps it. */
+  | { readonly gateway: true; readonly server: string; readonly projectId?: ProjectId };
 
 const NOT_SIGNED_IN = Atom.make(false);
 const NO_SETTINGS = Atom.make<ServerSettings | null>(null);
@@ -89,7 +93,7 @@ let native: T3UIKit | undefined;
 let sessions = 0;
 const uikit = () => (native ??= new T3UIKit());
 
-function openMcpSignInSheet(target: SheetTarget) {
+export function openMcpSignInSheet(target: SheetTarget) {
   const session = ++sessions;
   appAtomRegistry.set(sheetTargetAtom, { ...target, session });
   if (sheet === undefined) {
@@ -111,6 +115,8 @@ function openMcpSignInSheet(target: SheetTarget) {
     },
   );
 }
+
+export const isMcpSignInSheetOpen = () => appAtomRegistry.get(sheetTargetAtom) !== null;
 
 const isOpen = (session: number) => appAtomRegistry.get(sheetTargetAtom)?.session === session;
 
@@ -144,7 +150,14 @@ function McpSignIn(props: {
   const dismissedServers = settings?.dismissedMcpSignIns;
   // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
+  const target = props.target;
+  const gateway = "gateway" in target;
+  const gatewayInput = {
+    server: target.server,
+    ...(gateway && target.projectId !== undefined ? { projectId: target.projectId } : {}),
+  };
   const ownServer =
+    !gateway &&
     settings != null &&
     !isT3McpServer(settings, props.target.server) &&
     !props.target.server.includes(".");
@@ -177,12 +190,19 @@ function McpSignIn(props: {
     setError(null);
     let page = url;
     if (page === null) {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.mcpSignInStart,
-        { environmentId: props.environmentId, input: props.target },
-        quiet,
-      );
+      const result = gateway
+        ? await runAtomCommand(
+            appAtomRegistry,
+            serverEnvironment.mcpGatewaySignInStart,
+            { environmentId: props.environmentId, input: gatewayInput },
+            quiet,
+          )
+        : await runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.mcpSignInStart,
+            { environmentId: props.environmentId, input: target },
+            quiet,
+          );
       if (closed()) return;
       if (result._tag === "Failure") {
         setBusy(false);
@@ -206,12 +226,22 @@ function McpSignIn(props: {
     if (pasted.length === 0) return;
     setBusy(true);
     setError(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.mcpSignInComplete,
-      { environmentId: props.environmentId, input: { ...props.target, callbackUrl: pasted } },
-      quiet,
-    );
+    const result = gateway
+      ? await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.mcpGatewaySignInComplete,
+          {
+            environmentId: props.environmentId,
+            input: { ...gatewayInput, callbackUrl: pasted },
+          },
+          quiet,
+        )
+      : await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.mcpSignInComplete,
+          { environmentId: props.environmentId, input: { ...target, callbackUrl: pasted } },
+          quiet,
+        );
     if (closed()) return;
     setBusy(false);
     if (result._tag === "Success") signedIn();
@@ -292,7 +322,8 @@ function McpSignIn(props: {
             else failed(result);
           }}
         />
-      ) : canDismiss &&
+      ) : !gateway &&
+        canDismiss &&
         dismissedServers !== undefined &&
         !dismissedServers.includes(props.target.server) ? (
         <Button

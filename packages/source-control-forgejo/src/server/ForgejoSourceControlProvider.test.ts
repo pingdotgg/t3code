@@ -1,4 +1,9 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import {
+  VcsProcessExitError,
+  VcsProcessSpawnError,
+  VcsProcessTimeoutError,
+} from "@t3tools/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,11 +17,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import {
-  VcsProcessExitError,
-  VcsProcessSpawnError,
-  VcsProcessTimeoutError,
-} from "@t3tools/contracts";
 import { firstNonEmptyLine } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -1788,4 +1788,56 @@ it.effect(
       assert.strictEqual(timedOut.detail, "Forgejo API request timed out.");
     });
   },
+);
+
+it.effect("prefixes draft PR titles on create and rejects titles over Forgejo's byte limit", () =>
+  Effect.gen(function* () {
+    const posts: Array<unknown> = [];
+    const provider = yield* ForgejoSourceControlProvider.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ForgejoCli.ForgejoCli)({
+            resolveRepository: () =>
+              Effect.succeed({
+                repository: "maria/project",
+                host: "forgejo.test",
+                login: "maria",
+                baseUrl: "https://forgejo.test",
+                command: "fj" as const,
+              }),
+            api: (input) => {
+              posts.push(input.body);
+              return Effect.succeed(processOutput("{}"));
+            },
+          }),
+          FileSystem.layerNoop({
+            readFileString: () => Effect.succeed("Body"),
+          }),
+          TestSourceControlHost.layer(),
+        ),
+      ),
+    );
+    assert.strictEqual(provider.createsDraftChangeRequests, true);
+    const base = {
+      cwd: "/repo",
+      baseRefName: "main",
+      headSelector: "feature",
+      bodyFile: "/tmp/body.md",
+      draft: true,
+    };
+    yield* provider.createChangeRequest({ ...base, title: "Add relay" });
+    yield* provider.createChangeRequest({ ...base, title: "[WIP] Already draft" });
+    const tooLong = yield* Effect.exit(
+      provider.createChangeRequest({ ...base, title: "é".repeat(126) }),
+    );
+    const tooLongPrefixed = yield* Effect.exit(
+      provider.createChangeRequest({ ...base, title: `WIP: ${"é".repeat(126)}` }),
+    );
+    assert.strictEqual(tooLong._tag, "Failure");
+    assert.strictEqual(tooLongPrefixed._tag, "Failure");
+    assert.deepStrictEqual(posts, [
+      { base: "main", head: "feature", title: "WIP: Add relay", body: "Body" },
+      { base: "main", head: "feature", title: "[WIP] Already draft", body: "Body" },
+    ]);
+  }),
 );

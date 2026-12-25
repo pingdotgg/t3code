@@ -1,19 +1,18 @@
-import type {
-  ChatAttachment,
-  ModelSelection,
-  OrchestrationV2ThreadProjection,
-  ThreadTokenUsageSnapshot,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2HistoricalMessage,
-  OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2HistoricalMessage,
+  type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   withMessageSenderNote,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import * as Config from "effect/Config";
 
@@ -179,6 +178,21 @@ export function historicalMessage(
         item.output ?? "",
       ].join("\n");
       break;
+    case "dynamic_tool":
+      // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
+      text = `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
+      break;
+    case "web_search": {
+      const refs = new Set([
+        ...(item.patterns ?? []),
+        ...(item.results ?? []).flatMap((result) => result.url ?? []),
+      ]);
+      const listed = [...refs]
+        .slice(0, 5)
+        .map((ref) => ref.slice(0, 300).replace(/[\uD800-\uDBFF]$/u, ""));
+      text = `Web search: ${listed.join(", ") || item.title} (results not included)`;
+      break;
+    }
     case "error":
       text = item.failure.message;
       break;
@@ -271,6 +285,8 @@ export function historyCost(
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+// These carry only a name and an item ID, so they never stand in for the newest outcome.
+const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
 const ACTIVE_HISTORICAL_STATUSES = new Set(["pending", "running", "waiting"]);
 const MAX_HANDOFF_BACKGROUND_TASKS = 10;
 const MAX_HANDOFF_BACKGROUND_TASK_DESCRIPTION_CHARS = 200;
@@ -281,13 +297,7 @@ const ACTIVE_BACKGROUND_TASKS_HEADING =
 
 function compactBackgroundText(text: string, maxChars: number): string {
   const compacted = text.replace(/\s+/g, " ").trim();
-  if (compacted.length <= maxChars) {
-    return compacted;
-  }
-  let end = maxChars - 3;
-  const last = compacted.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${compacted.slice(0, end)}...`;
+  return compacted.length <= maxChars ? compacted : `${graphemePrefix(compacted, maxChars - 3)}...`;
 }
 
 function truncateUtf8(text: string, maxBytes: number): string {
@@ -417,7 +427,9 @@ export function selectHistory(input: {
   }
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
-  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  tryAdd(
+    messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
+  );
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
