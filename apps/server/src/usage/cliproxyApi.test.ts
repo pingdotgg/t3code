@@ -58,6 +58,7 @@ function fixture(
       email?: string;
       disabled?: boolean;
       project_id?: string;
+      quota?: { signals: Record<string, string> };
       id_token?: { chatgpt_account_id: string; plan_type?: string; chatgpt_plan_type?: string };
     }>;
     upstream?: (request: RequestBody) => { status: number; body: unknown; delayMs?: number };
@@ -318,6 +319,44 @@ describe("CLIProxyAPI built-in management API", () => {
         ["five_hour", 10],
         ["seven_day", 50],
         ["seven_day_fable", 80],
+      ]);
+    }),
+  );
+
+  it.effect("reads Claude limits from the hub's signals when the token lacks user:profile", () =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [
+          {
+            ...accounts[0]!,
+            provider: "claude",
+            quota: {
+              signals: {
+                "Anthropic-Ratelimit-Unified-5h-Utilization": "0.11",
+                "Anthropic-Ratelimit-Unified-5h-Reset": "1798203000",
+                "Anthropic-Ratelimit-Unified-7d-Utilization": "0.57",
+                "Anthropic-Ratelimit-Unified-7d-Reset": "1798423200",
+              },
+            },
+          },
+        ],
+        upstream: () => ({
+          status: 403,
+          body: {
+            type: "error",
+            error: {
+              type: "permission_error",
+              message: "OAuth token does not meet scope requirement user:profile",
+            },
+          },
+        }),
+      });
+      const api = yield* test.api;
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result[0]?.usageLimits.unavailable).toBeUndefined();
+      expect(result[0]?.usageLimits.windows).toMatchObject([
+        { id: "five_hour", usedPercent: 11, resetsAt: "2026-12-25T12:50:00.000Z" },
+        { id: "seven_day", usedPercent: 57, resetsAt: "2026-12-28T02:00:00.000Z" },
       ]);
     }),
   );
