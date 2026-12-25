@@ -137,6 +137,7 @@ function DialogPopup({
   className,
   children,
   showCloseButton = true,
+  keepMounted = false,
   closeButtonSize = "icon",
   bottomStickOnMobile = true,
   variant = "default",
@@ -144,6 +145,7 @@ function DialogPopup({
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
+  keepMounted?: boolean;
   closeButtonSize?: ButtonSize;
   bottomStickOnMobile?: boolean;
   variant?: "default" | "media";
@@ -177,7 +179,7 @@ function DialogPopup({
         data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}
         initialFocus={initialFocus}
         finalFocus={fallbackFinalFocus}
-        render={renderRetainedPopup}
+        render={keepMounted ? undefined : renderRetainedPopup}
         {...props}
       >
         {children}
@@ -196,7 +198,7 @@ function DialogPopup({
   // macOS has no CSS window-controls overlay, so use the platform titlebar height.
   const nativeTitlebarHeight = useNativeTitlebarHeight();
   return (
-    <DialogPortal>
+    <DialogPortal keepMounted={keepMounted}>
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
       <DialogBackdrop className={variant === "media" ? "z-[60]" : undefined} variant={variant} />
       <DialogViewport

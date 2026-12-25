@@ -13,7 +13,10 @@ import {
   plaintextStorageQuestion,
   providerSignOutNote,
 } from "@t3tools/client-runtime/provider-sign-in";
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  canProviderAuthenticate,
+  isProviderCheckPending,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
 import {
   type ProviderAccountRow,
@@ -267,18 +270,14 @@ export function ProviderAccount(props: {
     !signedIn &&
     authError === null &&
     state?.methods === undefined;
+  const canAuthenticate = canProviderAuthenticate(provider, state);
   const needsExternalSetup =
     !active &&
     !signedIn &&
-    (provider.setup?.canAuthenticate === false ||
-      (provider.driver === "acpRegistry" && state?.methods?.length === 0));
+    (!canAuthenticate || (provider.driver === "acpRegistry" && state?.methods?.length === 0));
   // The status line says why a provider that is missing or turned off can't sign in.
   const canSignIn =
-    !active &&
-    !needsExternalSetup &&
-    provider.setup?.canAuthenticate !== false &&
-    provider.enabled &&
-    provider.installed;
+    !active && !needsExternalSetup && canAuthenticate && provider.enabled && provider.installed;
   const signOutOfAgent = canSignOutOfAcpAgent(provider);
   const canSignOut =
     !active &&
