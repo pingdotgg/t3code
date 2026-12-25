@@ -27,6 +27,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
@@ -72,6 +73,7 @@ import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import {
+  makeDynamicToolItem,
   makeMessage,
   makeNode,
   makeProviderSession,
@@ -935,6 +937,9 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         subagentStatuses: ["idle", "pending", "running", "waiting"],
       })
       .pipe(Effect.withTracer(byId.tracer));
+    yield* store
+      .getThreadRecords(threadId, ["subagents"], { subagentRunIds: [found.runs[0]!.id] })
+      .pipe(Effect.withTracer(byId.tracer));
     for (const [table, index] of [
       ...[
         "runs",
@@ -947,6 +952,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       ].map((name) => [name, `sqlite_autoindex_orchestration_v2_projection_${name}_1`] as const),
       ["subagents", "orchestration_v2_projection_subagents_child_thread_idx"],
       ["subagents", "orchestration_v2_projection_subagents_settled_idx (thread_id=? AND status=?)"],
+      ["subagents", "orchestration_v2_projection_subagents_settled_idx (thread_id=?)"],
       ["turn_items", "orchestration_v2_projection_turn_items_node_ordinal_idx"],
     ] as const) {
       const plans = yield* Effect.forEach(
@@ -2932,6 +2938,157 @@ const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
 
 it.effect("SQL projection keeps background thread updates out of updatedAt", () =>
   backgroundThreadUpdatesKeepTimestamp.pipe(Effect.provide(layerTest)),
+);
+
+it.effect("lists as idle only the delegated children Stop has nothing to do for", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const parentId = ThreadId.make("thread:idle-children");
+    const childId = (state: string) => ThreadId.make(`thread:idle-children:${state}`);
+    const delegate = (parentId: ThreadId, childId: ThreadId) => {
+      const taskId = NodeId.make(`task:${childId}`);
+      return [
+        threadCreatedEvent(`created:${childId}`, makeThread(childId, now)),
+        runEvent(
+          `run:${childId}`,
+          "run.created",
+          makeRun(childId, RunId.make(`run:${childId}`), now),
+        ),
+        {
+          id: EventId.make(taskId),
+          type: "subagent.updated",
+          threadId: parentId,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId: parentId,
+            runId: null,
+            parentNodeId: NodeId.make("parent-node"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: childId,
+            nativeTaskRef: null,
+            prompt: "Do child work",
+            title: null,
+            model: null,
+            status: "completed",
+            result: "Done",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+      ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
+    };
+    const laterRun = (threadId: ThreadId, overrides: Parameters<typeof makeRun>[3]) =>
+      runEvent(
+        `later:${threadId}`,
+        "run.created",
+        makeRun(threadId, RunId.make(`later:${threadId}`), now, { ordinal: 2, ...overrides }),
+      );
+    const changed = (id: ThreadId, overrides: Parameters<typeof makeThread>[2]) => [
+      threadCreatedEvent(`changed:${id}`, makeThread(id, now, overrides)),
+    ];
+    const backgroundTask = (id: ThreadId, overrides: Parameters<typeof makeProviderThread>[3]) =>
+      providerThreadUpdatedEvent(
+        `provider:${id}`,
+        makeProviderThread(id, ProviderThreadId.make(`provider:${id}`), now, {
+          pendingBackgroundTasks: [{ taskId: "shell", kind: "command" }],
+          ...overrides,
+        }),
+        now,
+        id,
+      );
+    const states: Record<string, (id: ThreadId) => ReadonlyArray<OrchestrationV2DomainEvent>> = {
+      finished: () => [],
+      unreadable: () => [],
+      "unreadable-link": () => [],
+      running: (id) => [laterRun(id, { status: "running" })],
+      queued: (id) => [laterRun(id, { status: "queued" })],
+      failed: (id) => [laterRun(id, { status: "failed" })],
+      cancelled: (id) => [laterRun(id, { status: "cancelled" })],
+      "owed-wake": (id) => [
+        laterRun(id, {
+          delegatedCompletion: {
+            disposition: "open",
+            nextGeneration: 2,
+            delivery: { generation: 1, messageId: MessageId.make("wake"), taskIds: [] },
+          },
+        }),
+      ],
+      "open-item": (id) => [
+        turnItemUpdatedEvent(
+          `item:${id}`,
+          makeDynamicToolItem(id, TurnItemId.make(`item:${id}`), now, { status: "running" }),
+        ),
+      ],
+      "background-task": (id) => [backgroundTask(id, {})],
+      "node-background-task": (id) => {
+        const node = makeNode(id, NodeId.make(`node:${id}`), now, { status: "completed" });
+        return [
+          nodeUpdatedEvent(`node:${id}`, node),
+          backgroundTask(id, { appThreadId: null, ownerNodeId: node.id }),
+        ];
+      },
+      "limit-recovery": (id) =>
+        changed(id, {
+          limitRecovery: { runId: RunId.make(`run:${id}`), resetAt: nowIso, autoResume: true },
+        }),
+      "watched-pull-request": (id) =>
+        changed(id, {
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "acme/app",
+              number: 1,
+              url: "https://github.com/acme/app/pull/1",
+              source: "agent",
+              linkedAt: nowIso,
+              snapshot: null,
+              stack: null,
+              watch: {
+                startedAt: nowIso,
+                headSha: null,
+                failedChecks: [],
+                passed: false,
+                passedChecks: [],
+                remarksThrough: nowIso,
+                remarkIds: [],
+                conflicting: false,
+                wakes: 0,
+              },
+            },
+          ],
+        }),
+      // Its own delegate may still be running.
+      nested: (id) => delegate(id, ThreadId.make("thread:idle-children:grandchild")),
+    };
+    for (const event of [
+      threadCreatedEvent("parent", makeThread(parentId, now)),
+      ...Object.entries(states).flatMap(([state, events]) => [
+        ...delegate(parentId, childId(state)),
+        ...events(childId(state)),
+      ]),
+    ]) {
+      yield* store.apply(event);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+      WHERE thread_id = ${childId("unreadable")}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.pullRequests', json('["bad"]'))
+      WHERE thread_id = ${childId("unreadable-link")}`;
+
+    assert.deepEqual(
+      [...(yield* store.listIdleAppOwnedChildThreadIds(parentId))],
+      [childId("finished")],
+    );
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("stopping a settled thread's idle provider session keeps its updatedAt", () =>
@@ -9243,6 +9400,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ?.usageLimitResetAt,
         limitResetAt,
       );
+      const departed = {
+        state: "departed",
+        handoffId: "move",
+        environmentId: "box",
+        label: "Box",
+        threadId: "thread:moved",
+      };
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(${originalRow!.payload_json}, '$.handoff', json(${encodeUnknownJsonString(departed)}))
+        WHERE thread_id = ${threadId}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
+          (row) => row.id === threadId,
+        ),
+      );
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = ${originalRow!.payload_json} WHERE thread_id = ${threadId}`;
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${DateTime.formatIso(now)} WHERE thread_id = ${threadId}`;
@@ -11533,6 +11705,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const idleOldId = ThreadId.make("thread:awareness-catchup:idle-old");
         const exactCutoffId = ThreadId.make("thread:awareness-catchup:exact-cutoff");
         const recentCompletedId = ThreadId.make("thread:awareness-catchup:recent-completed");
+        const recentSideChatId = ThreadId.make("thread:awareness-catchup:recent-side-chat");
         const runningParentId = ThreadId.make("thread:awareness-catchup:running-parent");
         const liveChildId = ThreadId.make("thread:awareness-catchup:live-child");
         const idleChildId = ThreadId.make("thread:awareness-catchup:idle-child");
@@ -11545,8 +11718,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           at: DateTime.Utc,
           lineage: {
             readonly parentThreadId: ThreadId | null;
-            readonly relationshipToParent: "subagent" | null;
+            readonly relationshipToParent: "fork" | "subagent" | null;
             readonly rootThreadId: ThreadId;
+            readonly sideChat?: boolean;
           },
         ) =>
           store.apply(
@@ -11604,6 +11778,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           rootThreadId: runningParentId,
         });
         yield* createRun(runningParentId, "running", null);
+
+        yield* createThread(recentSideChatId, afterCutoff, {
+          parentThreadId: runningParentId,
+          relationshipToParent: "fork",
+          rootThreadId: runningParentId,
+          sideChat: true,
+        });
+        yield* createRun(recentSideChatId, "completed", afterCutoff);
 
         yield* createThread(liveChildId, beforeCutoff, {
           parentThreadId: runningParentId,
@@ -11773,6 +11955,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ThreadId.make("thread:awareness-catchup:pr-watched-first"),
             ThreadId.make("thread:awareness-catchup:pr-watched-second"),
             recentCompletedId,
+            recentSideChatId,
             runningParentId,
             liveChildId,
           ],
