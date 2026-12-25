@@ -16,11 +16,12 @@ import {
 import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
 
 import type { AtomCommand } from "./runtime.ts";
+import { applyOnce } from "./threadShellUpdates.ts";
 
 interface PendingThreadUpdate {
   readonly threadId: ThreadId;
   readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
-  sequence?: number;
+  readonly sequence?: number;
 }
 
 type Threads = OrchestrationV2ShellSnapshot["threads"];
@@ -102,7 +103,10 @@ function applyPendingThreadUpdates(
   return {
     ...snapshot,
     threads: snapshot.threads.map((thread) =>
-      (byThread.get(thread.id) ?? []).reduce((current, update) => update.apply(current), thread),
+      (byThread.get(thread.id) ?? []).reduce(
+        (current, update) => applyOnce(update, current, update.apply),
+        thread,
+      ),
     ),
   };
 }
@@ -158,16 +162,24 @@ export function createOptimisticThreadLifecycle(
           const now = DateTime.nowUnsafe();
           const pending = pendingAtom(target.environmentId);
           const source = sourceSnapshotAtom(target.environmentId);
-          const update: PendingThreadUpdate = {
-            threadId: target.input.threadId,
-            apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
+          const { threadId } = target.input;
+          let update: PendingThreadUpdate = {
+            threadId,
+            apply: (thread) => apply(thread, target.input, now, false),
           };
           const remove = () =>
             registry.update(pending, (current) => current.filter((item) => item !== update));
           // Stays applied after the reply until a snapshot at or past its sequence replaces it.
           const confirm = (sequence: number) => {
-            update.sequence = sequence;
-            registry.update(pending, (current) => [...current]);
+            const waiting = update;
+            update = {
+              threadId,
+              sequence,
+              apply: (thread) => apply(thread, target.input, now, true),
+            };
+            registry.update(pending, (current) =>
+              current.map((item) => (item === waiting ? update : item)),
+            );
             const reconcile = (snapshot: OrchestrationV2ShellSnapshot | null) => {
               if (snapshot === null || snapshot.snapshotSequence >= sequence) {
                 remove();
