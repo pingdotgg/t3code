@@ -4679,7 +4679,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
   );
 
   // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
-  it.effect.each(["first-request-reset", "newer-reset-during-read", "late-reset"] as const)(
+  it.effect.each(["first-request", "newer-during-read", "expired-reset", "late-reset"] as const)(
     "resolves usage-limit resetAt from rate-limit snapshots (%s)",
     (mode) =>
       Effect.gen(function* () {
@@ -4700,7 +4700,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
               if (mode === "late-reset") {
                 return Effect.fail(codexRpcError(method, -32600, "Not signed in."));
               }
-              if (mode === "newer-reset-during-read") {
+              if (mode === "newer-during-read") {
                 return Deferred.succeed(readStarted, undefined).pipe(
                   Effect.andThen(Deferred.await(releaseRead)),
                   Effect.andThen(
@@ -4718,8 +4718,18 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             },
           },
         });
+        if (mode === "expired-reset" || mode === "late-reset") {
+          const failedAt = 1_782_622_442; // completedAt from the fake client's completeTurn
+          yield* controller.emitNotification("account/rateLimits/updated", {
+            rateLimits: {
+              limitId: "codex",
+              primary: { usedPercent: 100, resetsAt: failedAt - 30 * 60, windowDurationMins: 300 },
+            },
+          });
+          yield* TestClock.setTime(failedAt * 1000);
+        }
         const turn = yield* thread.startTurn("Continue.");
-        if (mode === "newer-reset-during-read") {
+        if (mode === "newer-during-read") {
           yield* Deferred.await(readStarted);
           yield* controller.emitNotification("account/rateLimits/updated", {
             rateLimits: {
@@ -4733,22 +4743,28 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
-        if (mode === "first-request-reset")
-          assert.equal(terminal.failure.resetAt, allowanceResetAt);
-        if (mode === "newer-reset-during-read") {
+        const reads = controller.requests().filter((r) => r.method === "account/rateLimits/read");
+        if (mode === "first-request" || mode === "expired-reset") {
+          assert.deepEqual([reads.length, terminal.failure.resetAt], [1, allowanceResetAt]);
+        }
+        if (mode === "newer-during-read") {
           assert.equal(terminal.failure.resetAt, "2033-05-20T11:06:40.000Z");
         }
         if (mode === "late-reset") {
+          assert.isNull(terminal.failure.resetAt);
+          assert.lengthOf(reads, 1);
+          yield* controller.emitNotification("account/rateLimits/updated", {
+            rateLimits: { limitId: "codex", secondary: { usedPercent: 25 } },
+          });
           yield* controller.emitNotification("account/rateLimits/updated", {
             rateLimits: exhaustedAllowance,
           });
           const backfilled = yield* harness.awaitEventOf(
             "turn_item.updated",
-            (event) =>
-              event.turnItem.type === "error" &&
-              event.turnItem.failure.resetAt === allowanceResetAt,
+            (event) => event.turnItem.type === "error" && event.turnItem.failure.resetAt != null,
           );
-          assert.equal(backfilled.turnItem.type, "error");
+          if (backfilled.turnItem.type !== "error") return assert.fail("expected a limit error");
+          assert.equal(backfilled.turnItem.failure.resetAt, allowanceResetAt);
         }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

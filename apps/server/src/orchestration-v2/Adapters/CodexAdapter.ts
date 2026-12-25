@@ -1555,14 +1555,15 @@ function withCodexManagedFailure(
 function failureResetAt(
   failure: OrchestrationV2ProviderFailure,
   snapshot: CodexRateLimitSnapshot | undefined,
-  /** Read the failure text against when Codex reported it; omit to use the snapshot only. */
-  text?: { readonly failedAt: DateTime.Utc; readonly zone: DateTime.TimeZone },
+  now: DateTime.Utc,
+  /** Only parse the message at the time Codex reported the failure. */
+  zone?: DateTime.TimeZone,
 ) {
   // Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
   if (classifyCodexManagedError(failure.code)?.usageLimit) return null;
   return (
-    activeCodexUsageLimit(snapshot, text?.failedAt)?.resetAt ??
-    (text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone))
+    codexUsageLimitResetAt(snapshot, now) ??
+    (zone === undefined ? null : codexMessageResetAt(failure.message, now, zone))
   );
 }
 
@@ -6455,12 +6456,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               mergeCodexRateLimits(previous, payload.rateLimits),
             );
             const snapshot = yield* Ref.get(rateLimitSnapshot);
+            const now = yield* DateTime.now;
             for (const item of (yield* Ref.get(limitedTurnItems)).values()) {
-              const resetAt = failureResetAt(item.failure, snapshot);
-              if (resetAt === null || item.failure.resetAt != null) continue;
+              if (item.failure.resetAt != null) continue;
+              const resetAt = failureResetAt(item.failure, snapshot, now);
+              if (resetAt === null) continue;
               const updated = {
                 ...item,
-                updatedAt: yield* DateTime.now,
+                updatedAt: now,
                 failure: { ...item.failure, resetAt },
               };
               yield* Ref.update(limitedTurnItems, (current) =>
@@ -6475,7 +6478,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const update = codexRateLimitsToUpdate(payload.rateLimits, previous);
             // A running app-server can still report the previous login's allowance.
             if (update && adapterOptions.onUsageLimits && isUsageLoginCurrent()) {
-              const checkedAt = DateTime.formatIso(yield* DateTime.now);
+              const checkedAt = DateTime.formatIso(now);
               yield* adapterOptions.onUsageLimits({ ...update, checkedAt });
             }
           }).pipe(Effect.orDie),
@@ -8190,10 +8193,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   failure.class === "usage_limit"
                     ? {
                         ...failure,
-                        resetAt: failureResetAt(failure, yield* Ref.get(rateLimitSnapshot), {
-                          failedAt: input.completedAt,
-                          zone: codexZone,
-                        }),
+                        resetAt: failureResetAt(
+                          failure,
+                          yield* Ref.get(rateLimitSnapshot),
+                          input.completedAt,
+                          codexZone,
+                        ),
                       }
                     : failure,
                 ...(input.providerRetry === undefined
@@ -8251,7 +8256,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...event.failure,
                 resetAt:
                   event.failure.resetAt ??
-                  failureResetAt(event.failure, yield* Ref.get(rateLimitSnapshot)),
+                  failureResetAt(
+                    event.failure,
+                    yield* Ref.get(rateLimitSnapshot),
+                    yield* DateTime.now,
+                  ),
               },
             };
           }
@@ -8291,7 +8300,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             awaitsReset =
               event.failure.resetAt == null &&
               !classifyCodexManagedError(event.failure.code)?.usageLimit &&
-              codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot)) === null;
+              codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now) ===
+                null;
           }
           if (!awaitsReset) yield* publishRootTerminal(context, event);
           const continued = continuedRuns.get(context.providerTurnId) ?? [context];

@@ -189,16 +189,16 @@ export function mergeCodexRateLimits(
 
 export function activeCodexUsageLimit(
   snapshot: CodexRateLimitSnapshot | undefined,
-  now?: DateTime.Utc,
+  now: DateTime.Utc,
 ) {
   if (!snapshot) return undefined;
-  const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
+  const nowMs = DateTime.toEpochMillis(now);
   let resetAt: string | undefined;
   for (const window of planUsageWindows("codex", codexRateLimitsToWindows(snapshot))) {
     if (window.usedPercent < 100) continue;
     // All exhausted windows must reset before a continuation can run.
     if (!window.resetsAt) return { resetAt: null };
-    if (nowMs !== undefined && Date.parse(window.resetsAt) <= nowMs) continue;
+    if (Date.parse(window.resetsAt) <= nowMs) continue;
     if (resetAt === undefined || Date.parse(window.resetsAt) > Date.parse(resetAt)) {
       resetAt = window.resetsAt;
     }
@@ -208,8 +208,9 @@ export function activeCodexUsageLimit(
 
 export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
+  now: DateTime.Utc,
 ): string | null {
-  return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
+  return activeCodexUsageLimit(snapshot, now)?.resetAt ?? null;
 }
 
 const CODEX_RESET_TEXT =
