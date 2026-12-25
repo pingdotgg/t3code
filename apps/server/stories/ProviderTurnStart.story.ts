@@ -1,16 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  ProviderSessionId,
-  ScheduledTaskId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 
 describe("Spec: Provider turn startup", () => {
   const story = Story.make({
