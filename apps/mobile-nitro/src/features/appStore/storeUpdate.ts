@@ -36,10 +36,12 @@ export function installStoreUpdateChecks(): () => void {
   const check = createHourlyCheck(async () => {
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });
-  // The lookup is a network call, so the first one stays out of cold launch.
-  void whenLaunchSettled().then(check);
+  // The lookup is a network call, so it stays out of cold launch, also when the app turns active
+  // before launch has settled.
+  const checkAfterLaunch = () => void whenLaunchSettled().then(check);
+  checkAfterLaunch();
   return onAppStateChange((state) => {
-    if (state === "active") check();
+    if (state === "active") checkAfterLaunch();
   });
 }
 
