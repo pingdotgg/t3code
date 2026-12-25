@@ -1,5 +1,6 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
-import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
+import { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
+import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
@@ -67,7 +68,7 @@ export function formatReviewCommentFence(language: string, contents: string): st
 export { inferReviewCommentFenceLanguage };
 
 /** Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`. */
-function fileLineRange(contents: string, startLine: number, endLine: number): string[] {
+export function fileLineRange(contents: string, startLine: number, endLine: number): string[] {
   return contents.split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff)).slice(startLine - 1);
 }
 

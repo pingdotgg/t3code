@@ -5,21 +5,19 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
-  ComposerContextId,
   EnvironmentId,
   MessageId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   TurnItemId,
   ScheduledTaskId,
   ThreadId,
-  type OrchestrationV2Subagent,
-  type ResponseContextRecord,
-  DEFAULT_CLIENT_SETTINGS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, type ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
   createRef,
@@ -31,7 +29,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import * as DateTime from "effect/DateTime";
-import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -46,6 +46,7 @@ import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard
 import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -1205,6 +1206,63 @@ describe("MessagesTimeline messages", () => {
       expect(onIsAtEndChange).toHaveBeenLastCalledWith(false);
     });
     expect(screen.text()).toContain("Latest answer.");
+  });
+
+  it.each([
+    { role: "assistant" as const, action: "Reply to this response" },
+    { role: "user" as const, action: "Copy message" },
+  ])("keeps $role message actions visible while the pointer is on their tooltip", async (row) => {
+    setup();
+    const at = DateTime.makeUnsafe(CREATED_AT);
+    const timelineEntries =
+      row.role === "user"
+        ? [message("A finished message.")]
+        : deriveTimelineEntriesFromVisibleTurnItems({
+            visibleTurnItems: [
+              v2Item("assistant_message", {
+                id: "tooltip-reply",
+                messageId: MessageId.make("tooltip-reply"),
+                text: "A finished message.",
+                streaming: false,
+                startedAt: at,
+                completedAt: at,
+                updatedAt: at,
+              }),
+            ],
+            optimisticMessages: [],
+          });
+    await using screen = await renderElement(
+      <SharedTooltipProvider>
+        <MessagesTimeline
+          {...baseProps()}
+          timelineEntries={timelineEntries}
+          onReplyToResponse={() => true}
+        />
+      </SharedTooltipProvider>,
+    );
+    await userEvent.hover(page.getByText("A finished message.", { exact: true }));
+    const button = await vi.waitFor(() => screen.button(row.action));
+    const actions = button.closest<HTMLElement>(".transition-opacity")!;
+    await expect.element(actions).toHaveStyle({ opacity: "1" });
+
+    await userEvent.hover(button);
+    await expect.element(button).toHaveAttribute("aria-describedby");
+    const popup = await vi.waitFor(() => {
+      const element = document.getElementById(button.getAttribute("aria-describedby")!);
+      expect(element).not.toBeNull();
+      // Before its opening transition starts, the popup has no animations either. Hovering it while
+      // it scales makes Playwright scroll the page, which moves the button away and closes it.
+      expect(element!.hasAttribute("data-starting-style")).toBe(false);
+      expect(element!.getAnimations({ subtree: true })).toHaveLength(0);
+      return element!;
+    });
+    await userEvent.hover(popup);
+    await vi.waitFor(() => {
+      expect(popup.matches(":hover")).toBe(true);
+      expect(actions.getAnimations()).toHaveLength(0);
+    });
+    expect(button.getAttribute("aria-describedby")).toBe(popup.id);
+    expect(getComputedStyle(actions).opacity).toBe("1");
   });
 
   it("renders unsafe user HTML as inert source text", async () => {

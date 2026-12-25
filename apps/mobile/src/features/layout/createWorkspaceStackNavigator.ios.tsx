@@ -31,7 +31,7 @@ import { Platform, StyleSheet, View } from "react-native";
 import { Split, Stack, type SplitHostCommands } from "react-native-screens";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { INSPECTOR_MIN_MAIN_WIDTH, nativeSidebarColumnWidth } from "../../lib/layout";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { WorkspaceTabsProvider, useWorkspaceTabs } from "./workspace/WorkspaceTabsContext";
@@ -67,7 +67,9 @@ import { PaneContext } from "../../components/ui/Pane";
 import { useWorkspaceSidebarHeaderItem } from "./useWorkspaceSidebarHeaderItem";
 import type { AppNativeStackNavigationOptions } from "../../native/StackHeader";
 import {
+  detailScreenKey,
   nativeWorkspacePopAction,
+  nextDetailScreenKeys,
   projectWorkspaceStack,
   partitionStackPresentations,
   reconcileStackScreens,
@@ -92,9 +94,6 @@ const isPullRequestRoute = (route: Route) =>
   route.name === "PullRequestFiles";
 
 const isIssueRoute = (route: Route) => route.name.startsWith("Issue");
-
-/** Beside the list, the first Settings page shows on one native screen that swaps its content. */
-const SETTINGS_DETAIL_SCREEN = "settings-detail";
 
 function ColumnScreen(props: {
   readonly descriptor: Descriptor;
@@ -229,13 +228,20 @@ function WorkspaceColumns(
     observedRoutes: props.detail,
     observedDescriptors: props.descriptors,
     completed: new Set<string>(),
+    screenKeys: nextDetailScreenKeys(
+      { slot: undefined, byRoute: {} },
+      new Set(),
+      props.detail,
+      settingsDetailIn(props.detail)?.key,
+    ),
   });
+  const settingsSlot = settingsDetailIn(props.detail);
   if (
     screens.observedRoutes !== props.detail ||
-    screens.observedDescriptors !== props.descriptors
+    screens.observedDescriptors !== props.descriptors ||
+    screens.screenKeys.slot !== settingsSlot?.key
   ) {
     const active = new Set(props.detail.map((route) => route.key));
-    const settingsSlot = settingsDetailIn(props.detail);
     const routes = reconcileStackScreens(screens.routes, props.detail, screens.completed).filter(
       // The slot's native screen stays; the pages it showed, and any above them, just go.
       (route) => !settingsSlot || active.has(route.key) || !isSettingsRoute(route.name),
@@ -251,6 +257,12 @@ function WorkspaceColumns(
       observedRoutes: props.detail,
       observedDescriptors: props.descriptors,
       completed: new Set([...screens.completed].filter((key) => active.has(key))),
+      screenKeys: nextDetailScreenKeys(
+        screens.screenKeys,
+        new Set(screens.routes.map((route) => route.key)),
+        routes,
+        settingsSlot?.key,
+      ),
     });
   }
 
@@ -442,8 +454,7 @@ function WorkspaceColumns(
           </Stack.Screen>
           {screens.routes.map((route) => {
             const descriptor = props.descriptors[route.key] ?? screens.descriptors[route.key];
-            const inSettingsSlot = settingsDetailIn(props.detail)?.key === route.key;
-            const screenKey = inSettingsSlot ? SETTINGS_DETAIL_SCREEN : route.key;
+            const screenKey = detailScreenKey(screens.screenKeys, route.key);
             return descriptor ? (
               <ColumnScreen
                 key={screenKey}

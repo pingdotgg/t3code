@@ -12,17 +12,19 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ProviderDriverKind,
-  type ProviderInstanceConfig,
   ProviderInstanceId,
-  SecretProviderId,
+  type ProviderInstanceConfig,
+} from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import {
   UsageDay,
   type UsageSource,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import * as Duration from "effect/Duration";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -40,7 +42,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -938,6 +942,9 @@ describe("UsageService", () => {
           },
         };
         const auxiliary = [
+          // Skipped, while the unattributed entries after them still count.
+          { ...parent, id: "faux", message: { ...parent.message, provider: "faux" } },
+          { type: "usage", id: "faux-usage", provider: "faux", model: "faux-1", usage },
           {
             type: "message",
             id: "tool",
@@ -1095,6 +1102,119 @@ describe("UsageService", () => {
           ),
         );
       }),
+  );
+
+  it.effect(
+    "counts Copilot calls once across forks and prices tokens independently of premium requests",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const root = NodePath.join(home, "work-copilot", "session-state");
+        const call = (id: string, sourceSessionId: string, model: string) =>
+          encodeUnknownJsonString({
+            type: "session.usage_record",
+            id,
+            timestamp: "2026-08-01T10:15:00Z",
+            data: {
+              usage: {
+                accounting: { sourceSessionId },
+                model,
+                cost: 1,
+                inputTokens: 100,
+                cacheReadTokens: 60,
+                cacheWriteTokens: 10,
+                outputTokens: 20,
+                reasoningTokens: 8,
+              },
+            },
+          }) + "\n";
+        const original = call("a", "parent", "claude-example-7.3");
+        const child = call("b", "child", "unknown-model");
+        const fork = NodePath.join(root, "fork", "events.jsonl");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(root, "parent"), { recursive: true });
+          await NodeFSP.mkdir(NodePath.dirname(fork), { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(root, "parent", "events.jsonl"), original + child);
+          await NodeFSP.writeFile(fork, original + child + call("c", "fork", "claude-example-7.3"));
+          await NodeFSP.writeFile(
+            NodePath.join(root, "other.jsonl"),
+            call("d", "other", "unexpected"),
+          );
+        });
+        yield* Effect.gen(function* () {
+          const id = ProviderInstanceId.make("copilot-work");
+          const config = yield* ServerSettings.ServerSettingsService;
+          const defaults = (yield* config.getSettings).providerInstances;
+          const setAccess = (
+            usageAccess?: "allowed" | "denied",
+            directory = NodePath.dirname(root),
+          ) =>
+            config.updateSettings({
+              providerInstances: {
+                ...defaults,
+                [id]: {
+                  driver: ProviderDriverKind.make("githubCopilot"),
+                  enabled: true,
+                  environment: [{ name: "COPILOT_HOME", value: directory, sensitive: false }],
+                  ...(usageAccess ? { usageAccess } : {}),
+                },
+              },
+            });
+          yield* setAccess();
+          const service = yield* UsageService.make;
+          const read = (reader: typeof service) =>
+            reader.readSummary({ ...WINDOW, awaitRefresh: true });
+          const pending = yield* read(service);
+          assert.deepStrictEqual(pending.accessRequests?.find((r) => r.instanceId === id)?.paths, [
+            root,
+          ]);
+          assert.isEmpty(pending.buckets);
+          yield* setAccess("allowed");
+          const first = yield* read(service);
+          assert.lengthOf(first.buckets, 2);
+          const priced = first.buckets.find((b) => b.model === "claude-example-7.3");
+          assert.strictEqual(priced?.provider, "githubCopilot");
+          assert.strictEqual(priced?.records, 2);
+          assert.deepStrictEqual(priced?.totals, {
+            uncachedInputTokens: 60,
+            cachedInputTokens: 120,
+            cacheCreationTokens: 20,
+            outputTokens: 40,
+            reasoningTokens: 16,
+          });
+          assert.closeTo(priced?.costUsd ?? NaN, 0.000352, 1e-12);
+          assert.strictEqual(
+            first.buckets.find((b) => b.model === "unknown-model")?.unpricedRecords,
+            1,
+          );
+          yield* service.awaitPersisted;
+          yield* Effect.promise(() => NodeFSP.appendFile(fork, call("e", "fork", "unknown-model")));
+          const restarted = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* read(restarted)), 80);
+          yield* restarted.awaitPersisted;
+          yield* setAccess("allowed", NodePath.join(home, "other-copilot"));
+          const moved = yield* UsageService.make;
+          assert.isEmpty((yield* moved.readSummary({ ...WINDOW, provisional: true })).buckets);
+          yield* setAccess("denied");
+          assert.isEmpty((yield* read(restarted)).buckets);
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-copilot",
+              home,
+              settings,
+              ratesDocument: {
+                "claude-example-7-3": {
+                  input_cost_per_token: 0.000002,
+                  output_cost_per_token: 0.000004,
+                  cache_read_input_token_cost: 0.0000001,
+                  cache_creation_input_token_cost: 0.000003,
+                },
+              },
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
   );
 
   it.effect(
@@ -2433,6 +2553,45 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect(
+    "keeps Claude fork sessions distinct when the original is replaced and the cache restarts",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const fork = NodePath.join(NodePath.dirname(transcript), "fork.jsonl");
+        const line = (id: number, session: string) => claudeLine(id, id, "claude-fable-5", session);
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(transcript, line(1, "original") + line(2, "original")),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          yield* service.readSummary(WINDOW);
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(fork, line(1, "fork") + line(2, "fork") + line(3, "fork")),
+          );
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 6);
+          yield* service.awaitPersisted;
+          yield* Effect.promise(() => NodeFSP.writeFile(transcript, line(4, "replacement")));
+          const summary = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(summary), 10);
+          assert.strictEqual(summary.buckets[0]?.sessions, 2);
+          assert.strictEqual(
+            summary.sources.find((s) => s.fingerprint.provider === "claude")?.distinctSessions,
+            2,
+          );
+          assert.closeTo(summary.buckets[0]?.costUsd ?? 0, 40 * 1e-5 + 10 * 5e-5, 1e-12);
+          assert.strictEqual((yield* service.readSummary(HOURLY)).buckets[0]?.sessions, 2);
+          yield* service.awaitPersisted;
+          const restored = yield* UsageService.make;
+          assert.deepStrictEqual((yield* restored.readSummary(WINDOW)).buckets, summary.buckets);
+        }).pipe(
+          Effect.provide(
+            layerService({ prefix: "usage-fork", home, settings, ratesDocument: COPY_RATES }),
+          ),
+        );
+      }),
+  );
+
   it.effect.each([4, 14])(
     "upgrades a v%s cache: reparses live Codex usage, keeps deleted rollouts, removes the old file",
     (version) =>
@@ -3029,7 +3188,7 @@ describe("UsageService", () => {
   );
 
   it.effect.each(["readable", "malformed", "unreadable"] as const)(
-    "merges deleted history from v21 and v20 caches and their %s changes files",
+    "merges deleted history from v22, v21 and v20 caches and their %s changes files",
     (changesFile) =>
       Effect.gen(function* () {
         const { transcript, settings, home } = yield* setup;
@@ -3046,7 +3205,7 @@ describe("UsageService", () => {
           const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
           const cacheFiles = Effect.promise(async () =>
             (await NodeFSP.readdir(stateDir))
-              .filter((name) => /^usage-scan-cache-v2[01]\./.test(name))
+              .filter((name) => /^usage-scan-cache-v2[012]\./.test(name))
               .toSorted(),
           );
           const service = yield* UsageService.make;
@@ -3067,12 +3226,15 @@ describe("UsageService", () => {
               const document = decodeUnknownJsonString(
                 await NodeFSP.readFile(`${cachePath}${suffix}`, "utf8"),
               ) as { files: Record<string, unknown> };
-              for (const version of [21, 20]) {
+              for (const version of [22, 21, 20]) {
                 const files = Object.fromEntries(
-                  Object.entries(document.files).filter(
-                    ([path]) =>
-                      (NodePath.basename(path) === "session-0.jsonl") === (version === 21),
-                  ),
+                  Object.entries(document.files).filter(([path]) => {
+                    const name = NodePath.basename(path);
+                    return (
+                      version ===
+                      (name === "session-0.jsonl" ? 22 : name === "session-1.jsonl" ? 21 : 20)
+                    );
+                  }),
                 );
                 const text = encodeUnknownJsonString({
                   ...document,
@@ -3106,6 +3268,8 @@ describe("UsageService", () => {
               "usage-scan-cache-v20.json.changes",
               "usage-scan-cache-v21.json",
               "usage-scan-cache-v21.json.changes",
+              "usage-scan-cache-v22.json",
+              "usage-scan-cache-v22.json.changes",
             ]);
             yield* Effect.promise(async () => {
               for (const [path, text] of patches) {
@@ -3672,6 +3836,7 @@ describe("UsageService", () => {
         const archived = NodePath.join(codexHome, "archived_sessions");
         const copied = NodePath.join(sessions, "copied.jsonl");
         const subagent = NodePath.join(sessions, "subagent.jsonl");
+        const legacy = NodePath.join(sessions, "2026", "08", "01", "legacy.jsonl");
         const usageLine = (outputTokens: number, timestamp = "2026-08-01T10:00:00Z") =>
           encodeUnknownJsonString({
             type: "event_msg",
@@ -3681,36 +3846,37 @@ describe("UsageService", () => {
               info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
             },
           }) + "\n";
-        const rollout = (sessionId: string, outputTokens: number) =>
+        const header = (sessionId: string) =>
           [
             { type: "session_meta", payload: { id: sessionId } },
             { type: "turn_context", payload: { model: "gpt-6-astra" } },
           ]
             .map((line) => encodeUnknownJsonString(line))
-            .join("\n") +
-          "\n" +
-          usageLine(outputTokens);
+            .join("\n") + "\n";
+        const rollout = (sessionId: string, outputTokens: number) =>
+          header(sessionId) + usageLine(outputTokens);
         yield* Effect.promise(async () => {
-          await NodeFSP.mkdir(sessions, { recursive: true });
+          await NodeFSP.mkdir(NodePath.dirname(legacy), { recursive: true });
           await NodeFSP.mkdir(archived, { recursive: true });
           await NodeFSP.writeFile(NodePath.join(sessions, "live.jsonl"), rollout("live", 10));
           await NodeFSP.writeFile(NodePath.join(archived, "old.jsonl"), rollout("old", 20));
           await NodeFSP.writeFile(copied, rollout("copy", 40));
           await NodeFSP.copyFile(copied, NodePath.join(archived, "copied.jsonl"));
           await NodeFSP.writeFile(subagent, rollout("subagent", 15));
+          await NodeFSP.writeFile(legacy, rollout("legacy", 30));
         });
         const realSessions = yield* Effect.promise(() => NodeFSP.realpath(sessions));
 
         yield* Effect.gen(function* () {
           const service = yield* UsageService.make;
           const first = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(first), 85);
+          assert.strictEqual(totalOutputTokens(first), 115);
           const codexSources = first.sources.filter(
             (source) => source.fingerprint.provider === "codex",
           );
           assert.strictEqual(codexSources.length, 1);
           assert.strictEqual(codexSources[0]?.status, "ok");
-          assert.strictEqual(codexSources[0]?.distinctSessions, 4);
+          assert.strictEqual(codexSources[0]?.distinctSessions, 5);
           assert.strictEqual(codexSources[0]?.fingerprint.resolvedHomePath, realSessions);
           yield* service.awaitPersisted;
 
@@ -3719,31 +3885,48 @@ describe("UsageService", () => {
             await NodeFSP.appendFile(subagent, usageLine(25, "2026-08-01T10:05:00Z"));
             await NodeFSP.rename(subagent, NodePath.join(archived, "subagent.jsonl"));
             await NodeFSP.unlink(copied);
+            // The archived copy reports the same request by response ID, at its own earlier time.
+            await NodeFSP.unlink(legacy);
+            await NodeFSP.writeFile(
+              NodePath.join(archived, "legacy.jsonl.zst"),
+              NodeZlib.zstdCompressSync(
+                header("legacy") +
+                  encodeUnknownJsonString({
+                    type: "token_usage_record",
+                    timestamp: "2026-08-01T09:59:58Z",
+                    payload: {
+                      response_id: "resp_legacy",
+                      usage: { input_tokens: 0, output_tokens: 30 },
+                    },
+                  }) +
+                  "\n",
+              ),
+            );
           });
 
           const moved = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(moved), 110);
+          assert.strictEqual(totalOutputTokens(moved), 140);
           assert.strictEqual(
             moved.sources.find((source) => source.fingerprint.provider === "codex")
               ?.distinctSessions,
-            4,
+            5,
           );
           yield* service.awaitPersisted;
 
           const restarted = yield* UsageService.make;
           const afterRestart = yield* restarted.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(afterRestart), 110);
+          assert.strictEqual(totalOutputTokens(afterRestart), 140);
           assert.strictEqual(
             afterRestart.sources.find((source) => source.fingerprint.provider === "codex")
               ?.distinctSessions,
-            4,
+            5,
           );
           yield* restarted.awaitPersisted;
 
           // Removing archived_sessions still retains cached archived rollouts within the retention window.
           yield* Effect.promise(() => NodeFSP.rm(archived, { recursive: true }));
           const retained = yield* restarted.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(retained), 110);
+          assert.strictEqual(totalOutputTokens(retained), 140);
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-codex-archived", home, settings })),
