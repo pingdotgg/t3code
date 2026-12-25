@@ -3,6 +3,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import {
+  androidAlertBaseline,
   attentionTransitionRows,
   terminalTransitionRows,
   shouldAlertForActivity,
@@ -52,6 +53,33 @@ describe("shared agent activity policy", () => {
       ).toMatchObject([{ threadId: state.threadId }]);
     },
   );
+
+  it("alerts once on Android when a completion first falls outside the five card rows", () => {
+    const running = Array.from({ length: 5 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`running-${i}`),
+    }));
+    const finished: RelayAgentActivityState = { ...state, phase: "completed" };
+    const states = [...running, finished];
+    const card = aggregate(states);
+    const baseline = androidAlertBaseline(card, states, 0);
+    const options = { preferences, nowMs: 0, includeUnobserved: true };
+    expect(card.activities).toHaveLength(5);
+    expect(
+      terminalTransitionRows({
+        ...options,
+        previousAggregate: aggregate([...running, state]),
+        nextAggregate: baseline,
+      }),
+    ).toMatchObject([{ threadId: state.threadId }]);
+    expect(
+      terminalTransitionRows({
+        ...options,
+        previousAggregate: baseline,
+        nextAggregate: aggregate(states.slice(1)),
+      }),
+    ).toEqual([]);
+  });
 
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
     const previousAggregate = aggregate([

@@ -27,6 +27,7 @@ import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts"
 import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
   alertForActivityRows,
+  androidAlertBaseline,
   attentionTransitionRows,
   terminalTransitionRows,
   shouldAlertForActivity,
@@ -203,11 +204,14 @@ const make = Effect.gen(function* () {
       const states = preferences.value.liveActivitiesEnabled
         ? yield* rows.listForUser({ userId: job.userId })
         : [];
-      const aggregate = makeAggregateState({
+      const displayedAggregate = makeAggregateState({
         activeStates: states,
         terminalState: null,
         nowMs: now.epochMilliseconds,
       });
+      const aggregate =
+        displayedAggregate &&
+        androidAlertBaseline(displayedAggregate, states, now.epochMilliseconds);
       // A cleared card still has a delivery timestamp. Compare all queued threads against
       // an empty card so the first job cannot silently acknowledge another thread's alert.
       const previousAggregate = target.last_aggregate_json
@@ -285,7 +289,6 @@ const make = Effect.gen(function* () {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
         }
       }
-      const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
       if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;
       const data: Record<string, string> = {
@@ -331,7 +334,7 @@ const make = Effect.gen(function* () {
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
-          aggregate: preferences.value.liveActivitiesEnabled ? aggregate : null,
+          aggregate,
           deliveredAt: DateTime.formatIso(now),
         });
       }

@@ -1,10 +1,18 @@
 import type {
   RelayAgentActivityAggregateRow,
   RelayAgentActivityAggregateState,
+  RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
 } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+
+import { aggregateRowForState } from "./agentActivityAggregate.ts";
+import {
+  isTerminalPhase,
+  MAX_ACTIVITY_ROWS,
+  sanitizeAgentActivityAggregateRow,
+} from "./agentActivityPayloads.ts";
 
 export interface AgentActivityAlert {
   readonly title: string;
@@ -18,6 +26,32 @@ function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean 
   return (
     timestamp !== null && nowMs - timestamp.epochMilliseconds <= TERMINAL_NOTIFICATION_FRESHNESS_MS
   );
+}
+
+// The card can be full of running threads. Keep fresh results in the Android
+// delivery baseline so they alert once, even if they later move onto the card.
+export function androidAlertBaseline(
+  card: RelayAgentActivityAggregateState,
+  states: ReadonlyArray<RelayAgentActivityState>,
+  nowMs: number,
+): RelayAgentActivityAggregateState {
+  if (card.activities.length < MAX_ACTIVITY_ROWS) return card;
+  const hidden = states.filter(
+    (state) =>
+      isTerminalPhase(state) &&
+      isFreshTerminalNotification(state.updatedAt, nowMs) &&
+      !card.activities.some(
+        (row) => row.environmentId === state.environmentId && row.threadId === state.threadId,
+      ),
+  );
+  if (hidden.length === 0) return card;
+  return {
+    ...card,
+    activities: [
+      ...card.activities,
+      ...hidden.map((state) => sanitizeAgentActivityAggregateRow(aggregateRowForState(state))),
+    ],
+  };
 }
 
 type TransitionInput = {
