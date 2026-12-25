@@ -44,10 +44,24 @@ export function removeWorktreeContents(worktreePath: string) {
   // A full disk has no room for new folders, but renaming what is left as one piece needs none.
   // Deleting it must not stop partway, so whatever would have refused to move refuses here.
   const moveWhole = (to: string) => {
+    // A bind mount has the worktree's own device number, and deleting would empty the folder it shows.
+    const mounts = "/proc/self/mountinfo";
+    if (fs.existsSync(mounts)) {
+      const root = `${fs.realpathSync(worktreePath)}/`;
+      for (const line of fs.readFileSync(mounts, "utf8").split("\n")) {
+        const mountPoint = line
+          .split(" ")[4]
+          ?.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
+        if (mountPoint?.startsWith(root)) throw new Error(`'${mountPoint}' is a mount point`);
+      }
+    }
     const { dev } = fs.lstatSync(worktreePath);
     const inspect = (directory: string) => {
-      if (fs.lstatSync(directory).dev !== dev)
-        throw new Error(`'${directory}' is on another filesystem`);
+      const stat = fs.lstatSync(directory);
+      if (stat.dev !== dev) throw new Error(`'${directory}' is on another filesystem`);
+      // In someone else's sticky folder, write access does not allow deleting their files.
+      if ((stat.mode & 0o1000) !== 0 && stat.uid !== process.getuid?.())
+        throw new Error(`'${directory}' is a sticky folder of another user`);
       const entries = fs.readdirSync(directory, { withFileTypes: true });
       if (entries.length > 0) fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
       for (const entry of entries) {
