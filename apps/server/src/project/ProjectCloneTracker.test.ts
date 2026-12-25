@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
 import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import {
   type SourceControlCloneProtocol,
@@ -156,6 +157,12 @@ describe("ProjectCloneTracker", () => {
                   operation: "cloneRepository",
                   provider: SourceControlProviderKind.make("unknown"),
                   detail: "fatal: repository not found",
+                  cause: new GitCommandError({
+                    operation: "cloneRepository",
+                    command: "git clone",
+                    cwd: "/workspace",
+                    detail: "exited with code 128",
+                  }),
                 }),
               )
             : Effect.succeed({
@@ -170,11 +177,12 @@ describe("ProjectCloneTracker", () => {
       yield* tracker.start({ ...startInput, protocol: "ssh" }, harness.hooks);
       const failed = yield* awaitPhase(tracker, projectId, "failed");
       expect(failed).toMatchObject({ phase: "failed", error: "fatal: repository not found" });
+      expect(harness.discarded).toEqual(["/workspace/t3code"]);
 
       expect(yield* tracker.retry(projectId)).toBe(true);
       expect((yield* awaitPhase(tracker, projectId, "done")).phase).toBe("done");
       expect(protocols).toEqual(["ssh", "ssh"]);
-      expect(harness.discarded).toEqual([]);
+      expect(harness.discarded).toEqual(["/workspace/t3code"]);
     }).pipe(Effect.provide(harness.layer));
   });
 

@@ -1,4 +1,5 @@
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import {
   type ProjectCloneSnapshot,
@@ -237,6 +238,15 @@ export const make = Effect.gen(function* () {
     );
   }, Effect.scoped);
 
+  // Git keeps the folder when only the checkout fails. It was empty before git ran, so its contents
+  // are git's until "failed" is published. Any other failure, such as a nonempty folder, is not git's.
+  const discardFailedCheckout = (tracked: TrackedClone, cause: Cause.Cause<unknown>) => {
+    const error = Cause.squash(cause);
+    return isSourceControlRepositoryError(error) && isGitCommandError(error.cause)
+      ? repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore)
+      : Effect.void;
+  };
+
   /**
    * `onExit` records outcomes even on interruption; `matchCause` would be skipped.
    * After git succeeds the rest is uninterruptible: the post-clone hook settles the
@@ -251,7 +261,9 @@ export const make = Effect.gen(function* () {
             ? Effect.void
             : Cause.hasInterruptsOnly(exit.cause)
               ? finish(projectId, "cancelled", null)
-              : finish(projectId, "failed", describeCloneFailure(exit.cause)),
+              : discardFailedCheckout(tracked, exit.cause).pipe(
+                  Effect.andThen(finish(projectId, "failed", describeCloneFailure(exit.cause))),
+                ),
         ),
         Effect.flatMap(() =>
           tracked.hooks
@@ -507,6 +519,7 @@ export const make = Effect.gen(function* () {
 });
 
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
+const isGitCommandError = Schema.is(GitCommandError);
 
 /**
  * Every dispatch transport (WebSocket, HTTP) runs this before normalizing so no
@@ -546,9 +559,13 @@ function bootstrapProjectId(bootstrap: unknown): ProjectId | null {
   return createThread?.projectId ?? null;
 }
 
+// Git's advice for the checkout it left behind, which is gone by the time this is shown.
+const CHECKOUT_HINT =
+  / You can inspect what was checked out with 'git status' and retry with 'git [^']*'/;
+
 function describeCloneFailure(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  if (isSourceControlRepositoryError(error)) return error.detail;
+  if (isSourceControlRepositoryError(error)) return error.detail.replace(CHECKOUT_HINT, "");
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : "The repository could not be cloned.";
