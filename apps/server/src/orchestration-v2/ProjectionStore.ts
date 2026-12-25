@@ -1344,6 +1344,10 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
+  readonly hasRunForDelegatedTask: (
+    threadId: ThreadId,
+    taskId: NodeId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly canStartQueuedRun: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -2142,7 +2146,7 @@ const decodeSubagentPayload = Schema.decodeUnknownEffect(
 const decodeProviderSessionPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderSessionJsonSchema),
 );
-const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
+export const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
 const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
@@ -6471,6 +6475,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_subagents AS subagent
+              ${
+                // This index holds run_id, so other runs' tasks are skipped without loading them.
+                // SQLite prefers thread_idx, which loads every task of the thread.
+                filter?.subagentRunIds !== undefined &&
+                filter.subagentIds === undefined &&
+                filter.subagentChildThreadIds === undefined &&
+                filter.subagentRemoteResult === undefined &&
+                filter.omitSettledSubagents === undefined
+                  ? sql`INDEXED BY orchestration_v2_projection_subagents_settled_idx`
+                  : sql``
+              }
             WHERE ${threadColumn(filter?.subagentIds ?? filter?.subagentChildThreadIds ?? (filter?.omitSettledSubagents && []))} = ${threadId}
               ${filter?.subagentStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.subagentStatuses)}))`}
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
@@ -7602,6 +7617,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
             AND (
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
@@ -10070,6 +10086,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const hasRunForDelegatedTask: ProjectionStoreV2Shape["hasRunForDelegatedTask"] = (
+      threadId,
+      taskId,
+    ) =>
+      sql`
+        SELECT 1 FROM orchestration_v2_projection_runs
+          INDEXED BY orchestration_v2_projection_runs_delegated_task_idx
+        WHERE thread_id = ${threadId} AND json_valid(payload_json)
+          AND json_extract(payload_json, '$.delegatedTaskId') IS NOT NULL
+          AND json_extract(payload_json, '$.delegatedTaskId') = ${taskId}
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId) =>
       sql
         .withTransaction(
@@ -10398,20 +10430,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         from <= -1
           ? sql`${hasRenderMarker} AND ${itemInRuns}`
           : sql`CASE WHEN ${itemInRuns} THEN ${hasRenderMarker} ELSE 0 END`;
-      const [messages, renders, answerFiles] = yield* Effect.all([
+      const [messages, answerFiles] = yield* Effect.all([
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_messages AS message,
         json_each(message.payload_json, '$.attachments') AS attachment
       WHERE message.thread_id = ${threadId}
         AND ${runOrdinalBetween("message.run_id", from, through)}
-    `,
-        sql<{ payload_json: string }>`
-      SELECT item.payload_json
-      FROM orchestration_v2_projection_turn_items AS item
-      WHERE item.thread_id = ${threadId}
-        AND item.type = 'dynamic_tool'
-        AND ${isRenderInRuns}
     `,
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
@@ -10423,20 +10448,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
       ]);
-      return [
-        ...messages.map((row) => row.id),
-        ...answerFiles.map((row) => row.id),
-        ...threadHtmlRenderAttachmentIds(
-          threadId,
-          renders.map((row) => {
-            const item = parseEncodedPayload(row.payload_json);
-            return {
-              toolName: typeof item.toolName === "string" ? item.toolName : null,
-              output: item.output,
-            };
-          }),
-        ),
-      ];
+      // Any output that quotes a marker matches, such as source code an agent read, so the
+      // matches can total gigabytes. Keep only the ids of each page.
+      const renders: string[] = [];
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
+            SELECT item.rowid AS rowid, octet_length(item.payload_json) AS bytes
+            FROM orchestration_v2_projection_turn_items AS item
+            WHERE item.thread_id = ${threadId}
+              AND item.type = 'dynamic_tool'
+              AND ${isRenderInRuns}
+          `;
+          yield* visitPayloadPages(keys, (_key, payload) =>
+            Effect.sync(() => {
+              if (payload === undefined) return;
+              const { toolName, output } = parseEncodedPayload(payload);
+              renders.push(
+                ...threadHtmlRenderAttachmentIds(threadId, [
+                  { toolName: typeof toolName === "string" ? toolName : null, output },
+                ]),
+              );
+            }),
+          );
+        }),
+      );
+      return [...messages.map((row) => row.id), ...answerFiles.map((row) => row.id), ...renders];
     });
 
     const unshownRunAttachmentIds = Effect.fn("ProjectionStore.unshownRunAttachmentIds")(function* (
@@ -15083,6 +15120,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunMessage: readOnReader(getRunMessage),
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getRun: readOnReader(getRun),
+      hasRunForDelegatedTask: readOnReader(hasRunForDelegatedTask),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeRequests: readOnReader(getPendingNativeRequests),

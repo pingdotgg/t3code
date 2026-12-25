@@ -21,7 +21,7 @@ import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { ascendingRangeLookup, type MarkdownRange } from "./markdownRanges.ts";
 import { absoluteFilePathMatches } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
-import { isWindowsAbsolutePath, isWindowsDrivePath } from "./path.ts";
+import { isWindowsAbsolutePath } from "./path.ts";
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import {
   CHAT_MARKDOWN_SANITIZE_SCHEMA,
@@ -333,17 +333,14 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
         }
         const parts: PhrasingContent[] = [];
         let offset = 0;
-        for (const { index, path } of absoluteFilePathMatches(child.value)) {
+        for (const { index, path, href, isDrivePath } of absoluteFilePathMatches(child.value)) {
           if (index > offset) parts.push({ type: "text", value: child.value.slice(offset, index) });
           parts.push({
             type: "link",
-            // A path in prose holds no escapes: `%20` in it is part of the file's name.
-            url: path.replaceAll("%", "%25"),
+            url: href,
             children: [{ type: "text", value: path }],
             // Chat keeps a prose `C:\x` as text on a host that cannot open drive paths.
-            ...(isWindowsDrivePath(path)
-              ? { data: { hProperties: { dataBareDrivePath: "" } } }
-              : {}),
+            ...(isDrivePath ? { data: { hProperties: { dataBareDrivePath: "" } } } : {}),
           });
           offset = index + path.length;
         }
