@@ -3,6 +3,7 @@ import { type Project, ProjectMutationError } from "@t3tools/contracts/project";
 import { type OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { type WorktreeLayoutCommand } from "@t3tools/contracts/workspaceFolders";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 
@@ -38,6 +39,7 @@ export interface ProjectsOptions {
 }
 
 export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsOptions = {}) => {
+  let deletesHeld: Deferred.Deferred<void> | null = null;
   const mutations = answer(ctx.host, WS_METHODS.projectsMutate, (mutation) => {
     if (mutation.type === "project.create") {
       const created = project({
@@ -78,8 +80,13 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
         if (threads.some((id) => !expected.has(id))) {
           return refuse("The project gained threads since the delete was confirmed.");
         }
-        shell.removeProject(row.id);
-        return Effect.succeed(projectOf(row));
+        const removal = Effect.sync(() => {
+          shell.removeProject(row.id);
+          return projectOf(row);
+        });
+        return deletesHeld === null
+          ? removal
+          : Deferred.await(deletesHeld).pipe(Effect.andThen(removal));
       }
     }
   });
@@ -137,7 +144,19 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
     shell.setProject(created);
     return { projectId: created.id };
   });
-  return { mutations, approvals, agentSessionScans, agentSessionImports, scratchEnsures };
+  return {
+    mutations,
+    approvals,
+    agentSessionScans,
+    agentSessionImports,
+    scratchEnsures,
+    /** Later deletes are taken at once but done only when the returned effect runs. */
+    holdDeletes: () => {
+      const gate = Deferred.makeUnsafe<void>();
+      deletesHeld = gate;
+      return Deferred.succeed(gate, undefined);
+    },
+  };
 };
 
 export type FakeProjects = ReturnType<typeof install>;

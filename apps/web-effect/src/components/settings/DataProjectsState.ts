@@ -90,7 +90,8 @@ export const ProjectsSettingsModel = Schema.Struct({
     Schema.Struct({
       projects: Schema.Array(DataProjectRemoval),
       kept: Schema.NullOr(ScopedProjectRef),
-      leftGroup: Schema.Boolean,
+      /** The open `?project=` when the removal takes the whole group, so it can leave it. */
+      leftScope: Schema.NullOr(Schema.String),
     }),
   ),
 });
@@ -140,7 +141,7 @@ export const ProjectsSettingsMessage = UiSchema.TaggedEnum({
   },
   PressedConfirmRemoveMembers: {},
   CancelledRemoveMembers: {},
-  SucceededRemoveMembers: { leftGroup: Schema.Boolean },
+  SucceededRemoveMembers: { leftScope: Schema.NullOr(Schema.String) },
   SucceededProjectChange: {},
   FollowedRegroupedProject: { scopeKey: Schema.String },
   FailedProjectChange: { message: Schema.String },

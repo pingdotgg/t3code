@@ -73,6 +73,13 @@ const projectKey = encodeURIComponent(
     workspaceRoot: "/workspace/codething-mvp",
   } as ProjectItem),
 );
+const otherProjectKey = encodeURIComponent(
+  scopeProjectKey({
+    environmentId: PRIMARY_ENVIRONMENT_ID,
+    id: ProjectId.make("proj-2"),
+    workspaceRoot: "/workspace/infra",
+  } as ProjectItem),
+);
 const settingsApp = (url: string, primary: Omit<PlayHost, "environmentId"> = {}) =>
   Layer.mergeAll(makePlayApp({ url, primary }), TestGlobalEvents.layer);
 
@@ -134,6 +141,37 @@ it.effect("removing a project counts its threads and names them to the server", 
     yield* play.expect(HtmlLocator.role("button", { name: "Remove project" })).toBeAbsent();
     assert.isEmpty((yield* PlayServers).primary.shell.current().projects);
   }).pipe(Effect.provide(settingsApp(`/settings/projects?project=${projectKey}`))),
+);
+
+it.effect("a removal that finishes after leaving for another project stays on that project", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    const release = (yield* PlayServers).primary.projects.holdDeletes();
+    yield* play.click(HtmlLocator.role("button", { name: "Remove project" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
+    yield* router.push(
+      AppRoute.SettingsSection({
+        params: { section: "projects" },
+        search: { project: decodeURIComponent(otherProjectKey) },
+      }),
+    );
+    yield* play.expect(HtmlLocator.label("Project name")).toHaveValue("infra");
+    yield* release;
+    yield* play.expect(Locator.text("codething-mvp")).toBeAbsent();
+    yield* play.expect(HtmlLocator.label("Project name")).toHaveValue("infra");
+  }).pipe(
+    Effect.provide(
+      settingsApp(`/settings/projects?project=${projectKey}`, {
+        shell: {
+          projects: [
+            project({ id: "proj-1" }),
+            project({ id: "proj-2", title: "infra", workspaceRoot: "/workspace/infra" }),
+          ],
+        },
+      }),
+    ),
+  ),
 );
 
 it.effect("a project is removed from the settings project list, once confirmed (#64011)", () =>
