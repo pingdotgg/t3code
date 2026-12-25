@@ -4,6 +4,7 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
+import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1343,6 +1344,19 @@ const OUTPUT_LINE_SEPARATOR = /\r\n|\r|\n/;
 // With --output-indicator-new=~ only added lines start with "~". Records end at LF alone: a bare
 // CR is content, and Git takes one after the marker run as the whitespace that ends it.
 const ADDED_CONFLICT_BOUNDARY = /(?:^|\n)~(<+|>+)(?=[ \t\r\n])/g;
+const CONFLICT_CHECK_GROUP_SIZE = 50;
+
+// A lone "=======" is valid content such as a heading underline.
+const addsConflictMarkers = (added: string, markerSizes: ReadonlyArray<number>) => {
+  let hasOpen = false;
+  let hasClose = false;
+  for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
+    if (!markerSizes.includes(marker!.length)) continue;
+    if (marker![0] === "<") hasOpen = true;
+    else hasClose = true;
+  }
+  return hasOpen && hasClose;
+};
 
 // Git reads conflict-marker-size with atoi (a long clamped, then cut to an int) and uses 7
 // unless the result is positive.
@@ -5969,12 +5983,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             maxOutputBytes: Number.POSITIVE_INFINITY,
           },
         )).split("\0");
-        const conflicted: string[] = [];
-        for (const [index, file] of unmergedPaths.entries()) {
-          // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
-          // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
-          // lines "ours" already holds are content.
-          const added = yield* runGitStdoutWithOptions(
+        const markerSizeOf = (index: number) => conflictMarkerSize(attributes[index * 3 + 2]);
+        // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
+        // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
+        // lines "ours" already holds are content.
+        const readAddedLines = (files: ReadonlyArray<string>) =>
+          runGitStdoutWithOptions(
             operation,
             cwd,
             [
@@ -5990,10 +6004,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--unified=0",
               "--output-indicator-new=~",
               "--",
-              `:(top,literal)${file}`,
+              ...files.map((file) => `:(top,literal)${file}`),
             ],
             { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
-          ).pipe(
+          );
+        // Resolved files add no marker lines, so one read usually clears a whole group of them.
+        const suspects = (yield* Effect.forEach(
+          Arr.chunksOf([...unmergedPaths.entries()], CONFLICT_CHECK_GROUP_SIZE),
+          (group) =>
+            readAddedLines(group.map(([, file]) => file)).pipe(
+              Effect.map((added) =>
+                addsConflictMarkers(
+                  added,
+                  group.map(([index]) => markerSizeOf(index)),
+                )
+                  ? group
+                  : [],
+              ),
+              Effect.orElseSucceed(() => group),
+            ),
+        )).flat();
+        const conflicted: string[] = [];
+        for (const [index, file] of suspects) {
+          const added = yield* readAddedLines([file]).pipe(
             Effect.mapError(
               (cause) =>
                 new GitCommandError({
@@ -6005,16 +6038,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 }),
             ),
           );
-          const markerSize = conflictMarkerSize(attributes[index * 3 + 2]);
-          // A lone "=======" is valid content such as a heading underline.
-          let hasOpen = false;
-          let hasClose = false;
-          for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
-            if (marker!.length !== markerSize) continue;
-            if (marker![0] === "<") hasOpen = true;
-            else hasClose = true;
-          }
-          if (hasOpen && hasClose) conflicted.push(file);
+          if (addsConflictMarkers(added, [markerSizeOf(index)])) conflicted.push(file);
         }
         if (conflicted.length > 0) {
           return yield* new GitCommandError({
