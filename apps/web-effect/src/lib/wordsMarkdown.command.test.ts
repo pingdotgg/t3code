@@ -20,7 +20,6 @@ import {
   ChatMarkdown,
   ChatMarkdownEvents,
   ChatMarkdownMessage,
-  extractFenceTitle,
   ResolveMarkdownImages,
 } from "./wordsMarkdown.ts";
 
@@ -114,68 +113,6 @@ layer(
       }),
   );
 });
-
-it.each([
-  ['title="src/a.ts"', "src/a.ts"],
-  ["app.py", "app.py"],
-  ["{1-3}", null],
-  ['title="   " app.ts', "app.ts"],
-  ["title=' ' file=src/main.ts", "src/main.ts"],
-  ['title="" app.ts', "app.ts"],
-  ['title="My file"', "My file"],
-  ["./src/index.ts", "./src/index.ts"],
-  ["../../package.json", "../../package.json"],
-  ["/home/me/app/src/index.ts", "/home/me/app/src/index.ts"],
-  ["/Users/me/app/package.json {1,3}", "/Users/me/app/package.json"],
-  ["... metadata", null],
-])("a fence's info %j titles its code block %j, as apps/web (#56009)", (meta, title) => {
-  assert.strictEqual(extractFenceTitle(meta), title);
-});
-
-it.each([
-  ["src/日本語.ts", "src/日本語.ts"],
-  ["docs/cafe\u0301.md", "docs/cafe\u0301.md"],
-])(
-  "a fence titles its code block with the Unicode file name %j, as apps/web (#60787)",
-  (meta, title) => {
-    assert.strictEqual(extractFenceTitle(meta), title);
-  },
-);
-
-it.each([
-  [".gitignore", ".gitignore"],
-  ["./.npmrc {2}", "./.npmrc"],
-  [".NET app.cs", "app.cs"],
-])(
-  "a fence's info %j titles its code block with a dotfile %j, as apps/web (#61162)",
-  (meta, title) => {
-    assert.strictEqual(extractFenceTitle(meta), title);
-  },
-);
-
-it.each([
-  ["~/.zshrc", "~/.zshrc"],
-  ["~/.config/app/settings.json", "~/.config/app/settings.json"],
-  [".github/workflows/ci.yml", ".github/workflows/ci.yml"],
-])(
-  "a fence's info %j titles its code block with a home or dot folder path %j, as apps/web (#62829, #63278)",
-  (meta, title) => {
-    assert.strictEqual(extractFenceTitle(meta), title);
-  },
-);
-
-it.each([
-  ["(auth)/[slug]/page.tsx", "(auth)/[slug]/page.tsx"],
-  ["[[...slug]].tsx", "[[...slug]].tsx"],
-  ["+page.svelte", "+page.svelte"],
-  ["$postId.tsx", "$postId.tsx"],
-  ["(Next.js 15) [Node.js 22] +1.5 $1.5M app/page.tsx", "app/page.tsx"],
-])(
-  "a fence's info %j titles its code block with a route file %j, as apps/web (#62666)",
-  (meta, title) => {
-    assert.strictEqual(extractFenceTitle(meta), title);
-  },
-);
 
 const previewTarget = {
   anchorId: "chip-1",

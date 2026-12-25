@@ -104,6 +104,23 @@ it.live("a plain Windows file path in chat becomes a file link, as apps/web (#56
   }),
 );
 
+it.live("a code block's header shows the Windows path its fence names, as apps/web (#64517)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount(
+      "```env C:\\repo\\.env\nA=1\n```\n\n```tsx C:\\repo\\src\\App.tsx {1,3}\nx\n```",
+    );
+    yield* Effect.promise(() =>
+      expectElement
+        .poll(() =>
+          [...container.querySelectorAll(".t3-chat-codeblock-language")].map(
+            (header) => header.textContent,
+          ),
+        )
+        .toEqual(["C:\\repo\\.env", "C:\\repo\\src\\App.tsx"]),
+    );
+  }),
+);
+
 it.live("a bare file URL in chat links to the file its escapes name, as apps/web (#65121)", () =>
   Effect.gen(function* () {
     const container = yield* mount("See file:///home/me/a%20b.md and /home/me/c%20d.md");

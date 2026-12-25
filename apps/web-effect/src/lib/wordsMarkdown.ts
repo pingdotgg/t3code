@@ -72,6 +72,10 @@ import {
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
+import {
+  extractFenceTitle,
+  restoreFenceMetaWindowsPaths,
+} from "@t3tools/shared/markdownFenceTitle";
 import { parseUrl } from "@t3tools/shared/url";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
@@ -983,34 +987,26 @@ interface CodeFrameInput {
   readonly isStale: () => boolean;
 }
 
-const FENCE_TITLE_ATTR_REGEX =
-  /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
-const FENCE_FILENAME_CHAR = String.raw`[\p{L}\p{M}\p{N}_@./+$\-]`;
-// Brackets must pair up, and a signed or priced number is not a name, so prose like
-// `(Next.js 15)` or `$1.5M` cannot hide the file name after it. A leading dot only
-// opens a folder, as in `.github/workflows/ci.yml`.
-const FENCE_FILENAME_TOKEN_REGEX = new RegExp(
-  String.raw`^(?:~?\/|(?:\.{1,2}\/)*)(?!\.(?!\p{L}[\p{L}\p{M}\p{N}_.-]*\/)|[\/\-]|[+$]\$?\d+\.\d)` +
-    String.raw`(?:${FENCE_FILENAME_CHAR}|\[${FENCE_FILENAME_CHAR}+\]|\[\[${FENCE_FILENAME_CHAR}+\]\]|\(${FENCE_FILENAME_CHAR}+\))+` +
-    String.raw`\.[A-Za-z0-9]+$`,
-  "u",
-);
-// Only when no ordinary file name is present, so a word like `.NET` cannot hide `app.cs`.
-const FENCE_DOTFILE_TOKEN_REGEX = /^(?:~?\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
-
-/** apps/web extractFenceTitle: a fence's `title=` (or `file=`), else a file name in its info. */
-export function extractFenceTitle(meta: string | null | undefined): string | null {
-  const trimmed = meta?.trim();
-  if (!trimmed) return null;
-  const attrMatch = FENCE_TITLE_ATTR_REGEX.exec(trimmed);
-  const attrTitle = attrMatch?.[1] ?? attrMatch?.[2] ?? attrMatch?.[3];
-  if (attrTitle) return attrTitle;
-  const tokens = trimmed.split(/\s+/);
-  return (
-    tokens.find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ??
-    tokens.find((candidate) => FENCE_DOTFILE_TOKEN_REGEX.test(candidate)) ??
-    null
-  );
+/**
+ * apps/web extractPreCodeMeta: Words decodes `\\.` in a fence's info, so each block's `data-meta`
+ * takes back the Windows paths its opening line wrote.
+ */
+function restoreFenceMeta(root: ParentNode, markdown: string) {
+  for (const code of root.querySelectorAll<HTMLElement>(
+    "pre[data-speech-start] > code[data-meta]",
+  )) {
+    const meta = code.getAttribute("data-meta") ?? "";
+    if (!meta.includes("\\")) continue;
+    const start = Number(code.parentElement?.getAttribute("data-speech-start"));
+    const lineEnd = markdown.indexOf("\n", start);
+    code.setAttribute(
+      "data-meta",
+      restoreFenceMetaWindowsPaths(
+        meta,
+        markdown.slice(start, lineEnd === -1 ? undefined : lineEnd),
+      ),
+    );
+  }
 }
 
 function applyHighlightedHtml(
@@ -2004,6 +2000,7 @@ function drawSource(
       input.changeRequest ? "dollar" : true,
       input.insights === true,
     );
+    restoreFenceMeta(template.content, markdown);
     if (offset > 0) shiftSpeechOffsets(template.content, offset);
     resolvePageMedia(template.content, input.changeRequest ?? input.mediaPage);
     if (input.footnotes) applyFootnoteMode(template.content, input.footnotes);
