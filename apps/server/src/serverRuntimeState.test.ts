@@ -24,11 +24,8 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   readonly platform: "darwin" | "linux";
   readonly outputs: Readonly<Record<string, { readonly code: number; readonly stdout?: string }>>;
   readonly unitServesOtherHome?: boolean;
-  readonly restartPending?: boolean;
   readonly pendingUpdateProtocol?: SupportedLauncherProtocol;
   readonly activeVersion?: string;
-  readonly npmRuntime?: boolean;
-  readonly missingServiceState?: boolean;
   readonly environment?: NodeJS.ProcessEnv;
   readonly connected?: boolean;
 }) {
@@ -42,46 +39,24 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   }
   yield* fs.makeDirectory(path.join(serviceHome, "runtime"));
   const activeVersion = input.activeVersion ?? "0.0.42";
-  if (!input.missingServiceState) {
-    yield* fs.writeFileString(
-      path.join(serviceHome, "runtime", "service-state.json"),
-      JSON.stringify({
-        protocol: input.pendingUpdateProtocol ?? (input.npmRuntime ? 2 : SERVICE_LAUNCHER_PROTOCOL),
-        activeVersion,
-        update:
-          input.pendingUpdateProtocol !== undefined
-            ? {
-                id: "handoff",
-                fromVersion: activeVersion,
-                targetVersion: "0.1.15",
-                dbPath: path.join(serviceHome, "userdata", "statev2.sqlite"),
-                status: "pending",
-              }
-            : undefined,
-      }),
-    );
-  }
-  if (input.npmRuntime) {
-    const versionDir = path.join(serviceHome, "runtime", "versions", activeVersion);
-    const entryPath = path.join(versionDir, "node_modules", "t3", "dist", "bin.mjs");
-    yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
-    yield* fs.writeFileString(entryPath, "");
-  }
-
-  if (input.restartPending) {
-    yield* fs.writeFileString(
-      path.join(serviceHome, "runtime", ".restart-pending"),
-      `${activeVersion}\n`,
-    );
-  }
-  const plan = {
-    program: input.npmRuntime
-      ? ["/usr/bin/node", path.join(serviceHome, "runtime", "service-launcher.mjs")]
-      : [],
-    baseDir: serviceHome,
-    logPath: "",
-    unitPath: "",
-  };
+  yield* fs.writeFileString(
+    path.join(serviceHome, "runtime", "service-state.json"),
+    JSON.stringify({
+      protocol: input.pendingUpdateProtocol ?? SERVICE_LAUNCHER_PROTOCOL,
+      activeVersion,
+      update:
+        input.pendingUpdateProtocol !== undefined
+          ? {
+              id: "handoff",
+              fromVersion: activeVersion,
+              targetVersion: "0.1.15",
+              dbPath: path.join(serviceHome, "userdata", "statev2.sqlite"),
+              status: "pending",
+            }
+          : undefined,
+    }),
+  );
+  const plan = { program: [], baseDir: serviceHome, logPath: "", unitPath: "" };
   const [unitPath, unit] =
     input.platform === "darwin"
       ? [
@@ -178,6 +153,27 @@ describe("server ownership", () => {
       assert.equal(attempts.filter((result) => result._tag === "Success").length, 1);
       const refused = attempts.find((result) => result._tag === "Failure");
       assert.equal(refused?.failure._tag, "ServerAlreadyRunningError");
+    }).pipe(Effect.provide(layerOwnership)),
+  );
+
+  it.effect("reports a server running on the other state directory of a base directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-base-" });
+      const userdata = path.join(baseDir, "userdata");
+      const dev = path.join(baseDir, "dev");
+      assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* ServerOwnership.holdServerOwnershipLock(
+            path.join(userdata, "server-runtime.json"),
+          );
+          assert.isTrue(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
+          assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, userdata));
+        }),
+      );
+      assert.isFalse(ServerOwnership.isOtherServerOnBaseDir(baseDir, dev));
     }).pipe(Effect.provide(layerOwnership)),
   );
 

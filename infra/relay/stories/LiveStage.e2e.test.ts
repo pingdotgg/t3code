@@ -7,9 +7,8 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
 import * as Planetscale from "@alchemy.run/planetscale";
 import * as Test from "@alchemy.run/test/Vitest";
-import { createClerkClient } from "@clerk/backend";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   RelayAccessTokenType,
   RelayDpopTokenExchangeGrantType,
@@ -26,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -33,12 +33,15 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import RelayStack from "../alchemy.run.ts";
+import * as ClerkHttpClient from "../src/auth/ClerkHttpClient.ts";
 import * as PreviewTunnelSweep from "../src/previewTunnelSweep.ts";
 import * as Crypto from "../testkit/story/Crypto.ts";
 
 const decodeLinkResponse = Schema.decodeUnknownEffect(RelayEnvironmentLinkResponse);
 const encodeBody = (body: unknown) => JSON.stringify(body);
 const decodeJson = (text: string): unknown => (text.length === 0 ? "" : JSON.parse(text));
+// A brand-new custom domain answers with an HTML page until Cloudflare finishes provisioning it.
+const isJson = (text: string) => Option.isSome(Option.liftThrowable(JSON.parse)(text));
 
 class RelayHealthNotReadyError extends Schema.TaggedError<RelayHealthNotReadyError>()(
   "RelayHealthNotReadyError",
@@ -93,6 +96,39 @@ const clerkFrontendApiUrl = (publishableKey: string): string | null => {
   return decoded.length > 0 ? `https://${decoded}` : null;
 };
 
+const makeClerkApi = Effect.gen(function* () {
+  const clerk = yield* ClerkHttpClient.ClerkHttpClient;
+  const post = <A>(path: string, body: unknown, schema: Schema.Codec<A, unknown>) =>
+    HttpClientRequest.post(path).pipe(
+      HttpClientRequest.bodyJson(body),
+      Effect.flatMap(clerk.execute),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+      Effect.orDie,
+    );
+  const WithId = Schema.Struct({ id: Schema.String });
+
+  return {
+    createUser: (email: string) =>
+      post("/v1/users", { email_address: [email], skip_password_requirement: true }, WithId),
+    deleteUser: (userId: string) => clerk.del(`/v1/users/${userId}`).pipe(Effect.ignore),
+    createSignInToken: (userId: string) =>
+      post(
+        "/v1/sign_in_tokens",
+        { user_id: userId, expires_in_seconds: 60 },
+        Schema.Struct({ token: Schema.String }),
+      ),
+    createSession: (userId: string) => post("/v1/sessions", { user_id: userId }, WithId),
+    revokeSession: (sessionId: string) =>
+      post(`/v1/sessions/${sessionId}/revoke`, {}, Schema.Unknown).pipe(Effect.ignoreCause),
+    getToken: (sessionId: string, template: Option.Option<string>) =>
+      post(
+        `/v1/sessions/${sessionId}/tokens${Option.match(template, { onNone: () => "", onSome: (name) => `/${name}` })}`,
+        {},
+        Schema.Struct({ jwt: Schema.String }),
+      ),
+  };
+});
+
 const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(function* () {
   const prebuiltToken = yield* optionalTrimmed("RELAY_LIVE_CLERK_TOKEN");
   if (Option.isSome(prebuiltToken)) {
@@ -107,7 +143,12 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
   }
   const rawSecretKey = Redacted.value(secretKey.value).trim();
   const isLiveClerk = rawSecretKey.startsWith("sk_live_");
-  const clerk = createClerkClient({ secretKey: rawSecretKey });
+  const clerk = yield* makeClerkApi.pipe(
+    Effect.provideServiceEffect(
+      ClerkHttpClient.ClerkHttpClient,
+      ClerkHttpClient.make(Redacted.make(rawSecretKey)),
+    ),
+  );
   const existingUserId = yield* optionalTrimmed("RELAY_LIVE_CLERK_USER_ID");
   const template = yield* optionalTrimmed("RELAY_LIVE_CLERK_JWT_TEMPLATE");
   const resolvedTemplate = Option.isSome(template)
@@ -123,12 +164,7 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
       );
     }
     const suffix = NodeCrypto.randomBytes(6).toString("hex");
-    const created = yield* Effect.promise(() =>
-      clerk.users.createUser({
-        emailAddress: [`relay-e2e-${suffix}@example.com`],
-        skipPasswordRequirement: true,
-      }),
-    );
+    const created = yield* clerk.createUser(`relay-e2e-${suffix}@example.com`);
     userId = created.id;
     createdEphemeralUser = true;
   }
@@ -147,9 +183,7 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
         "Live Clerk authentication (sk_live_*) requires CLERK_PUBLISHABLE_KEY to exchange a sign-in ticket.",
       );
     }
-    const signInToken = yield* Effect.promise(() =>
-      clerk.signInTokens.createSignInToken({ userId: userId!, expiresInSeconds: 60 }),
-    );
+    const signInToken = yield* clerk.createSignInToken(userId);
     const ticketRes = yield* sendJson(`${fapiBaseUrl}/v1/client/sign_ins?_is_native=true`, {
       method: "POST",
       contentType: "application/x-www-form-urlencoded",
@@ -177,27 +211,20 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
     }
     sessionId = createdSessionId;
   } else {
-    const session = yield* Effect.promise(() => clerk.sessions.createSession({ userId: userId! }));
+    const session = yield* clerk.createSession(userId);
     sessionId = session.id;
   }
 
-  const tokenResult = yield* Effect.promise(() =>
-    Option.isSome(resolvedTemplate)
-      ? clerk.sessions.getToken(sessionId, resolvedTemplate.value)
-      : clerk.sessions.getToken(sessionId),
-  );
+  const tokenResult = yield* clerk.getToken(sessionId, resolvedTemplate);
 
-  const cleanup = Effect.promise(async () => {
-    await clerk.sessions.revokeSession(sessionId).catch(() => undefined);
-    if (createdEphemeralUser && userId) {
-      await clerk.users.deleteUser(userId).catch(() => undefined);
-    }
-  });
+  const cleanup = clerk
+    .revokeSession(sessionId)
+    .pipe(Effect.andThen(createdEphemeralUser ? clerk.deleteUser(userId) : Effect.void));
 
   return { token: tokenResult.jwt, cleanup } satisfies LiveClerkSession;
 });
 
-const sendJson = Effect.fn("LiveStage.sendJson")(function* (
+const send = Effect.fn("LiveStage.send")(function* (
   url: string,
   options?: {
     readonly method?: "GET" | "POST" | "DELETE";
@@ -220,12 +247,15 @@ const sendJson = Effect.fn("LiveStage.sendJson")(function* (
   }
   const response = yield* client.execute(request);
   const text = yield* response.text;
-  return {
-    status: response.status,
-    headers: response.headers,
-    body: decodeJson(text),
-    text,
-  };
+  return { status: response.status, headers: response.headers, text };
+});
+
+const sendJson = Effect.fn("LiveStage.sendJson")(function* (
+  url: string,
+  options?: Parameters<typeof send>[1],
+) {
+  const res = yield* send(url, options);
+  return { ...res, body: decodeJson(res.text) };
 });
 
 const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBaseUrl: string) {
@@ -234,9 +264,9 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
 
   // 1. Health & OAuth discovery prove Worker + Hyperdrive + PlanetScale are live.
   // Retry briefly so brand-new preview/staging custom domains finish DNS + TLS propagation.
-  const health = yield* sendJson(`${baseUrl}/health`).pipe(
+  const health = yield* send(`${baseUrl}/health`).pipe(
     Effect.filterOrFail(
-      (res) => res.status === 200,
+      (res) => res.status === 200 && isJson(res.text),
       (res) => new RelayHealthNotReadyError({ status: res.status, body: res.text }),
     ),
     Effect.retry({
@@ -246,7 +276,7 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
     }),
   );
   expect(health.status).toBe(200);
-  expect(health.body).toEqual({ ok: true, service: "relay" });
+  expect(decodeJson(health.text)).toEqual({ ok: true, service: "relay" });
 
   const discovery = yield* sendJson(`${baseUrl}/.well-known/oauth-authorization-server`);
   expect(discovery.status).toBe(200);

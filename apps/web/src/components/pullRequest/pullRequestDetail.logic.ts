@@ -4,13 +4,28 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { stripInlineContextReferences } from "~/lib/composerContextReferences";
+import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
+import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
+import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
+import { orderByTime } from "@t3tools/client-runtime/time-order";
+import {
+  allowedPullRequestUpdateMethods,
+  canPerformPullRequestAction,
+  type PullRequestActionSubject,
+} from "@t3tools/client-runtime/pull-request-actions";
 
-import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import {
+  isEscapedAlertQuote,
+  isMarkdownHardBreak,
+  markdownHtmlComments,
+  markdownTree,
+} from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
@@ -18,36 +33,38 @@ import {
   type ChangeRequestTerminology,
 } from "@t3tools/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
-import type { AsyncResult } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
-  GitCommandError,
+  type PullRequestContextMetadata,
+} from "@t3tools/contracts/composerContext";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { GitCommandError, type VcsRef } from "@t3tools/contracts/git";
+import {
   PullRequestDetail,
   PullRequestOperationError,
   type PullRequestAction,
   type PullRequestActor,
-  type PullRequestBaseComparison,
   type PullRequestCheck,
   type PullRequestChecksState as ContractPullRequestChecksState,
   type PullRequestComment,
   type PullRequestActivity,
   type PullRequestCommit,
-  type PullRequestContextMetadata,
   type PullRequestDetailView,
   type PullRequestMergeability,
   type PullRequestReaction,
   type PullRequestMergeMethod,
   type PullRequestRef,
-  type RepositoryIdentity,
   type PullRequestConversationThread,
   type PullRequestReviewThread,
   type PullRequestState,
   type PullRequestUpdateMethod,
-  SourceControlProviderKind,
-  type ThreadLinkedPullRequest,
-  type ThreadPullRequestLink,
-  type VcsRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
 import {
   resolveThreadCurrentPullRequestLink,
   threadPullRequestKeysEqual,
@@ -291,32 +308,8 @@ export function isStackedPullRequestBase(
   return defaultBranch !== baseBranch;
 }
 
-type PullRequestActionableDetail = Pick<
-  PullRequestDetail,
-  "state" | "isDraft" | "mergeability" | "capabilities" | "viewerPermissions" | "mergeCapabilities"
->;
-
-export function allowedPullRequestMergeMethods(
-  detail: Pick<PullRequestActionableDetail, "capabilities" | "mergeCapabilities"> | null,
-): ReadonlyArray<PullRequestMergeMethod> {
-  return detail === null
-    ? []
-    : detail.capabilities.mergeMethods.filter((method) => detail.mergeCapabilities[method]);
-}
-
-function canPerformPullRequestAction(
-  detail: Pick<PullRequestActionableDetail, "capabilities" | "viewerPermissions"> | null,
-  action: PullRequestAction,
-): boolean {
-  return (
-    detail !== null &&
-    detail.capabilities.actions.includes(action) &&
-    detail.viewerPermissions.actions.includes(action)
-  );
-}
-
 export function isPullRequestConflicting(
-  detail: Pick<PullRequestActionableDetail, "state" | "mergeability"> | null,
+  detail: Pick<PullRequestDetail, "state" | "mergeability"> | null,
 ): boolean {
   return detail?.state === "open" && detail.mergeability === "conflicting";
 }
@@ -381,7 +374,7 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
 type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge";
 
 export function resolveThreadPanelPullRequestAction(
-  detail: (PullRequestActionableDetail & Pick<PullRequestDetail, "checks">) | null,
+  detail: (PullRequestActionSubject & Pick<PullRequestDetail, "checks">) | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
   if (isPullRequestConflicting(detail)) return "resolve";
@@ -391,15 +384,16 @@ export function resolveThreadPanelPullRequestAction(
   const checks = classifyPullRequestChecks(detail.checks);
   if (checks === "failing") return "fix";
   if (checks === "pending") return null;
-  return canPerformPullRequestAction(detail, "merge") &&
-    allowedPullRequestMergeMethods(detail).length > 0
-    ? "merge"
-    : null;
+  return canPerformPullRequestAction(detail, "merge") ? "merge" : null;
 }
+
+// One saved order for the Summary comments and the Timeline, kept across pull requests.
+export const PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY = "t3code:pull-request-comment-order:v1";
+export const PullRequestCommentOrderSchema = Schema.Literals(["newest", "oldest"]);
 
 export function orderPullRequestComments<T extends { readonly createdAt: string }>(
   comments: ReadonlyArray<T>,
-  order: "newest" | "oldest",
+  order: typeof PullRequestCommentOrderSchema.Type,
 ): ReadonlyArray<T> {
   return order === "newest" ? comments.toReversed() : comments;
 }
@@ -427,57 +421,29 @@ function instant(iso: string): number {
   return Date.parse(iso);
 }
 
-export function newestPullRequestCommitAt(
-  commits: ReadonlyArray<PullRequestCommit>,
-): string | null {
-  let newest: string | null = null;
-  let newestAt = Number.NEGATIVE_INFINITY;
-  for (const commit of commits) {
-    const at = instant(commit.committedDate);
-    if (Number.isNaN(at) || at <= newestAt) continue;
-    newest = commit.committedDate;
-    newestAt = at;
-  }
-  return newest;
-}
-
-export function isPullRequestVerdictStale(at: string, newestCommitAt: string | null): boolean {
-  if (newestCommitAt === null) return false;
-  const verdictAt = instant(at);
-  const commitAt = instant(newestCommitAt);
-  return !Number.isNaN(verdictAt) && !Number.isNaN(commitAt) && verdictAt < commitAt;
-}
-
 interface PullRequestReviewOutcomeEntry {
   readonly key: string;
   readonly actor: PullRequestActor | null;
   readonly outcome: PullRequestReviewOutcome;
-  readonly at: string;
   readonly stale: boolean;
 }
 
 export function latestPullRequestReviewOutcomes(
-  comments: ReadonlyArray<PullRequestComment>,
-  commits: ReadonlyArray<PullRequestCommit> = [],
+  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers">,
 ): ReadonlyArray<PullRequestReviewOutcomeEntry> {
-  const newestCommitAt = newestPullRequestCommitAt(commits);
-  const latest = new Map<string, PullRequestReviewOutcomeEntry>();
-  for (const comment of comments) {
-    const outcome = pullRequestReviewOutcome(comment.reviewState);
-    if (outcome === null) continue;
-    const login = comment.author?.login ?? `ghost:${comment.id}`;
-    const current = latest.get(login);
-    // Hosts can return reviews out of order.
-    if (current !== undefined && instant(current.at) > instant(comment.createdAt)) continue;
-    latest.set(login, {
-      key: login,
-      actor: comment.author,
-      outcome,
-      at: comment.createdAt,
-      stale: isPullRequestVerdictStale(comment.createdAt, newestCommitAt),
-    });
-  }
-  return [...latest.values()].filter((entry) => entry.outcome !== "dismissed");
+  return pullRequestReviewerEntries(activity).flatMap((review) => {
+    const outcome = pullRequestReviewOutcome(review.reviewState);
+    return outcome === null
+      ? []
+      : [
+          {
+            key: review.author?.login ?? `ghost:${review.id}`,
+            actor: review.author,
+            outcome,
+            stale: review.outdated,
+          },
+        ];
+  });
 }
 
 export function resolvePullRequestViewerReview(input: {
@@ -539,19 +505,20 @@ export function groupPullRequestTimelineConversations(
   events: ReadonlyArray<PullRequestTimelineEvent>,
 ): ReadonlyArray<PullRequestTimelineRow> {
   const rows: PullRequestTimelineRow[] = [];
+  let group: PullRequestTimelineEvent[] | undefined;
   for (const event of events) {
     if (
       (event.kind === "comment" || event.kind === "review") &&
       event.thread === undefined &&
       pullRequestReviewOutcome(event.reviewState) === null
     ) {
-      const last = rows.at(-1);
-      if (last?.kind === "comments") {
-        rows[rows.length - 1] = { kind: "comments", events: [...last.events, event] };
-      } else {
-        rows.push({ kind: "comments", events: [event] });
+      if (!group) {
+        group = [];
+        rows.push({ kind: "comments", events: group });
       }
+      group.push(event);
     } else {
+      group = undefined;
       rows.push({ kind: "event", event });
     }
   }
@@ -665,36 +632,18 @@ export function pullRequestConversationItemComments(
   return item.kind === "comment" ? [item.comment] : [item.root, ...item.replies];
 }
 
-export function isPullRequestCommentFinished(
-  comment: PullRequestComment,
-  thread?: PullRequestConversationThread,
-): boolean {
-  return (
-    thread?.isResolved === true || pullRequestReviewOutcome(comment.reviewState) === "dismissed"
-  );
-}
-
-function isPullRequestVerdict(reviewState: string | null): boolean {
-  const outcome = pullRequestReviewOutcome(reviewState);
-  return outcome === "approved" || outcome === "changes-requested";
-}
-
 export function filterPullRequestConversationItems(
   items: ReadonlyArray<PullRequestConversationItem>,
   filter: { readonly bots: boolean; readonly resolved: boolean },
+  provider?: PullRequestDetail["provider"],
 ): ReadonlyArray<PullRequestConversationItem> {
-  return items.filter((item) =>
+  return items.filter((item) => {
+    if (!filter.resolved && item.kind === "thread" && item.thread.isResolved) return false;
     // Matching any member keeps the finding beside a human reply to a bot.
-    pullRequestConversationItemComments(item).some(
-      (comment) =>
-        // A bot's approval or change request is a verdict, not chatter.
-        (filter.bots ||
-          comment.author?.isBot !== true ||
-          isPullRequestVerdict(comment.reviewState)) &&
-        (filter.resolved ||
-          !isPullRequestCommentFinished(comment, item.kind === "thread" ? item.thread : undefined)),
-    ),
-  );
+    return pullRequestConversationItemComments(item).some((comment) =>
+      matchesPullRequestCommentFilter(comment, filter, provider),
+    );
+  });
 }
 
 export function pagePullRequestConversationItems(
@@ -742,6 +691,7 @@ export type PullRequestLinkSubject =
       readonly author: PullRequestActor | null;
       readonly createdAt: string;
       readonly reviewState: string | null;
+      readonly approvalConfirmed: boolean | undefined;
       readonly excerpt: string | null;
       /** Read from the body without its code, as the comment itself is laid out. */
       readonly direction: TextDirection | undefined;
@@ -781,6 +731,16 @@ function markdownExcerpt(
         prose.push(value);
       }
     }
+    // A task list item keeps its tick, as the comment shows it. The x is no word, so it does not
+    // vote on the direction.
+    if (
+      node.type === "element" &&
+      node.tagName === "input" &&
+      node.properties.type === "checkbox"
+    ) {
+      words.push(node.properties.checked ? "[x]" : "[ ]");
+      prose.push(node.properties.checked ? "[·]" : "[ ]");
+    }
     const block = node.type === "element" && PREVIEW_BLOCK_TAGS.has(node.tagName);
     if (block || (node.type === "element" && node.tagName === "img")) {
       words.push(" ");
@@ -793,12 +753,34 @@ function markdownExcerpt(
       (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
     )
       continue;
+    // Like collapsed previews: 10<sup>6</sup> is not 106, and a linked footnote inside stays as it is.
+    if (
+      node.type === "element" &&
+      (node.tagName === "sup" || node.tagName === "sub") &&
+      node.children.every((child) => child.type === "text")
+    ) {
+      const scripted = scriptNumber(
+        node.tagName,
+        node.children.map((child) => child.value).join(""),
+      );
+      if (scripted !== null) {
+        words.push(scripted);
+        prose.push(scripted);
+        continue;
+      }
+    }
     if (node.type === "element" && node.tagName === "blockquote") {
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
       if (first?.type === "text") {
         const marker = GITHUB_ALERT_MARKER.exec(first.value);
-        if (marker && (/[\r\n]$/.test(marker[0]) || paragraph?.children.length === 1)) {
+        if (
+          marker &&
+          !isEscapedAlertQuote(node) &&
+          (/[\r\n]$/.test(marker[0]) ||
+            paragraph?.children.length === 1 ||
+            isMarkdownHardBreak(paragraph?.children[1]))
+        ) {
           first.value = first.value.slice(marker[0].length);
         }
       }
@@ -862,10 +844,10 @@ export function pullRequestLinkSubject(
     author: found.author,
     createdAt: found.createdAt,
     reviewState: comment?.reviewState ?? null,
-    // The comment renders GitHub's emoji shortcodes, so its excerpt does too.
+    approvalConfirmed: comment?.approvalConfirmed,
     ...markdownExcerpt(
       found.body,
-      sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
+      sourceControlClients.parseChangeRequestUrl(url)?.definition.githubEmoji ?? false,
     ),
   };
 }
@@ -889,7 +871,7 @@ export function buildPullRequestTimeline(
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<PullRequestTimelineEvent> {
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
-  return [
+  const events = [
     {
       id: "created",
       at: detail.createdAt,
@@ -1010,7 +992,8 @@ export function buildPullRequestTimeline(
           },
         ]
       : []),
-  ].toSorted((left, right) => (instant(right.at) || 0) - (instant(left.at) || 0));
+  ];
+  return orderByTime(events, (event) => event.at, true);
 }
 
 const FINDING_LIMIT = 20;
@@ -1019,14 +1002,16 @@ const FINDING_BODY_MAX_LENGTH = 1_000;
 function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
-  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
-  const characters = Array.from(trimmed);
-  let end = 0;
-  for (let units = 0; end < characters.length; end++) {
-    units += characters[end]!.length;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half. The check
+  // reads only up to the first excluded code point, so the rest of the body is never expanded.
+  const characters: string[] = [];
+  let units = 0;
+  for (const character of trimmed) {
+    characters.push(character);
+    units += character.length;
     if (units > FINDING_BODY_MAX_LENGTH - 3) break;
   }
-  end = graphemeCutIndex(characters, end);
+  const end = graphemeCutIndex(characters, characters.length - 1);
   return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}...`;
 }
 
@@ -1692,28 +1677,19 @@ export function checkoutFailureDescription(failure: unknown, m: M): string {
   );
 }
 
-export function resolveBaseFreshness(detail: {
-  readonly state: PullRequestState;
-  readonly mergeability: PullRequestMergeability;
-  readonly baseComparison?: PullRequestBaseComparison | undefined;
-  readonly behindBy?: number | undefined;
-  readonly capabilities: {
-    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
-  };
-  readonly viewerPermissions: {
-    readonly updateMethods?: ReadonlyArray<PullRequestUpdateMethod> | undefined;
-  };
-}): {
+export function resolveBaseFreshness(
+  detail: PullRequestActionSubject & Pick<PullRequestDetail, "behindBy">,
+): {
   readonly behindBy: number | null;
   readonly methods: ReadonlyArray<PullRequestUpdateMethod>;
 } | null {
   if (detail.state !== "open" || detail.baseComparison !== "behind") return null;
   if (detail.mergeability !== "mergeable") return null;
-  const offered = detail.capabilities.updateMethods ?? [];
-  const allowed = detail.viewerPermissions.updateMethods ?? [];
   return {
     behindBy: detail.behindBy ?? null,
-    methods: offered.filter((method) => allowed.includes(method)),
+    methods: canPerformPullRequestAction(detail, "update-branch")
+      ? allowedPullRequestUpdateMethods(detail)
+      : [],
   };
 }
 
@@ -1733,20 +1709,6 @@ const ACTION_NEEDS_HOST_REFRESH: Record<PullRequestAction, boolean> = {
 
 export function pullRequestActionNeedsHostRefresh(action: PullRequestAction): boolean {
   return ACTION_NEEDS_HOST_REFRESH[action];
-}
-
-export function canDeletePullRequestBranch(
-  detail: Pick<PullRequestDetail, "state"> & {
-    readonly capabilities: Pick<PullRequestDetail["capabilities"], "actions" | "deleteBranch">;
-    readonly viewerPermissions: Pick<PullRequestDetail["viewerPermissions"], "actions">;
-  },
-): boolean {
-  return (
-    detail.state !== "open" &&
-    detail.capabilities.deleteBranch === true &&
-    detail.capabilities.actions.includes("delete-branch") &&
-    detail.viewerPermissions.actions.includes("delete-branch")
-  );
 }
 
 type SnapshotStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -1854,15 +1816,13 @@ export function resolveDisplayedPullRequestDetail(input: {
     : null;
 }
 
-export type PullRequestActivityTab = "summary" | "guide" | "timeline" | "code";
-
-export function pullRequestTabUsesActivity(tab: PullRequestActivityTab): boolean {
-  return tab !== "guide";
+export function pullRequestTabUsesActivity(tab: PullRequestDetailTab): boolean {
+  return tab !== "guide" && tab !== "artifacts";
 }
 
 export function shouldLoadPullRequestActivity(input: {
-  readonly activeTab: PullRequestActivityTab;
-  readonly mountedTabs?: ReadonlySet<PullRequestActivityTab> | null;
+  readonly activeTab: PullRequestDetailTab;
+  readonly mountedTabs?: ReadonlySet<PullRequestDetailTab> | null;
   readonly activityIntent?: boolean;
   readonly backgroundThread?: boolean;
   readonly hasTimelineReveal?: boolean;

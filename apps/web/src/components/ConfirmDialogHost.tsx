@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { ScrollArea } from "./ui/scroll-area";
 import type { MessageResolver } from "../i18n/messages";
 
 type ConfirmationCopy = {
@@ -23,8 +24,13 @@ type ConfirmationCopy = {
 
 // LocalApi.confirm takes one string; translated questions may end in a full-width mark.
 const QUESTION_MARK = /[?？]/;
+// Avoid splitting on ASCII `?` inside URLs (e.g. `https://example.com?foo=bar`).
+const SENTENCE_QUESTION_MARK = /？|\?(?=\s|$)/;
 
-function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): ConfirmationCopy {
+export function resolveConfirmDialogCopy(
+  message: string,
+  resolve: MessageResolver,
+): ConfirmationCopy {
   const normalizedMessage = message.trim();
   const lines = normalizedMessage.split("\n");
   const questionLineIndex = lines.findIndex((line) => QUESTION_MARK.test(line.trim().slice(-1)));
@@ -38,7 +44,7 @@ function resolveConfirmDialogCopy(message: string, resolve: MessageResolver): Co
     return { title, description: description || null };
   }
 
-  const questionMarkIndex = normalizedMessage.search(QUESTION_MARK);
+  const questionMarkIndex = normalizedMessage.search(SENTENCE_QUESTION_MARK);
   if (questionMarkIndex >= 0) {
     return {
       title: normalizedMessage.slice(0, questionMarkIndex + 1).trim(),
@@ -60,6 +66,7 @@ export function ConfirmDialogHost() {
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
+  const details = state.status === "idle" ? null : state.details;
   const onCancel = () => queue.respond(state, false);
   const onConfirm = () => queue.respond(state, true);
 
@@ -74,7 +81,7 @@ export function ConfirmDialogHost() {
       }}
     >
       <AlertDialogPopup>
-        <AlertDialogHeader>
+        <AlertDialogHeader className={details ? "shrink-0" : undefined}>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           {copy.description ? (
             <AlertDialogDescription className="whitespace-pre-line">
@@ -82,6 +89,11 @@ export function ConfirmDialogHost() {
             </AlertDialogDescription>
           ) : null}
         </AlertDialogHeader>
+        {details ? (
+          <ScrollArea scrollFade>
+            <div className="px-6 pb-4">{details}</div>
+          </ScrollArea>
+        ) : null}
         <AlertDialogFooter>
           <AlertDialogClose render={<Button variant="outline" />}>
             <T>Cancel</T>

@@ -2,25 +2,35 @@ import { assert, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
-  ProviderDriverKind,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   TurnItemId,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type {
+  ThreadPullRequestLink,
+  ThreadPullRequestWatch,
+} from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 
 import {
   cancelledTurnItemWork,
+  delegatedDeliveryFailedBeforePrompt,
+  delegatedDeliveryStartRetry,
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
   pendingStoppedDelegatedTasks,
+  pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
   restartContinuationNote,
   stoppedDelegatedTasksNote,
+  stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
 
 const claudeThread = ProviderThreadId.make("provider-thread:claude");
@@ -229,6 +239,89 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
   assert.deepEqual(pending([{ ...spawning, status: "rolled_back" }]), []);
 });
 
+it("tells the next completed turn about pull request watches Stop ended, once", () => {
+  const at = (minute: number) => DateTime.makeUnsafe(`2026-10-03T10:0${minute}:00.000Z`);
+  const iso = (minute: number) => DateTime.formatIso(at(minute));
+  const watch = (extra: Partial<ThreadPullRequestWatch> = {}): ThreadPullRequestWatch => ({
+    startedAt: iso(0),
+    headSha: "abc123",
+    failedChecks: [],
+    passed: false,
+    passedChecks: [],
+    remarksThrough: iso(0),
+    remarkIds: [],
+    conflicting: false,
+    wakes: 0,
+    ...extra,
+  });
+  const pr = (
+    number: number,
+    extra: Partial<ThreadPullRequestLink> = {},
+  ): ThreadPullRequestLink => ({
+    host: "github.com",
+    repository: "acme/app",
+    number,
+    url: `https://github.com/acme/app/pull/${number}`,
+    source: "created",
+    linkedAt: iso(0),
+    snapshot: null,
+    stack: null,
+    ...extra,
+  });
+  const stopped = pr(147, { endedWatch: watch({ stoppedAt: iso(1) }) });
+  const pullRequests = [
+    stopped,
+    pr(148, { endedWatch: watch() }),
+    pr(149, { watch: watch(), endedWatch: watch({ stoppedAt: iso(1) }) }),
+    pr(150, {
+      endedWatch: watch({ stoppedAt: iso(1) }),
+      snapshot: {
+        state: "merged",
+        title: "Merged",
+        headBranch: "feat/a",
+        baseBranch: "main",
+        isDraft: false,
+        updatedAt: null,
+        syncedAt: iso(1),
+      },
+    }),
+    pr(151, { source: "stack-dismissed", endedWatch: watch({ stoppedAt: iso(1) }) }),
+  ];
+  const initial = run(1, claudeThread, { requestedAt: at(0) });
+  const pending = (
+    runs: ReadonlyArray<OrchestrationV2Run>,
+    providerThreadId = claudeThread,
+    compactionMessageIds: ReadonlySet<string> = new Set(),
+  ) =>
+    pendingStoppedPullRequestWatches({
+      providerThreadId,
+      runs,
+      providerTurns: runs.map(turnFor),
+      attempts: runs.map((source) => ({ id: source.activeAttemptId!, runId: source.id })),
+      pullRequests,
+      compactionMessageIds,
+    });
+
+  assert.deepEqual(pending([initial]), [stopped]);
+  assert.equal(
+    stoppedPullRequestWatchesNote([stopped]).split("\n")[1],
+    "- #147 (https://github.com/acme/app/pull/147)",
+  );
+  // A /clear turn starts a fresh provider thread after Stop and never saw the old watch.
+  assert.deepEqual(
+    pending([initial, run(2, codexThread, { requestedAt: at(2) })], codexThread),
+    [],
+  );
+  // A compaction turn after Stop does not count as telling the agent.
+  const compact = run(2, claudeThread, { requestedAt: at(2) });
+  assert.deepEqual(pending([initial, compact], claudeThread, new Set([compact.userMessageId])), [
+    stopped,
+  ]);
+  assert.deepEqual(pending([initial, run(2, claudeThread, { requestedAt: at(2) })]), []);
+  // Rolling back the only pre-stop run leaves no conversation that knew about the watch.
+  assert.deepEqual(pending([{ ...initial, status: "rolled_back" }]), []);
+});
+
 it("tells the next turn only after a failed run whose turn T3 interrupted", () => {
   const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
   const started = (ordinal: number, extra: Partial<OrchestrationV2Run> = {}) =>
@@ -264,4 +357,155 @@ it("tells the next turn only after a failed run whose turn T3 interrupted", () =
   );
   const later = run(3, claudeThread, { status: "starting", startedAt: at(3), completedAt: null });
   assert.isFalse(told([failed, started(2), later], "interrupted"));
+});
+
+it("computes per-task bounded backoff for delegated completion wakes that fail before prompt delivery", () => {
+  const parent = run(1, codexThread);
+  const taskA = NodeId.make("node:delegated-task:a");
+  const taskB = NodeId.make("node:delegated-task:b");
+  const taskC = NodeId.make("node:delegated-task:c");
+  const deliveryRun = (ordinal: number, status: "failed" | "interrupted" = "failed") =>
+    run(ordinal, codexThread, {
+      status,
+      rootNodeId: null,
+      startedAt: DateTime.makeUnsafe(ordinal * 1_000),
+      completedAt: DateTime.makeUnsafe(ordinal * 1_000),
+    });
+  const deliveryMessage = (
+    ordinal: number,
+    generation: number,
+    taskIds: ReadonlyArray<NodeId>,
+  ) => ({
+    id: MessageId.make(`message:${ordinal}`),
+    delegatedCompletion: { parentRunId: parent.id, generation, taskIds },
+  });
+  const errorItem = (
+    runId: RunId,
+    failureClass: "provider_error" | "usage_limit" | "permission_error" | "validation_error",
+  ) =>
+    ({
+      id: TurnItemId.make(`item:err:${runId}`),
+      runId,
+      nodeId: null,
+      ordinal: 1,
+      status: "failed",
+      updatedAt: DateTime.makeUnsafe(1_000),
+      type: "error",
+      failure: { class: failureClass, message: failureClass },
+    }) as unknown as OrchestrationV2TurnItem;
+
+  const attempt1 = deliveryRun(2);
+  const attempt2 = deliveryRun(3);
+  const attempt3 = deliveryRun(4);
+  const messages = [
+    deliveryMessage(2, 1, [taskA]),
+    deliveryMessage(3, 2, [taskA]),
+    deliveryMessage(4, 3, [taskA]),
+  ];
+
+  // Prompt never accepted -> 5s, 30s, then stop.
+  assert.isTrue(delegatedDeliveryFailedBeforePrompt(attempt1, []));
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(attempt1, parent.id, [taskA], {
+      runs: [parent, attempt1],
+      messages,
+      providerTurns: [],
+      turnItems: [errorItem(attempt1.id, "provider_error")],
+    }),
+    { retryTaskIds: new Set([taskA]), delayMs: 5_000 },
+  );
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(attempt2, parent.id, [taskA], {
+      runs: [parent, attempt1, attempt2],
+      messages,
+      providerTurns: [{ runAttemptId: attempt2.activeAttemptId, promptDropped: true }],
+      turnItems: [errorItem(attempt2.id, "provider_error")],
+    }),
+    { retryTaskIds: new Set([taskA]), delayMs: 30_000 },
+  );
+  assert.isUndefined(
+    delegatedDeliveryStartRetry(attempt3, parent.id, [taskA], {
+      runs: [parent, attempt1, attempt2, attempt3],
+      messages,
+      providerTurns: [],
+      turnItems: [errorItem(attempt3.id, "provider_error")],
+    }),
+  );
+
+  // Interrupted turns only retry when the provider explicitly reported promptDropped.
+  const interruptedRun = deliveryRun(2, "interrupted");
+  assert.isFalse(delegatedDeliveryFailedBeforePrompt(interruptedRun, []));
+  assert.isFalse(
+    delegatedDeliveryFailedBeforePrompt(interruptedRun, [
+      { runAttemptId: interruptedRun.activeAttemptId },
+    ]),
+  );
+  assert.isTrue(
+    delegatedDeliveryFailedBeforePrompt(interruptedRun, [
+      { runAttemptId: interruptedRun.activeAttemptId, promptDropped: true },
+    ]),
+  );
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(interruptedRun, parent.id, [taskA], {
+      runs: [parent, interruptedRun],
+      messages,
+      providerTurns: [{ runAttemptId: interruptedRun.activeAttemptId, promptDropped: true }],
+      turnItems: [],
+    }),
+    { retryTaskIds: new Set([taskA]), delayMs: 5_000 },
+  );
+
+  // Delivered provider turn must not retry.
+  assert.isFalse(
+    delegatedDeliveryFailedBeforePrompt(attempt1, [{ runAttemptId: attempt1.activeAttemptId }]),
+  );
+  assert.isUndefined(
+    delegatedDeliveryStartRetry(attempt1, parent.id, [taskA], {
+      runs: [parent, attempt1],
+      messages,
+      providerTurns: [{ runAttemptId: attempt1.activeAttemptId }],
+      turnItems: [],
+    }),
+  );
+
+  // Non-retryable failure classes must not retry.
+  for (const failureClass of ["usage_limit", "permission_error", "validation_error"] as const) {
+    assert.isUndefined(
+      delegatedDeliveryStartRetry(attempt1, parent.id, [taskA], {
+        runs: [parent, attempt1],
+        messages,
+        providerTurns: [],
+        turnItems: [errorItem(attempt1.id, failureClass)],
+      }),
+    );
+  }
+
+  // A sibling joining an exhausted task's batch keeps its own retry budget while the exhausted task stops.
+  const sharedBatchAttempt = deliveryRun(4);
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(sharedBatchAttempt, parent.id, [taskA, taskB], {
+      runs: [parent, attempt1, attempt2, sharedBatchAttempt],
+      messages: [
+        deliveryMessage(2, 1, [taskA]),
+        deliveryMessage(3, 2, [taskA]),
+        deliveryMessage(4, 3, [taskA, taskB]),
+      ],
+      providerTurns: [],
+      turnItems: [errorItem(sharedBatchAttempt.id, "provider_error")],
+    }),
+    { retryTaskIds: new Set([taskB]), delayMs: 5_000 },
+  );
+
+  // A batch mixing 1-failure and 2-failure tasks keeps both and uses the longer backoff.
+  const mixedAttempt1 = deliveryRun(5);
+  const mixedAttempt2 = deliveryRun(6);
+  assert.deepEqual(
+    delegatedDeliveryStartRetry(mixedAttempt2, parent.id, [taskB, taskC], {
+      runs: [parent, mixedAttempt1, mixedAttempt2],
+      messages: [deliveryMessage(5, 4, [taskC]), deliveryMessage(6, 5, [taskB, taskC])],
+      providerTurns: [],
+      turnItems: [errorItem(mixedAttempt2.id, "provider_error")],
+    }),
+    { retryTaskIds: new Set([taskB, taskC]), delayMs: 30_000 },
+  );
 });

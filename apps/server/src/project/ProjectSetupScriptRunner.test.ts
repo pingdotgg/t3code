@@ -4,7 +4,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { ProjectId, type TerminalEvent, type TerminalSessionSnapshot } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { TerminalEvent, TerminalSessionSnapshot } from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -17,8 +18,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { TestClock } from "effect/testing";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerConfig from "../config.ts";
@@ -474,8 +476,14 @@ describe("ProjectSetupScriptRunner", () => {
       const sentinel = submitted.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       yield* emitOutput(`\x1b[?2004h\x1b[?2004l\r\n${sentinel}0\r\n$ `);
       const done = yield* completion.pipe(Effect.forkChild({ startImmediately: true }));
+      // Short of the 1-second prompt fallback, so only the prompt can end the wait. Closing the
+      // idle terminal still writes its history to disk, so wait on the real clock, not a poll.
       yield* TestClock.adjust("999 millis");
-      expect(done.pollUnsafe()).toBeDefined();
+      const completed = yield* Fiber.join(done).pipe(
+        Effect.timeout("5 seconds"),
+        TestClock.withLive,
+      );
+      expect(completed).toMatchObject({ exitCode: 0 });
     }),
   );
 
@@ -516,6 +524,23 @@ describe("ProjectSetupScriptRunner", () => {
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.size(writes)).toBe(0);
       expect(listeners.size).toBe(0);
+    }),
+  );
+
+  it.effect("does not close a replacement setup terminal when an earlier run completes", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      const run1 = yield* harness.start;
+      if (run1.status !== "started" || !run1.completion) return yield* Effect.die("no run1");
+      yield* harness.emitOutput("% \x1b[?2004h");
+      const sentinel = (yield* Queue.take(harness.writes)).match(
+        /__T3_SETUP_DONE___[a-f0-9]+:/,
+      )?.[0];
+      yield* harness.emitOutput(`${sentinel}0\r\n% `);
+      yield* harness.start;
+      expect(harness.processes).toHaveLength(2);
+      expect(yield* run1.completion).toMatchObject({ exitCode: 0 });
+      expect(harness.processes[1]?.killed).toBe(false);
     }),
   );
 });
@@ -617,6 +642,17 @@ describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
     { name: "a throw", command: "Write-Output started\r\nthrow 'boom'", exitCode: 1 },
     { name: "a syntax error", command: "if (", exitCode: 1 },
     { name: "a native exit code", command: "pwsh -NoProfile -Command 'exit 7'", exitCode: 7 },
+    { name: "an explicit exit", command: "Write-Output started\r\nexit 5", exitCode: 5 },
+    {
+      name: "a missing command before an exit",
+      command: "t3-missing-command\r\nexit $LASTEXITCODE",
+      exitCode: 1,
+    },
+    {
+      name: "a failed cmdlet beside an exit not taken",
+      command: "if ($false) { exit 2 }\r\nGet-Item ./.t3-missing-path",
+      exitCode: 1,
+    },
     {
       name: "a failed cmdlet after a native success",
       command: "pwsh -NoProfile -Command 'exit 0'\r\nGet-Item ./.t3-missing-path",

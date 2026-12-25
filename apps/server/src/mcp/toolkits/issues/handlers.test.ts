@@ -2,19 +2,21 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
-  IssueTrackerKind,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  SourceControlProviderKind,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IssueTrackerKind,
   type IssueDetail,
   type IssueTrackerProjectBinding,
-  type OrchestrationProjectShell,
-  type OrchestrationV2DomainEvent,
   type ThreadIssueLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "@effect/vitest";
 import {
   IssueTrackerError,
@@ -26,7 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import type { Tool } from "effect/ai";
+import type * as Tool from "effect/ai/Tool";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
@@ -317,6 +319,9 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
     ),
   );
   const toolkit = yield* IssuesToolkit.pipe(Effect.provideContext(built));
+  const threadIssues = yield* ThreadIssueService.ThreadIssueService.pipe(
+    Effect.provideContext(built),
+  );
   const call = <Name extends keyof typeof IssuesToolkit.tools>(
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
@@ -331,7 +336,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provideContext(built),
     );
-  return { links, call };
+  return { links, call, threadIssues };
 });
 
 const LINEAR = IssueTrackerKind.make("linear");
@@ -542,7 +547,7 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("lists linked issues from the thread shell as they were named when linked", () =>
+  it.effect("lists linked issues as named when linked and unlinks by display key", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const harness = yield* makeHarness({
@@ -563,9 +568,73 @@ describe("issue toolkit handlers", () => {
         });
         const result = yield* harness.call("list_thread_issues", {});
         expect(result.issues).toMatchObject([{ key: "7", title: "Seven", displayKey: "#7" }]);
-        const unlinked = yield* harness.call("unlink_issue", { url: detail.url });
-        expect(unlinked.wasLinked).toBe(true);
+        const unlinked = yield* harness.call("unlink_issue", { key: "#7" });
+        expect(unlinked).toMatchObject({ key: "7", wasLinked: true });
       }),
     ),
   );
+
+  describe.each([
+    ["links a Linear issue by canonical key so linkedThreads and URL calls match", "ENG-7"],
+    ["links a Linear issue by lowercase key so linkedThreads and URL calls match", "eng-7"],
+  ] as const)("%s", (title, key) => {
+    it.effect(title, () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const url = "https://linear.app/acme/issue/ENG-7/seven";
+          const linear = makeLinearTracker({
+            parseIssueUrl: (link) =>
+              link.href === url
+                ? { host: "linear.app", workspace: "acme", scope: "ENG", key: "ENG-7" }
+                : null,
+            getIssue: ({ key: requested }) => {
+              const canonical = requested.trim().toUpperCase();
+              return canonical === "ENG-7"
+                ? Effect.succeed({
+                    ...detail,
+                    reactions: [],
+                    key: canonical,
+                    displayKey: canonical,
+                    url,
+                  })
+                : Effect.fail(
+                    new IssueTrackerError({
+                      tracker: LINEAR,
+                      operation: "getIssue",
+                      reason: "not-found",
+                      detail: "Not found",
+                    }),
+                  );
+            },
+          });
+          const harness = yield* makeHarness({
+            trackers: [linear],
+            binding: { tracker: LINEAR, scope: "ENG" },
+            issueOverrides: null,
+          });
+
+          const linked = yield* harness.call("link_issue", { key });
+          expect(linked.alreadyLinked).toBe(false);
+
+          const found = yield* harness.threadIssues.linkedThreads({
+            tracker: LINEAR,
+            host: "linear.app",
+            scope: "ENG",
+            key: "ENG-7",
+          });
+          expect(found.threads.map((thread) => thread.id)).toEqual([THREAD_ID]);
+
+          const relinked = yield* harness.call("link_issue", { url });
+          expect(relinked.alreadyLinked).toBe(true);
+          expect((yield* harness.call("list_thread_issues", {})).issues).toHaveLength(1);
+
+          const unlinked = yield* harness.call("unlink_issue", { url });
+          expect(unlinked.wasLinked).toBe(true);
+
+          expect((yield* harness.call("link_issue", { url })).alreadyLinked).toBe(false);
+          expect((yield* harness.call("unlink_issue", { key })).wasLinked).toBe(true);
+        }),
+      ),
+    );
+  });
 });

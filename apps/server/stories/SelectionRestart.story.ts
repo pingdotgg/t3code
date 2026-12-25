@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, TurnItemId } from "@t3tools/contracts";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -216,19 +217,21 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
     model: "restart-model-a",
   };
 
-  it.effect.each(["pooled", "exclusive"] as const)(
-    "[#22971] [#39410] a workspace handoff on a %s session completes its run and starts the queued continuation",
-    (mode) =>
+  it.effect.each([{ mode: "pooled" }, { mode: "exclusive" }] as const)(
+    "[#22971] [#39410] a workspace handoff on a $mode session resumes in the worktree",
+    ({ mode }) =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace(`story-handoff-${mode}`);
         const handoffCwd = yield* checkpointWorkspace(`story-handoff-${mode}-target`);
         const exclusive = mode === "exclusive";
+        let nativeThreadId: string | undefined;
         const story = Story.make({
           name: `workspace-handoff-${mode}`,
           defaultModel: codexModel,
           providers: {
             codex: {
               driver: "codex",
+              scriptResumeThread: true,
               capabilities: exclusive
                 ? {
                     sessions: {
@@ -241,7 +244,13 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
           },
         });
         const t1 = Thread.ref(`handoff-${mode}`);
-        const handoffToolId = TurnItemId.make(`turn-item:handoff:${mode}:tool`);
+        const handoffTool = {
+          id: TurnItemId.make(`turn-item:handoff:${mode}:tool`),
+          type: "dynamic_tool",
+          toolName: exclusive ? "mcp__t3-code__t3_worktree_handoff" : "t3-code.t3_worktree_handoff",
+          input: { branch: "repro-handoff" },
+          output: null,
+        } as const;
 
         yield* story(
           Story.when(Thread.create(t1, { worktreePath: cwd })),
@@ -249,27 +258,18 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
           Story.call(Provider.startTurn, { threadId: t1, text: "move to a worktree", cwd }),
           Story.succeed(Provider.startTurn),
           Story.emit(Provider.turnRunning(t1)),
-          ...(exclusive
-            ? [
-                Story.emit(
-                  Provider.turnItem(t1, {
-                    id: handoffToolId,
-                    type: "dynamic_tool",
-                    status: "running",
-                    toolName: "t3-code.t3_worktree_handoff",
-                    input: {},
-                    output: null,
-                  }),
-                ),
-              ]
-            : []),
+          Story.projection(t1, (p) => {
+            nativeThreadId = p.providerThreads[0]?.nativeThreadRef?.nativeId ?? undefined;
+            assert.isDefined(nativeThreadId);
+          }),
+          Story.emit(Provider.turnItem(t1, { ...handoffTool, status: "running" })),
 
           // Handoff rebinds the thread's worktree and commits a queued continuation in one command.
           Story.when(
             Thread.updateMetadata(t1, {
               branch: "repro-handoff",
               worktreePath: handoffCwd,
-              continuation: { text: "continue in the worktree" },
+              continuation: "resume",
             }),
           ),
           // Pooled sessions interrupt and unload the old turn; the server settles the handoff run as completed.
@@ -278,13 +278,16 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
             : [
                 Story.call(Provider.interruptTurn, { threadId: t1 }),
                 Story.succeed(Provider.interruptTurn),
+                Story.emit(Provider.turnItem(t1, { ...handoffTool, status: "interrupted" })),
                 Story.emit(Provider.noWait(Provider.turnInterrupted(t1))),
                 Story.call(Provider.unloadThread, { threadId: t1 }),
                 Story.succeed(Provider.unloadThread),
               ]),
+          Story.call(Provider.resumeThread, { threadId: t1, nativeThreadId: /^native:/ }),
+          Story.succeed(Provider.resumeThread),
           Story.call(Provider.startTurn, {
             threadId: t1,
-            text: /continue in the worktree/,
+            text: /Handoff succeeded\..*If work remains, continue here\. Otherwise, confirm the move and stop\./,
             cwd: handoffCwd,
           }),
           Story.succeed(Provider.startTurn),
@@ -294,20 +297,56 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
           Story.runs(t1, ["completed", "completed"]),
           Story.projection(t1, (p) => {
             assert.equal(p.thread.worktreePath, handoffCwd);
+            assert.deepEqual(
+              p.turnItems.filter((item) => item.type === "user_message").map((item) => item.text),
+              ["move to a worktree"],
+            );
+            assert.isTrue(
+              p.turnItems.some(
+                (item) => item.type === "notification" && item.summary === "Resumed thread",
+              ),
+            );
+            assert.equal(p.runs[1]?.providerThreadId, p.runs[0]?.providerThreadId);
+            assert.equal(p.providerThreads[0]?.nativeThreadRef?.nativeId, nativeThreadId);
             assert.isFalse(
               p.turnItems.some(
                 (item) => item.type === "run_interrupt_result" || item.type === "error",
               ),
             );
-            if (exclusive) {
-              assert.equal(
-                p.turnItems.find((item) => item.id === handoffToolId)?.status,
-                "interrupted",
-              );
-            }
+            assert.equal(
+              p.turnItems.find((item) => item.id === handoffTool.id)?.status,
+              "completed",
+            );
           }),
         );
       }),
+  );
+
+  it.effect("[#64083] a handoff that lands after Stop moves the thread without resuming it", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("story-handoff-stopped");
+      const handoffCwd = yield* checkpointWorkspace("story-handoff-stopped-target");
+      const story = Story.make({ name: "handoff-stopped-caller", defaultModel: codexModel });
+      const t1 = Thread.ref("handoff-stopped-caller");
+      yield* story(
+        Story.when(Thread.create(t1, { worktreePath: cwd })),
+        Story.when(Thread.send(t1, "move to a worktree")),
+        Story.call(Provider.startTurn, { threadId: t1, cwd }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.when(Thread.interrupt(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.when(Thread.updateMetadata(t1, { worktreePath: handoffCwd, continuation: "resume" })),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(t1, ["interrupted"]),
+        Story.projection(t1, (p) => {
+          assert.equal(p.thread.worktreePath, handoffCwd);
+        }),
+      );
+    }),
   );
 
   it.effect(

@@ -1,8 +1,15 @@
-import { describe, expect, it } from "vite-plus/test";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  agentDelegateWorktrees,
+  agentGitDirectories,
   agentWorkingDirectories,
   findAgentDirectoryMatch,
+  findAgentReplyFile,
+  findReplyFileBeyondWorkspacePath,
+  pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
   pickWorkspaceLinkMatch,
@@ -61,6 +68,38 @@ describe("chat file links into another project", () => {
       ]),
     ).toBe("/home/user/app-b/src/api/rules/categories.ts");
   });
+
+  it("matches a Windows path whatever its case only where no file is spelled that way", () => {
+    const search = (root: string, ...paths: ReadonlyArray<string>) => ({
+      root,
+      entries: paths.map((path) => ({ path, kind: "file" as const })),
+    });
+    const chat = search("C:\\chat", "src/components/button.tsx");
+    const app = search("C:\\app", "src/components/Button.tsx");
+    const link = "components/Button.tsx";
+    // The callers' order: the thread's workspace, then every project, then ignoring case.
+    expect(pickWorkspaceLinkMatch(link, chat.root, chat.entries)).toBeNull();
+    expect(pickProjectLinkMatch(link, [chat, app])).toBe("C:\\app\\src\\components\\Button.tsx");
+    expect(pickProjectLinkMatch(link, [chat])).toBeNull();
+    expect(pickCaseInsensitiveLinkMatch(link, chat, [])).toBe("src/components/button.tsx");
+    expect(pickCaseInsensitiveLinkMatch("Components\\BUTTON.tsx", search("C:\\empty"), [app])).toBe(
+      "C:\\app\\src\\components\\Button.tsx",
+    );
+    expect(
+      pickCaseInsensitiveLinkMatch(
+        link,
+        search("C:\\chat", "src/components/button.tsx", "old/Components/button.tsx"),
+        [],
+      ),
+    ).toBeNull();
+    expect(
+      pickCaseInsensitiveLinkMatch(
+        link,
+        search("/home/user/chat", "src/components/button.tsx"),
+        [],
+      ),
+    ).toBeNull();
+  });
 });
 
 // regression: #35337 a path the agent cited inside a checkout no project is rooted at
@@ -101,6 +140,12 @@ describe("agentWorkingDirectories", () => {
     ]);
   });
 
+  it("finds the home directory after a bare cd but not a directory switch", () => {
+    expect(directories("cd /work/repo && cd && pwd")).toEqual(["/home/user", "/work/repo"]);
+    expect(directories("cd /tmp && cd --")).toEqual(["/home/user", "/tmp"]);
+    expect(directories("cd -", "cd -- -")).toEqual([]);
+  });
+
   it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
     expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
     expect(
@@ -117,6 +162,117 @@ describe("agentWorkingDirectories", () => {
         "C:\\Users\\me\\project",
       ),
     ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
+  });
+});
+
+// regression: #63956 a path the agent cited after running Git in another checkout with `git -C`
+describe("agentGitDirectories", () => {
+  const directories = (...commands: ReadonlyArray<string>) =>
+    agentGitDirectories(
+      [...commands, "the reply", "git -C /work/later status"].map((input, index) => ({
+        sourceThreadId: "thread",
+        sourceItemId: `item-${index}`,
+        item: { type: "command_execution", input },
+      })),
+      { sourceThreadId: "thread", sourceItemId: `item-${commands.length}` },
+      "/home/user/project",
+      ["/home/user/project", "/work/visited/"],
+    );
+
+  it("lists the folders git -C named above the reply, the latest first", () => {
+    expect(
+      directories(
+        "git -C /work/repo-a log --stat && git -C /work/visited status",
+        "git -c core.pager=cat -C '/work/my repo' --no-pager diff",
+        `bash -lc "GIT_PAGER=cat /usr/bin/git -C ~/repo-b status"`,
+        "git -C /work/first -C /work/repo-c status",
+        "git -C /work/base -C nested status",
+        "git log -C /work/not-global; git -C ../relative status; git -C $REPO status",
+        "cd /work/changed-into && git status",
+      ),
+    ).toEqual(["/work/repo-c", "/home/user/repo-b", "/work/my repo", "/work/repo-a"]);
+  });
+});
+
+describe("findReplyFileBeyondWorkspacePath", () => {
+  const find = (workspaceFiles: ReadonlyArray<string>) =>
+    findReplyFileBeyondWorkspacePath(
+      "src/utils.ts",
+      "C:/chat",
+      [() => []],
+      () => ["C:/other"],
+      async (roots) => (roots.includes("C:/other") ? "C:/other/src/utils.ts" : null),
+      async (root) => ({
+        root,
+        entries: workspaceFiles.map((path) => ({ path, kind: "file" as const })),
+      }),
+    );
+
+  it("opens the workspace's own file before one in a folder git -C named", async () => {
+    expect(await find(["packages/app/src/utils.ts"])).toBe("C:/chat\\packages\\app\\src\\utils.ts");
+    // The stub answers for C:/other as Windows does for SRC/utils.ts: a hit under any case.
+    expect(await find(["packages/app/SRC/utils.ts"])).toBe("C:/chat\\packages\\app\\SRC\\utils.ts");
+    expect(await find([])).toBe("C:/other/src/utils.ts");
+  });
+});
+
+// regression: #56754 a path the agent cited inside a worktree its delegate wrote
+describe("agentDelegateWorktrees", () => {
+  const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, day));
+  const child = (worktreePath: string, day: number, parentThreadId = "source") => ({
+    worktreePath,
+    createdAt: at(day),
+    lineage: {
+      parentThreadId: ThreadId.make(parentThreadId),
+      relationshipToParent: "subagent" as const,
+      rootThreadId: ThreadId.make("source"),
+    },
+  });
+
+  it("lists the source thread's delegates from before the reply, the latest first", () => {
+    expect(
+      agentDelegateWorktrees(
+        [
+          {
+            sourceThreadId: "source",
+            sourceItemId: "reply",
+            item: { type: "assistant_message", completedAt: at(9) },
+          },
+        ],
+        { sourceThreadId: "source", sourceItemId: "reply" },
+        ["C:\\project", "C:\\wt\\visited\\"],
+        [
+          child("C:\\wt\\older", 2),
+          child("C:/wt/visited", 3),
+          child("C:\\wt\\latest", 4),
+          child("C:/project/", 5),
+          child("C:\\wt\\fork-own", 6, "fork"),
+          child("C:\\wt\\after-reply", 10),
+        ],
+      ),
+    ).toEqual(["C:\\wt\\latest", "C:\\wt\\older"]);
+  });
+});
+
+describe("findAgentReplyFile", () => {
+  it("finds a bare name where the agent worked before a delegate's file of that name", async () => {
+    const readDelegates = vi.fn(async () => ["/child"]);
+    const files = new Set(["/visited/src/report.ts", "/child/report.ts"]);
+    expect(
+      await findAgentReplyFile(
+        "report.ts",
+        [() => ["/visited"], readDelegates],
+        async (roots) =>
+          roots.map((root) => `${root}/report.ts`).find((path) => files.has(path)) ?? null,
+        async (root) => ({
+          root,
+          entries: [...files]
+            .filter((path) => path.startsWith(`${root}/`))
+            .map((path) => ({ path: path.slice(root.length + 1), kind: "file" as const })),
+        }),
+      ),
+    ).toBe("/visited/src/report.ts");
+    expect(readDelegates).not.toHaveBeenCalled();
   });
 });
 

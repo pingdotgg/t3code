@@ -145,8 +145,7 @@ type RepairTarget = {
   readonly autoVacuum: number;
 };
 
-type ReclaimRequest = {
-  readonly file: FileSystem.File.Info;
+type ReclaimRequest = RepairTarget & {
   readonly requestedAt: number;
   readonly restart: Effect.Effect<void>;
 };
@@ -257,6 +256,21 @@ export const sameDatabase = (a: FileSystem.File.Info, b: FileSystem.File.Info) =
   Equal.equals(a.ino, b.ino) &&
   Equal.equals(a.uid, b.uid);
 
+const OFFLINE_CACHE_MIN_KIB = 64 * 1024;
+const OFFLINE_CACHE_MAX_KIB = 512 * 1024;
+
+// Offline repair holds the only connection, so it can trade memory and per-commit syncs for speed.
+// temp_store stays on disk: VACUUM builds its whole temp copy there.
+const applyOfflinePragmas = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  yield* sql`PRAGMA synchronous = NORMAL`;
+  const cacheKiB = Math.min(
+    OFFLINE_CACHE_MAX_KIB,
+    Math.max(OFFLINE_CACHE_MIN_KIB, Math.floor(NodeOS.totalmem() / 1024 / 8)),
+  );
+  yield* sql.unsafe(`PRAGMA cache_size = -${cacheKiB}`);
+  yield* sql.unsafe(`PRAGMA threads = ${Math.min(8, Math.max(1, NodeOS.availableParallelism()))}`);
+});
+
 /**
  * Holds an exclusive lock on the connection's database. In WAL mode this is
  * refused while any other connection has the file open, even an idle one,
@@ -354,10 +368,8 @@ const make = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* lockExclusively(databasePath);
         const storage = yield* readStorage;
-        // Doctor can deliberately repair an incremental database. Settings only upgrades NONE.
         const onExit = "requestedAt" in target;
-        const expectedMode = onExit ? 0 : target.autoVacuum;
-        if (storage.autoVacuum !== expectedMode) {
+        if (storage.autoVacuum !== target.autoVacuum) {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
         yield* checkReclaimSpace(databasePath, storage.databaseBytes - storage.reclaimableBytes);
@@ -372,14 +384,19 @@ const make = Effect.gen(function* () {
         }
         const rewrite = Effect.gen(function* () {
           const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          yield* applyOfflinePragmas(sql);
           yield* onStep("prune-events");
-          const summary = yield* maintenance.pruneEventStore();
+          const summary = yield* maintenance.pruneEventStore(Effect.void, { offline: true });
           yield* onStep("vacuum");
           // VACUUM is required to enable incremental auto_vacuum on existing databases.
           yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
           yield* sql`VACUUM`;
           yield* onStep("rebuild-search");
           yield* rebuildMessageSearch(sql);
+          // Reclaim pages freed by the FTS5 rebuild. NodeSqliteClient drains only bounded batches.
+          while ((yield* sql`PRAGMA incremental_vacuum(4096)`).length > 0) {
+            yield* Effect.yieldNow;
+          }
           yield* onStep("checkpoint");
           yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
           return summary;

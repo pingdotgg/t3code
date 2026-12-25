@@ -7,15 +7,14 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  type ManagedPolicySummary,
-  type OrchestrationV2DomainEvent,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type WorktreeMcpHandoffResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { WorktreeMcpHandoffResult } from "@t3tools/contracts/worktreeMcp";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,7 +26,6 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as BackgroundPolicy from "../../../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../../../background/HostPowerMonitor.ts";
-import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import type * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -86,6 +84,7 @@ const handoffFrom = <A, E>(
     readonly setupScriptRuns: ReadonlyArray<string>;
   }) => Effect.Effect<A, E, HandoffServices>,
   managedPolicy?: ManagedPolicySummary,
+  options?: { readonly plainFolderRepositories?: number },
 ) => {
   const scope: McpInvocationContext.McpInvocationScope = {
     environmentId,
@@ -146,23 +145,6 @@ const handoffFrom = <A, E>(
     layerTaskFolders,
     ...(managedPolicy === undefined ? [] : [ServerSettings.layerTest({}, managedPolicy)]),
     Layer.effect(
-      GitWorkflowService.GitWorkflowService,
-      Effect.map(GitWorkflowService.GitWorkflowService, (real) =>
-        GitWorkflowService.GitWorkflowService.of({
-          ...real,
-          localStatus: () =>
-            Effect.succeed({
-              isRepo: true,
-              hasPrimaryRemote: false,
-              isDefaultRef: true,
-              refName: "main",
-              hasWorkingTreeChanges: false,
-              workingTree: { files: [], insertions: 0, deletions: 0 },
-            }),
-        }),
-      ),
-    ).pipe(Layer.provide(layerTaskFolders)),
-    Layer.effect(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
       Effect.map(ProjectSetupScriptRunner.ProjectSetupScriptRunner, (real) =>
         ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
@@ -204,12 +186,23 @@ const handoffFrom = <A, E>(
       driver.execute({ operation: "handoff-test", cwd, args });
     const project = path.join(tmp, "project");
     yield* fileSystem.makeDirectory(project, { recursive: true });
-    yield* run(project, "init", "-b", "main");
-    yield* run(project, "config", "user.email", "handoff@example.test");
-    yield* run(project, "config", "user.name", "Handoff");
-    yield* fileSystem.writeFileString(path.join(project, "README.md"), "project\n");
-    yield* run(project, "add", ".");
-    yield* run(project, "commit", "-m", "initial");
+    if (options?.plainFolderRepositories !== undefined) {
+      for (let index = 1; index <= options.plainFolderRepositories; index += 1) {
+        const repo = path.join(project, `repo${index}`);
+        yield* fileSystem.makeDirectory(repo, { recursive: true });
+        yield* run(repo, "init", "-b", "main");
+        yield* run(repo, "config", "user.email", "handoff@example.test");
+        yield* run(repo, "config", "user.name", "Handoff");
+        yield* run(repo, "commit", "--allow-empty", "-m", "initial");
+      }
+    } else {
+      yield* run(project, "init", "-b", "main");
+      yield* run(project, "config", "user.email", "handoff@example.test");
+      yield* run(project, "config", "user.name", "Handoff");
+      yield* fileSystem.writeFileString(path.join(project, "README.md"), "project\n");
+      yield* run(project, "add", ".");
+      yield* run(project, "commit", "-m", "initial");
+    }
 
     yield* projectStore.apply({
       sequence: 1,
@@ -401,4 +394,22 @@ it.live("t3_worktree_handoff neither runs nor approves a layout command nobody a
         assert.isFalse(yield* layoutRan);
       }),
   ),
+);
+
+it.live(
+  "t3_worktree_handoff in a plain folder with more than 8 repositories checks out all of them",
+  () =>
+    handoffFrom(
+      fullAccess,
+      ({ handoff }) =>
+        Effect.gen(function* () {
+          const result = yield* handoff;
+
+          assert.isString(result.worktreePath, result.message);
+          const taskFolder = yield* (yield* TaskFolders.TaskFolders).find(result.worktreePath);
+          assert.lengthOf(taskFolder?.repositories ?? [], 9);
+        }),
+      undefined,
+      { plainFolderRepositories: 9 },
+    ),
 );

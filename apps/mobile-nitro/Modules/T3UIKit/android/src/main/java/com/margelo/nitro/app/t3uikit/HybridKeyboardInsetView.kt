@@ -59,6 +59,9 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private val scrollToEndButton = makeScrollToEndButton(context)
   private var scrollToEndShown = false
 
+  private var imeWindowPx = 0
+  private var navWindowPx = 0
+  // How far the riding children currently lift for the keyboard.
   private var imeBottomPx = 0
   private var boundList: EndAnchoredList? = null
 
@@ -85,9 +88,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
 
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-      val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-      val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-      updateImeOverlap((ime - nav).coerceAtLeast(0))
+      updateIme(insets)
       insets
     }
 
@@ -98,9 +99,7 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
           insets: WindowInsetsCompat,
           runningAnimations: MutableList<WindowInsetsAnimationCompat>,
         ): WindowInsetsCompat {
-          val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-          val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-          updateImeOverlap((ime - nav).coerceAtLeast(0))
+          updateIme(insets)
           return insets
         }
       },
@@ -146,10 +145,38 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
   }
 
-  private fun updateImeOverlap(overlapPx: Int) {
-    if (imeBottomPx == overlapPx) return
-    imeBottomPx = overlapPx
+  private fun updateIme(insets: WindowInsetsCompat) {
+    val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+    val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+    if (imeWindowPx == ime && navWindowPx == nav) return
+    imeWindowPx = ime
+    navWindowPx = nav
     applyInsetsToChildren()
+  }
+
+  private fun isRiding(child: View): Boolean {
+    if (child === scrollToEndButton || child is HybridListView.ListViewShell) return false
+    val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
+    return height > 0 && childHeight > 0 && childHeight < height - (48 * density).roundToInt()
+  }
+
+  // The riding children lift together just far enough to keep the lowest 8 dp above the keyboard.
+  // Resting at the navigation inset plus 8 dp that is the keyboard's overlap past the navigation
+  // bar; a composer resting lower, beside an expanded split's sidebar tab bar, travels further.
+  private fun keyboardLiftPx(): Int {
+    if (imeWindowPx <= navWindowPx) return 0
+    var lowestGap = -1
+    for (i in 0 until childCount) {
+      val child = getChildAt(i)
+      if (!isRiding(child)) continue
+      val gap = height - child.bottom
+      if (lowestGap < 0 || gap < lowestGap) lowestGap = gap
+    }
+    if (lowestGap < 0) return imeWindowPx - navWindowPx
+    val location = IntArray(2)
+    getLocationInWindow(location)
+    val belowView = (rootView.height - location[1] - height).coerceAtLeast(0)
+    return (imeWindowPx - belowView - lowestGap + (8 * density).roundToInt()).coerceAtLeast(0)
   }
 
   private fun findEndAnchoredList(root: ViewGroup): EndAnchoredList? {
@@ -199,15 +226,13 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   private fun applyInsetsToChildren() {
     syncBoundList()
     val overlayHeight = computeComposerOverlayHeightPx()
+    imeBottomPx = keyboardLiftPx()
     val translation = -imeBottomPx.toFloat()
 
     var coveredPx = 0
     for (i in 0 until childCount) {
       val child = getChildAt(i)
-      if (child === scrollToEndButton) continue
-      if (child is HybridListView.ListViewShell) continue
-      val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
-      if (height > 0 && childHeight > 0 && childHeight < height - (48 * density).roundToInt()) {
+      if (isRiding(child)) {
         child.translationY = translation
         coveredPx = max(coveredPx, height - child.top + imeBottomPx)
       }
