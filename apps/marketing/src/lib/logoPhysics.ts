@@ -127,6 +127,12 @@ export function startLogoPhysics() {
     }
   }
 
+  /** Walls and floor do not stop a held logo, so the point it follows must stay between them. */
+  const onPage = (x: number, y: number) => ({
+    x: Math.max(0, Math.min(x, width)),
+    y: Math.min(y, floorTop),
+  });
+
   const pageSize = () => `${document.body.offsetWidth}x${document.body.offsetHeight}`;
 
   function build() {
@@ -238,6 +244,7 @@ export function startLogoPhysics() {
       // The pointer keeps hold of a logo that is being dragged during a resize.
       if (grip && old && grip.bodyB === old) {
         grip.bodyB = body;
+        grip.pointA = onPage(grip.pointA.x, grip.pointA.y);
         body.collisionFilter.mask = HELD;
       }
       return { el, body, size, home, touching: false, slide: 0 };
@@ -422,12 +429,7 @@ export function startLogoPhysics() {
     if (event.pointerType === "touch" || event.button !== 0) return;
     event.preventDefault();
     el.setPointerCapture(event.pointerId);
-    // Kept on the page, so a logo is never let go behind a wall or under the floor.
-    const pointAt = ({ pageX, pageY }: PointerEvent) => ({
-      x: Math.max(0, Math.min(pageX, width)),
-      y: Math.min(pageY, floorTop),
-    });
-    const point = pointAt(event);
+    const point = onPage(event.pageX, event.pageY);
     body.collisionFilter.mask = HELD;
     grip = Constraint.create({
       pointA: point,
@@ -439,7 +441,7 @@ export function startLogoPhysics() {
     });
     Composite.add(engine.world, grip);
     const move = (next: PointerEvent) => {
-      if (grip) grip.pointA = pointAt(next);
+      if (grip) grip.pointA = onPage(next.pageX, next.pageY);
       wake();
     };
     const drop = () => {
