@@ -16,6 +16,7 @@ import {
   type CopilotTask,
   type CopilotTodo,
   type CopilotSettingsDocument,
+  type CopilotSignInStep,
 } from "./sdk.ts";
 
 export const COPILOT_TEST_LAYER = ProviderContinuationRequests.layer.pipe(
@@ -102,7 +103,7 @@ export class FakeCopilotSession {
       send: async (message) => {
         await call(`send:${message.mode}`);
         this.runtime.onSend(this, message);
-        return "message";
+        return `sent:${message.clientTurnId}`;
       },
       abort: async () => {
         await call("abort");
@@ -156,7 +157,11 @@ export class FakeCopilotSession {
       },
       abortCompaction: () => call("abortCompaction"),
       commandNames: async () => Object.keys(this.skills),
-      commandPrompt: async (name) => this.skills[name],
+      commandPrompt: async (name) => {
+        const prompt = this.skills[name];
+        if (prompt === undefined) throw new Error("Unknown command");
+        return prompt;
+      },
     };
   }
 }
@@ -166,10 +171,21 @@ export class FakeCopilotRuntime {
   eventCount = 0;
   dead = false;
   trustsProject = false;
+  openElsewhere = false;
   readonly sessions: Array<FakeCopilotSession> = [];
   agents: ReadonlyArray<string> = [];
   agentServers: ReadonlyArray<string> = [];
   settings: CopilotSettingsDocument = {};
+  login: Awaited<ReturnType<CopilotClientHandle["auth"]>> = {
+    isAuthenticated: true,
+    login: "octocat",
+    authType: "user",
+  };
+  /** What sign-in answers in turn; it waits for the user once these run out. */
+  signInSteps: Array<CopilotSignInStep> = [];
+  signOutError: Error | undefined;
+  /** Account calls in order, each with what it was given. */
+  readonly accountCalls: Array<readonly [name: string, input?: unknown]> = [];
   onSend: (session: FakeCopilotSession, message: CopilotMessageOptions) => void = (
     session,
     message,
@@ -195,8 +211,31 @@ export class FakeCopilotRuntime {
       if (this.dead) throw new Error("Connection is closed.");
     },
     version: async () => "1.0.129",
-    auth: async () => ({ isAuthenticated: true, login: "octocat" }),
-    account: async () => ({ plan: "individual", quotaReset: undefined }),
+    auth: async () => this.login,
+    beginSignIn: async (request) => {
+      this.accountCalls.push(["begin", request]);
+      return "flow";
+    },
+    advanceSignIn: async (_flowId, allowPlaintext) => {
+      if (allowPlaintext !== undefined) this.accountCalls.push(["allowPlaintext", allowPlaintext]);
+      return this.signInSteps.shift() ?? new Promise<never>(() => {});
+    },
+    cancelSignIn: async (flowId) => {
+      this.accountCalls.push(["cancel", flowId]);
+    },
+    useAccount: async (accountId) => {
+      this.accountCalls.push(["useAccount", accountId]);
+    },
+    signOut: async () => {
+      this.accountCalls.push(["signOut"]);
+      if (this.signOutError) throw this.signOutError;
+    },
+    account: async () => ({
+      plan: "individual",
+      quotaReset: undefined,
+      chatEnabled: true,
+      canSignUp: false,
+    }),
     settings: async () => this.settings,
     models: async () => [],
     autoTiers: async () => [],
@@ -212,6 +251,7 @@ export class FakeCopilotRuntime {
       }
       return this.open(id, options, known.history);
     },
+    isOpenElsewhere: async () => this.openElsewhere,
     forkSession: async (id, toEventId) => {
       const source = this.sessions.findLast((session) => session.sessionId === id);
       if (source === undefined) throw new Error("Session not found");

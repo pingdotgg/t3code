@@ -6163,8 +6163,6 @@
   "e21de5544877528d": [["size"], " · Użyj ", ["shortcut"], ", aby zostawić duże wklejenie w treści."],
   "019717b4c58809c6": ["'", ["name"], "' jest za duży do załączenia, nawet po kompresji."],
   "0fcedfe017ea763a": ["Nie udało się przywrócić ", ["names"], ": kompozytor jest na limicie ", ["limit"], " załączników."],
-  "d9f5bf8eeef91a04": ["Usunąć ", ["name"], " z wiadomości?\nJest przywołany w Twoim tekście; usunięcie usuwa też wszystkie odwołania."],
-  "4d88bf4222a02fd6": "Usunąć ten obraz z wiadomości?\nJest przywołany w Twoim tekście; usunięcie usuwa też wszystkie odwołania.",
   "7761fa9716fb211b": "Wklejony tekst jest za duży na tę wiadomość",
   "9b670a4e1fb62e4a": "Usuń trochę tekstu albo załącznik, a potem wklej ponownie.",
   "76818662686601b1": "Wklejony tekst jest za duży, aby go załączyć",
@@ -7415,6 +7413,7 @@
   "e59a86a0ed250222": ["Wpisz go w ", ["host"]],
   "a8ada2e08c85bfec": ["Dokończ w ", ["host"], ". Ta strona zaktualizuje się, gdy skończysz."],
   "c5425ea5ecdf5fcf": ["Otworzy ", ["host"], " w nowej karcie. Wklej tam swój kod."],
+  "485513f4125ce404": "Zapisz dane logowania",
   "0c9ac171477867e2": "Twój kod",
   "38d0ce562f196c74": "Skopiuj swój kod",
   "2eb756ce7da7d95d": "Gotowe",
@@ -8120,10 +8119,10 @@
       "count",
       "plural",
       {
-        "few": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], ")"],
-        "many": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], ")"],
+        "few": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], ")"],
+        "many": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], ")"],
         "one": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], ")"],
-        "other": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], ")"]
+        "other": ["Scal stack przez #", ["number"], " do ", ["base"], " (", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], ")"]
       }
     ]
   ],
@@ -8132,10 +8131,10 @@
       "count",
       "plural",
       {
-        "few": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
-        "many": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
+        "few": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], "?"],
+        "many": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
         "one": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"],
-        "other": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"]
+        "other": ["Scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"]
       }
     ]
   ],
@@ -8143,7 +8142,12 @@
     [
       "count",
       "plural",
-      { "one": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"], "other": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"] }
+      {
+        "one": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"],
+        "few": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }], "?"],
+        "many": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
+        "other": ["Automatycznie scalić ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"]
+      }
     ]
   ],
   "cf7a548595267ea0": [
@@ -8151,10 +8155,10 @@
       "count",
       "plural",
       {
-        "few": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
-        "many": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"],
+        "few": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
+        "many": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"],
         "one": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "?"],
-        "other": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }], "?"]
+        "other": ["Wykonać rebase ", ["count"], " ", ["term", "select", { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }], "?"]
       }
     ]
   ],
@@ -10100,6 +10104,7 @@
   "1930483bf4818623": "Sprawdzanie Twojego konta…",
   "134a7d9754fc2217": "Dokończ logowanie w terminalu poniżej.",
   "effd613ec02d2f4c": "Wpisz swoje poświadczenia poniżej.",
+  "7ce2be46cd87362b": "Wybierz poniżej, jak zapisać dane logowania.",
   "0739a81c1e02a6b3": "Zalogowano.",
   "87db335d17f1a59a": "Wykrywanie metod logowania…",
   "706a381ab54273c1": "Aplikacja nie oferuje logowania w aplikacji. Dokończ konfigurację zgodnie z dokumentacją dostawcy.",
@@ -10122,12 +10127,13 @@
   "3dc5298b137a9434": ["Zalogowano jako", " ", { "t": "RedactedSensitiveText", "i": 1 }],
   "f507d41f66760d83": "Domyślne dostawcy",
   "366e370da9d8b04c": "Otwórz przeglądarkę",
-  "50c877d9fa8db3ec": "Skopiuj link logowania",
   "663df6ba60de573b": "Otwórz dokumentację",
   "78a1a02732fc74e8": "Wyloguj się",
   "cc3ba9e67fbfaf2b": ["Wpisz kod", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "w przeglądarce."],
   "a11d2816a2b3106c": "Ładowanie terminala logowania…",
   "b2f7638eb3def111": "Jeśli końcowa strona localhost się nie ładuje, wklej jej pełny adres URL tutaj.",
+  "59984eb7e6bf5d9e": "Zapisz bez szyfrowania",
+  "e04df0aa4c7bceef": "Nie zapisuj",
   "c47139011d99f0e2": "Aktualizowanie",
   "3cc17a9a8be985ae": ["Zainstaluj ", ["version"]],
   "a4678daede86a9b0": "Zainstaluj ponownie",
@@ -10275,6 +10281,8 @@
   "f22bc7b2110bce2c": "Plik wykonywalny",
   "b3cc9547be2143e3": "Nazwa lub ścieżka pliku wykonywalnego na tym środowisku.",
   "179f379d4573d10f": "np. dsh",
+  "41379495b4ddb3c5": ["Spowoduje to też wylogowanie Copilota w terminalu i wszystkich innych dostawców GitHub Copilot, którzy używają tego logowania na ", ["environment"], "."],
+  "e5b98b9e13862f12": [["provider"], " nie znalazł systemowego pęku kluczy na ", ["environment"], ". Może zapisać tam dane logowania w pliku bez szyfrowania. Każdy, kto może czytać Twoje pliki, mógłby ich użyć."],
   "f01602eaa3509e7f": "Argumenty",
   "ae7447aa55b1f564": "Jeden dosłowny argument na wiersz, w kolejności uruchamiania.",
   "a5da2235db62fa30": ["Argument ", ["number"]],
@@ -11507,6 +11515,7 @@
   "643ce90b70e3e880": "Worktree",
   "6b24800eb19dce6d": "Rotowane logi",
   "d2ec244eb75fd586": "Artefakty przeglądarki",
+  "a799e6d770a336e4": ["zwolniono ", ["size"]],
   "13e7faef464f6529": [["omitted", "plural", { "few": [["environment"], ": jeszcze ", ["count"], " wyniki."], "many": [["environment"], ": jeszcze ", ["count"], " wyników."], "one": [["environment"], ": jeszcze ", ["count"], " wynik."], "other": [["environment"], ": jeszcze ", ["count"], " wyników."] }]],
   "6281b40ab653c771": [["removed"], " usunięte, ", ["kept"], " zachowane, ", ["failed"], " nieudane"],
   "4892f236ea587340": [["removed"], " usunięte, ", ["kept"], " zachowane"],
@@ -11552,9 +11561,9 @@
   "3d0e295b86d9e213": "Usuwaj worktree po tylu dniach od dokończenia ich wątku. Ustaw 0 dni, aby usuwać je przy następnym czyszczeniu. Gałęzie i historia wątków są zachowywane.",
   "4b1741f3c194a123": "Usuwaj niezmienione worktree",
   "c05ccb338ab7c6a5": "Usuwaj worktree bez commitów poza domyślną gałęzią.",
-  "3a8efe91af5691da": "Uwzględnia pliki ignorowane, poza node_modules.",
-  "57b6da999c6ba69d": "Usuwa pliki nieśledzone i ignorowane, w tym .env.",
-  "1076a32182269155": "Zachowuje edycje i pliki nieśledzone. Usuwa pliki ignorowane, w tym .env.",
+  "bcd03e39c08fb78a": "Uwzględnia pliki ignorowane, poza node_modules. Zachowane worktree tracą tylko node_modules.",
+  "f34614273868765e": "Usuwa pliki nieśledzone i ignorowane, w tym .env. Zachowane worktree tracą tylko zainstalowane pakiety i pamięć podręczną kompilacji.",
+  "0a01f3b2f73aa22e": "Zachowuje edycje i pliki nieśledzone. Usuwa pliki ignorowane, w tym .env. Zachowane worktree tracą tylko zainstalowane pakiety i pamięć podręczną kompilacji.",
   "574584b1cd0a6a88": "Zachowuj worktree z lokalnymi zmianami",
   "4c9d23857ae8ff93": "Artefakty i logi",
   "e065d797ff57c64b": "Usuwaj stare artefakty przeglądarki",
@@ -13497,7 +13506,9 @@
   "9d72616168a15185": "Przenieś na dół",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
+  "b0147a5f9ad9ba7e": ["Z pamięci podręcznej: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "b2a0a04b4f8b6bcc": ["Kompaktowanie przy ", ["tokens"]],
   "eaf3beb8101eccd9": "Nic nie wybrano",
   "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
   "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",

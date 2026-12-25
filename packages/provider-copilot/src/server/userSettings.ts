@@ -17,7 +17,7 @@ export interface CopilotUserSettings {
   readonly memory: boolean;
   readonly coauthor: boolean;
   readonly imageGeneration: boolean;
-  readonly programmaticToolCalling: boolean;
+  readonly programmaticToolCalling: boolean | undefined;
   /** Move to the Auto model by itself when the chosen one is rate limited. */
   readonly continueOnAutoMode: boolean;
 }
@@ -52,7 +52,10 @@ export function copilotUserSettings(document: CopilotSettingsDocument): CopilotU
     memory: document.memory?.value !== false,
     coauthor: document.includeCoAuthoredBy?.value !== false,
     imageGeneration: document.imageGeneration?.value === true,
-    programmaticToolCalling: document.programmaticToolCalling?.value === true,
+    programmaticToolCalling:
+      typeof document.programmaticToolCalling?.value === "boolean"
+        ? document.programmaticToolCalling.value
+        : undefined,
     continueOnAutoMode: document.continueOnAutoMode?.value === true,
   };
 }
