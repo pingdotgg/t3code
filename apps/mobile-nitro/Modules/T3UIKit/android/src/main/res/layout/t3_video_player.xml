@@ -4,6 +4,5 @@
   xmlns:app="http://schemas.android.com/apk/res-auto"
   android:layout_width="match_parent"
   android:layout_height="match_parent"
-  app:show_buffering="when_playing"
   app:surface_type="texture_view"
   app:time_bar_scrubbing_enabled="true" />

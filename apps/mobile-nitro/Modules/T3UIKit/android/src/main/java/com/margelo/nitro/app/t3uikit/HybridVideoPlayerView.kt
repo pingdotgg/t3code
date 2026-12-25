@@ -13,6 +13,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.margelo.nitro.core.Callback
@@ -122,7 +123,8 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
 
   fun setPlaying(playing: Boolean) {
     playWhenReady = playing
-    player?.playWhenReady = playing
+    // Play also starts a finished video over.
+    if (playing) Util.handlePlayButtonAction(player) else player?.pause()
   }
 
   override fun onAttachedToWindow() {
@@ -142,18 +144,14 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
 
   private fun open() {
     if (player != null || url.isBlank()) return
-    val next =
-      ExoPlayer.Builder(context)
-        .setSeekBackIncrementMs(SEEK_STEP_MS)
-        .setSeekForwardIncrementMs(SEEK_STEP_MS)
-        .setHandleAudioBecomingNoisy(true)
-        .build()
+    val next = ExoPlayer.Builder(context).setHandleAudioBecomingNoisy(true).build()
     player = next
     applyAudio(next)
     applyLoop(next)
     next.addListener(this)
     next.setMediaItem(MediaItem.fromUri(url), positionMs)
-    next.playWhenReady = playWhenReady
+    // A url that resolves while the app is hidden must not start playing there.
+    next.playWhenReady = playWhenReady && windowVisibility == View.VISIBLE
     next.prepare()
     // Attached last: the view pins its controls over a player that is not set to play yet.
     playerView.player = next
@@ -206,8 +204,6 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
   }
 
   private companion object {
-    // Agents' clips are often shorter than the default 15 second skip.
-    const val SEEK_STEP_MS = 5_000L
     const val CONTROLS_TIMEOUT_MS = 3_000
     val MOVIE_AUDIO: AudioAttributes =
       AudioAttributes.Builder()
