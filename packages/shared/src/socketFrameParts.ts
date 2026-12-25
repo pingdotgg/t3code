@@ -2,10 +2,12 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
+import { Inflate } from "fflate";
 
 // Old clients omit these; old servers ignore them.
 export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 export const SOCKET_ACK_WINDOW_QUERY_PARAM = "ackWindow";
+export const SOCKET_DEFLATE_QUERY_PARAM = "deflate";
 export const DEFAULT_SOCKET_ACK_WINDOW = 4;
 export const MAX_SOCKET_ACK_WINDOW = 4;
 // Byte-windowed streams cap the bytes in flight and stay 1-for-1 on Ack across client and server.
@@ -118,13 +120,19 @@ export function splitLargeSocketFrames(socket: Socket.Socket): Socket.Socket {
   });
 }
 
-/** Client side: joins parts back into whole frames. */
+/** Client side: inflates the binary frames of the socket's one deflate stream and joins parts. */
 export function joinSocketFrameParts(socket: Socket.Socket): Socket.Socket {
   return Socket.make({
     reader: Effect.map(socket.reader, (reader) => {
       let pending = "";
-      const join = (frame: string | Uint8Array) => {
-        if (typeof frame !== "string") return frame;
+      const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+      let inflated = "";
+      const inflate = new Inflate((bytes) => {
+        inflated = utf8.decode(bytes);
+      });
+      const join = (received: string | Uint8Array) => {
+        if (typeof received !== "string") inflate.push(received);
+        const frame = typeof received === "string" ? received : inflated;
         if (frame.startsWith(PART_PREFIX)) {
           pending += frame.slice(PART_PREFIX.length);
           return PART_RECEIVED_FRAME;
