@@ -1771,7 +1771,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           state: { memory: { enabled: config.user.memory } },
           tools: {
             imageGeneration: { enabled: config.user.imageGeneration },
-            programmaticToolCalling: { enabled: config.user.programmaticToolCalling },
+            ...(config.user.programmaticToolCalling === undefined
+              ? {}
+              : { programmaticToolCalling: { enabled: config.user.programmaticToolCalling } }),
             // It starts whatever command the project's `.github/lsp.json` names.
             ...(config.trusted ? {} : { excludedTools: ["lsp"] }),
           },
