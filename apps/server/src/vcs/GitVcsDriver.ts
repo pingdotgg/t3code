@@ -795,6 +795,7 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
       readonly maxOutputBytes?: number;
       readonly outputMode?: VcsProcess.VcsProcessInput["outputMode"];
       readonly appendTruncationMarker?: boolean;
+      readonly classifyFailure?: VcsProcess.VcsProcessInput["classifyFailure"];
     },
   ) =>
     process.run({
@@ -815,6 +816,9 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
       ...(options?.outputMode !== undefined ? { outputMode: options.outputMode } : {}),
       ...(options?.appendTruncationMarker !== undefined
         ? { appendTruncationMarker: options.appendTruncationMarker }
+        : {}),
+      ...(options?.classifyFailure !== undefined
+        ? { classifyFailure: options.classifyFailure }
         : {}),
     }),
 );
@@ -1297,9 +1301,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       : []),
   ] as const;
 
+  // A checkpoint is not the user's Git command, so its ref writes don't run their hooks.
+  const updateRef = ["-c", "core.hooksPath=/dev/null", "update-ref"] as const;
+
   // Checkpoints must handle existing paths beyond Windows MAX_PATH, even when
   // core.longpaths is disabled in the user's Git configuration.
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
+  // `> NUL` in a POSIX shell creates a real file on Windows that Git can neither open nor remove,
+  // which fails all of `git add` and `git clean`. Git matches a pathspec against every path, so
+  // only folders where staging has failed on such a file pay for one.
+  const nulFileFolders = new Set<string>();
+  // Keep the wildcard: add fails on an ignored path that a literal pathspec names, even to exclude it.
+  const excludeNulFiles = ":(exclude,icase,glob)**/nul";
+  // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
+  const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
   // Newest first: the commit each HEAD move landed on, when, and Git's reason for it.
   const readHeadMoves = (cwd: string) =>
@@ -2432,11 +2447,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         );
 
         let captureIncomplete = false;
-        const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
-          execute({
+        const addFiles = (exclusions: ReadonlyArray<string>, ignoreErrors: boolean) =>
+          gitCommand(
+            vcsProcess,
             operation,
-            cwd: input.cwd,
-            args: [
+            input.cwd,
+            [
               ...indexConfig,
               ...durableWrite,
               ...longPaths,
@@ -2452,10 +2468,31 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--",
               ".",
               ...exclusionPathspecs,
+              ...(nulFileFolders.has(input.cwd) ? [excludeNulFiles] : []),
               ...exclusions,
             ],
-            env: commitEnv,
-            ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
+            {
+              env: commitEnv,
+              ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
+              classifyFailure: (stderr) => {
+                if (hostPlatform === "win32" && /["'/]nul["']/i.test(stderr))
+                  nulFileFolders.add(input.cwd);
+                return null;
+              },
+            },
+          );
+        const stageFiles = (exclusions: ReadonlyArray<string>, ignoreErrors = false) =>
+          Effect.suspend(() => {
+            const excluded = nulFileFolders.has(input.cwd);
+            return addFiles(exclusions, ignoreErrors).pipe(
+              Effect.catchIf(
+                (error) =>
+                  error._tag === "VcsProcessExitError" &&
+                  !excluded &&
+                  nulFileFolders.has(input.cwd),
+                () => addFiles(exclusions, ignoreErrors),
+              ),
+            );
           }).pipe(
             Effect.tapErrorTag("VcsProcessTimeoutError", () =>
               Effect.sync(() => {
@@ -2795,7 +2832,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.checkpointRef, commitOid],
+          args: [...durableWrite, ...updateRef, input.checkpointRef, commitOid],
         });
         if (captureIncomplete) {
           forgetCapturedRefTree(input.cwd, input.checkpointRef);
@@ -3062,7 +3099,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.checkpointRef, commit.stdout.trim()],
+          args: [...durableWrite, ...updateRef, input.checkpointRef, commit.stdout.trim()],
         });
         forgetCapturedRefTree(input.cwd, input.checkpointRef);
       },
@@ -3081,7 +3118,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
         cwd: input.cwd,
         // An empty old value creates the ref only if it is absent.
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit, ""],
+        args: [...durableWrite, ...updateRef, input.toCheckpointRef, commit, ""],
       }).pipe(
         Effect.as(true),
         Effect.catch((error) =>
@@ -3172,7 +3209,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       yield* execute({
         operation,
         cwd: input.cwd,
-        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+        args: [...durableWrite, ...updateRef, input.toCheckpointRef, commit],
       });
       rememberCapturedRefTree(input.cwd, input.toCheckpointRef, tree);
       return true;
@@ -3229,7 +3266,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             cleanDryRun: execute({
               operation,
               cwd: input.cwd,
-              args: [...longPaths, "-c", "core.quotePath=true", "clean", "-dn", "--", ...scope],
+              args: [
+                ...longPaths,
+                "-c",
+                "core.quotePath=true",
+                "clean",
+                "-dn",
+                ...keepDeviceFiles,
+                "--",
+                ...scope,
+              ],
               env: { LC_ALL: "C", GIT_OPTIONAL_LOCKS: "0" },
               allowNonZeroExit: true,
               maxOutputBytes: TARGETED_RESTORE_MAX_OUTPUT_BYTES,
@@ -3741,7 +3787,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const clean = execute({
         operation,
         cwd: input.cwd,
-        args: [...longPaths, "clean", "-fd", "--", ...scope],
+        args: [...longPaths, "clean", "-fd", ...keepDeviceFiles, "--", ...scope],
         env: { LC_ALL: "C" },
         allowNonZeroExit: true,
         onSpawn,
@@ -3759,7 +3805,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const remaining = yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...longPaths, "clean", "-dn", "--", ...scope],
+          args: [...longPaths, "clean", "-dn", ...keepDeviceFiles, "--", ...scope],
           env: { LC_ALL: "C" },
         });
         if (/^Would remove /m.test(remaining.stdout)) {
@@ -4217,7 +4263,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           const batchResult = yield* execute({
             operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
             cwd: input.cwd,
-            args: ["update-ref", "--stdin", "-z"],
+            args: [...updateRef, "--stdin", "-z"],
             stdin: chunk.map((ref) => `delete ${ref}\0\0`).join(""),
             allowNonZeroExit: true,
           });
@@ -4229,7 +4275,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 execute({
                   operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
                   cwd: input.cwd,
-                  args: ["update-ref", "-d", checkpointRef],
+                  args: [...updateRef, "-d", checkpointRef],
                   allowNonZeroExit: true,
                 }),
               { discard: true },

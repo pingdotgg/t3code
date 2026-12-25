@@ -1189,6 +1189,61 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getu
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+// `> NUL` in a POSIX shell on Windows creates a real file that Git cannot open.
+it.live.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+  "checkpoints capture and restore when a folder holds a file named NUL",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-nul-" });
+      let stagings = 0;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) => {
+            if (input.args.includes("add") && input.env?.GIT_OBJECT_DIRECTORY) stagings++;
+            return liveProcess.run(input);
+          },
+        }),
+      );
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* fileSystem.makeDirectory(path.join(cwd, "nested"));
+      yield* fileSystem.writeFileString(path.join(cwd, "nested", "null.txt"), "new\n");
+      // Only the extended path reaches a file with a device's name.
+      const writeStray = (file: string) =>
+        Effect.acquireRelease(fileSystem.writeFileString(`\\\\?\\${file}`, "stray output\n"), () =>
+          fileSystem.remove(`\\\\?\\${file}`).pipe(Effect.orDie),
+        );
+      yield* writeStray(path.join(cwd, "NUL"));
+      yield* writeStray(path.join(cwd, "nested", "nul"));
+
+      // The first capture learns that the folder holds the file; later ones stage once, also when
+      // the user ignores it.
+      for (const contents of ["first\n", "second\n", "ignored\n"]) {
+        if (contents === "ignored\n")
+          yield* fileSystem.writeFileString(path.join(cwd, ".git", "info", "exclude"), "/NUL\n");
+        stagings = 0;
+        yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), contents);
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+        if (contents !== "first\n") assert.strictEqual(stagings, 1);
+        assert.strictEqual((yield* git(["show", `${checkpointRef}:file.txt`])).stdout, contents);
+      }
+      assert.strictEqual(
+        (yield* git(["ls-tree", "-r", "--name-only", checkpointRef])).stdout,
+        "file.txt\nnested/null.txt\n",
+      );
+
+      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "later\n");
+      yield* fileSystem.makeDirectory(path.join(cwd, "later"));
+      yield* fileSystem.writeFileString(path.join(cwd, "later", "new.txt"), "later\n");
+      yield* writeStray(path.join(cwd, "later", "NUL"));
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "file.txt")), "ignored\n");
+      assert.isFalse(yield* fileSystem.exists(path.join(cwd, "later", "new.txt")));
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint capture keeps the shared index a split index still uses", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
