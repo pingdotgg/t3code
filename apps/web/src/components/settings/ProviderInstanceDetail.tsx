@@ -90,7 +90,9 @@ import type { SecretSource } from "./SecretSourceInput";
 import { SETTINGS_DETAIL_ICON_CLASS_NAME, SettingsDetailHead } from "./SettingsDetailHead";
 import { SettingsNote } from "./SettingsNote";
 import { SettingsStatusDot } from "./SettingsStatusDot";
-import { useOptionalSettingsScope } from "./SettingsScopeContext";
+import { useEnvironments } from "../../state/environments";
+import { useScopedProjectName } from "./SettingsScopeContext";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { scrollToSettingsTarget, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const NO_PROJECTS: ReadonlyArray<{
@@ -268,7 +270,15 @@ export function ProviderInstanceDetail({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const scope = useOptionalSettingsScope();
+  const scopedProjectName = useScopedProjectName();
+  const projectName = projectOverride ? scopedProjectName : undefined;
+  const { environments } = useEnvironments();
+  const environment = environments.find((candidate) => candidate.environmentId === environmentId);
+  // Accounts on two machines can share a name, so with more than one the page says whose it is.
+  const machine =
+    environment && environments.length > 1
+      ? settingsScopeEnvironmentLabel(environment, environments)
+      : undefined;
   const { name, enabled, tone, summary, versionLabel, version, ...view } = providerInstanceView(
     { instance, provider, projectOverride, isUpdateDispatching },
     m,
@@ -387,9 +397,6 @@ export function ProviderInstanceDetail({
     ...(driverLabel && !name.includes(driverLabel) ? [driverLabel] : []),
     ...(driverOption?.badgeLabel ? [driverOption.badgeLabel] : []),
   ];
-  const projectName = projectOverride
-    ? scope?.groups.find((group) => group.projectKey === scope.search.project)?.displayName
-    : undefined;
   const appearanceTitle = readsUsage ? gt`Name and usage` : gt`Name and color`;
 
   return (
@@ -446,6 +453,7 @@ export function ProviderInstanceDetail({
                     <span className="tabular-nums">{versionLabel}</span>
                   </>
                 ) : null}
+                {machine ? <span>{gt`, on ${{ environment: machine }}`}</span> : null}
               </div>
             </>
           }
@@ -534,7 +542,11 @@ export function ProviderInstanceDetail({
         <SettingsSection
           title={appearanceTitle}
           description={
-            projectOverride ? gt`This and everything below applies to every project.` : undefined
+            !projectOverride
+              ? undefined
+              : machine
+                ? gt`This and everything below applies to every project on ${{ environment: machine }}.`
+                : gt`This and everything below applies to every project.`
           }
         >
           <SettingsRow

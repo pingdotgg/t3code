@@ -1,9 +1,7 @@
+import type { Ref } from "react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ProviderInstanceConfig,
-  ProviderInstanceId,
-} from "@t3tools/contracts/providerInstance";
+import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { T, useMessages } from "gt-react";
 
@@ -22,8 +20,8 @@ import { SettingsItem } from "./SettingsItem";
 
 /** A provider in the list: how it is doing, its switch, and the next step when there is one. */
 export function ProviderInstanceRow({
+  ref,
   environmentId,
-  instanceId,
   instance,
   badgeText,
   provider,
@@ -34,8 +32,8 @@ export function ProviderInstanceRow({
   onUpdate,
   onRunUpdate,
 }: {
+  readonly ref?: Ref<HTMLDivElement>;
   readonly environmentId: EnvironmentId;
-  readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
   readonly badgeText: string | undefined;
   readonly provider: ServerProvider | undefined;
@@ -69,7 +67,7 @@ export function ProviderInstanceRow({
 
   return (
     <SettingsItem
-      data-settings-list-item={instanceId}
+      ref={ref}
       icon={<ProviderTitleIcon instance={instance} badgeText={badgeText} />}
       name={name}
       muted={!enabled}

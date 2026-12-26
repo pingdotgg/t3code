@@ -147,6 +147,12 @@ export function MachineScope({
   );
 }
 
+/** The name of the picked project, for a control that says which project it changes. */
+export function useScopedProjectName(): string | undefined {
+  const scope = useOptionalSettingsScope();
+  return scope?.groups.find((group) => group.projectKey === scope.search.project)?.displayName;
+}
+
 /** Server controls embedded in a device page choose their machine independently of the project. */
 export function EmbeddedEnvironmentScope({
   includes,

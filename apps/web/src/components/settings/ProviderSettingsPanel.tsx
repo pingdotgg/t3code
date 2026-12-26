@@ -109,7 +109,8 @@ import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceDetail } from "./ProviderInstanceDetail";
 import { type ProjectOverrideControl, providerBadgeTexts } from "./ProviderInstanceParts";
 import { ProviderInstanceRow } from "./ProviderInstanceRow";
-import { useSettingsDetail, useSettingsListReturn } from "./SettingsDetail";
+import { useSettingsDetail } from "./SettingsDetail";
+import { rememberSettingsListRow, settingsListRowRef } from "./settingsListReturn";
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsNote } from "./SettingsNote";
 import { useSecretSources } from "./SecretSourceInput";
@@ -556,7 +557,6 @@ export function EnvironmentProviderSettings({
   const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId);
   const badgeTexts = providerBadgeTexts(serverProviders, settings);
   const openRow = rows.find((row) => row.instanceId === openInstanceId);
-  const rememberList = useSettingsListReturn(openInstanceId ?? null);
   useSettingsDetail(
     openInstanceId === undefined
       ? null
@@ -769,7 +769,7 @@ export function EnvironmentProviderSettings({
       projectOverride={projectOverrideOf(row)}
       actions={actions}
       onOpen={() => {
-        rememberList();
+        rememberSettingsListRow("providers", `${environmentId}:${row.instanceId}`);
         onOpenInstance(row.instanceId);
       }}
       onSwitch={() =>
@@ -1127,8 +1127,8 @@ function ProviderInstanceListEntry(
   const { instance, onUpdate } = useProviderInstanceSaves(row, props.actions);
   return (
     <ProviderInstanceRow
+      ref={settingsListRowRef("providers", `${props.environmentId}:${row.instanceId}`)}
       environmentId={props.environmentId}
-      instanceId={row.instanceId}
       instance={instance}
       badgeText={props.badgeText}
       provider={props.liveProvider}

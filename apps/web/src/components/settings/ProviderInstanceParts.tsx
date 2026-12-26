@@ -37,6 +37,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { useScopedProjectName } from "./SettingsScopeContext";
 import { SettingResetButton } from "./settingsLayout";
 
 export interface ProjectOverrideControl {
@@ -276,6 +277,7 @@ export function ProviderEnableControl({
   const deviceEnabled = resolveProviderInstanceEnabled(instance);
   const switchedOn = projectOverride?.effectiveEnabled ?? deviceEnabled;
   const mixed = projectOverride?.mixed === true;
+  const projectName = useScopedProjectName();
   return (
     <span className="flex shrink-0 items-center gap-1">
       {projectOverride?.overridden ? (
@@ -308,7 +310,11 @@ export function ProviderEnableControl({
             if (projectOverride) projectOverride.onChange(next);
             else void onUpdate(withProviderEnabled(instance, next));
           }}
-          aria-label={gt`Enable ${{ provider: name }}`}
+          aria-label={
+            projectOverride && projectName
+              ? gt`Use ${{ provider: name }} in ${{ project: projectName }}`
+              : gt`Enable ${{ provider: name }}`
+          }
         />
       </ManagedControl>
     </span>

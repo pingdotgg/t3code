@@ -22,7 +22,13 @@ export function settingsListRowRef(list: string, key: string) {
     const from = left.get(list);
     if (row === null || from?.key !== key) return;
     const scroller = row.closest(SCROLLER);
-    if (scroller) scroller.scrollTop = from.scrollTop;
+    if (scroller) {
+      scroller.scrollTop = from.scrollTop;
+      // The page head can come back right after this commit, which would push the list down.
+      requestAnimationFrame(() => {
+        scroller.scrollTop = from.scrollTop;
+      });
+    }
     left.delete(list);
     row.querySelector("button")?.focus({ preventScroll: true });
   };

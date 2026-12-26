@@ -450,7 +450,7 @@ function DictionaryEditor(props: {
             rows={1}
             maxLength={5_100}
             disabled={disabled}
-            placeholder={gt`Add words, separated by commas`}
+            placeholder={gt`Add words`}
             aria-label={gt`Add a word or phrase to the ${{ label }}`}
             onChange={(event) => setTermDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -572,8 +572,8 @@ function ProjectDictionaryRow() {
       title={isProjectScope ? gt`Project dictionary` : gt`Shared dictionary`}
       description={
         isProjectScope
-          ? gt`Used by everyone who dictates in ${{ label: scope.scope.label }}.`
-          : gt`Used by everyone who dictates on this environment.`
+          ? gt`Used by everyone who dictates in ${{ label: scope.scope.label }}. Separate words with commas.`
+          : gt`Used by everyone who dictates on this environment. Separate words with commas.`
       }
     >
       <div className="mt-3">
@@ -2041,7 +2041,7 @@ export function VoiceSettingsPanel() {
           {...setting("speech-dictionary")}
           title={gt`Your dictionary`}
           devicePreference
-          description={gt`Names and terms to spell your way, saved on this device.`}
+          description={gt`Names and terms to spell your way, separated by commas. Saved on this device.`}
         >
           <div className="mt-3">
             <DeviceEditorLock>
