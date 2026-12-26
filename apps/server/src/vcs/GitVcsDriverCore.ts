@@ -1668,6 +1668,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
+  // When a background fetch last succeeded, by common dir and remote; failures leave it alone.
+  const statusFetchedAt = new Map<string, number>();
   const remoteHeadRefreshedAt = new Map<string, number>();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
@@ -3126,8 +3128,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // occupying its worker slot indefinitely.
         const fetch = isolatedFetch.pipe(
           Effect.tap(() =>
-            Effect.sync(() => {
+            Effect.map(Clock.currentTimeMillis, (now) => {
               statusRemoteRefreshFailures.delete(key);
+              statusFetchedAt.delete(key);
+              statusFetchedAt.set(key, now);
+              if (statusFetchedAt.size > STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY) {
+                const oldestKey = statusFetchedAt.keys().next().value;
+                if (oldestKey !== undefined) statusFetchedAt.delete(oldestKey);
+              }
             }),
           ),
           Effect.tap((sshEnv) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
@@ -11782,9 +11790,59 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
-  const fastForwardBranch: GitVcsDriver.GitVcsDriver["Service"]["fastForwardBranch"] = Effect.fn(
-    "GitVcsDriver.fastForwardBranch",
-  )(function* (input) {
+  /**
+   * A branch's tip here and on `origin`, without asking the remote. Null unless a status fetch
+   * has just brought the tracking ref up to date.
+   */
+  const readJustFetchedTips = Effect.fn("GitVcsDriver.readJustFetchedTips")(function* (input: {
+    readonly cwd: string;
+    readonly branch: string;
+  }) {
+    // An `origin` that was just fetched is the primary remote, so it needs no lookup.
+    const fetchedAt = statusFetchedAt.get(`${yield* resolveGitCommonDir(input.cwd)}\0origin`);
+    if (
+      fetchedAt === undefined ||
+      (yield* Clock.currentTimeMillis) - fetchedAt >=
+        Duration.toMillis(STATUS_UPSTREAM_REFRESH_INTERVAL)
+    ) {
+      return null;
+    }
+    // Under a narrower mapping, or one that excludes branches (`^`), the fetch can succeed and
+    // leave this tracking ref stale.
+    const refspecs = (yield* runGitStdout(
+      "GitVcsDriver.readJustFetchedTips.refspecs",
+      input.cwd,
+      ["config", "--get-all", "remote.origin.fetch"],
+      true,
+    )).split("\n");
+    if (
+      !refspecs.includes("+refs/heads/*:refs/remotes/origin/*") ||
+      refspecs.some((refspec) => refspec.startsWith("^"))
+    ) {
+      return null;
+    }
+    const localRef = `refs/heads/${input.branch}`;
+    const trackingRef = `refs/remotes/origin/${input.branch}`;
+    const refs = yield* runGitStdout(
+      "GitVcsDriver.readJustFetchedTips",
+      input.cwd,
+      ["for-each-ref", "--format=%(refname) %(objectname)", localRef, trackingRef],
+      true,
+    );
+    const tipOf = (ref: string) =>
+      refs
+        .split("\n")
+        .find((line) => line.startsWith(`${ref} `))
+        ?.slice(ref.length + 1);
+    const local = tipOf(localRef);
+    const tracking = tipOf(trackingRef);
+    return local === undefined || tracking === undefined ? null : { local, tracking };
+  });
+
+  const fastForwardBranch = Effect.fn("GitVcsDriver.fastForwardBranch")(function* (
+    input: { readonly cwd: string; readonly branch: string },
+    fetchedTip: string | null,
+  ) {
     const ref = `refs/heads/${input.branch}`;
     const readTip = executeGit(
       "GitVcsDriver.fastForwardBranch.tip",
@@ -11792,17 +11850,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["rev-parse", "--verify", "--quiet", ref],
       { allowNonZeroExit: true },
     ).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)));
-    const before = yield* readTip;
+    const before = fetchedTip ?? (yield* readTip);
     if (before === null) return "missing";
     // Git before 2.35 fetches into a branch another worktree has checked out.
     const worktrees = yield* readWorktreeBranchPaths(yield* resolveGitCommonDir(input.cwd));
     if (worktrees === null || worktrees.paths.has(input.branch)) return "checked-out";
-    const remoteName = yield* resolvePrimaryRemoteName(input.cwd);
+    const remoteName = fetchedTip === null ? yield* resolvePrimaryRemoteName(input.cwd) : "origin";
     return yield* executeGit(
       "GitVcsDriver.fastForwardBranch",
       input.cwd,
       // Unforced: Git refuses anything but a fast-forward.
-      ["fetch", "--quiet", "--no-tags", "--", remoteName, `${ref}:${ref}`],
+      fetchedTip === null
+        ? ["fetch", "--quiet", "--no-tags", "--", remoteName, `${ref}:${ref}`]
+        : [
+            // `.` uses the file transport, which a user may have turned off.
+            "-c",
+            "protocol.file.allow=always",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--",
+            ".",
+            `refs/remotes/${remoteName}/${input.branch}:${ref}`,
+          ],
       { fallbackErrorDetail: "git fetch into branch failed" },
     ).pipe(
       Effect.andThen(readTip),
@@ -12565,7 +12636,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(input.cwd, fetchRemoteBranch(input));
     }),
     fastForwardBranch: Effect.fnUntraced(function* (input) {
-      return yield* withListRefsInvalidation(input.cwd, fastForwardBranch(input));
+      const tips = yield* readJustFetchedTips(input);
+      if (tips !== null && tips.local === tips.tracking) return "current";
+      return yield* withListRefsInvalidation(
+        input.cwd,
+        fastForwardBranch(input, tips?.local ?? null),
+      );
     }),
     fetchRemoteTrackingBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRemoteTrackingBranch(input));

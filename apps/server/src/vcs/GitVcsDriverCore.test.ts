@@ -1910,6 +1910,80 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("moves a branch from what status just fetched, and asks the remote otherwise", () =>
+    Effect.gen(function* () {
+      const { cwd, updater, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      let fetchedFrom: string[] = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command) && command.args.includes("fetch")) {
+          fetchedFrom.push(String(command.args[command.args.indexOf("--") + 1]));
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const ref = `refs/heads/${initialBranch}`;
+      const tip = git(cwd, ["rev-parse", ref]);
+      const autoPull = Effect.gen(function* () {
+        fetchedFrom = [];
+        yield* TestClock.adjust("1 minute");
+        yield* driver
+          .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
+          .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
+        return yield* driver.fastForwardBranch({ cwd, branch: initialBranch });
+      });
+      const pushRemoteCommit = Effect.gen(function* () {
+        yield* git(updater, ["commit", "--allow-empty", "-m", "next remote commit"]);
+        yield* git(updater, ["push", "origin", initialBranch]);
+        return yield* git(updater, ["rev-parse", "HEAD"]);
+      });
+      const stale = yield* tip;
+      yield* git(cwd, ["checkout", "-b", "feature"]);
+      yield* git(cwd, ["push", "-u", "origin", "feature"]);
+
+      assert.equal(yield* autoPull, "updated");
+      assert.deepEqual(fetchedFrom, ["origin", "."]);
+      assert.equal(yield* tip, remoteHead);
+      assert.equal(yield* autoPull, "current");
+      assert.deepEqual(fetchedFrom, ["origin"]);
+
+      // A branch another worktree has, or one with its own commits, still never moves.
+      yield* git(cwd, ["update-ref", ref, stale]);
+      const other = yield* makeTmpDir("git-vcs-driver-worktree-");
+      yield* git(cwd, ["worktree", "add", other, initialBranch]);
+      assert.equal(yield* autoPull, "checked-out");
+      assert.equal(yield* tip, stale);
+      yield* git(other, ["commit", "--allow-empty", "-m", "local commit"]);
+      yield* git(other, ["checkout", "--detach"]);
+      const local = yield* tip;
+      assert.equal(yield* autoPull, "diverged");
+      assert.deepEqual(fetchedFrom, ["origin", "."]);
+      assert.equal(yield* tip, local);
+      yield* git(cwd, ["update-ref", ref, remoteHead]);
+
+      // The status fetch succeeds here without updating this branch's tracking ref.
+      yield* git(cwd, [
+        "config",
+        "remote.origin.fetch",
+        "+refs/heads/feature:refs/remotes/origin/feature",
+      ]);
+      const second = yield* pushRemoteCommit;
+      assert.equal(yield* autoPull, "updated");
+      assert.deepEqual(fetchedFrom, ["origin", "origin"]);
+      assert.equal(yield* tip, second);
+
+      // Status fetches nothing for a checkout whose branch has no upstream.
+      yield* git(cwd, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+      yield* git(cwd, ["branch", "--unset-upstream"]);
+      const third = yield* pushRemoteCommit;
+      assert.equal(yield* autoPull, "updated");
+      assert.deepEqual(fetchedFrom, ["origin"]);
+      assert.equal(yield* tip, third);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("pulls projects in subfolders of one checkout at the same time", () =>
     Effect.gen(function* () {
       const { cwd, remoteHead } = yield* cloneBehindRemote;
