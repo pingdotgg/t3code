@@ -236,7 +236,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Open top-level threads in this checkout. Use `t3_thread_launch` for one thread or another environment, project or worktree. Delegate via `delegate_task`.",
+    "Create new top-level threads in this checkout. Not delegation. One thread, its own worktree, or another project or environment: `t3_thread_launch`.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,
