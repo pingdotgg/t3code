@@ -1,0 +1,86 @@
+diff --git a/floating-ui-react/hooks/useHoverReferenceInteraction.js b/floating-ui-react/hooks/useHoverReferenceInteraction.js
+index dc00a4054e867a5538fb997bb4734eff426ce233..f3115b2df60d7b34c4343b6a03db2d961ffeebf8 100644
+--- a/floating-ui-react/hooks/useHoverReferenceInteraction.js
++++ b/floating-ui-react/hooks/useHoverReferenceInteraction.js
+@@ -11,6 +11,7 @@ var ReactDOM = _interopRequireWildcard(require("react-dom"));
+ var _addEventListener = require("@base-ui/utils/addEventListener");
+ var _mergeCleanups = require("@base-ui/utils/mergeCleanups");
+ var _owner = require("@base-ui/utils/owner");
++var _useIsoLayoutEffect = require("@base-ui/utils/useIsoLayoutEffect");
+ var _useStableCallback = require("@base-ui/utils/useStableCallback");
+ var _useValueAsRef = require("@base-ui/utils/useValueAsRef");
+ var _dom = require("@floating-ui/utils/dom");
+@@ -96,6 +97,21 @@ function useHoverReferenceInteraction(store, props = {}) {
+   }
+   React.useEffect(() => cleanupMouseMoveHandler, [cleanupMouseMoveHandler]);
+ 
++  // The ref keeps its identity when `render` switches to another element type, so the native
++  // listeners below need to be told to move to the new node.
++  const boundTriggerRef = React.useRef(null);
++  const [triggerSwaps, setTriggerSwaps] = React.useState(0);
++  (0, _useIsoLayoutEffect.useIsoLayoutEffect)(() => {
++    const trigger = triggerElementRef.current;
++    if (trigger === boundTriggerRef.current) {
++      return;
++    }
++    if (boundTriggerRef.current && trigger) {
++      setTriggerSwaps(count => count + 1);
++    }
++    boundTriggerRef.current = trigger;
++  });
++
+   // When closing before opening, clear the delay timeouts to cancel it
+   // from showing.
+   React.useEffect(() => {
+@@ -261,7 +277,7 @@ function useHoverReferenceInteraction(store, props = {}) {
+       }), (0, _addEventListener.addEventListener)(trigger, 'mouseenter', onMouseEnter), (0, _addEventListener.addEventListener)(trigger, 'mouseleave', onMouseLeave), staleOpenGuard);
+     }
+     return (0, _mergeCleanups.mergeCleanups)((0, _addEventListener.addEventListener)(trigger, 'mouseenter', onMouseEnter), (0, _addEventListener.addEventListener)(trigger, 'mouseleave', onMouseLeave), staleOpenGuard);
+-  }, [cleanupMouseMoveHandler, clearPointerEvents, dataRef, delayRef, store, enabled, handleCloseRef, instance, isActiveTrigger, isOverInactiveTrigger, isClickLikeOpenEvent, mouseOnly, move, restMsRef, triggerElementRef, tree, enabledRef, getHandleCloseContext, isClosingRef, checkShouldOpen, guardStaleOpen]);
++  }, [cleanupMouseMoveHandler, clearPointerEvents, dataRef, delayRef, store, enabled, handleCloseRef, instance, isActiveTrigger, isOverInactiveTrigger, isClickLikeOpenEvent, mouseOnly, move, restMsRef, triggerElementRef, tree, enabledRef, getHandleCloseContext, isClosingRef, checkShouldOpen, guardStaleOpen, triggerSwaps]);
+   return React.useMemo(() => {
+     if (!enabled) {
+       return undefined;
+diff --git a/floating-ui-react/hooks/useHoverReferenceInteraction.mjs b/floating-ui-react/hooks/useHoverReferenceInteraction.mjs
+index 25d989e87d6f61b32abf6f7bc428553184d4856d..7050fc5facd3c4b7ec0a624432023d58ad23f135 100644
+--- a/floating-ui-react/hooks/useHoverReferenceInteraction.mjs
++++ b/floating-ui-react/hooks/useHoverReferenceInteraction.mjs
+@@ -5,6 +5,7 @@ import * as ReactDOM from 'react-dom';
+ import { addEventListener } from '@base-ui/utils/addEventListener';
+ import { mergeCleanups } from '@base-ui/utils/mergeCleanups';
+ import { ownerDocument } from '@base-ui/utils/owner';
++import { useIsoLayoutEffect } from '@base-ui/utils/useIsoLayoutEffect';
+ import { useStableCallback } from '@base-ui/utils/useStableCallback';
+ import { useValueAsRef } from '@base-ui/utils/useValueAsRef';
+ import { isElement } from '@floating-ui/utils/dom';
+@@ -90,6 +91,21 @@ export function useHoverReferenceInteraction(store, props = {}) {
+   }
+   React.useEffect(() => cleanupMouseMoveHandler, [cleanupMouseMoveHandler]);
+ 
++  // The ref keeps its identity when `render` switches to another element type, so the native
++  // listeners below need to be told to move to the new node.
++  const boundTriggerRef = React.useRef(null);
++  const [triggerSwaps, setTriggerSwaps] = React.useState(0);
++  useIsoLayoutEffect(() => {
++    const trigger = triggerElementRef.current;
++    if (trigger === boundTriggerRef.current) {
++      return;
++    }
++    if (boundTriggerRef.current && trigger) {
++      setTriggerSwaps(count => count + 1);
++    }
++    boundTriggerRef.current = trigger;
++  });
++
+   // When closing before opening, clear the delay timeouts to cancel it
+   // from showing.
+   React.useEffect(() => {
+@@ -255,7 +271,7 @@ export function useHoverReferenceInteraction(store, props = {}) {
+       }), addEventListener(trigger, 'mouseenter', onMouseEnter), addEventListener(trigger, 'mouseleave', onMouseLeave), staleOpenGuard);
+     }
+     return mergeCleanups(addEventListener(trigger, 'mouseenter', onMouseEnter), addEventListener(trigger, 'mouseleave', onMouseLeave), staleOpenGuard);
+-  }, [cleanupMouseMoveHandler, clearPointerEvents, dataRef, delayRef, store, enabled, handleCloseRef, instance, isActiveTrigger, isOverInactiveTrigger, isClickLikeOpenEvent, mouseOnly, move, restMsRef, triggerElementRef, tree, enabledRef, getHandleCloseContext, isClosingRef, checkShouldOpen, guardStaleOpen]);
++  }, [cleanupMouseMoveHandler, clearPointerEvents, dataRef, delayRef, store, enabled, handleCloseRef, instance, isActiveTrigger, isOverInactiveTrigger, isClickLikeOpenEvent, mouseOnly, move, restMsRef, triggerElementRef, tree, enabledRef, getHandleCloseContext, isClosingRef, checkShouldOpen, guardStaleOpen, triggerSwaps]);
+   return React.useMemo(() => {
+     if (!enabled) {
+       return undefined;

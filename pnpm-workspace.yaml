@@ -371,6 +371,9 @@ patchedDependencies:
   # Small compressed messages skip libuv's thread pool, so slow file reads no longer hold up
   # pings and other short RPC messages.
   ws@8.22.0: patches/ws@8.22.0.patch
+  # A hover trigger whose `render` switches element (a disabled button in a span, a row that becomes a
+  # button) moves its native hover listeners to the new node; its tooltip never opened again before.
+  "@base-ui/react@1.9.0": patches/@base-ui__react@1.9.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
