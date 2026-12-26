@@ -38,10 +38,10 @@ interface HarnessOptions {
   readonly managed?: boolean;
   readonly launcherProtocol?: 3 | typeof SERVICE_LAUNCHER_PROTOCOL;
   /** What the staged release's preflight refuses with; null when it is ready. */
-  readonly blocked?: () => {
+  readonly blocked?: (command: string) => {
     readonly version: string;
     readonly reason: string;
-    readonly untilRestart?: true;
+    readonly untilRestart?: boolean;
   } | null;
   readonly preflightDuration?: Duration.Input;
   readonly preflightStarted?: Deferred.Deferred<void>;
@@ -148,7 +148,7 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
         // Like a release, report back the launcher protocol the server named.
         const named = input.args[input.args.indexOf("--launcher-protocol") + 1];
         preflightProtocols.push(named);
-        const blocked = options.blocked?.() ?? null;
+        const blocked = options.blocked?.(input.command) ?? null;
         const result =
           blocked !== null
             ? { status: "blocked", ...blocked }
@@ -479,6 +479,27 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
+  // regression: #66309 the releases an old launcher refused were published without `untilRestart`
+  it.effect("asks its own preflight whether an unmarked refusal lasts", () =>
+    Effect.gen(function* () {
+      const { refusedUpdates } = yield* makeHarness({
+        ...stagingFrom(() => "1.1.0"),
+        blocked: (command) =>
+          command.includes(`/versions/${packageJson.version}/`)
+            ? { version: packageJson.version, reason: "own reason", untilRestart: true }
+            : { version: "1.1.0", reason: "old launcher" },
+      });
+      yield* TestClock.adjust("1 minute");
+      const refusals = yield* SubscriptionRef.changes(refusedUpdates).pipe(
+        Stream.filter((refusals) => refusals.length > 0),
+        Stream.runHead,
+      );
+      expect(Option.getOrThrow(refusals)).toEqual([
+        { targetVersion: "1.1.0", reason: "old launcher" },
+      ]);
+    }),
+  );
+
   it.effect("still installs a release that staging could not check", () =>
     Effect.gen(function* () {
       const checked = yield* Deferred.make<void>();
@@ -489,7 +510,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
           if (readable) return null;
           readable = true;
           Deferred.doneUnsafe(checked, Effect.void);
-          return { version: "1.1.0", reason: "Could not read this database" };
+          return { version: "1.1.0", reason: "Could not read this database", untilRestart: false };
         },
       });
       yield* TestClock.adjust("1 minute");

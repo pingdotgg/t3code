@@ -340,6 +340,20 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     let staged: string | undefined;
     // A refused runtime is deleted, so staging it again would download it every hour.
     let refused: string | undefined;
+    // Releases from before `untilRestart` do not say whether a refusal lasts. They check the
+    // launcher the way this build does, so this build's own preflight tells when that is why.
+    const launcherRefusesUntilRestart = runStagedServicePreflight({
+      runner,
+      runtime: pinnedRuntimePaths(path, serverConfig.baseDir, packageJson.version, platform),
+      targetVersion: packageJson.version,
+      databasePath: serverConfig.dbPath,
+      launcherProtocol: launcher.protocol,
+    }).pipe(
+      Effect.as(false),
+      Effect.catch((error) =>
+        Effect.succeed(isPreflightBlocked(error) && error.untilRestart === true),
+      ),
+    );
     const stageLatest = Effect.fn("cloud.server_self_update.stage_latest")(function* () {
       if ((yield* readAlwaysOn(secrets)) !== true) return;
       if (yield* Ref.get(installing)) return;
@@ -353,15 +367,16 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       )
         return;
       yield* update({ targetVersion, stageOnly: true }).pipe(
-        Effect.tapError((error) => {
-          if (!isPreflightBlocked(error.cause)) return Effect.void;
-          refused = targetVersion;
-          return error.cause.untilRestart
-            ? SubscriptionRef.update(refusedUpdates, (refusals) =>
-                [...refusals, { targetVersion, reason: error.reason }].slice(-MAX_REFUSED_UPDATES),
-              )
-            : Effect.void;
-        }),
+        Effect.tapError((error) =>
+          Effect.gen(function* () {
+            if (!isPreflightBlocked(error.cause)) return;
+            refused = targetVersion;
+            if (!(error.cause.untilRestart ?? (yield* launcherRefusesUntilRestart))) return;
+            yield* SubscriptionRef.update(refusedUpdates, (refusals) =>
+              [...refusals, { targetVersion, reason: error.reason }].slice(-MAX_REFUSED_UPDATES),
+            );
+          }),
+        ),
       );
       staged = targetVersion;
       yield* Effect.logInfo("Server update ready to install.", { targetVersion });

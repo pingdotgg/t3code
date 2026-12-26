@@ -137,13 +137,13 @@ it.each([
       restartCommand: "t3 service restart",
     },
     "Run `t3 service restart`",
-    undefined,
+    false,
   ],
   [
     "an unverified running launcher",
     { runningLauncherVersion: null },
     "Could not verify that the running service launcher can update safely.",
-    undefined,
+    false,
   ],
 ] as const)("blocks %s with short copy and a More info link", (_, trial, prefix, untilRestart) => {
   const result = runServicePreflight({
