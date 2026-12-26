@@ -1,10 +1,11 @@
 import { SELECTION_METHOD } from "./protocol.ts";
+import { listenForUnhandledEscape } from "./unhandledEscape.js";
 
 if (window.parent !== window || window.ReactNativeWebView) {
-  let pending = false;
+  let pending = null;
   let shown = false;
   function report() {
-    pending = false;
+    pending = null;
     const selection = document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     const text =
@@ -30,11 +31,15 @@ if (window.parent !== window || window.ReactNativeWebView) {
   function dismiss() {
     if (shown) send("", null);
   }
+  listenForUnhandledEscape(() => {
+    if (pending !== null) cancelAnimationFrame(pending);
+    pending = null;
+    dismiss();
+  });
   // Neither leaving the frame nor scrolling a nested panel changes the selected range.
   window.addEventListener("blur", dismiss);
   document.addEventListener("scroll", dismiss, true);
   document.addEventListener("selectionchange", () => {
-    if (!pending) requestAnimationFrame(report);
-    pending = true;
+    pending ??= requestAnimationFrame(report);
   });
 }
