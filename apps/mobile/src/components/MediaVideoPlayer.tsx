@@ -1,4 +1,5 @@
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
+import { fitVideoFrame, INLINE_VIDEO_MAX_SIZE } from "@t3tools/client-runtime/video-frame-fit";
 import { useEvent } from "expo";
 import { type VideoPlayer, useVideoPlayer, VideoView } from "expo-video";
 import { T, useGT } from "gt-react-native";
@@ -11,7 +12,6 @@ import { SymbolView } from "./ui/AppSymbol";
 import { VideoThumbnailFrame, useVideoThumbnail } from "./VideoThumbnailImage";
 import { useMediaActions } from "../state/mediaActions";
 import { cn } from "../lib/cn";
-import { fitVideoFrame } from "../lib/videoFrameFit";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
@@ -320,8 +320,6 @@ function VideoActionBar(props: {
   );
 }
 
-const INLINE_MAX_SIZE = 480;
-
 function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const gt = useGT();
   const mediaActions = useMediaActions(props.actionsSource);
@@ -351,8 +349,8 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     videoSize && bounds
       ? fitVideoFrame(
           videoSize,
-          inline ? { width: bounds.width, height: INLINE_MAX_SIZE } : bounds,
-          INLINE_MAX_SIZE,
+          inline ? { width: bounds.width, height: INLINE_VIDEO_MAX_SIZE } : bounds,
+          INLINE_VIDEO_MAX_SIZE,
         )
       : null;
   const loneFrame =
@@ -377,7 +375,11 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
           ? { flex: 1 }
           : loneFrame
             ? { width: loneFrame.width, height: loneFrame.height }
-            : (fittedFrame ?? { width: "100%", maxWidth: INLINE_MAX_SIZE, aspectRatio: 16 / 9 }),
+            : (fittedFrame ?? {
+                width: "100%",
+                maxWidth: INLINE_VIDEO_MAX_SIZE,
+                aspectRatio: 16 / 9,
+              }),
         props.borderRadius === undefined ? null : { borderRadius: props.borderRadius },
       ]}
     >
@@ -466,7 +468,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     return (
       <View
         className={lone ? "items-end" : undefined}
-        style={{ width: "100%", maxWidth: INLINE_MAX_SIZE }}
+        style={{ width: "100%", maxWidth: INLINE_VIDEO_MAX_SIZE }}
         onLayout={inline ? measureBounds : undefined}
       >
         {frame}

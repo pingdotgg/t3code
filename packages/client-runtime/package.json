@@ -76,6 +76,7 @@
     "./speech-model-search": "./src/speechModelSearch.ts",
     "./upload-progress": "./src/uploadProgress.ts",
     "./lone-video-frame": "./src/loneVideoFrame.ts",
+    "./video-frame-fit": "./src/videoFrameFit.ts",
     "./image-attachment-size": "./src/imageAttachmentSize.ts",
     "./diff-file-order": "./src/diffFileOrder.ts",
     "./withheld-diff-file": "./src/withheldDiffFile.ts",
