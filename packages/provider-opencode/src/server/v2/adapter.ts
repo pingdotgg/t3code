@@ -1118,6 +1118,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>();
     const threads = new Map<string, ThreadState>();
+    const retryBeforeIdle = new Set<string>();
+    const retryOnLoad = new Set<string>();
+    const registerThread = (state: ThreadState) => {
+      threads.set(state.sessionId, state);
+      for (const id of retryOnLoad) {
+        const pending = pendingShells.get(id);
+        if (pending && pending.sessionId !== state.sessionId && pending.rootId !== state.sessionId)
+          continue;
+        retryOnLoad.delete(id);
+        if (pending) retryBeforeIdle.add(id);
+      }
+    };
     const childOwners = new Map<string, ThreadState>();
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
@@ -2453,12 +2465,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       });
     };
 
-    const retryBeforeIdle = new Set<string>();
     const delivering = new Map<string, OrchestrationV2TurnItem>();
     const reported = (id: string) => {
       rememberShell(id, "reported");
       pendingShells.delete(id);
       retryBeforeIdle.delete(id);
+      retryOnLoad.delete(id);
     };
     const shellStatus = (info: Shell.Info) =>
       info.status === "killed" ? "interrupted" : info.exit === 0 ? "completed" : "failed";
@@ -2562,7 +2574,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const pending = pendingShells.get(id);
       if (!pending || shells.has(id)) return;
       const state = threads.get(pending.sessionId) ?? threads.get(pending.rootId);
-      if (!state) return;
+      if (!state) {
+        retryOnLoad.add(id);
+        return;
+      }
       const shell: TrackedShell = { ...pending, state, running: false, cursor: 0, output: "" };
       const info = yield* lookupShell(id, shell);
       if (info.status === "running") return;
@@ -2988,7 +3003,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       child.directory = call.state.directory;
       child.agent = info?.agent ?? call.agent ?? child.agent;
       child.rules = info?.permissions ?? child.rules;
-      threads.set(childId, child);
+      registerThread(child);
       childOwners.set(childId, rootOf(call.state));
       call.child = child;
       // A nested call's own turn has no run; the outermost call's run is the one that shows it.
@@ -5755,7 +5770,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.agent = native.agent ?? state.agent;
       state.title = native.title;
       state.rules = native.permissions;
-      threads.set(native.id, state);
+      registerThread(state);
       return state;
     };
 
