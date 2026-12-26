@@ -725,6 +725,37 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
+  it.effect("leaves a tracked link whose target is gone out of a thread's roots", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const workspaceRoot = path.join(tmp, "app");
+      const broken = { name: "broken", path: path.join(tmp, "broken") };
+      yield* fileSystem.makeDirectory(workspaceRoot);
+      yield* fileSystem.symlink(path.join(tmp, "gone"), broken.path);
+
+      yield* Effect.gen(function* () {
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        assert.deepEqual(yield* workspaceFolders.list({ projectId }), {
+          folders: [{ ...broken, state: "missing" }],
+        });
+        assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: null }), {
+          folders: [],
+          extraRoots: [],
+        });
+      }).pipe(
+        Effect.provide(layerFor({ workspaceRoot, trackedFolders: [broken] })),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          // Windows reports a junction as existing after its target is gone; `stat` still fails.
+          exists: (target) =>
+            target === broken.path ? Effect.succeed(true) : fileSystem.exists(target),
+        }),
+      );
+    }),
+  );
+
   it.effect("gives a task folder thread its worktrees, never the checkouts they came from", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

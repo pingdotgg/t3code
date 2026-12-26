@@ -208,17 +208,20 @@ const folderProbes = Effect.fnUntraced(function* (declaredSubmodules?: DeclaredS
   const realPath = (target: string) =>
     probe(fileSystem.realPath(target)).pipe(Effect.orElseSucceed(() => target));
 
+  const stat = (target: string) =>
+    probe(fileSystem.stat(target)).pipe(Effect.orElseSucceed(() => undefined));
+
   // A repository is a folder with its own `.git`; a folder deeper inside one is plain files.
   // Untraced: it runs once per folder inside the calling operation's span.
   const classify = Effect.fnUntraced(function* (
     folder: ProjectTrackedFolder,
   ): Effect.fn.Return<WorkspaceFolder> {
     if (yield* exists(path.join(folder.path, ".git"))) return { ...folder, state: "git" };
-    return { ...folder, state: (yield* exists(folder.path)) ? "plain" : "missing" };
+    // Not `exists`: Windows reports a junction as existing after its target is gone.
+    const info = yield* stat(folder.path);
+    return { ...folder, state: info?.type === "Directory" ? "plain" : "missing" };
   });
 
-  const stat = (target: string) =>
-    probe(fileSystem.stat(target)).pipe(Effect.orElseSucceed(() => undefined));
   const gitEntry = (folder: string) => stat(path.join(folder, ".git"));
   // A T3 project can start below a Git root, where its own scan cannot see the .gitmodules file.
   const isDeclaredSubmodule = Effect.fnUntraced(function* (folder: string) {
