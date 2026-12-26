@@ -233,6 +233,49 @@ describe("KiroProvider", () => {
     }),
   );
 
+  it.effect("scopes a custom model's saved copy of the agent picker to the thread", () =>
+    Effect.gen(function* () {
+      const { snapshot } = yield* check(
+        {
+          "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
+          "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+          "chat --list-models --format json": { stdout: KIRO_MODEL_LIST, code: 0 },
+        },
+        {
+          settings: {
+            ...settings,
+            customModels: [
+              {
+                slug: "copied-model",
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "mode",
+                      label: "Agent",
+                      type: "select",
+                      options: [
+                        { id: "vibe", label: "Default", isDefault: true },
+                        { id: "planner", label: "Plan" },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      );
+      const copied = snapshot.models.find((model) => model.slug === "copied-model");
+      assert.deepEqual(
+        copied?.capabilities?.optionDescriptors?.map((descriptor) => [
+          descriptor.id,
+          descriptor.scope,
+        ]),
+        [["mode", "thread"]],
+      );
+    }),
+  );
+
   it.effect("never lists models while signed out, where listing would start a browser login", () =>
     Effect.gen(function* () {
       const { snapshot, invoked } = yield* check({
