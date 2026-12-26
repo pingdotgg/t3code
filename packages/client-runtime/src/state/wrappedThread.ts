@@ -100,7 +100,7 @@ function trace(
   side: number,
   back: boolean,
 ) {
-  for (const piece of back ? pieces.toReversed() : pieces) {
+  for (const piece of back ? [...pieces].reverse() : pieces) {
     const ends = [Math.max(from, piece.from) - piece.from, Math.min(to, piece.to) - piece.from];
     // Graphics cards on Macs also paint a bend thinner than a pixel across from where it belongs.
     if (ends[1]! - ends[0]! < (piece.bend === undefined ? 0.01 : 1)) continue;

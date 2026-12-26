@@ -1,7 +1,13 @@
 import {
   connectableWrappedEnvironments,
+  countWrappedUsage,
   deduplicateWrappedEnvironments,
+  readsWrappedUsage,
+  type WrappedSessionGrants,
+  wrappedUsageSince,
   type EnvironmentWrappedStatus,
+  T3_WORDMARK_PATH,
+  T3_WORDMARK_VIEW_BOX,
 } from "@t3tools/client-runtime/state/wrapped";
 import { type CardFrame, fit, measure } from "@t3tools/client-runtime/state/wrapped-scene";
 import { buildShareCard } from "@t3tools/client-runtime/state/wrapped-share-card";
@@ -20,7 +26,17 @@ import {
   type Vp,
 } from "@t3tools/client-runtime/state/wrapped-stage";
 import { WRAPPED_CSS } from "@t3tools/client-runtime/state/wrapped-styles";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthDiagnosticsReadScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { wrappedTitledThreads } from "@t3tools/client-runtime/state/wrapped-away";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
+import { wrappedMachines } from "@t3tools/shared/wrappedMachines";
+import type { UsageSummary } from "@t3tools/contracts/usage";
 import type { WrappedHistory } from "@t3tools/contracts/wrapped";
 import {
   buildWrappedReport,
@@ -50,6 +66,16 @@ import {
   GetWrappedHistory,
   type WrappedHistoryError,
 } from "../queries/wrapped/GetWrappedHistory.ts";
+import { GetWrappedUsage } from "../queries/wrapped/GetWrappedUsage.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { GetSessionGrants } from "../queries/settings/GetSessionGrants.ts";
+import type { SessionGrantsResult } from "./settings/connections/connectionsData.ts";
+import {
+  SaveUsageAccess,
+  UsageAccessDialog,
+  usageAccessAnswers,
+  usageAccessPromptKey,
+} from "./usage/UsageAccess.ts";
 import * as Environments from "../services/Environments.ts";
 import { Button, LucideIcon } from "../ui/index.ts";
 import {
@@ -67,6 +93,14 @@ import {
   sceneSvg,
   shareCopy,
 } from "./wrapped/wrappedCard.ts";
+import {
+  ArtPoint,
+  awaySlide,
+  LapPoint,
+  longestThreadSlide,
+  ThreadPoint,
+  workdaySlide,
+} from "./wrapped/wrappedArt.ts";
 import { slideHeadline, titleSlide } from "./wrapped/wrappedCopy.ts";
 import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
@@ -75,6 +109,8 @@ import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
 /** How long the start page waits for every machine before it starts without the slow ones. */
 const PATIENCE = "5 seconds";
+/** How long the start page waits for a first scan of every agent's history. */
+const USAGE_PATIENCE = "8 seconds";
 /** The length of styles' hg-curtain wipe. */
 const CURTAIN = "480 millis";
 /** How long Copied or Saved shows on the card's button. */
@@ -130,6 +166,18 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   PressedCanvas: { x: Schema.Number, y: Schema.Number },
   ReleasedCanvas: { x: Schema.Number, y: Schema.Number },
   CancelledSwipe: {},
+  ChangedReducedMotion: { reduced: Schema.Boolean },
+  ChangedNarrow: { narrow: Schema.Boolean },
+  /** The usage wait for this many open questions is over. */
+  ElapsedUsagePatience: { prompts: Schema.Number },
+  ToggledAccess: { key: Schema.String, checked: Schema.Boolean },
+  PressedAnswerAccess: { allow: Schema.Boolean },
+  CompletedSaveAccess: { keys: Schema.Array(Schema.String), error: Schema.NullOr(Schema.String) },
+  ClosedAccess: {},
+  PointedArt: { point: ArtPoint },
+  PointedThread: { point: ThreadPoint },
+  PointedLap: { point: LapPoint },
+  ReadTitles: { titles: Schema.Record(Schema.String, Schema.String) },
 });
 
 const ReportSchema = Schema.declare(
@@ -174,6 +222,24 @@ const WrappedModel = Schema.Struct({
   cardBusy: Schema.Boolean,
   /** Where a press on the story started, for a swipe between slides. */
   swipe: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
+  /** The system asks for reduced motion: the story starts paused, with no curtain. */
+  reducedMotion: Schema.Boolean,
+  /** Below Tailwind's `sm`, where the start page lists the machines above its buttons. */
+  narrow: Schema.Boolean,
+  /** The numbers of open usage questions whose wait for every tool's spend is over. */
+  usageWaited: Schema.Array(Schema.Number),
+  /** Usage questions closed without an answer; a slower machine can still bring new ones. */
+  dismissedPrompts: Schema.Array(Schema.String),
+  /** Agents switched off in the usage question. */
+  declined: Schema.Array(Schema.String),
+  /** Where a pointer reads the slide's chart. */
+  pointed: ArtPoint,
+  /** The longest thread's day under a pointer. */
+  threadPoint: ThreadPoint,
+  /** The workday's thread under a pointer. */
+  lapPoint: LapPoint,
+  /** Titles by thread id, for the slides that show one while a pointer is on it. */
+  titles: Schema.Record(Schema.String, Schema.String),
 });
 type WrappedModel = typeof WrappedModel.Type;
 
@@ -194,12 +260,24 @@ const wrappedState = (
 ) => {
   const byId = new Map(histories.map(({ args, result }) => [args.environmentId, result]));
   const ready: Array<WrappedHistory> = [];
+  const sources: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly connected: boolean;
+    readonly history: WrappedHistory;
+  }> = [];
   const statuses = environments.map((env): EnvironmentWrappedStatus => {
     const result = byId.get(env.environmentId);
     const status = ((): EnvironmentWrappedStatus["status"] => {
       // A saved year answers at once, also for a machine that is offline now.
       if (result?._tag === "Success") {
         ready.push(result.value);
+        sources.push({
+          environmentId: env.environmentId,
+          label: env.label,
+          connected: env.connected,
+          history: result.value,
+        });
         return "ready";
       }
       if (!env.connected || result === undefined) return env.connecting ? "loading" : "offline";
@@ -213,8 +291,168 @@ const wrappedState = (
   });
   const isLoading = statuses.some(({ status }) => status === "loading");
   const isPending = isLoading && (ready.length === 0 || !patience);
-  return { statuses, ready, isPending, isLoading };
+  return { statuses, ready, sources, isPending, isLoading };
 };
+
+type Read<A, E = never> = ReadonlyArray<{
+  readonly args: { readonly environmentId: EnvironmentId | null };
+  readonly result: AsyncResult.AsyncResult<A, E>;
+}>;
+
+interface WrappedQueries {
+  readonly histories: ReadonlyArray<HistoryResult>;
+  readonly grants: Read<SessionGrantsResult>;
+  readonly configs: Read<ServerConfig>;
+  readonly usage: Read<UsageSummary, unknown>;
+}
+
+const successOf = <A, E>(reads: Read<A, E>, environmentId: EnvironmentId) => {
+  const result = reads.find(({ args }) => args.environmentId === environmentId)?.result;
+  return result?._tag === "Success" ? result.value : null;
+};
+
+const grantsOf = (queries: WrappedQueries, environmentId: EnvironmentId) => {
+  const grants = successOf(queries.grants, environmentId);
+  if (grants === null || grants.failed) return null;
+  const has = (scope: string) => grants.authenticated && grants.scopes.includes(scope);
+  return {
+    canRead: has(AuthDiagnosticsReadScope) && has(AuthOrchestrationReadScope),
+    canAnswer: has(AuthProvidersManageScope),
+  } satisfies WrappedSessionGrants;
+};
+
+/** Adding up a year takes over 100 ms with many machines, so the last one is kept. */
+let built: {
+  readonly histories: ReadonlyArray<WrappedHistory>;
+  readonly report: WrappedReport;
+} | null = null;
+const reportOf = (histories: ReadonlyArray<WrappedHistory>) => {
+  if (
+    built?.histories.length !== histories.length ||
+    histories.some((history, index) => history !== built?.histories[index])
+  ) {
+    built = { histories, report: buildWrappedReport(histories, timeZone()) };
+  }
+  return built.report;
+};
+
+/** How many usage access answers a machine has, so an answer reads its usage again. */
+const answeredOf = (config: ServerConfig | null) =>
+  Object.values(config?.settings.providerInstances ?? {}).filter(
+    (instance) => instance?.usageAccess !== undefined,
+  ).length;
+
+/** The machines whose usage the Spend and Machines slides compare with, and from when. */
+const usageArgs = (
+  environments: ReadonlyArray<WrappedEnvironment>,
+  queries: Omit<WrappedQueries, "usage">,
+  patience: boolean,
+) => {
+  const state = wrappedState(environments, queries.histories, patience);
+  const report = state.isPending || state.ready.length === 0 ? null : reportOf(state.ready);
+  const since = wrappedUsageSince(report, state.ready);
+  if (since === null) return [];
+  return state.sources.flatMap(({ environmentId, connected, history }) =>
+    connected &&
+    readsWrappedUsage(
+      { environmentId, label: "", kind: "server", history, usage: null, hasUnreadAgents: false },
+      grantsOf({ ...queries, usage: [] }, environmentId),
+    )
+      ? [
+          {
+            environmentId,
+            since,
+            answered: answeredOf(successOf(queries.configs, environmentId)),
+          },
+        ]
+      : [],
+  );
+};
+
+/**
+ * client-runtime's createWrappedViewAtom: each machine's year, then what every tool there spent,
+ * waiting a while for a first scan and for answers to what may be read.
+ */
+const countedState = (
+  environments: ReadonlyArray<WrappedEnvironment>,
+  queries: WrappedQueries,
+  model: { readonly patience: boolean; readonly usageWaited: ReadonlyArray<number> },
+) => {
+  const state = wrappedState(environments, queries.histories, model.patience);
+  const report = state.isPending || state.ready.length === 0 ? null : reportOf(state.ready);
+  const since = wrappedUsageSince(report, state.ready);
+  const sources = state.sources.map(({ environmentId, label, history }) => ({
+    environmentId,
+    label,
+    kind: resolveEnvironmentMachineKind(successOf(queries.configs, environmentId)),
+    history,
+    usage: null,
+    hasUnreadAgents: false,
+  }));
+  const counted =
+    since === null
+      ? { sources, accessPrompts: [], counting: new Set<EnvironmentId>() }
+      : countWrappedUsage(
+          sources.map((source) => {
+            const { environmentId } = source;
+            const result = queries.usage.find(
+              ({ args }) => args.environmentId === environmentId,
+            )?.result;
+            return {
+              source,
+              session: grantsOf(queries, environmentId),
+              config: successOf(queries.configs, environmentId),
+              usage:
+                result === undefined
+                  ? null
+                  : {
+                      summary: result._tag === "Success" ? result.value : null,
+                      reading: result._tag === "Initial" || result.waiting,
+                    },
+            };
+          }),
+        );
+  const { accessPrompts, counting } = counted;
+  const isPending =
+    state.isPending || (counting.size > 0 && !model.usageWaited.includes(accessPrompts.length));
+  const machines = wrappedMachines(counted.sources);
+  const statuses = state.statuses.map((env): EnvironmentWrappedStatus =>
+    counting.has(env.environmentId) ? { ...env, status: "loading" } : env,
+  );
+  return {
+    statuses,
+    ready: state.ready,
+    isPending,
+    isLoading: statuses.some(({ status }) => status === "loading"),
+    accessPrompts,
+    counting: counting.size > 0,
+    report: isPending || report === null ? null : { ...report, ...(machines ? { machines } : {}) },
+  };
+};
+
+/** Titles of the story's threads one machine knows; none when it cannot say. */
+class ReadThreadTitles extends Command.Service<ReadThreadTitles>()(
+  "t3/WrappedView/ReadThreadTitles",
+  {
+    args: { environmentId: EnvironmentId, threadIds: Schema.Array(Schema.String) },
+    success: Schema.Record(Schema.String, Schema.String),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, threadIds }) =>
+        environments.rpc(environmentId).client.pipe(
+          Effect.flatMap((client) =>
+            client[ORCHESTRATION_V2_WS_METHODS.getThreadTitles]({
+              threadIds: threadIds.map((threadId) => ThreadId.make(threadId)),
+            }),
+          ),
+          Effect.orElseSucceed(() => ({})),
+        );
+    }),
+  );
+}
 
 class RetryEnvironments extends Command.Service<RetryEnvironments>()(
   "t3/WrappedView/RetryEnvironments",
@@ -235,9 +473,9 @@ class RetryEnvironments extends Command.Service<RetryEnvironments>()(
 const startState = (
   props: { readonly environments: ReadonlyArray<WrappedEnvironment> },
   model: WrappedModel,
-  histories: ReadonlyArray<HistoryResult>,
+  queries: WrappedQueries,
 ) => {
-  const state = wrappedState(props.environments, histories, model.patience);
+  const state = countedState(props.environments, queries, model);
   const machines = deduplicateWrappedEnvironments(state.statuses);
   const addable = connectableWrappedEnvironments(
     state.statuses,
@@ -247,15 +485,16 @@ const startState = (
     state.isPending ||
     model.connecting.length > 0 ||
     (machines.length === 0 && model.discovery?.refreshing === true);
-  const report =
-    model.tried && !state.isPending && state.ready.length > 0
-      ? buildWrappedReport(state.ready, timeZone())
-      : null;
   // Another computer can still bring enough.
-  const isTooFew = report !== null && report.prompts < WRAPPED_MIN_PROMPTS;
-  const canStart = !isBusy && !isTooFew && state.ready.length > 0;
+  const isTooFew =
+    model.tried && state.report !== null && state.report.prompts < WRAPPED_MIN_PROMPTS;
+  const canStart = !isBusy && !isTooFew && state.report !== null;
+  // A slower machine can bring its question after the first ones were answered or closed.
+  const openPrompts = state.accessPrompts.filter(
+    (prompt) => !model.dismissedPrompts.includes(usageAccessPromptKey(prompt)),
+  );
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
-  return { ...state, machines, addable, isBusy, isTooFew, canStart, canRetry };
+  return { ...state, machines, addable, isBusy, isTooFew, canStart, canRetry, openPrompts };
 };
 
 const ReadPauseTime = Command.make("t3/WrappedView/ReadPauseTime", { args: {} }, () =>
@@ -280,11 +519,16 @@ const stepTo = ($: { readonly model: WrappedModel }, index: number) => {
         run: $.model.run + 1,
         played: 0,
         playedFrom: null,
-        curtain: {
-          from: $.model.index,
-          dir: next > $.model.index ? ("next" as const) : ("prev" as const),
-          run: $.model.run,
-        },
+        pointed: null,
+        threadPoint: null,
+        lapPoint: null,
+        curtain: $.model.reducedMotion
+          ? null
+          : {
+              from: $.model.index,
+              dir: next > $.model.index ? ("next" as const) : ("prev" as const),
+              run: $.model.run,
+            },
       };
 };
 
@@ -311,6 +555,39 @@ const WrappedViewBase = Html.component({
           attempt: model.retries[environmentId] ?? 0,
         })),
     },
+    grants: {
+      queryMany: GetSessionGrants,
+      args: ({ props }) =>
+        props.environments.flatMap(({ environmentId, connected }) =>
+          connected ? [{ environmentId }] : [],
+        ),
+      restore: false,
+    },
+    configs: {
+      queryMany: LiveServerConfig,
+      args: ({ props }) =>
+        props.environments.flatMap(({ environmentId, connected }) =>
+          connected ? [{ environmentId }] : [],
+        ),
+      restore: false,
+    },
+    usage: {
+      queryMany: GetWrappedUsage,
+      // The queries it reads open before it, but are not all there on its first read.
+      args: ({ props, model, queries }) =>
+        model.playing === null
+          ? usageArgs(
+              props.environments,
+              {
+                histories: queries.histories ?? [],
+                grants: queries.grants ?? [],
+                configs: queries.configs ?? [],
+              },
+              model.patience,
+            )
+          : [],
+      restore: false,
+    },
   },
   restore: false,
 }).make({
@@ -333,6 +610,15 @@ const WrappedViewBase = Html.component({
     noteRun: 0,
     cardBusy: false,
     swipe: null,
+    reducedMotion: false,
+    narrow: false,
+    usageWaited: [],
+    dismissedPrompts: [],
+    declined: [],
+    pointed: null,
+    threadPoint: null,
+    lapPoint: null,
+    titles: {},
   }),
   update: {
     ReceivedDiscovery: ($, { discovery }) => $.evolve({ discovery }),
@@ -345,7 +631,7 @@ const WrappedViewBase = Html.component({
             ),
           ),
     PressedConnectAll: ($) => {
-      const { addable } = startState($.props, $.model, $.queries.histories);
+      const { addable } = startState($.props, $.model, $.queries);
       return $.evolve({ connecting: addable.map(({ environmentId }) => environmentId) }).run(
         ...addable.map(({ environmentId, label }) =>
           ConnectRelayEnvironment.make({ environmentId, label }).pipe(
@@ -375,16 +661,28 @@ const WrappedViewBase = Html.component({
     },
     ElapsedPatience: ($) => $.evolve({ patience: true }),
     PressedStart: ($) => {
-      const state = startState($.props, $.model, $.queries.histories);
-      if (state.isBusy || state.ready.length === 0) return $;
-      const report = buildWrappedReport(state.ready, timeZone());
+      const state = startState($.props, $.model, $.queries);
+      // An open usage question has its own Enter.
+      if (state.isBusy || state.report === null || state.openPrompts.length > 0) return $;
+      const report = state.report;
+      // The report has no titles, so nothing that is made from it can show one.
+      const threadIds = wrappedTitledThreads(report);
+      const named = state.statuses.flatMap(({ environmentId, status }) =>
+        threadIds.length > 0 && (status === "ready" || status === "loading")
+          ? [
+              ReadThreadTitles.make({ environmentId, threadIds }).pipe(
+                Command.map((titles) => WrappedMessage.ReadTitles({ titles })),
+              ),
+            ]
+          : [],
+      );
       return report.prompts < WRAPPED_MIN_PROMPTS
         ? $.evolve({ tried: true })
-        : $.evolve({
+        : $.run(...named).evolve({
             playing: report,
             index: 0,
             run: $.model.run + 1,
-            paused: false,
+            paused: $.model.reducedMotion,
             played: 0,
             playedFrom: null,
           });
@@ -444,6 +742,43 @@ const WrappedViewBase = Html.component({
       const next = stepTo($, $.model.index + swipeStep(from, x, y));
       return next === null ? $.evolve({ swipe: null }) : $.evolve({ ...next, swipe: null });
     },
+    ChangedReducedMotion: ($, { reduced }) => $.evolve({ reducedMotion: reduced }),
+    ChangedNarrow: ($, { narrow }) => $.evolve({ narrow }),
+    ElapsedUsagePatience: ($, { prompts }) =>
+      $.evolve({ usageWaited: (waited) => [...waited, prompts] }),
+    ToggledAccess: ($, { key, checked }) =>
+      $.evolve({
+        declined: (declined) =>
+          checked ? declined.filter((each) => each !== key) : [...declined, key],
+      }),
+    PressedAnswerAccess: ($, { allow }) => {
+      const { openPrompts } = startState($.props, $.model, $.queries);
+      return $.run(
+        SaveUsageAccess.make({
+          answers: usageAccessAnswers(openPrompts, $.model.declined, allow),
+        }).pipe(
+          Command.map((error) =>
+            WrappedMessage.CompletedSaveAccess({
+              keys: openPrompts.map(usageAccessPromptKey),
+              error,
+            }),
+          ),
+        ),
+      );
+    },
+    // A failed save asks again; an answer closes the question.
+    CompletedSaveAccess: ($, { keys, error }) =>
+      error === null ? $.evolve({ dismissedPrompts: (dismissed) => [...dismissed, ...keys] }) : $,
+    PointedArt: ($, { point }) => $.evolve({ pointed: point }),
+    PointedThread: ($, { point }) => $.evolve({ threadPoint: point }),
+    PointedLap: ($, { point }) => $.evolve({ lapPoint: point }),
+    ReadTitles: ($, { titles }) => $.evolve({ titles: (known) => ({ ...known, ...titles }) }),
+    ClosedAccess: ($) => {
+      const { openPrompts } = startState($.props, $.model, $.queries);
+      return $.evolve({
+        dismissedPrompts: (dismissed) => [...dismissed, ...openPrompts.map(usageAccessPromptKey)],
+      });
+    },
     ElapsedSlide: ($) => {
       const next = stepTo($, $.model.index + 1);
       return next === null ? $ : $.evolve(next);
@@ -453,10 +788,18 @@ const WrappedViewBase = Html.component({
     const playing = model.playing;
     // Enter starts only once every machine has been read; Start anyway is a button.
     const readingAny =
-      playing === null && wrappedState(props.environments, queries.histories, true).isLoading;
+      playing === null && countedState(props.environments, queries, model).isLoading;
+    const counting = playing === null ? countedState(props.environments, queries, model) : null;
     const last = playing === null ? 0 : slidesOf(playing).length - 1;
     return [
       Subscription.make("wrapped-showed", Stream.make(WrappedMessage.Showed())),
+      HtmlSubscription.onMediaQuery("(prefers-reduced-motion: reduce)", (reduced) =>
+        WrappedMessage.ChangedReducedMotion({ reduced }),
+      ),
+      playing === null &&
+        HtmlSubscription.onMediaQuery("(max-width: 639px)", (narrow) =>
+          WrappedMessage.ChangedNarrow({ narrow }),
+        ),
       // apps/web looks for the account's machines once, on opening.
       playing === null &&
         props.connect === true &&
@@ -487,6 +830,18 @@ const WrappedViewBase = Html.component({
                 Effect.as(Effect.sleep(Math.max(0, dur - played)), WrappedMessage.ElapsedSlide()),
               ),
             ),
+        ),
+      // A first scan of every agent's history can take minutes; the story starts without it.
+      counting !== null &&
+        counting.counting &&
+        !model.usageWaited.includes(counting.accessPrompts.length) &&
+        Subscription.make("wrapped-usage-patience", [counting.accessPrompts.length], ([prompts]) =>
+          Stream.fromEffect(
+            Effect.as(
+              Effect.sleep(USAGE_PATIENCE),
+              WrappedMessage.ElapsedUsagePatience({ prompts }),
+            ),
+          ),
         ),
       model.curtain !== null &&
         Subscription.make("wrapped-curtain", [model.curtain.run], ([run]) =>
@@ -522,8 +877,8 @@ const WrappedViewBase = Html.component({
     const locale = h.reads.i18n.locale;
     const m = messagesFor(locale);
     if (model.playing !== null) return storyView(h, model, model.playing, h.props, m, locale);
-    const start = startState(h.props, model, h.queries.histories);
-    const { machines, addable, isTooFew, canStart, canRetry, isBusy } = start;
+    const start = startState(h.props, model, h.queries);
+    const { machines, addable, isTooFew, canStart, canRetry, isBusy, openPrompts } = start;
     const note = (status: EnvironmentWrappedStatus["status"]) => {
       switch (status) {
         case "ready":
@@ -540,115 +895,192 @@ const WrappedViewBase = Html.component({
           return m(msg("could not be read"));
       }
     };
+    const machineList = [
+      ...machines.map((env) => {
+        const shown = note(env.status);
+        return h.p
+          .key(env.environmentId)
+          .class(
+            shown === null ? "font-semibold leading-snug" : "font-semibold leading-snug opacity-65",
+          )
+          .children(shown === null ? env.label : `${env.label} · ${shown}`);
+      }),
+      ...addable.map((env) => {
+        const adding = model.connecting.includes(env.environmentId);
+        return h.p
+          .key(`add:${env.environmentId}`)
+          .class("flex items-center gap-2 sm:justify-end")
+          .children(
+            env.label,
+            Button(h, {
+              size: "sm",
+              variant: "secondary",
+              disabled: adding,
+              onPress: WrappedMessage.PressedConnect({
+                environmentId: env.environmentId,
+                label: env.label,
+              }),
+            }).children(adding ? m(msg("Connecting…")) : m(msg("Connect"))),
+          );
+      }),
+    ];
+    const accessDialog =
+      openPrompts.length === 0
+        ? null
+        : UsageAccessDialog(h, {
+            m,
+            prompts: openPrompts,
+            contexts: Object.fromEntries(
+              h.queries.configs.flatMap(({ args, result }) =>
+                result._tag === "Success"
+                  ? [[args.environmentId, { providers: result.value.providers }]]
+                  : [],
+              ),
+            ),
+            declined: model.declined,
+            saving: h.isRunning(SaveUsageAccess),
+            onToggle: (key, checked) => WrappedMessage.ToggledAccess({ key, checked }),
+            onAnswer: (allow) => WrappedMessage.PressedAnswerAccess({ allow }),
+            onClose: () => WrappedMessage.ClosedAccess(),
+          });
     return h.div
       .attr("data-wrapped", "start")
-      .class(
-        "fixed inset-0 z-50 flex flex-col justify-between overflow-hidden px-[clamp(24px,4.4vw,88px)] pt-[clamp(34px,7vh,80px)] pb-[clamp(20px,4vh,44px)] font-sans",
-      )
-      .style({ background: ENDING.bg, color: ENDING.ink })
+      .class("fixed inset-0 z-50 overflow-hidden px-[clamp(24px,4.4vw,88px)] font-sans")
+      .onMount(InstallStyles({ css: START_CSS }))
+      .style({
+        background: ENDING.bg,
+        color: ENDING.ink,
+        "--contrast-foreground": ENDING.ink,
+        "--contrast-accent": "rgba(28,16,54,.1)",
+        "--primary": ENDING.accent,
+        "--contrast-primary-foreground": "#FFFFFF",
+        "--primary-foreground": "#FFFFFF",
+      })
       .children(
         h.h1
           .class(
-            "-ml-[0.03em] max-w-[11em] text-[clamp(40px,min(8.2vw,15vh),150px)] leading-none font-bold tracking-[-0.05em] text-balance",
+            isElectron
+              ? "-ml-[0.03em] max-w-[11em] pt-[clamp(54px,8vh,92px)] text-[clamp(40px,min(8.2vw,15vh),150px)] leading-none font-bold tracking-[-0.05em] text-balance"
+              : "-ml-[0.03em] max-w-[11em] pt-[clamp(34px,7vh,80px)] text-[clamp(40px,min(8.2vw,15vh),150px)] leading-none font-bold tracking-[-0.05em] text-balance",
           )
           .children(isTooFew ? m(msg("Not enough prompts.")) : m(msg("Your year in T3 Code."))),
-        h.div.class("flex flex-col gap-4").children(
-          h.div.class("max-h-[24vh] overflow-y-auto sm:text-right").children(
-            ...machines.map((env) => {
-              const shown = note(env.status);
-              return h.p
-                .key(env.environmentId)
-                .class(
-                  shown === null
-                    ? "font-semibold leading-snug"
-                    : "font-semibold leading-snug opacity-65",
-                )
-                .children(shown === null ? env.label : `${env.label} · ${shown}`);
-            }),
-            ...addable.map((env) => {
-              const adding = model.connecting.includes(env.environmentId);
-              return h.p
-                .key(`add:${env.environmentId}`)
-                .class("flex items-center gap-2 sm:justify-end")
-                .children(
-                  env.label,
-                  Button(h, {
-                    size: "sm",
-                    variant: "secondary",
-                    disabled: adding,
-                    onPress: WrappedMessage.PressedConnect({
-                      environmentId: env.environmentId,
-                      label: env.label,
-                    }),
-                  }).children(adding ? m(msg("Connecting…")) : m(msg("Connect"))),
-                );
-            }),
+        h.div
+          .class(
+            "absolute inset-x-0 bottom-[32vh] flex items-end justify-between gap-8 overflow-hidden px-[inherit]",
+          )
+          .children(
+            wordmark(h, "wr-mark"),
+            model.narrow
+              ? null
+              : h.div
+                  .class("max-h-[36vh] overflow-y-auto pb-5 text-right")
+                  .children(...machineList),
           ),
-          h.div
-            .class("flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end")
-            .children(
-              h.div.class("flex justify-between gap-2").children(
-                Button(h, {
-                  size: "lg",
-                  variant: "ghost",
-                  onPress: WrappedMessage.PressedClose(),
-                }).children(m(msg("Back"))),
-                canRetry &&
-                  (canStart || isTooFew) &&
+        h.div
+          .class(
+            "absolute inset-x-0 top-[68vh] bottom-0 overflow-hidden border-t-[3px] border-[#3B1A9E] bg-[#C6B1FA] px-[inherit]",
+          )
+          .children(
+            h.div
+              .class(
+                "mask-[linear-gradient(rgb(0_0_0/0.42),transparent_44%)] sm:mask-[linear-gradient(rgb(0_0_0/0.42),transparent_72%)]",
+              )
+              .children(wordmark(h, "wr-mirror")),
+          ),
+        h.div
+          .class(
+            "absolute inset-x-0 bottom-0 flex flex-col gap-4 px-[inherit] pb-[clamp(20px,4vh,44px)]",
+          )
+          .children(
+            model.narrow
+              ? h.div.class("max-h-[24vh] overflow-y-auto").children(...machineList)
+              : null,
+            h.div
+              .class("flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end")
+              .children(
+                h.div.class("flex justify-between gap-2 max-sm:-mx-3.5").children(
                   Button(h, {
                     size: "lg",
                     variant: "ghost",
-                    onPress: WrappedMessage.PressedReconnect(),
-                  }).children(m(msg("Reconnect"))),
-                Button(h, {
-                  size: "lg",
-                  variant: "ghost",
-                  onPress: WrappedMessage.PressedConnectDevices(),
-                }).children(m(msg("Connect devices"))),
-              ),
-              ...(isTooFew
-                ? []
-                : canRetry && !canStart && !isBusy
-                  ? [
-                      Button(h, {
-                        size: "lg",
-                        onPress: WrappedMessage.PressedReconnect(),
-                      }).children(m(msg("Reconnect"))),
-                    ]
-                  : machines.length === 0 && addable.length > 0
+                    onPress: WrappedMessage.PressedClose(),
+                  }).children(m(msg("Back"))),
+                  canRetry &&
+                    (canStart || isTooFew) &&
+                    Button(h, {
+                      size: "lg",
+                      variant: "ghost",
+                      onPress: WrappedMessage.PressedReconnect(),
+                    }).children(m(msg("Reconnect"))),
+                  Button(h, {
+                    size: "lg",
+                    variant: "ghost",
+                    onPress: WrappedMessage.PressedConnectDevices(),
+                  }).children(m(msg("Connect devices"))),
+                ),
+                ...(isTooFew
+                  ? []
+                  : canRetry && !canStart && !isBusy
                     ? [
                         Button(h, {
                           size: "lg",
-                          disabled: model.connecting.length > 0,
-                          onPress: WrappedMessage.PressedConnectAll(),
-                        }).children(m(msg("Connect all"))),
+                          onPress: WrappedMessage.PressedReconnect(),
+                        }).children(m(msg("Reconnect"))),
                       ]
-                    : [
-                        // A slow machine is still being read: Start waits for it, Start anyway does not.
-                        canStart &&
-                          start.isLoading &&
+                    : machines.length === 0 && addable.length > 0
+                      ? [
                           Button(h, {
                             size: "lg",
-                            variant: "ghost",
+                            disabled: model.connecting.length > 0,
+                            onPress: WrappedMessage.PressedConnectAll(),
+                          }).children(m(msg("Connect all"))),
+                        ]
+                      : [
+                          // A slow machine is still being read: Start waits for it, Start anyway does not.
+                          canStart &&
+                            start.isLoading &&
+                            Button(h, {
+                              size: "lg",
+                              variant: "ghost",
+                              onPress: WrappedMessage.PressedStart(),
+                            }).children(m(msg("Start anyway"))),
+                          Button(h, {
+                            size: "lg",
+                            disabled: !canStart || start.isLoading,
                             onPress: WrappedMessage.PressedStart(),
-                          }).children(m(msg("Start anyway"))),
-                        Button(h, {
-                          size: "lg",
-                          disabled: !canStart || start.isLoading,
-                          onPress: WrappedMessage.PressedStart(),
-                        }).children(
-                          isBusy || start.isLoading
-                            ? m(msg("Reading your year…"))
-                            : m(msg("Start")),
-                        ),
-                      ]),
-            ),
-        ),
+                          }).children(
+                            isBusy || start.isLoading
+                              ? m(msg("Reading your year…"))
+                              : m(msg("Start")),
+                          ),
+                        ]),
+              ),
+          ),
+        accessDialog,
       );
   },
 });
 
 const DEFAULT_SIZE = { w: 1280, h: 800 };
+
+const START_CSS = `
+.wr-mark{animation:wrMark 720ms cubic-bezier(.22,1,.36,1) both}
+.wr-mirror{animation:wrMirror 720ms cubic-bezier(.22,1,.36,1) both}
+@keyframes wrMark{from{transform:translate3d(0,100%,0)}to{transform:translate3d(0,0,0)}}
+@keyframes wrMirror{from{transform:translate3d(0,-100%,0) scaleY(-1)}to{transform:translate3d(0,0,0) scaleY(-1)}}
+@media (prefers-reduced-motion:reduce){.wr-mark,.wr-mirror{animation-duration:1ms}}
+`;
+
+/** The start page's T3, standing on the water, and its reflection in it. */
+const wordmark = <Msg>(h: Html.H<Msg>, motion: "wr-mark" | "wr-mirror") =>
+  h.svg
+    .attr("viewBox", T3_WORDMARK_VIEW_BOX)
+    .attr("preserveAspectRatio", "xMinYMax meet")
+    .attr("aria-hidden", "true")
+    .attr("data-wrapped-mark", motion === "wr-mark" ? "mark" : "reflection")
+    .class(
+      `${motion} block h-[clamp(132px,33vh,420px)] w-auto max-w-full fill-current text-[#3B1A9E]`,
+    )
+    .children(h.path.attr("d", T3_WORDMARK_PATH));
 
 /** apps/web's WrappedStory slideVars: each slide's palette, and the shared Button's tokens. */
 const slideVars = (look: SlideLook, vp: Vp) => ({
@@ -666,16 +1098,19 @@ const slideVars = (look: SlideLook, vp: Vp) => ({
 });
 
 /** The story's own stylesheet, shared with apps/web, while the story shows. */
-const InstallWrappedStyles = Mount.make("InstallWrappedStyles", { args: {} }, () =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const style = document.createElement("style");
-      style.textContent = WRAPPED_CSS;
-      document.head.append(style);
-      return style;
-    }),
-    (style) => Effect.sync(() => style.remove()),
-  ).pipe(Effect.as(Component.noop)),
+const InstallStyles = Mount.make(
+  "InstallWrappedStyles",
+  { args: { css: Schema.String } },
+  (_node, { css }) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const style = document.createElement("style");
+        style.textContent = css;
+        document.head.append(style);
+        return style;
+      }),
+      (style) => Effect.sync(() => style.remove()),
+    ).pipe(Effect.as(Component.noop)),
 );
 
 /** The story's canvas size, which every slide and the card lay out from. */
@@ -875,31 +1310,72 @@ const storyView = (
   const body =
     id === "finale"
       ? [cardView(h, model, report, vp, frame, m, locale)]
-      : id === "title"
-        ? (() => {
-            const title = titleSlide(m, report, locale);
-            return [
-              h.h2
-                .class("text-[clamp(40px,8vw,140px)] leading-none font-bold tracking-[-0.05em]")
-                .style({ color: look.accent })
-                .children(title.name),
-              h.p.class("mt-6 max-w-[32em] text-[clamp(18px,2vw,28px)]").children(title.line),
-            ];
-          })()
-        : [
-            h.h2
-              .class(
-                "max-w-[14em] text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em] text-balance",
-              )
-              .children(slideHeadline(m, id, report, locale)),
-          ];
+      : id === "away"
+        ? [
+            awaySlide(h, {
+              report,
+              vp,
+              m,
+              locale,
+              title: slideHeadline(m, id, report, locale),
+              point: model.pointed,
+              threadTitle: (threadId) => model.titles[threadId],
+              onPoint: (point) => WrappedMessage.PointedArt({ point }),
+            }),
+          ]
+        : id === "workday"
+          ? [
+              workdaySlide(h, {
+                report,
+                vp,
+                m,
+                locale,
+                title: slideHeadline(m, id, report, locale),
+                point: model.lapPoint,
+                threadTitle: (threadId) => model.titles[threadId],
+                onPoint: (point) => WrappedMessage.PointedLap({ point }),
+              }),
+            ]
+          : id === "longestThread"
+            ? [
+                longestThreadSlide(h, {
+                  report,
+                  vp,
+                  m,
+                  locale,
+                  title: slideHeadline(m, id, report, locale),
+                  point: model.threadPoint,
+                  threadTitle: (threadId) => model.titles[threadId],
+                  onPoint: (point) => WrappedMessage.PointedThread({ point }),
+                }),
+              ]
+            : id === "title"
+              ? (() => {
+                  const title = titleSlide(m, report, locale);
+                  return [
+                    h.h2
+                      .class(
+                        "text-[clamp(40px,8vw,140px)] leading-none font-bold tracking-[-0.05em]",
+                      )
+                      .style({ color: look.accent })
+                      .children(title.name),
+                    h.p.class("mt-6 max-w-[32em] text-[clamp(18px,2vw,28px)]").children(title.line),
+                  ];
+                })()
+              : [
+                  h.h2
+                    .class(
+                      "max-w-[14em] text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em] text-balance",
+                    )
+                    .children(slideHeadline(m, id, report, locale)),
+                ];
   const hideTransport = id === "finale" && !finaleLayout(vp).bar;
   const curtain = model.curtain;
   return h.div
     .attr("data-wrapped", "story")
     .attr("lang", locale)
     .class("hz-root hg-root")
-    .onMount(InstallWrappedStyles({}))
+    .onMount(InstallStyles({ css: WRAPPED_CSS }))
     .children(
       h.div
         .class("hz-canvas")
@@ -919,7 +1395,7 @@ const storyView = (
             .key(`slide:${model.run}`)
             .class("hz-beat")
             .children(
-              id === "finale"
+              id === "finale" || id === "away" || id === "longestThread" || id === "workday"
                 ? body
                 : h.div
                     .class("absolute inset-x-[var(--hz-m)]")
@@ -991,5 +1467,10 @@ export const WrappedView = WrappedViewBase.pipe(
     ConnectRelayEnvironment.layer,
     RefreshRelayDiscovery.layer,
     RetryEnvironments.layer,
+    ReadThreadTitles.layer,
+    GetSessionGrants.layer,
+    LiveServerConfig.layer,
+    GetWrappedUsage.layer,
+    SaveUsageAccess.layer,
   ]),
 );

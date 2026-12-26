@@ -1,10 +1,14 @@
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { UsageSummary } from "@t3tools/contracts/usage";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as TestMediaQueries from "effect/ui/html/testing/TestMediaQueries";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -16,6 +20,13 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { MeasureWrappedCanvas } from "../src/components/WrappedView.ts";
+import {
+  PaintWrappedLaps,
+  PaintWrappedThread,
+  PointWrappedArt,
+} from "../src/components/wrapped/wrappedArt.ts";
+import { slidesOf } from "@t3tools/client-runtime/state/wrapped-slides";
+import { buildWrappedReport } from "@t3tools/shared/wrappedReport";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { AppRoute } from "../src/routes.ts";
 import { edited } from "../testkit/ComposerHost.ts";
@@ -26,7 +37,12 @@ import {
   OLD_SERVER_THREAD,
   SHORT_WRAPPED_HISTORY,
   TOO_OLD_TIMELINES,
+  WRAPPED_AWAY_HISTORY,
+  WRAPPED_AWAY_THREADS,
   WRAPPED_HISTORY,
+  WRAPPED_SPEND_HISTORY,
+  WRAPPED_USAGE_SCANNING,
+  WRAPPED_USAGE_SUMMARY,
 } from "../testkit/fixtures/Wrapped.ts";
 import { type PageStorage, storedLocally } from "../testkit/FakeBrowser.ts";
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
@@ -467,4 +483,249 @@ it.effect("a swipe moves between slides behind a curtain that wipes off", () =>
     yield* play.fire(canvas, "pointerup", touch(600));
     yield* play.expect(firstSlide).toExist();
   }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect(
+  "with reduced motion the story starts paused and moves without a curtain, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* TestMediaQueries.set("(prefers-reduced-motion: reduce)", true);
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Start"));
+      yield* play.expect(firstSlide).toExist();
+      yield* play.expect(button("Play")).toExist();
+      yield* TestClock.adjust("1 minute");
+      yield* play.expect(firstSlide).toExist();
+      yield* play.click(button("Next"));
+      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(curtain).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.merge(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }), TestMediaQueries.layer),
+      ),
+    ),
+);
+
+it.effect(
+  "on the hosted app with no machine yet, Connect all adds the account's machines and their years",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(button("Start")).toBeAbsent();
+      yield* play.click(button("Connect all"));
+      yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+      yield* play.expect(Locator.text("Studio", { exact: true })).toExist();
+      yield* play.expect(button("Connect all")).toBeAbsent();
+      yield* play.click(button("Start"));
+      yield* play.expect(heading(/^56 prompts since /)).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            hosted: true,
+            connectAccountId: "account-1",
+            saved: [
+              {
+                environmentId: EnvironmentId.make("build-box"),
+                label: "Build box",
+                via: "account",
+                wrapped: { history: WRAPPED_HISTORY },
+              },
+              {
+                environmentId: EnvironmentId.make("studio"),
+                label: "Studio",
+                via: "account",
+                wrapped: { history: { ...WRAPPED_HISTORY, threads: ["thread-studio"] } },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+/** A machine with $30 of Claude in T3 Code, whose usage scan finds `summary`. */
+const spendApp = (summary: UsageSummary, codexAccess?: "allowed") =>
+  Layer.mergeAll(
+    makePlayApp({
+      url: "/wrapped",
+      primary: {
+        wrapped: { history: WRAPPED_SPEND_HISTORY },
+        usage: { summary },
+        ...(codexAccess === undefined
+          ? {}
+          : {
+              serverConfig: {
+                settings: {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  providerInstances: {
+                    [ProviderInstanceId.make("codex")]: {
+                      driver: ProviderDriverKind.make("codex"),
+                      usageAccess: codexAccess,
+                    },
+                  },
+                },
+              },
+            }),
+      },
+    }),
+    TestGlobalEvents.layer,
+  );
+
+const usageQuestion = Locator.text("Show agent usage?", { exact: false });
+
+it.effect(
+  "Wrapped asks which agents' usage it may read, and the Machines slide counts every tool once allowed, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(usageQuestion).toExist();
+      yield* play.click(button("Allow"));
+      yield* play.expect(usageQuestion).toBeAbsent();
+      yield* play.click(button("Start"));
+      yield* play.expect(firstSlide).toExist();
+      yield* play.press("ArrowRight");
+      yield* play.expect(heading(/^You ran at least \$30 worth of agents in T3 Code\.$/)).toExist();
+      yield* play.press("ArrowRight");
+      yield* play.expect(heading("All your tools came to $60. 50% was in T3 Code.")).toExist();
+    }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SUMMARY))),
+);
+
+it.effect("an agent whose usage may not be read leaves the Machines slide at a lower bound", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(button("Don't allow"));
+    yield* play.expect(usageQuestion).toBeAbsent();
+    yield* play.click(button("Start"));
+    yield* play.press("ArrowRight");
+    yield* play.press("ArrowRight");
+    yield* play.expect(heading("Your tools came to at least $60.")).toExist();
+  }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SUMMARY))),
+);
+
+it.effect("Start waits up to 8 seconds for a first scan of every agent's usage, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Local · reading…", { exact: true })).toExist();
+    yield* play.expect(button("Reading your year…")).toBeDisabled();
+    yield* TestClock.adjust("7 seconds");
+    yield* play.expect(button("Start anyway")).toBeAbsent();
+    yield* TestClock.adjust("1 second");
+    yield* play.click(button("Start anyway"));
+    yield* play.expect(firstSlide).toExist();
+    yield* play.press("ArrowRight");
+    yield* play.expect(heading(/^You ran at least \$30 worth/)).toExist();
+    // Half a scan would make T3 Code's share look too large, so there is no Machines slide.
+    yield* play.press("ArrowRight");
+    yield* play.expect(heading("Regular")).toExist();
+  }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SCANNING, "allowed"))),
+);
+
+it.effect(
+  "a pointer on a thread in the away slide shows its title, read when the story started, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Start"));
+      yield* play.expect(heading(/^42 prompts since /)).toExist();
+      const report = buildWrappedReport(
+        [WRAPPED_AWAY_HISTORY],
+        new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      );
+      for (let index = 0; index < slidesOf(report).indexOf("away"); index += 1) {
+        yield* play.press("ArrowRight");
+      }
+      yield* play.expect(heading(/^Your agents did .+ hours of work without you\.$/)).toExist();
+      const pointed = Locator.attr("data-wrapped-pointed");
+      yield* play.mounted(PointWrappedArt, { share: 0.5, threadId: "thread-away" });
+      yield* play.expect(pointed).toHaveText("Fix the flaky test");
+      // Between the runs the pointer reads the moment, and how many agents worked then.
+      yield* play.mounted(PointWrappedArt, { share: 0.5, threadId: null });
+      yield* play.expect(pointed).toHaveText(/, 2 agents$/);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            primary: {
+              wrapped: { history: WRAPPED_AWAY_HISTORY },
+              shell: { threads: WRAPPED_AWAY_THREADS },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a pointer on the longest thread shows that day's prompts and the thread's title, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Start"));
+      yield* play.expect(heading(/^42 prompts since /)).toExist();
+      const report = buildWrappedReport(
+        [WRAPPED_AWAY_HISTORY],
+        new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      );
+      for (let index = 0; index < slidesOf(report).indexOf("longestThread"); index += 1) {
+        yield* play.press("ArrowRight");
+      }
+      yield* play.expect(heading(/^One thread\. /)).toExist();
+      yield* play.mounted(PaintWrappedThread, { day: 0, x: 120, y: 200, thick: 24, w: 900 });
+      const pointed = Locator.attr("data-wrapped-pointed");
+      yield* play.expect(pointed).toHaveText(/^\d+prompts? on .+Port the importer$/);
+      yield* play.mounted(PaintWrappedThread, null);
+      yield* play.expect(pointed).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            primary: {
+              wrapped: { history: WRAPPED_AWAY_HISTORY },
+              shell: { threads: WRAPPED_AWAY_THREADS },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect("a pointer on a thread in the workday clock shows its hours and title, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(button("Start"));
+    yield* play.expect(heading(/^42 prompts since /)).toExist();
+    const report = buildWrappedReport(
+      [WRAPPED_AWAY_HISTORY],
+      new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    );
+    for (let index = 0; index < slidesOf(report).indexOf("workday"); index += 1) {
+      yield* play.press("ArrowRight");
+    }
+    yield* play.expect(heading(/^Your agents worked .+ hours in one day\.$/)).toExist();
+    // The second longest thread's part of the first lap.
+    yield* play.mounted(PaintWrappedLaps, { thread: 1, lap: 0, from: 0.5, to: 0.9 });
+    yield* play
+      .expect(Locator.attr("data-wrapped-pointed"))
+      .toHaveText(/hours?Fix the flaky test$/);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/wrapped",
+          primary: {
+            wrapped: { history: WRAPPED_AWAY_HISTORY },
+            shell: { threads: WRAPPED_AWAY_THREADS },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );

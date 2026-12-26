@@ -12,6 +12,7 @@ import {
   deduplicateWrappedEnvironments,
   type EnvironmentWrappedStatus,
 } from "@t3tools/client-runtime/state/wrapped";
+import { wrappedTitledThreads } from "@t3tools/client-runtime/state/wrapped-away";
 import { ENDING } from "@t3tools/client-runtime/state/wrapped-slides";
 import { WRAPPED_MIN_PROMPTS, type WrappedReport } from "@t3tools/shared/wrappedReport";
 import { useNavigate } from "@tanstack/react-router";
@@ -221,13 +222,8 @@ function StartPage({
   const canStart = !isBusy && !isTooFew && live.report !== null;
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
   // The report has no titles, so nothing that is made from it can show one.
-  const nameThreads = ({ away, longestThread, workday }: WrappedReport) => {
-    const shown = [
-      ...(away?.spans ?? []),
-      ...(longestThread ? [longestThread] : []),
-      ...(workday?.threads ?? []),
-    ];
-    const threadIds = Array.from(new Set(shown.map(({ threadId }) => ThreadId.make(threadId))));
+  const nameThreads = (report: WrappedReport) => {
+    const threadIds = wrappedTitledThreads(report).map((threadId) => ThreadId.make(threadId));
     if (threadIds.length === 0) return;
     for (const { environmentId, status } of live.environments) {
       if (status !== "ready" && status !== "loading") continue;

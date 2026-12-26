@@ -1,6 +1,7 @@
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
+import * as DateTime from "effect/DateTime";
 
-import { clamp, type Vp } from "@t3tools/client-runtime/state/wrapped-stage";
+import { clamp, type Vp } from "./wrappedStage.ts";
 
 const DAY_MS = 86_400_000;
 const RISE_START = 160;
@@ -136,13 +137,13 @@ export function layCity(
 
   const depth = ({ x, y }: { readonly x: number; readonly y: number }) => x * weekY + y * dayY;
   const recordLot = lotOf(record.x, record.y);
-  const towers = days
-    .toSorted((a, b) => depth(a) - depth(b) || a.x - b.x)
+  const towers = [...days]
+    .sort((a, b) => depth(a) - depth(b) || a.x - b.x)
     .map(({ day, prompts, x, y }): Tower => {
       const isRecord = day === best.day;
       const lot = lotOf(x, y);
       const height = Math.round(Math.max(2, prompts * scale) * ratio) / ratio;
-      const weekday = new Date(day).getUTCDay();
+      const weekday = DateTime.getPartUtc(DateTime.makeUnsafe(day), "weekDay");
       return {
         day,
         prompts,
