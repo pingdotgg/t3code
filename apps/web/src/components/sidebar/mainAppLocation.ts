@@ -2,6 +2,7 @@ import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { getCommandPaletteOpener } from "../../commandPaletteStore";
 import { GUEST_PAGE_PATH } from "../../guestPage";
+import { focusFirstSettingsPageTitle } from "../settings/settingsPageTitle";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
@@ -35,14 +36,16 @@ export function isShellLessPage(pathname: string) {
 
 let mainAppHref: string | null = null;
 let settingsOrigin: { href: string; index: number } | null = null;
-let settingsOpener: HTMLElement | null = null;
+let settingsOpener: { element: HTMLElement; area: string | undefined } | null = null;
 
 /** Remembers the page the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   settingsOrigin = null;
+  settingsOpener = null;
   const record = () => {
     const { pathname, href } = router.state.location;
     if (isShellLessPage(pathname) || isSettingsPage(pathname)) return;
+    settingsOpener = null;
     // The importer opened from Settings leads back to Settings, not the other way around.
     if (/^\/welcome\/?$/.test(pathname)) return;
     const cleanHref = withoutAssistantCitationHash(href);
@@ -56,9 +59,16 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   const unsubscribeLoad = router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
     if (!isSettingsPage(toLocation.pathname)) return;
     if (fromLocation && isSettingsPage(fromLocation.pathname)) return;
-    settingsOpener =
-      getCommandPaletteOpener() ??
-      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    const element = getCommandPaletteOpener() ?? document.activeElement;
+    // The redirect to a first page loads again, after the opener has left the page.
+    if (element instanceof HTMLElement && element !== document.body) {
+      settingsOpener = {
+        element,
+        area: element.closest<HTMLElement>("[data-workspace-area]")?.dataset.workspaceArea,
+      };
+    }
+    // After a click this moves the focus without drawing a ring.
+    focusFirstSettingsPageTitle();
   });
   const unsubscribeResolved = router.subscribe("onResolved", record);
   return () => {
@@ -67,16 +77,32 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   };
 }
 
-/** Gives focus back to what opened Settings, else to its part of the window. */
-function restoreSettingsOpenerFocus() {
+/**
+ * Once Settings is left, gives focus back to what opened it, else to its part of the window.
+ * Outside the hook, where React Compiler would read `settingsOpener` only after it is cleared.
+ */
+function restoreSettingsOpenerFocus(router: AnyRouter) {
   const opener = settingsOpener;
-  settingsOpener = null;
-  if (!opener?.isConnected || opener === document.body) return requestWorkspaceContentFocus();
-  opener.focus({ preventScroll: true });
-  if (document.activeElement === opener) return;
-  const area = opener.closest<HTMLElement>("[data-workspace-area]")?.dataset.workspaceArea;
-  if (area) requestWorkspaceFocus({ area });
-  else requestWorkspaceContentFocus();
+  const unsubscribe = router.subscribe("onResolved", () => {
+    unsubscribe();
+    window.requestAnimationFrame(() => focusSettingsOpener(opener));
+  });
+}
+
+function focusSettingsOpener(opener: typeof settingsOpener) {
+  if (!opener?.area) return requestWorkspaceContentFocus();
+  const { element, area } = opener;
+  const label = element.getAttribute("aria-label");
+  // The sidebar's own Settings button gives way to Back there, and returns as a new element.
+  const target =
+    element.isConnected || !label
+      ? element
+      : document.querySelector<HTMLElement>(
+          `[data-workspace-area="${CSS.escape(area)}"] ${element.localName}[aria-label="${CSS.escape(label)}"]`,
+        );
+  target?.focus({ preventScroll: true });
+  if (target && document.activeElement === target) return;
+  requestWorkspaceFocus({ area });
 }
 
 export function useNavigateToMainApp() {
@@ -86,12 +112,7 @@ export function useNavigateToMainApp() {
     const { pathname, state } = router.state.location;
     if (!isSettingsPage(pathname)) return navigate({ href: mainAppHref ?? "/" });
     // After a click this would draw a focus ring nobody asked for.
-    if (fromKeyboard) {
-      const unsubscribe = router.subscribe("onResolved", () => {
-        unsubscribe();
-        window.requestAnimationFrame(restoreSettingsOpenerFocus);
-      });
-    }
+    if (fromKeyboard) restoreSettingsOpenerFocus(router);
     // Settings can open from another utility page and push several detail entries.
     if (settingsOrigin && settingsOrigin.index >= 0 && settingsOrigin.index < state.__TSR_index) {
       return router.history.go(settingsOrigin.index - state.__TSR_index);

@@ -112,7 +112,7 @@ export function MachineTextGenerators() {
       environmentLabel={label}
       providers={providers.get(shown.environmentId) ?? EMPTY_SERVER_PROVIDERS}
       readOnly={!manageableIds.has(shown.environmentId)}
-      canPickDefaults={settingsWritableIds.has(shown.environmentId)}
+      canWriteSettings={settingsWritableIds.has(shown.environmentId)}
       machine={
         machines.length > 1 ? (
           <Select value={shown.environmentId} onValueChange={setPicked}>
@@ -141,15 +141,15 @@ function TextGeneratorsSettings({
   environmentLabel,
   providers,
   readOnly,
-  canPickDefaults,
+  canWriteSettings,
   machine,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly readOnly: boolean;
-  /** Whether this connection may switch the machine's text tasks to a generator. */
-  readonly canPickDefaults: boolean;
+  /** Reading a service's models needs this, and adding or editing a generator does that first. */
+  readonly canWriteSettings: boolean;
   readonly machine: ReactNode;
 }) {
   const setting = useSearchableSetting();
@@ -160,6 +160,7 @@ function TextGeneratorsSettings({
   const saveSettings = useSaveEnvironmentSettings(environmentId);
   const acceptsUpdates =
     useServerConfigs().get(environmentId)?.environment.capabilities.textGeneratorUpdates === true;
+  const canEdit = !readOnly && canWriteSettings;
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<{
     readonly id: ProviderInstanceId;
@@ -178,7 +179,7 @@ function TextGeneratorsSettings({
         headerAction={
           <div className="flex items-center gap-2">
             {machine}
-            {!readOnly ? (
+            {canEdit ? (
               <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
                 <PlusIcon aria-hidden />
                 <T>Add generator</T>
@@ -211,7 +212,7 @@ function TextGeneratorsSettings({
               enabled={config.enabled}
               readOnly={readOnly}
               menuItems={
-                config.enabled ? (
+                config.enabled && canWriteSettings ? (
                   <MenuItem onClick={() => setViewing({ id, config })}>
                     <T>Show models</T>
                   </MenuItem>
@@ -223,17 +224,16 @@ function TextGeneratorsSettings({
                   textGenerators: { [id]: acceptsUpdates ? { update: next } : next },
                 });
               }}
-              onEdit={() => setEditing({ id, config })}
+              onEdit={canEdit ? () => setEditing({ id, config }) : undefined}
               onRemove={() => setRemoving({ id, name })}
             />
           );
         })}
       </SettingsSection>
-      {editing !== null && !readOnly ? (
+      {editing !== null && canEdit ? (
         <TextGeneratorWizard
           environmentId={environmentId}
           environmentLabel={environmentLabel}
-          canPickDefaults={canPickDefaults}
           editing={editing}
           generators={settings.textGenerators}
           providers={providers}
@@ -295,7 +295,6 @@ const TASKS = [
 function TextGeneratorWizard({
   environmentId,
   environmentLabel,
-  canPickDefaults,
   editing,
   generators,
   providers,
@@ -305,7 +304,6 @@ function TextGeneratorWizard({
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
-  readonly canPickDefaults: boolean;
   readonly editing: Editing;
   readonly generators: Readonly<Record<ProviderInstanceId, TextGeneratorConfig>>;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -393,7 +391,7 @@ function TextGeneratorWizard({
     const saved = await onSave(id, savedId === null ? config.value : { update: config.value });
     setChecking(false);
     if (!saved) return;
-    if (!config.value.enabled || !canPickDefaults) {
+    if (!config.value.enabled) {
       // Pickers leave out a generator that is off, so there is nothing to switch to it.
       onClose();
       toastManager.add({ type: "success", title: gt`Saved ${{ name }}` });
@@ -420,7 +418,7 @@ function TextGeneratorWizard({
           }
           description={gt`Your API key is stored on this environment.`}
         >
-          {existing?.enabled === false || !canPickDefaults ? null : (
+          {existing?.enabled === false ? null : (
             <WizardSteps
               steps={STEPS.map((step) => messages(step))}
               currentStep={step}
@@ -609,7 +607,7 @@ function TextGeneratorWizard({
                   ? gt`Connecting`
                   : existing === null
                     ? gt`Connect`
-                    : existing.enabled && canPickDefaults
+                    : existing.enabled
                       ? gt`Save and continue`
                       : gt`Save`}
               </Button>

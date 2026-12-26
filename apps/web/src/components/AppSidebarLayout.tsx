@@ -46,7 +46,6 @@ import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isSettingsPage } from "./sidebar/mainAppLocation";
-import { focusFirstSettingsPageTitle } from "./settings/settingsPageTitle";
 import { SettingsSidebarTakeover } from "./settings/SettingsSidebarNav";
 import {
   readSettingsLayout,
@@ -327,7 +326,6 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
     registerPullRequestsEscapeCommand(router),
     registerMenuAction("open-settings", () => {
       if (/^\/settings(\/|$)/.test(router.state.location.pathname)) return;
-      focusFirstSettingsPageTitle();
       void router.navigate({ to: "/settings" });
     }),
   ];

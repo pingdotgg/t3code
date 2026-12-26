@@ -56,7 +56,8 @@ export function SettingsItemRow({
   readonly readOnly: boolean;
   readonly menuItems?: ReactNode;
   readonly onEnabledChange: (enabled: boolean) => void;
-  readonly onEdit: () => void;
+  /** Left out when this connection can remove the item or turn it off, but not change it. */
+  readonly onEdit: (() => void) | undefined;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
@@ -85,11 +86,13 @@ export function SettingsItemRow({
       menu={
         readOnly || managedReason !== undefined ? undefined : (
           <>
-            <MenuItem onClick={onEdit}>
-              <T>Edit</T>
-            </MenuItem>
+            {onEdit ? (
+              <MenuItem onClick={onEdit}>
+                <T>Edit</T>
+              </MenuItem>
+            ) : null}
             {menuItems}
-            <MenuSeparator />
+            {onEdit || menuItems ? <MenuSeparator /> : null}
             <MenuItem variant="destructive" onClick={onRemove}>
               <T>Remove</T>
             </MenuItem>

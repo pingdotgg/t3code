@@ -23,3 +23,11 @@ export function settingsPageTitleRef(node: HTMLElement | null) {
   arriving = null;
   node.focus({ preventScroll: true });
 }
+
+/** An opened item has its own title in place of the page's. */
+export function focusSettingsDetailTitle() {
+  arriving = null;
+  document
+    .querySelector<HTMLElement>("[data-settings-detail-title]")
+    ?.focus({ preventScroll: true });
+}

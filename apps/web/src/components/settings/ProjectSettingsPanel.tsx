@@ -401,7 +401,14 @@ function ProjectDetail({
     <>
       <SettingsPageContainer>
         <div className="space-y-4">
-          <header id="project-overview" className="flex min-h-8 items-start gap-4">
+          <header
+            id="project-overview"
+            role="group"
+            aria-label={group.displayName}
+            tabIndex={-1}
+            data-settings-detail-title=""
+            className="flex min-h-8 items-start gap-4 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
             <Menu>
               <SharedTooltipTrigger
                 render={

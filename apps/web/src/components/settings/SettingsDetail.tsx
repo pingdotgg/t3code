@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffectEvent, useLayoutEffect, useRef } from "react";
 
+import { focusSettingsDetailTitle } from "./settingsPageTitle";
+
 export interface SettingsDetail {
   readonly label: string;
   /** What `onBack` leads to, when that is not the page's list. */
@@ -27,6 +29,15 @@ export function useSettingsDetail(label: string | null, onBack: () => void, pare
     setDetail({ label, parentLabel, onBack: () => goBack() });
     return () => setDetail(null);
   }, [label, parentLabel, setDetail]);
+  const open = label !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the row that opened the item left the page with the focus, so its title takes it
+  useLayoutEffect(() => {
+    if (!open) return;
+    // Back from an item inside this one, the focus is already on that item's row.
+    if (document.activeElement?.closest('[data-workspace-area="settings"]')) return;
+    focusSettingsDetailTitle();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- an item opened inside this one changes only the parent
+  }, [open, parentLabel]);
 }
 
 /**

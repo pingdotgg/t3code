@@ -2,6 +2,20 @@ import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
+/** An opened item's name, which takes the focus as the item opens. */
+export function SettingsDetailTitle({ children }: { readonly children: string }) {
+  return (
+    <h1
+      dir="auto"
+      tabIndex={-1}
+      data-settings-detail-title=""
+      className="-mx-1 w-fit min-w-0 max-w-full rounded-sm px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset text-xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere] @lg/settings-page:text-2xl"
+    >
+      {children}
+    </h1>
+  );
+}
+
 /** The head of an opened item. It takes the place of the page head, at the same size. */
 export function SettingsDetailHead({
   id,
@@ -32,16 +46,7 @@ export function SettingsDetailHead({
     >
       <div className="flex size-14 shrink-0 items-center justify-center [&>svg]:size-7">{icon}</div>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        {typeof name === "string" ? (
-          <h1
-            dir="auto"
-            className="text-xl [overflow-wrap:anywhere] @lg/settings-page:text-2xl font-semibold tracking-tight text-foreground"
-          >
-            {name}
-          </h1>
-        ) : (
-          name
-        )}
+        {typeof name === "string" ? <SettingsDetailTitle>{name}</SettingsDetailTitle> : name}
         {detail ? (
           <div className="flex min-h-6 min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             {detail}

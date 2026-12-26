@@ -87,7 +87,11 @@ import type { ProviderMenuAction } from "./ProviderSetupSection";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SaveMark, useSaveFeedback } from "./SaveFeedback";
 import type { SecretSource } from "./SecretSourceInput";
-import { SETTINGS_DETAIL_ICON_CLASS_NAME, SettingsDetailHead } from "./SettingsDetailHead";
+import {
+  SETTINGS_DETAIL_ICON_CLASS_NAME,
+  SettingsDetailHead,
+  SettingsDetailTitle,
+} from "./SettingsDetailHead";
 import { SettingsNote } from "./SettingsNote";
 import { SettingsStatusDot } from "./SettingsStatusDot";
 import { useEnvironments } from "../../state/environments";
@@ -412,12 +416,7 @@ export function ProviderInstanceDetail({
           name={
             headBadges.length > 0 ? (
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                <h1
-                  dir="auto"
-                  className="min-w-0 text-xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere] @lg/settings-page:text-2xl"
-                >
-                  {name}
-                </h1>
+                <SettingsDetailTitle>{name}</SettingsDetailTitle>
                 {headBadges.map((label) => (
                   <Badge key={label} variant="secondary" size="sm">
                     {label}
