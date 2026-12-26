@@ -120,6 +120,7 @@ it("providers: typed credentials, callback URLs and variable values are cleared 
     updating: [],
     updatingAll: false,
     actionsOpen: null,
+    saveMarks: {},
     error: null,
     notice: null,
     auth: {},

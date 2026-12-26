@@ -31,6 +31,7 @@ import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type SecretReference } from "@t3tools/contracts/secretReference";
 import { type ServerConfig, type ServerProvider } from "@t3tools/contracts/server";
 import {
+  Check,
   CircleArrowUp,
   Copy,
   Download,
@@ -116,6 +117,7 @@ import {
   ProvidersSettingsModel,
   type ProvidersSettingsMessage as ProvidersMessage,
   ManualRefreshStamp,
+  type SaveMarkState,
 } from "./AgentsProvidersState.ts";
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
@@ -671,6 +673,64 @@ const mutate = (mutation: ProviderInstanceMutation) =>
 
 const upsert = (row: AgentsProviderRow, instance: ProviderInstanceConfig) =>
   mutate({ operation: "upsert", instanceId: row.instanceId, instance });
+
+type SaveField = "name" | "usage";
+const saveMarkKey = (instanceId: ProviderInstanceId, field: SaveField) => `${instanceId}:${field}`;
+const SAVED_MARK_LIFETIME = "2 seconds";
+
+/** A save whose outcome shows next to its field's title, as apps/web's useSaveFeedback. */
+const trackedSave = (
+  model: ProvidersSettingsModel,
+  row: AgentsProviderRow,
+  instance: ProviderInstanceConfig,
+  field: SaveField,
+) => {
+  const key = saveMarkKey(row.instanceId, field);
+  const attempt = (model.saveMarks[key]?.attempt ?? 0) + 1;
+  return {
+    saveMarks: { ...model.saveMarks, [key]: { status: "saving" as const, attempt } },
+    command: MutateProviderInstance.make({
+      mutation: { operation: "upsert", instanceId: row.instanceId, instance },
+    }).pipe(agentsResult((error) => Msg.CompletedFieldSave({ key, attempt, error }))),
+  };
+};
+
+/** apps/web's SaveMark: the save's outcome right after the title, taking no space. */
+const SaveMark = (h: H, m: M, mark: SaveMarkState | undefined) => {
+  const status = mark?.status ?? "idle";
+  return h.span.class("relative inline-block h-5 w-0 align-top font-normal").children(
+    h.span
+      .attr("role", "status")
+      .class("sr-only")
+      .children(
+        status === "saved" ? m(msg("Saved")) : status === "failed" ? m(msg("Not saved")) : null,
+      ),
+    h.span
+      .class(
+        "absolute inset-y-0 start-2 inline-flex items-center gap-1.5 whitespace-nowrap text-xs",
+      )
+      .children(
+        status === "failed"
+          ? h.span
+              .attr("aria-hidden", "true")
+              .class("text-destructive")
+              .children(m(msg("Not saved")))
+          : status === "saving"
+            ? // Most saves finish before this appears.
+              h.span
+                .attr("aria-hidden", "true")
+                .class("text-muted-foreground transition-opacity delay-400 starting:opacity-0")
+                .children(m(msg("Saving…")))
+            : h.span
+                .attr("aria-hidden", "true")
+                .class(
+                  "inline-flex items-center gap-1 text-muted-foreground transition-opacity duration-200",
+                  status === "saved" ? "" : "invisible opacity-0 transition-[opacity,visibility]",
+                )
+                .children(LucideIcon(h, Check, { size: 12 }), m(msg("Saved"))),
+      ),
+  );
+};
 
 const saveSettings = (patch: Parameters<typeof SaveServerSettings.make>[0]["patch"]) =>
   SaveServerSettings.make({ patch }).pipe(
@@ -1340,7 +1400,10 @@ const Editor = (
   ].filter((entry) => entry !== null);
   const usageRow = readsUsage(row.driver)
     ? Settings.Row(h, {
-        title: m(msg("Show in Usage")),
+        title: h.span.children(
+          m(msg("Show in Usage")),
+          SaveMark(h, m, model.saveMarks[saveMarkKey(row.instanceId, "usage")]),
+        ),
         description: usageAccessReadsText(row.driver, m),
         control: Switch(h, {
           checked: row.instance.usageAccess === "allowed",
@@ -1428,7 +1491,10 @@ const Editor = (
       title: m(msg("Appearance")),
       children: [
         Settings.Row(h, {
-          title: m(msg("Display name")),
+          title: h.span.children(
+            m(msg("Display name")),
+            SaveMark(h, m, model.saveMarks[saveMarkKey(row.instanceId, "name")]),
+          ),
           description: m(msg("Shown in the model picker and in threads.")),
           controls: [
             h.div.class("flex w-full min-w-0 items-center justify-end gap-2 sm:w-auto").children(
@@ -1493,6 +1559,7 @@ export const restoreProvidersSettings = (
   updating: [],
   updatingAll: false,
   actionsOpen: null,
+  saveMarks: {},
 });
 
 const ProvidersSettingsDefinition = Html.component({
@@ -1584,6 +1651,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     updating: [],
     updatingAll: false,
     actionsOpen: null,
+    saveMarks: {},
     error: null,
     notice: null,
     auth: {},
@@ -1654,12 +1722,20 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
               }),
             ),
           ),
-    CompletedRefresh: ($, { error, stamp }) =>
-      $.evolve({
-        refreshing: false,
-        error,
-        manualRefresh: (current) => stamp ?? current,
-      }),
+    CompletedRefresh: ($, { error, stamp }) => {
+      const next = $.evolve({ refreshing: false, manualRefresh: (current) => stamp ?? current });
+      return error === null
+        ? next
+        : next.send(
+            Toast.Owner,
+            Toast.add({
+              id: "providers-refresh-failed",
+              variant: "error",
+              title: messagesFor($.reads.i18n.locale)(msg("Could not refresh providers")),
+              description: error,
+            }),
+          );
+    },
     PressedUpdate: ($, { instanceId, driver, targetVersion }) =>
       $.model.updating.includes(instanceId)
         ? $.model
@@ -1730,19 +1806,27 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       );
     },
     ChangedDisplayName: ($, { instanceId, value }) =>
-      withRow($, instanceId, (row) =>
-        (row.instance.displayName ?? "") !== value.trim()
-          ? $.run(upsert(row, withDisplayName(row.instance, value)))
-          : $.model,
-      ),
+      withRow($, instanceId, (row) => {
+        if ((row.instance.displayName ?? "") === value.trim()) return $.model;
+        const save = trackedSave($.model, row, withDisplayName(row.instance, value), "name");
+        return $.evolve({ saveMarks: save.saveMarks }).run(save.command);
+      }),
     ChangedAccentColor: ($, { instanceId, value }) =>
-      withRow($, instanceId, (row) => $.run(upsert(row, withAccentColor(row.instance, value)))),
+      withRow($, instanceId, (row) => {
+        const save = trackedSave($.model, row, withAccentColor(row.instance, value), "name");
+        return $.evolve({ saveMarks: save.saveMarks }).run(save.command);
+      }),
     PressedClearAccentColor: ($, { instanceId }) =>
-      withRow($, instanceId, (row) => $.run(upsert(row, withAccentColor(row.instance, undefined)))),
+      withRow($, instanceId, (row) => {
+        const save = trackedSave($.model, row, withAccentColor(row.instance, undefined), "name");
+        return $.evolve({ saveMarks: save.saveMarks }).run(save.command);
+      }),
     ToggledUsageAccess: ($, { instanceId, allowed }) =>
-      withRow($, instanceId, (row) =>
-        $.run(upsert(row, { ...row.instance, usageAccess: allowed ? "allowed" : "denied" })),
-      ),
+      withRow($, instanceId, (row) => {
+        const usageAccess = allowed ? "allowed" : "denied";
+        const save = trackedSave($.model, row, { ...row.instance, usageAccess }, "usage");
+        return $.evolve({ saveMarks: save.saveMarks }).run(save.command);
+      }),
     ChangedRuntimeField: ($, { instanceId, key, value }) =>
       withRow($, instanceId, (row) => {
         const field = runtimeFields(row.definition, row.instance.config).find(
@@ -1940,6 +2024,18 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       });
     },
     CompletedMutation: ($, { error }) => $.evolve({ error }),
+    CompletedFieldSave: ($, { key, attempt, error }) =>
+      $.evolve({
+        error,
+        saveMarks: (marks) =>
+          marks[key]?.attempt === attempt
+            ? { ...marks, [key]: { status: error === null ? "saved" : "failed", attempt } }
+            : marks,
+      }),
+    ExpiredSaveMark: ($, { key, attempt }) =>
+      $.model.saveMarks[key]?.attempt === attempt && $.model.saveMarks[key]?.status === "saved"
+        ? $.evolve({ saveMarks: (marks) => EffectRecord.remove(marks, key) })
+        : $.model,
     PressedDelete: ($, { instanceId }) =>
       $.evolve({ actionsOpen: null, removal: { instanceId, kind: "delete" } }),
     PressedReset: ($, { instanceId }) =>
@@ -1953,7 +2049,15 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         removal: null,
         selectedInstanceId: (selected) =>
           removal.kind === "delete" && selected === removal.instanceId ? null : selected,
-      }).run(mutate({ operation: "remove", instanceId: removal.instanceId }));
+      }).run(
+        MutateProviderInstance.make({
+          mutation: { operation: "remove", instanceId: removal.instanceId },
+        }).pipe(
+          agentsResult((error) =>
+            Msg.CompletedRemoval({ name: row?.displayName ?? "", kind: removal.kind, error }),
+          ),
+        ),
+      );
       const agentId = configValue(row?.instance.config, "agentId");
       // Let the server decide whether another instance still uses the managed binary.
       return removal.kind === "delete" &&
@@ -1967,11 +2071,37 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           )
         : step;
     },
+    CompletedRemoval: ($, { name, kind, error }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add(
+          error === null
+            ? {
+                id: "provider-removed",
+                variant: "success",
+                title:
+                  kind === "delete"
+                    ? m(msg`Removed ${{ provider: name }}`)
+                    : m(msg`${{ provider: name }} reset to its defaults`),
+              }
+            : {
+                id: "provider-removal-failed",
+                variant: "error",
+                title:
+                  kind === "delete"
+                    ? m(msg("Could not remove provider"))
+                    : m(msg("Could not reset provider")),
+                description: error,
+              },
+        ),
+      );
+    },
     CompletedUninstallAcp: ($, { error }) =>
       error === null
         ? $.model
         : $.evolve({
-            error: `${messagesFor($.reads.i18n.locale)(msg("Provider deleted, but managed files remain"))}. ${error}`,
+            error: `${messagesFor($.reads.i18n.locale)(msg("Provider removed, but its installed files remain"))}. ${error}`,
           }),
     ToggledModelHidden: ($, { instanceId, model, hidden }) =>
       $.run(
@@ -2552,6 +2682,19 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     Ticked: ($, { nowMs }) => $.evolve({ nowMs }),
   },
   subscriptions: ({ model, queries }) => [
+    ...EffectRecord.collect(model.saveMarks, (key, mark) =>
+      mark.status === "saved"
+        ? Subscription.make(
+            `provider-save-mark:${key}:${mark.attempt}`,
+            Stream.fromEffect(
+              Effect.as(
+                Effect.sleep(SAVED_MARK_LIFETIME),
+                Msg.ExpiredSaveMark({ key, attempt: mark.attempt }),
+              ),
+            ),
+          )
+        : null,
+    ),
     (() => {
       const environment = environmentOf(queries);
       const checkedAt =

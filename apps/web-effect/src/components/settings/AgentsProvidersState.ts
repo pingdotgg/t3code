@@ -46,6 +46,14 @@ const AddDraft = Schema.Struct({
 export const SecretTarget = Schema.Literals(["config", "environment"]);
 export const ProjectOverrideValue = Schema.Literals(["inherit", "on", "off"]);
 
+/** apps/web's SaveFeedback: a field's latest save, shown next to its title. */
+export const SaveMarkState = Schema.Struct({
+  status: Schema.Literals(["saving", "saved", "failed"]),
+  /** Only the latest save of a field moves its mark. */
+  attempt: Schema.Number,
+});
+export type SaveMarkState = typeof SaveMarkState.Type;
+
 export const ManualRefreshStamp = Schema.Struct({
   refreshedAt: Schema.String,
   serverCheckedAt: Schema.NullOr(Schema.String),
@@ -57,6 +65,8 @@ export const ProvidersSettingsModel = Schema.Struct({
   updating: Schema.Array(ProviderInstanceId),
   /** "Update all" is running across the connected machines. */
   updatingAll: Schema.Boolean,
+  /** Fields' latest saves, by `${instanceId}:${field}`. */
+  saveMarks: Schema.Record(Schema.String, SaveMarkState),
   /** The provider whose More actions menu is open. */
   actionsOpen: Schema.NullOr(ProviderInstanceId),
   error: Schema.NullOr(Schema.String),
@@ -204,10 +214,17 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedSaveNewVariable: {},
   PressedCancelNewVariable: {},
   CompletedMutation: NullableError,
+  CompletedFieldSave: { key: Schema.String, attempt: Schema.Number, ...NullableError },
+  ExpiredSaveMark: { key: Schema.String, attempt: Schema.Number },
   PressedDelete: Instance,
   PressedReset: Instance,
   PressedConfirmRemoval: {},
   PressedCancelRemoval: {},
+  CompletedRemoval: {
+    name: Schema.String,
+    kind: Schema.Literals(["delete", "reset"]),
+    ...NullableError,
+  },
   CompletedUninstallAcp: NullableError,
   ToggledModelHidden: { ...Instance, model: Schema.String, hidden: Schema.Boolean },
   PressedSetAllModelsHidden: { ...Instance, hidden: Schema.Boolean },

@@ -8,6 +8,7 @@ import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -73,6 +74,7 @@ it.effect(
       yield* play.click(HtmlLocator.role("menuitem", { name: "Remove provider" }));
       yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
       yield* play.expect(providerRow("Work")).toHaveCount(0);
+      yield* play.expect(Locator.text("Removed Work")).toExist();
     }).pipe(Effect.provide(providersApp("/settings/providers"))),
 );
 
@@ -121,6 +123,29 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "renaming a provider says Saving… while the write is out, then Saved for two seconds, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const settings = (yield* PlayServers).primary.settings;
+      const appearance = HtmlLocator.role("region", { name: "Appearance" });
+      const mark = (text: string) => Locator.inside(appearance, Locator.text(text));
+      const status = Locator.inside(appearance, HtmlLocator.role("status"));
+      yield* play.expect(providerRow("Codex")).toExist();
+      settings.holdWrites();
+      yield* play.change(Locator.inside(appearance, HtmlLocator.label("Display name")), "Work");
+      yield* play.expect(mark("Saving…")).toExist();
+      yield* play.expect(status).toHaveText("");
+      yield* settings.releaseWrite;
+      yield* play.expect(status).toHaveText("Saved");
+      yield* play.expect(providerRow("Work")).toExist();
+      yield* TestClock.adjust("2 seconds");
+      yield* play.expect(status).toHaveText("");
+      yield* play.expect(mark("Saving…")).toHaveCount(0);
+    }).pipe(Effect.provide(providersApp("/settings/providers"))),
 );
 
 it.effect(
@@ -216,10 +241,10 @@ it.effect(
         "GPT Experimental",
       );
       yield* play.click(HtmlLocator.role("button", { name: "Custom option" }));
-      yield* play.click(Locator.text("Save", { exact: false }));
+      yield* play.click(HtmlLocator.role("button", { name: "Save" }));
       yield* play.expect(Locator.text("Option 1 needs an id.", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Remove option 1" }));
-      yield* play.click(Locator.text("Save", { exact: false }));
+      yield* play.click(HtmlLocator.role("button", { name: "Save" }));
       yield* play.expect(Locator.text("GPT Experimental", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Add GPT-5 to favorites" }));
       yield* play
