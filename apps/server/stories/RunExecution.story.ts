@@ -754,6 +754,19 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
+  it.effect("[#66172] a completed turn stays completed when its last write fails once", () => {
+    const t1 = Thread.ref("failed-terminal-write");
+    return story(
+      Story.runningTurn(t1, "work"),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+      Story.failWrites(false),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["completed"]),
+      Story.projection(t1, (p) => assert.deepEqual(errorText(p), [])),
+    );
+  });
+
   it.effect(
     "[#65778] a native child that outlived its root still settles after one failed write",
     () => {
