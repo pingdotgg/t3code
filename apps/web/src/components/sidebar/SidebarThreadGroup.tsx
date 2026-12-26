@@ -245,6 +245,8 @@ export function useSidebarOutlines(input: {
 
 export function SidebarThreadGroup(props: {
   outline: Outline;
+  /** The panel the heading sits in, when Pinned threads or Threads is one. */
+  navigationParent?: string | undefined;
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
@@ -386,7 +388,7 @@ export function SidebarThreadGroup(props: {
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
+          section === "active" || section === "pinned" ? props.navigationParent : `shelf:${section}`
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
