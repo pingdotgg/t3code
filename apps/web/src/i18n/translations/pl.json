@@ -4099,6 +4099,7 @@
   "9eb2dbf6073def42": "Zapisz",
   "bff2cac3aec08574": "Pobieranie…",
   "e0f68c2e11d6a0a1": "Ponowne uruchamianie…",
+  "daaad8c4c396c227": "Sparuj tego klienta ponownie z uprawnieniem do aktualizacji tego serwera.",
   "b9a9dfcbe4b1749e": [["serverLabel"], " niezaktualizowany"],
   "ec8df24926ead85a": ["Aktualizacja ", ["serverLabel"], " nie powiodła się"],
   "29a18fcd5f9d57b0": [["serverLabel"], " zaktualizowany"],

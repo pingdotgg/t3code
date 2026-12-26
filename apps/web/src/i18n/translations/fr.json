@@ -3631,6 +3631,7 @@
   "9eb2dbf6073def42": "Enregistrer",
   "bff2cac3aec08574": "Téléchargement…",
   "e0f68c2e11d6a0a1": "Redémarrage…",
+  "daaad8c4c396c227": "Appairez à nouveau ce client avec l’autorisation de mettre à jour ce serveur.",
   "b9a9dfcbe4b1749e": [["serverLabel"], " non mis à jour"],
   "ec8df24926ead85a": ["Échec de la mise à jour de ", ["serverLabel"]],
   "29a18fcd5f9d57b0": [["serverLabel"], " mis à jour"],

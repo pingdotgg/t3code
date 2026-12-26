@@ -3773,6 +3773,7 @@
   "9eb2dbf6073def42": "Speichern",
   "bff2cac3aec08574": "Wird heruntergeladen…",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
+  "daaad8c4c396c227": "Kopple diesen Client erneut mit der Berechtigung, diesen Server zu aktualisieren.",
   "b9a9dfcbe4b1749e": [["serverLabel"], " nicht aktualisiert"],
   "ec8df24926ead85a": ["Update von ", ["serverLabel"], " fehlgeschlagen"],
   "29a18fcd5f9d57b0": [["serverLabel"], " aktualisiert"],

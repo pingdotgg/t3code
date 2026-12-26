@@ -2953,6 +2953,7 @@
   "9eb2dbf6073def42": "저장",
   "bff2cac3aec08574": "다운로드하는 중…",
   "e0f68c2e11d6a0a1": "다시 시작하는 중…",
+  "daaad8c4c396c227": "이 서버 업데이트 권한으로 이 클라이언트를 다시 페어링하세요.",
   "b9a9dfcbe4b1749e": [["serverLabel"], " 업데이트되지 않음"],
   "ec8df24926ead85a": [["serverLabel"], " 업데이트 실패"],
   "29a18fcd5f9d57b0": [["serverLabel"], " 업데이트됨"],

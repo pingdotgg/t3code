@@ -3123,6 +3123,7 @@
   "9eb2dbf6073def42": "Save",
   "bff2cac3aec08574": "Downloading…",
   "e0f68c2e11d6a0a1": "Restarting…",
+  "daaad8c4c396c227": "Pair this client again with permission to update this server.",
   "b9a9dfcbe4b1749e": [["serverLabel"], " not updated"],
   "ec8df24926ead85a": [["serverLabel"], " update failed"],
   "29a18fcd5f9d57b0": [["serverLabel"], " updated"],

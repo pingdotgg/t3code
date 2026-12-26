@@ -3375,6 +3375,7 @@
   "9eb2dbf6073def42": "Spara",
   "bff2cac3aec08574": "Laddar ned…",
   "e0f68c2e11d6a0a1": "Startar om…",
+  "daaad8c4c396c227": "Parkoppla den här klienten igen med behörighet att uppdatera den här servern.",
   "b9a9dfcbe4b1749e": [["serverLabel"], " uppdaterades inte"],
   "ec8df24926ead85a": ["Uppdateringen av ", ["serverLabel"], " misslyckades"],
   "29a18fcd5f9d57b0": [["serverLabel"], " uppdaterad"],

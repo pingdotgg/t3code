@@ -29,14 +29,14 @@ vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
     isCopied: false,
   })) as never,
 }));
-vi.mock(import("~/state/session"), async (original) => {
+vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
   const actual = await original();
   return {
     ...actual,
-    environmentSession: {
-      ...actual.environmentSession,
-      sessionStateAtom: (() => testState.sessionAtom) as never,
-    },
+    createEnvironmentSessionAtoms: ((runtime: never) => ({
+      ...actual.createEnvironmentSessionAtoms(runtime),
+      sessionStateAtom: () => testState.sessionAtom,
+    })) as never,
   };
 });
 vi.mock(import("~/state/entities"), async (original) => ({
@@ -160,8 +160,8 @@ describe("ServerUpdateAction", () => {
       testState.updateServer.mockResolvedValue(success());
 
       await using screen = await renderAction();
-      expect(button(screen, "Update")!.disabled).toBe(!allowed);
-      await click(screen, "Update");
+      if (allowed) await click(screen, "Update");
+      else expect(screen.container.textContent).toMatch(/^Pair this client again/);
 
       expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
     },

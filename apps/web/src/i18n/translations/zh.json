@@ -2750,6 +2750,7 @@
   "9eb2dbf6073def42": "保存",
   "bff2cac3aec08574": "正在下载…",
   "e0f68c2e11d6a0a1": "正在重启…",
+  "daaad8c4c396c227": "请重新配对此客户端，并授予更新此服务器的权限。",
   "b9a9dfcbe4b1749e": [["serverLabel"], " 未更新"],
   "ec8df24926ead85a": [["serverLabel"], " 更新失败"],
   "29a18fcd5f9d57b0": [["serverLabel"], " 已更新"],

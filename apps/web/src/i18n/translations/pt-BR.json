@@ -3569,6 +3569,7 @@
   "9eb2dbf6073def42": "Salvar",
   "bff2cac3aec08574": "Baixando…",
   "e0f68c2e11d6a0a1": "Reiniciando…",
+  "daaad8c4c396c227": "Pareie este cliente novamente com permissão para atualizar este servidor.",
   "b9a9dfcbe4b1749e": [["serverLabel"], " não atualizado"],
   "ec8df24926ead85a": ["Falha ao atualizar ", ["serverLabel"]],
   "29a18fcd5f9d57b0": [["serverLabel"], " atualizado"],
