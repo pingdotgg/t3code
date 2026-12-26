@@ -255,7 +255,7 @@ export async function rewindToMessage(input: {
     if (unrestored.length > 0) {
       toastManager.add({
         type: "warning",
-        title: m(msg("Some files were not reverted")),
+        title: m(msg("Some repositories were not rewound")),
         description: m(
           msg`${plural(
             { count: unrestored.length },
