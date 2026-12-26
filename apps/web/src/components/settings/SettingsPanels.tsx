@@ -603,6 +603,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
       ? [gt`Follow-up behavior`]
       : []),
+    ...(settings.scrollToBottomOnSend !== DEFAULT_UNIFIED_SETTINGS.scrollToBottomOnSend
+      ? [gt`Scroll to bottom on send`]
+      : []),
     ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
       ? [gt`Open subagents and side chats in`]
       : []),
@@ -749,6 +752,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
+      scrollToBottomOnSend: DEFAULT_UNIFIED_SETTINGS.scrollToBottomOnSend,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
@@ -1420,6 +1424,31 @@ export function ChatSettingsPanel() {
                 ))}
               </SelectPopup>
             </Select>
+          }
+        />
+        <SettingsRow
+          {...setting("scroll-to-bottom-on-send")}
+          description={gt`Jump to the end of the thread when sending a message while scrolled up.`}
+          resetAction={
+            settings.scrollToBottomOnSend !== DEFAULT_UNIFIED_SETTINGS.scrollToBottomOnSend ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset scroll to bottom on send to default`}
+                onClick={() =>
+                  updateSettings({
+                    scrollToBottomOnSend: DEFAULT_UNIFIED_SETTINGS.scrollToBottomOnSend,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.scrollToBottomOnSend}
+              onCheckedChange={(checked) =>
+                updateSettings({ scrollToBottomOnSend: Boolean(checked) })
+              }
+              aria-label={gt`Scroll to bottom on send`}
+            />
           }
         />
         <SettingsRow

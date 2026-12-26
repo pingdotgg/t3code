@@ -37,6 +37,7 @@ import {
 import { getMessages, msg, T, useGT, useMessages, type Msg } from "gt-react";
 
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { getClientSettings } from "~/hooks/useSettings";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
@@ -507,7 +508,13 @@ function GuestThread({
           >
             {({ scrollToEnd }) => (
               <div className={cn(LANE, "shrink-0 pb-4")}>
-                <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+                <GuestComposer
+                  shareId={shareId}
+                  model={model}
+                  onSent={() => {
+                    if (getClientSettings().scrollToBottomOnSend) scrollToEnd();
+                  }}
+                />
               </div>
             )}
           </ReadOnlyThreadTimeline>
