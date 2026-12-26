@@ -435,6 +435,7 @@ describe("t3 usage", () => {
         sinceDay: "2026-09-01",
         untilDay: "2026-09-26",
         timeZone: "UTC",
+        awaitRefresh: true,
       });
       assert.deepEqual(
         requests.filter((r) => r._tag === "Request").map((r) => r.tag),

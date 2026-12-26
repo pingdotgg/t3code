@@ -2982,6 +2982,122 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect(
+    "hedges to the GitHub API when raw GitHub stalls and revalidates via awaitRefresh",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const primaryStarted = yield* Deferred.make<void>();
+        const fallbackStarted = yield* Deferred.make<void>();
+        const releaseFallback = yield* Deferred.make<void>();
+        const requests: HttpClientRequest.HttpClientRequest[] = [];
+        const ratesDocument = {
+          "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+        };
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-rates-hedge-test",
+              home,
+              settings,
+              onRatesFetch: (request) => requests.push(request),
+              ratesResponse: (request) => {
+                if (request.url.startsWith("https://api.github.com/")) {
+                  return Deferred.succeed(fallbackStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseFallback)),
+                    Effect.as(Response.json(ratesDocument)),
+                  );
+                }
+                return Deferred.succeed(primaryStarted, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                );
+              },
+            }),
+          ),
+        );
+
+        const summaryFiber = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
+        yield* Deferred.await(primaryStarted);
+        assert.strictEqual(requests.length, 1);
+
+        // At 2.5s the hedged GitHub API request starts while the cold scan returns local tokens
+        // marked refreshing so the client revalidates once the in-flight fetch finishes.
+        yield* TestClock.adjust("2500 millis");
+        const initial = yield* Fiber.join(summaryFiber);
+        yield* Deferred.await(fallbackStarted);
+        assert.strictEqual(initial.pricing.status, "unavailable");
+        assert.strictEqual(initial.sources[0]?.refreshing, true);
+        assert.strictEqual(initial.buckets[0]?.totals.outputTokens, 5);
+
+        const revalidatedFiber = yield* service
+          .readSummary({ ...WINDOW, awaitRefresh: true })
+          .pipe(Effect.forkChild);
+        // Each endpoint has its own 10s timeout, so a fallback answering 8s after it starts counts.
+        yield* TestClock.adjust("8 seconds");
+        yield* Deferred.succeed(releaseFallback, undefined);
+        const summary = yield* Fiber.join(revalidatedFiber);
+        assert.strictEqual(summary.pricing.status, "fresh");
+        assert.strictEqual(summary.sources[0]?.refreshing, undefined);
+        assert.closeTo(summary.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+        assert.deepStrictEqual(
+          requests.map((request) => request.url),
+          [
+            "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+            "https://api.github.com/repos/BerriAI/litellm/contents/model_prices_and_context_window.json?ref=main",
+          ],
+        );
+      }),
+  );
+
+  it.effect("an awaitRefresh read waits for a slow refetch started by an unlisted model", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      const rate = { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 };
+      const refetchStarted = yield* Deferred.make<void>();
+      let fetchCount = 0;
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-unlisted-refetch",
+            home,
+            settings,
+            ratesResponse: (request) => {
+              fetchCount += 1;
+              if (fetchCount === 1)
+                return Effect.succeed(Response.json({ "claude-fable-5": rate }));
+              if (!request.url.startsWith("https://raw.githubusercontent.com/"))
+                return Effect.never;
+              return Deferred.succeed(refetchStarted, undefined).pipe(
+                Effect.andThen(Effect.sleep("4 seconds")),
+                Effect.as(Response.json({ "claude-fable-5": rate, "claude-fable-6": rate })),
+              );
+            },
+          }),
+        ),
+      );
+      assert.strictEqual((yield* service.readSummary(WINDOW)).pricing.status, "fresh");
+
+      // Two hours later the table is within its TTL, but a model it does not list forces a refetch.
+      yield* TestClock.adjust(Duration.hours(2));
+      yield* Effect.promise(() =>
+        NodeFSP.appendFile(transcript, claudeLine(2, 5, "claude-fable-6")),
+      );
+      const fiber = yield* service
+        .readSummary({ ...WINDOW, awaitRefresh: true })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(refetchStarted);
+      yield* TestClock.adjust("4 seconds");
+      const summary = yield* Fiber.join(fiber);
+      const added = summary.buckets.find((bucket) => bucket.model === "claude-fable-6");
+      assert.strictEqual(added?.unpricedRecords, 0);
+      assert.closeTo(added?.costUsd ?? -1, 0.00035, 1e-12);
+    }),
+  );
+
   it.effect("does not orphan an in-flight scan when its first caller is interrupted", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;
@@ -3637,11 +3753,11 @@ describe("UsageService", () => {
         yield* TestClock.adjust(Duration.hours(25));
         const stale = yield* first.readSummary(WINDOW);
         assert.strictEqual(stale.pricing.status, "cached");
+        assert.strictEqual(stale.sources[0]?.refreshing, true);
         assert.closeTo(stale.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
 
         yield* Deferred.await(fetchStarted);
-        // A concurrent read while the background fetch holds ratesLock also answers immediately
-        // with cached rates instead of blocking on the slow HTTP request.
+        // A concurrent read also answers immediately with cached rates.
         const concurrent = yield* first.readSummary({
           ...WINDOW,
           sinceDay: UsageDay.make("2026-08-01"),
@@ -3649,15 +3765,103 @@ describe("UsageService", () => {
         assert.strictEqual(concurrent.pricing.status, "cached");
         assert.closeTo(concurrent.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
 
+        // The client's awaitRefresh follow-up shares the background fetch and gets its prices.
+        const afterFiber = yield* first
+          .readSummary({ ...WINDOW, awaitRefresh: true })
+          .pipe(Effect.forkChild);
         yield* Deferred.succeed(releaseFetch, undefined);
-        // Waiting on refreshRates synchronizes on ratesLock without triggering a third HTTP fetch.
-        const refreshedPricing = yield* first.refreshRates;
-        assert.strictEqual(refreshedPricing.status, "fresh");
-        assert.strictEqual(fetchCount, 2);
-        const after = yield* first.readSummary(WINDOW);
+        const after = yield* Fiber.join(afterFiber);
         assert.strictEqual(after.pricing.status, "fresh");
+        assert.strictEqual(after.sources[0]?.refreshing, undefined);
         assert.closeTo(after.buckets[0]?.costUsd ?? -1, 0.0007, 1e-12);
+        assert.strictEqual(fetchCount, 2);
       }),
+  );
+
+  it.effect("backs off unreachable pricing and prices the follow-up read once a retry lands", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-fable-5")),
+      );
+      let online = false;
+      const requests: string[] = [];
+      const firstRequest = yield* Deferred.make<void>();
+      const retryStarted = yield* Deferred.make<void>();
+      const releaseRetry = yield* Deferred.make<void>();
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-offline-rates",
+            home,
+            settings,
+            onRatesFetch: (request) => requests.push(request.url),
+            ratesResponse: () =>
+              online
+                ? Deferred.succeed(retryStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRetry)),
+                    Effect.as(
+                      Response.json({
+                        "claude-fable-5": {
+                          input_cost_per_token: 1e-5,
+                          output_cost_per_token: 5e-5,
+                        },
+                      }),
+                    ),
+                  )
+                : Deferred.succeed(firstRequest, undefined).pipe(Effect.andThen(Effect.never)),
+          }),
+        ),
+      );
+      const settle = Effect.fn("settle")(function* (wait: Duration.Input) {
+        const fiber = yield* service
+          .readSummary({ ...WINDOW, awaitRefresh: true })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust(wait);
+        return yield* Fiber.join(fiber);
+      });
+
+      // A cold read waits 2.5s at most and shows local tokens marked refreshing.
+      const coldFiber = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
+      yield* Deferred.await(firstRequest);
+      yield* TestClock.adjust("2500 millis");
+      const cold = yield* Fiber.join(coldFiber);
+      assert.strictEqual(cold.pricing.status, "unavailable");
+      assert.strictEqual(cold.sources[0]?.refreshing, true);
+      assert.strictEqual(cold.buckets[0]?.totals.outputTokens, 5);
+      const failed = yield* settle("10 seconds");
+      assert.strictEqual(failed.sources[0]?.refreshing, undefined);
+      assert.strictEqual(requests.length, 2);
+
+      // Inside the first 60s backoff neither reads nor manual refreshes reach the network.
+      yield* TestClock.adjust("30 seconds");
+      yield* service.readSummary(WINDOW);
+      assert.strictEqual((yield* service.refreshRates).status, "unavailable");
+      assert.strictEqual(requests.length, 2);
+
+      // Past it a read retries in the background, and the second failure doubles the backoff.
+      yield* TestClock.adjust("31 seconds");
+      assert.strictEqual((yield* service.readSummary(WINDOW)).sources[0]?.refreshing, true);
+      yield* settle("12500 millis");
+      assert.strictEqual(requests.length, 4);
+      yield* TestClock.adjust("61 seconds");
+      assert.strictEqual((yield* service.readSummary(WINDOW)).sources[0]?.refreshing, undefined);
+      assert.strictEqual(requests.length, 4);
+
+      // A manual refresh returns at once; the client's follow-up read gets the costs when it lands.
+      yield* TestClock.adjust("60 seconds");
+      online = true;
+      assert.strictEqual((yield* service.refreshRates).status, "unavailable");
+      yield* Deferred.await(retryStarted);
+      const fiber = yield* service
+        .readSummary({ ...WINDOW, awaitRefresh: true })
+        .pipe(Effect.forkChild);
+      yield* Deferred.succeed(releaseRetry, undefined);
+      const priced = yield* Fiber.join(fiber);
+      assert.strictEqual(priced.pricing.status, "fresh");
+      assert.closeTo(priced.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+    }),
   );
 
   it.effect(
