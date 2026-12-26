@@ -308,6 +308,9 @@ export const TrackCitationSource = Mount.makeStream(
             if (lost || range === null) return;
             const rects = range.getClientRects();
             const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
+            // apps/web: the editor keeps clear of the whole quote, so the anchor spans its height
+            // even when the editor flips above a quote of several lines.
+            const quote = range.getBoundingClientRect();
             // Code blocks and tables scroll sideways inside the message, so the quote can end in
             // their hidden overflow; the anchor stays within the message's width.
             const bounds = source.getBoundingClientRect();
@@ -318,9 +321,10 @@ export const TrackCitationSource = Mount.makeStream(
             node.style.top = "0px";
             const origin = node.getBoundingClientRect();
             node.style.left = `${left - origin.left}px`;
-            node.style.top = `${rect.top - origin.top}px`;
+            const top = Math.min(quote.top, rect.top);
+            node.style.top = `${top - origin.top}px`;
             node.style.width = `${right - left}px`;
-            node.style.height = `${rect.height}px`;
+            node.style.height = `${Math.max(quote.bottom, rect.bottom) - top}px`;
           };
           const validate = (sourceChanged: boolean) => {
             if (!source.isConnected) return lose();
