@@ -32,6 +32,12 @@ describe("highlightAssistantCitation", () => {
       "here. Second",
       "First line ==here.==\n\n==Second== line here.",
     ],
+    [
+      "each line of a passage across a soft break",
+      "First line\nsecond line.",
+      "line second",
+      "First ==line==\n==second== line.",
+    ],
     ["a whole code span", "Call `clamp` here.", "clamp", "Call ==`clamp`== here."],
     [
       "literal equals signs",
@@ -53,6 +59,7 @@ describe("highlightAssistantCitation", () => {
   it.each([
     ["an autolink", "Open https://example.com now.", "example.com"],
     ["an entity", "Tom &amp; Jerry", "Tom & Jerry"],
+    ["a label that names its reference", "See [docs].\n\n[docs]: https://example.com", "docs"],
   ])("leaves %s unmarked", (_, markdown, selected) => {
     expect(highlightAssistantCitation(markdown, cite(markdown, selected))).toBeNull();
   });

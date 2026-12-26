@@ -1750,6 +1750,14 @@ function ThreadDetailBody(
     const start = freshCitationStart(text, fresh);
     if (start === null) return;
     const updated = text.slice(0, start) + next + text.slice(start + fresh.source.length);
+    // A paste can land after the sheet last checked the limit.
+    if (!assistantCitationDraftWithinLimit(updated)) {
+      Dialog.alert(
+        gt`Could not update quote`,
+        gt`This comment would make the message too long to send. Shorten the comment or draft.`,
+      );
+      return;
+    }
     // After the space inserted with the chip.
     const cursor = Math.min(start + next.length + 1, updated.length);
     setComposerDraftText(fresh.draftKey, updated);

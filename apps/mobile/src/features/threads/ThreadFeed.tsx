@@ -276,13 +276,13 @@ import {
   reviewCommentChipLabel,
 } from "../review/reviewCommentSelection";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
+import { splitMessageQuoteBlocks } from "@t3tools/shared/messageQuoteBlocks";
 import { MessageQuoteCard } from "./MessageQuoteCard";
 import {
   highlightedCitation,
   subscribeThreadMessageJump,
 } from "@t3tools/client-runtime/thread-message-jump";
 import { highlightAssistantCitation } from "@t3tools/shared/assistantCitationHighlight";
-import { splitMessageQuoteBlocks } from "./messageQuoteBlocks";
 import {
   ReviewCommentCard,
   useReviewCommentColors,
@@ -3585,7 +3585,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
           return (
             <SelectableMarkdownText
               key={key}
-              markdown={block.text}
+              markdown={block.markdown}
               userMessage
               contextClipboardFragment={contextClipboardFragment}
               skills={props.skills}

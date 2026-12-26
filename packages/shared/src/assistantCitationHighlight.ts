@@ -47,6 +47,8 @@ function textSource(
   if (raw.includes("$")) return undefined;
   if (parent?.type === "link" && !markdown.startsWith("[", parent.position?.start.offset ?? 0))
     return undefined;
+  // `[label]` and `[label][]` find their definition by the text a mark would change.
+  if (parent?.type === "linkReference" && parent.referenceType !== "full") return undefined;
   return raw === node.value ? { kind: "text", start } : { kind: "escaped", start, end };
 }
 
@@ -169,12 +171,9 @@ function markedRange(text: string, from: number, to: number) {
 }
 
 function rewriteText(text: string, marked: { start: number; end: number } | null) {
-  let result = "";
-  for (let index = 0; index <= text.length; index += 1) {
-    if (marked && (index === marked.start || index === marked.end)) result += "==";
-    if (index === text.length) break;
-    const char = text[index]!;
-    result += char === "=" ? "\\=" : char;
-  }
-  return result;
+  const escape = (value: string) => value.replaceAll("=", "\\=");
+  if (!marked) return escape(text);
+  // One mark per line: Nitro's Android renderer parses each line of a paragraph on its own.
+  const lines = escape(text.slice(marked.start, marked.end)).replace(/[^\r\n]+/g, "==$&==");
+  return escape(text.slice(0, marked.start)) + lines + escape(text.slice(marked.end));
 }

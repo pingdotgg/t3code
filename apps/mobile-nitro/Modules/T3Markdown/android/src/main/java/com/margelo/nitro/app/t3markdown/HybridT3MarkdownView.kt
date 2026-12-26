@@ -760,7 +760,8 @@ private constructor(
     private val INLINE_RE = Regex(INLINE_PATTERN)
 
     // `==marked==`, only for a document whose style asks for it; no group, so the others keep theirs.
-    private const val MARK_PATTERN = "==(?:\\\\.|[^=\\n]|=(?!=))+==|"
+    // A code span in it is taken whole, so an `==` in the code does not end the mark.
+    private const val MARK_PATTERN = "==(?:\\\\.|`[^`\\n]+`|[^=\\n]|=(?!=))+=="
 
     // Used only by a document that defines link references, so no other pays for these.
     private val INLINE_REF_RE = Regex(
@@ -772,8 +773,9 @@ private constructor(
         // 22: a label that is its own reference
         "|\\[((?:\\\\.|[^\\]\\\\])+)\\]",
     )
-    private val MARKED_INLINE_RE by lazy { Regex(MARK_PATTERN + INLINE_RE.pattern) }
-    private val MARKED_INLINE_REF_RE by lazy { Regex(MARK_PATTERN + INLINE_REF_RE.pattern) }
+    private val MARK_RE by lazy { Regex(MARK_PATTERN) }
+    private val MARKED_INLINE_RE by lazy { Regex(MARK_PATTERN + "|" + INLINE_RE.pattern) }
+    private val MARKED_INLINE_REF_RE by lazy { Regex(MARK_PATTERN + "|" + INLINE_REF_RE.pattern) }
 
     private val ENTITIES = mapOf(
       "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to "\u00a0",
@@ -1695,6 +1697,9 @@ private constructor(
       sb.append(input, cursor, to)
     }
 
+    private fun unescaped(text: String): String =
+      if (text.contains('\\')) text.replace(ESCAPE_RE, "\$1") else text
+
     /** `allowBlockImage`: an image that is all of `input` fills its line instead of sitting in it. */
     private fun appendInline(
       sb: SpannableStringBuilder,
@@ -1793,8 +1798,26 @@ private constructor(
             )
           }
           linkLabel != null && linkUrl != null -> {
-            val label = if (linkLabel.contains('\\')) linkLabel.replace(ESCAPE_RE, "\$1") else linkLabel
-            appendLink(sb, label, linkUrl, context)
+            val label = StringBuilder()
+            val marks = ArrayList<IntRange>(0)
+            var labelCursor = 0
+            if (style.highlightMarks) {
+              for (mark in MARK_RE.findAll(linkLabel)) {
+                label.append(unescaped(linkLabel.substring(labelCursor, mark.range.first)))
+                val markStart = label.length
+                label.append(unescaped(mark.value.substring(2, mark.value.length - 2)))
+                marks.add(markStart until label.length)
+                labelCursor = mark.range.last + 1
+              }
+            }
+            label.append(unescaped(linkLabel.substring(labelCursor)))
+            appendLink(sb, label.toString(), linkUrl, context)
+            // A pill can show a label of its own, which the marks do not line up with.
+            if (sb.length - start == label.length) {
+              for (mark in marks) {
+                sb.setSpan(BackgroundColorSpan(style.highlightBg), start + mark.first, start + mark.last + 1, EXCLUSIVE)
+              }
+            }
           }
           bold != null -> {
             appendInline(sb, bold, context, false)

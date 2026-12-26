@@ -1,3 +1,5 @@
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { describe, expect, it } from "vite-plus/test";
 
 import { userMessageMarkdown } from "./userMessageText.ts";
@@ -49,5 +51,25 @@ describe("userMessageMarkdown", () => {
         "+page.svelte 1.5 https://example.com",
       ),
     ).toBe("+page.svelte 1.5 https://example.com");
+  });
+
+  it("shows a quote left in the text as its words, not as markdown", () => {
+    const quote = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("environment-1"),
+      threadId: ThreadId.make("thread-1"),
+      messageId: MessageId.make("message-1"),
+      text: "[docs](https://example.com)",
+      start: 0,
+      end: 27,
+      prefix: "",
+      suffix: "",
+      comment: "- why?",
+    });
+    const plain = "[docs](https://example.com)\nComment: - why?";
+    expect(userMessageMarkdown(`**see ${quote}**`, `**see ${plain}**`)).toBe(
+      "**see \\[docs\\](https://example.com)\nComment: - why?**",
+    );
+    expect(userMessageMarkdown(`\`\`\`\n${quote}\n\`\`\``, plain)).toBe(`\`\`\`\n${plain}\n\`\`\``);
   });
 });

@@ -610,7 +610,7 @@ function UserMessageBubbleContent(props: {
           const shown = withPlainReferences(block.text);
           if (shown.trim().length === 0) return null;
           // Null for text that markdown would draw the same, which keeps its plain text node.
-          const markdown = userMessageMarkdown(assistantCitationsToPlainText(block.text), shown);
+          const markdown = userMessageMarkdown(block.markdown, shown);
           return markdown !== null ? (
             <MessageMarkdown
               key={key}

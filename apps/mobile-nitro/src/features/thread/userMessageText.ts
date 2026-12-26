@@ -1,7 +1,12 @@
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import {
+  assistantCitationsToPlainText,
+  collectAssistantCitations,
+} from "@t3tools/shared/assistantCitations";
+import {
   collectComposerContextReferences,
+  isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 
@@ -50,23 +55,42 @@ export function withSecretNames(text: string): string {
 
 const cache = new Map<string, string>();
 
+/** Escapes text so markdown draws it as written. */
+const literal = (text: string) =>
+  text
+    .replace(MARKDOWN_SYNTAX, "\\$&")
+    .replace(LIST_MARKER, (_, space: string, digits = "", dot = "", bullet = "") =>
+      bullet === "" ? `${space}${digits}\\${dot}` : `${space}\\${bullet}`,
+    );
+
+/** Quotes that stay in the text read as their words; code already draws those as written. */
+function withLiteralCitations(source: string): string {
+  let result = "";
+  let cursor = 0;
+  for (const citation of collectAssistantCitations(source)) {
+    const plain = assistantCitationsToPlainText(citation.source);
+    result += source.slice(cursor, citation.start);
+    result += isInsideMarkdownCode(source, citation.start + 1)
+      ? plain
+      : plain.split("\n").map(literal).join("\n");
+    cursor = citation.end;
+  }
+  return result + source.slice(cursor);
+}
+
 /**
  * A user message as the markdown its bubble renders, or null when plain text draws the same and
  * the bubble keeps its cheaper text node. `source` is the message's text and `shown` what the
- * bubble shows as plain text; context references read as their labels in both. The typed line
- * breaks stay as written: the bubble's view keeps them (`preserveSoftBreaks`).
+ * bubble shows as plain text; context references read as their labels in both, and quotes as their
+ * words. The typed line breaks stay as written: the bubble's view keeps them (`preserveSoftBreaks`).
  */
 export function userMessageMarkdown(source: string, shown: string): string | null {
   if (!MARKDOWN_HINT.test(shown) && !SKILL_MENTION.test(shown)) return null;
   let markdown = cache.get(source);
   if (markdown === undefined) {
     if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);
-    markdown = replaceComposerContextReferences(source, (reference) =>
-      (reference.label || reference.kind)
-        .replace(MARKDOWN_SYNTAX, "\\$&")
-        .replace(LIST_MARKER, (_, space: string, digits = "", dot = "", bullet = "") =>
-          bullet === "" ? `${space}${digits}\\${dot}` : `${space}\\${bullet}`,
-        ),
+    markdown = replaceComposerContextReferences(withLiteralCitations(source), (reference) =>
+      literal(reference.label || reference.kind),
     )
       // Leading blank lines go, but not the indent that makes a first line code.
       .replace(/^(?:[ \t]*\n)+/, "")
