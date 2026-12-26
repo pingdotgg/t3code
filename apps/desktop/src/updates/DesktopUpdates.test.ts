@@ -36,9 +36,9 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
-  it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
+  it.effect("updates dpkg-owned Linux installs but leaves repackaged copies off", () =>
     Effect.gen(function* () {
-      const linuxState = (packageType: string | undefined) =>
+      const linuxState = (packageType: string | undefined, debOwned = false) =>
         Effect.scoped(
           Effect.gen(function* () {
             const updates = yield* DesktopUpdates.DesktopUpdates;
@@ -49,11 +49,15 @@ describe("DesktopUpdates", () => {
               canInstallUpdates: yield* Ref.get(desktopState.canInstallUpdates),
             };
           }),
-        ).pipe(Effect.provide(makeHarness({ platform: "linux", packageType }).layer));
+        ).pipe(Effect.provide(makeHarness({ platform: "linux", packageType, debOwned }).layer));
 
-      const deb = yield* linuxState("deb\n");
+      const deb = yield* linuxState("deb\n", true);
       assert.equal(deb.state.status, "idle");
       assert.isTrue(deb.canInstallUpdates);
+
+      const repackaged = yield* linuxState("deb\n");
+      assert.equal(repackaged.state.status, "disabled");
+      assert.isFalse(repackaged.canInstallUpdates);
 
       const unmarked = yield* linuxState(undefined);
       assert.equal(unmarked.state.status, "disabled");
