@@ -24,6 +24,7 @@ internal data class TerminalFrame(
     private const val VERSION = 1
     private const val HEADER_BYTES = 32
     private const val CELL_HEADER_BYTES = 12
+    private val asciiText = Array(128) { it.toChar().toString() }
 
     fun decode(bytes: ByteArray): TerminalFrame? {
       if (bytes.size < HEADER_BYTES) return null
@@ -55,8 +56,14 @@ internal data class TerminalFrame(
         val textLength = buffer.short.toInt() and 0xFFFF
         if (buffer.remaining() < textLength) return null
         if (textLength > 0) {
-          text[index] = String(bytes, buffer.position(), textLength, Charsets.UTF_8)
-          buffer.position(buffer.position() + textLength)
+          val offset = buffer.position()
+          val firstByte = bytes[offset].toInt()
+          text[index] = if (textLength == 1 && firstByte >= 0) {
+            asciiText[firstByte]
+          } else {
+            String(bytes, offset, textLength, Charsets.UTF_8)
+          }
+          buffer.position(offset + textLength)
         }
       }
 
