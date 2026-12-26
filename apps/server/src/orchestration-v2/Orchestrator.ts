@@ -15342,7 +15342,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     });
     if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
-      const { workflowRun: _workflowRun, ...editedTurnItem } = queuedTurnItem;
+      const { workflowRun: _workflowRun, ...ownTurnItem } = queuedTurnItem;
+      const editedTurnItem =
+        workflowRun === undefined
+          ? queuedTurnItem
+          : {
+              ...ownTurnItem,
+              createdBy: editedMessage.createdBy,
+              creationSource: editedMessage.creationSource,
+            };
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.threadId,

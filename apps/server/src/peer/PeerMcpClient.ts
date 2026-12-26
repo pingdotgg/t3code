@@ -308,15 +308,17 @@ const make = Effect.gen(function* () {
                 .map((part) => encodeURIComponent(part.toWellFormed()))
                 .join("/"),
             };
+      const workflowRun =
+        input.workflowRun && McpInvocationContext.withShortWorkflowNames(input.workflowRun);
       const workflowHeader =
-        input.workflowRun === undefined
+        workflowRun === undefined
           ? {}
           : {
               [McpInvocationContext.WORKFLOW_RUN_HEADER]: [
-                input.workflowRun.environmentId,
-                input.workflowRun.runId,
-                input.workflowRun.workflow,
-                input.workflowRun.step,
+                workflowRun.environmentId,
+                workflowRun.runId,
+                workflowRun.workflow,
+                workflowRun.step,
               ]
                 .map((part) => encodeURIComponent(part.toWellFormed()))
                 .join("/"),

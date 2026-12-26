@@ -96,6 +96,15 @@ const WORKFLOW_RUN_ID_MAX_LENGTH = 128;
 const WORKFLOW_NAME_MAX_LENGTH = 100;
 const CONTROL_CHARACTERS = /\p{Cc}/u;
 
+/** Names can be any length; both ends of a link shorten them so the header fits HTTP limits. */
+export const withShortWorkflowNames = (
+  run: OrchestrationV2WorkflowOrigin,
+): OrchestrationV2WorkflowOrigin => ({
+  ...run,
+  workflow: graphemePrefix(run.workflow, WORKFLOW_NAME_MAX_LENGTH).trim(),
+  step: graphemePrefix(run.step, WORKFLOW_NAME_MAX_LENGTH).trim(),
+});
+
 /**
  * The run a linked environment says this request is for. A request made for an agent there belongs
  * to that agent, and only this environment names its own runs.
@@ -114,11 +123,7 @@ export const linkedWorkflowRun = (
     Object.values(run).some((part) => CONTROL_CHARACTERS.test(part))
   )
     return undefined;
-  return {
-    ...run,
-    workflow: graphemePrefix(run.workflow, WORKFLOW_NAME_MAX_LENGTH).trim(),
-    step: graphemePrefix(run.step, WORKFLOW_NAME_MAX_LENGTH).trim(),
-  };
+  return withShortWorkflowNames(run);
 };
 
 /** A header because older peers reject unknown tool arguments. */
