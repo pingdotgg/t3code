@@ -152,7 +152,7 @@ interface Job {
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
-  readonly resolvedModel: string | undefined;
+  resolvedModel: string | undefined;
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
@@ -790,6 +790,26 @@ const make = Effect.gen(function* () {
   });
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
+  const resolveModelForInstance = (
+    id: ProviderInstanceId,
+    provider: ServerProvider | undefined,
+    model: string | undefined,
+  ) => {
+    if (!model) return Effect.undefined;
+    if (provider) return Effect.succeed(resolveModelSlug(provider, model));
+    return instances
+      .getInstance(id)
+      .pipe(
+        Effect.flatMap((instance) =>
+          instance
+            ? instance.snapshot.getSnapshot.pipe(
+                Effect.map((snapshot) => resolveModelSlug(snapshot, model)),
+              )
+            : Effect.succeed(model),
+        ),
+      );
+  };
+
   return DelegateLaunches.of({
     quotaBlocks: Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -818,6 +838,7 @@ const make = Effect.gen(function* () {
       function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
+        const resolvedModel = yield* resolveModelForInstance(instanceId, provider, model);
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             movePending((id) => (id === instanceId ? key : undefined));
@@ -829,7 +850,7 @@ const make = Effect.gen(function* () {
               parentTurn: sequence,
               instanceId,
               model,
-              resolvedModel: resolveModelSlug(provider, model),
+              resolvedModel,
               account,
               attemptId,
               slot,
@@ -861,16 +882,19 @@ const make = Effect.gen(function* () {
         yield* wait;
         const retry = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
+          const resolvedModel = yield* resolveModelForInstance(instanceId, current.provider, model);
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
           movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
+          job.resolvedModel = resolvedModel;
           job.ready = Deferred.makeUnsafe<void>();
           job.account.pending.add(job);
           yield* wait;
         });
         const valid = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
+          const resolvedModel = yield* resolveModelForInstance(instanceId, current.provider, model);
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
@@ -879,7 +903,7 @@ const make = Effect.gen(function* () {
             !launch ||
             launch.phase === "stale" ||
             account.quota?.reset ||
-            modelBlocked(account, model, resolveModelSlug(current.provider, model))
+            modelBlocked(account, model, resolvedModel)
           )
             return false;
           if (launch.phase === "starting") return true;

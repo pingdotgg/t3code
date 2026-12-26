@@ -15,6 +15,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -232,7 +233,13 @@ it.effect(
             aliases: ["antigravity-default"],
             capabilities: null,
           },
-          { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+          {
+            slug: "claude-opus-5-5",
+            name: "Claude Opus 5.5",
+            isCustom: false,
+            aliases: ["opus-alias"],
+            capabilities: null,
+          },
           {
             slug: "claude-sonnet-5-5",
             name: "Claude Sonnet 5.5",
@@ -244,12 +251,35 @@ it.effect(
         skills: [],
         usageLimits: { checkedAt, windows },
       });
+      const initialSnapshot = baseProvider("1970-01-01T00:00:00.000Z", []);
       const currentSnapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
       const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
       const publishUsage = (snapshot: ServerProvider) =>
         Ref.set(currentSnapshots, [snapshot]).pipe(
           Effect.andThen(PubSub.publish(changes, [snapshot])),
         );
+      // No credentialBinding: acquire and valid must still resolve aliases from the instance snapshot.
+      const antigravityInstance = {
+        instanceId: instance,
+        driverKind: ProviderDriverKind.make("antigravity"),
+        continuationIdentity: {
+          driverKind: ProviderDriverKind.make("antigravity"),
+          continuationKey: instance,
+        },
+        displayName: undefined,
+        enabled: true,
+        snapshot: { getSnapshot: Effect.succeed(initialSnapshot) },
+      } as unknown as ProviderInstance;
+      const instanceRegistryLayer = Layer.effect(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+        Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
+          ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+            ...empty,
+            listInstances: Effect.succeed([antigravityInstance]),
+            getInstance: (id) => Effect.succeed(id === instance ? antigravityInstance : undefined),
+          }),
+        ),
+      ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
       const registryLayer = Layer.succeed(
         ProviderRegistry.ProviderRegistry,
         ProviderRegistry.ProviderRegistry.of({
@@ -274,40 +304,59 @@ it.effect(
         }),
       );
       const launchesLayer = DelegateLaunches.layer.pipe(
-        Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, registryLayer)),
+        Layer.provide(Layer.merge(instanceRegistryLayer, registryLayer)),
       );
 
       yield* Effect.gen(function* () {
         const launches = yield* DelegateLaunches.DelegateLaunches;
+        const slot = { capacity: 4, release: Effect.void };
+        // A pre-granted alias launch must be rejected by valid() once its 3p pool is held.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const preGrantedAlias = yield* launches.acquire(
+              instance,
+              threadId,
+              RunAttemptId.make("run-pregranted-opus-alias"),
+              slot,
+              "opus-alias",
+            );
+            const start = yield* DateTime.now;
+            const resetAt = DateTime.formatIso(DateTime.add(start, { hours: 10 }));
+            const context = {
+              timedRetries: new Map<string, number>(),
+              model: "claude-opus-5-5",
+              modelCooldown: { model: "claude-opus-5-5", resetAt, windowId: "3p" },
+            };
+            yield* launches.observe(
+              instance,
+              {
+                id: TurnItemId.make("antigravity-3p-limit"),
+                providerThreadId,
+                startedAt: start,
+                status: "failed",
+                failure: {
+                  class: "usage_limit",
+                  code: "RESOURCE_EXHAUSTED",
+                  message:
+                    "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits.",
+                  retryable: true,
+                  resetAt,
+                },
+                updatedAt: start,
+              },
+              context,
+            );
+            assert.isFalse(yield* preGrantedAlias.valid);
+          }),
+        );
         const start = yield* DateTime.now;
         const resetAt = DateTime.formatIso(DateTime.add(start, { hours: 10 }));
-        const context = {
-          timedRetries: new Map<string, number>(),
-          model: "claude-opus-5-5",
-          modelCooldown: { model: "claude-opus-5-5", resetAt, windowId: "3p" },
-        };
-        yield* launches.observe(
-          instance,
-          {
-            id: TurnItemId.make("antigravity-3p-limit"),
-            providerThreadId,
-            startedAt: start,
-            status: "failed",
-            failure: {
-              class: "usage_limit",
-              code: "RESOURCE_EXHAUSTED",
-              message:
-                "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits.",
-              retryable: true,
-              resetAt,
-            },
-            updatedAt: start,
-          },
-          context,
-        );
-
-        const slot = { capacity: 4, release: Effect.void };
-        // Without usage data, Gemini delegates still launch immediately.
+        assert.deepEqual(yield* launches.quotaBlocks, [
+          [instance, "claude-opus-5-5"],
+          [instance, "opus-alias"],
+          [instance, "claude-sonnet-5-5"],
+        ]);
+        // Without usage data, Gemini delegates (including default aliases) still launch immediately.
         for (const model of ["gemini-4-neon", "antigravity-default"]) {
           const attempt = RunAttemptId.make(`run-${model}`);
           const granted = yield* launches.acquire(instance, threadId, attempt, slot, model).pipe(
@@ -318,7 +367,7 @@ it.effect(
           yield* launches.finish(attempt, true);
         }
 
-        // Sibling third-party models wait behind the 3p pool hold.
+        // Sibling third-party models and aliases for blocked 3p models wait behind the 3p pool hold.
         const sonnetStarted = yield* Deferred.make<void>();
         const sonnetFiber = yield* launches
           .acquire(instance, threadId, RunAttemptId.make("run-sonnet"), slot, "claude-sonnet-5-5")
@@ -328,8 +377,18 @@ it.effect(
             Effect.scoped,
             Effect.forkScoped,
           );
+        const aliasStarted = yield* Deferred.make<void>();
+        const aliasFiber = yield* launches
+          .acquire(instance, threadId, RunAttemptId.make("run-opus-alias"), slot, "opus-alias")
+          .pipe(
+            Effect.flatMap(({ valid }) => valid),
+            Effect.tap(() => Deferred.succeed(aliasStarted, undefined)),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
         yield* TestClock.adjust("1 minute");
         assert.isFalse(yield* Deferred.isDone(sonnetStarted));
+        assert.isFalse(yield* Deferred.isDone(aliasStarted));
 
         // A disabled/healthy 3p-5h window ahead of an exhausted 3p-weekly must not clear the hold.
         const t1 = DateTime.formatIso(yield* DateTime.now);
@@ -371,6 +430,10 @@ it.effect(
         );
         yield* Deferred.await(sonnetStarted);
         assert.isTrue(yield* Fiber.join(sonnetFiber));
+        yield* launches.finish(RunAttemptId.make("run-sonnet"), true);
+        yield* TestClock.adjust("2 seconds");
+        yield* Deferred.await(aliasStarted);
+        assert.isTrue(yield* Fiber.join(aliasFiber));
       }).pipe(Effect.provide(launchesLayer));
     }),
 );
