@@ -1,5 +1,6 @@
 import {
   collectComposerModelMentions,
+  isCompletedComposerModelMention,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
@@ -197,7 +198,7 @@ export function composerChips(input: ComposerChipInputs): {
   const modelMentions = collectComposerModelMentions(text).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      (/\s/u.test(text[mention.end] ?? "") ||
+      (isCompletedComposerModelMention(text, mention) ||
         input.previousModels.some(
           (token) => token.start === mention.start && token.source === mention.source,
         )),
