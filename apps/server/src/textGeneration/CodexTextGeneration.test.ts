@@ -42,6 +42,7 @@ interface FakeCodexInput {
   requireCanonicalOutputPath?: boolean;
   requireDaybreakOff?: boolean;
   cliProbeVersion?: string | null | undefined;
+  failStderr?: string;
 }
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
@@ -54,6 +55,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
     requireDaybreakOff: input.requireDaybreakOff ?? false,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
+    failStderr: input.failStderr ?? null,
     output: input.output,
   });
   return Effect.gen(function* () {
@@ -104,6 +106,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         '  process.stderr.write(message + "\\n");',
         "  process.exit(code);",
         "}",
+        "if (check.failStderr !== null) fail(check.failStderr, 1);",
         "// Like Codex: a later mcp_servers={...} override replaces servers earlier -c flags defined.",
         "const servers = new Map();",
         "for (let index = 0; index < args.length; index += 1) {",
@@ -443,5 +446,91 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           }),
       );
     }),
+  );
+  it.effect("keeps Codex's banner and echoed prompt out of a rejected sign-in failure", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ branch: "unused" }),
+        // Shape of codex-cli 0.179.0 stderr when the stored ChatGPT token is rejected.
+        failStderr: [
+          "2026-12-20T21:52:39.206052Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: Encountered invalidated oauth token for user, failing request, url: https://chatgpt.com/backend-api/codex/models?client_version=0.179.0, auth error: 401, auth error code: token_revoked",
+          "2026-12-20T21:52:39.218648Z ERROR codex_models_manager::manager: failed to refresh available models: unexpected status 401 Unauthorized: Encountered invalidated oauth token for user, failing request, url: https://chatgpt.com/backend-api/codex/models?client_version=0.179.0, auth error: 401, auth error code: token_revoked",
+          "OpenAI Codex v0.179.0",
+          "--------",
+          "workdir: /work/game",
+          "model: gpt-6-luna",
+          "provider: openai",
+          "approval: on-request",
+          "sandbox: read-only",
+          "reasoning effort: low",
+          "reasoning summaries: none",
+          "session id: 01a29571-48aa-7c12-9006-6fa6cb3dc13f",
+          "--------",
+          "user",
+          "You generate concise git branch names.",
+          "User message: start the game",
+          "2026-12-20T21:52:39.491425Z ERROR codex_login::auth::manager: Failed to refresh token status=401 Unauthorized",
+          "ERROR: Your access token could not be refreshed. Please log out and sign in again.",
+        ].join("\n"),
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* textGeneration
+            .generateBranchName({
+              cwd: process.cwd(),
+              message: "start the game",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip);
+          expect(error.detail).toMatch(/sign in/i);
+          expect(error.detail).not.toContain("OpenAI Codex v0.179.0");
+          expect(error.detail).not.toContain("session id:");
+          expect(error.detail).not.toContain("User message: start the game");
+        }),
+    ),
+  );
+
+  it.effect("keeps unrecognized Codex error text out of the failure detail", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ branch: "unused" }),
+        failStderr: "ERROR: network failure url: https://example.invalid/path?example=private",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* textGeneration
+            .generateBranchName({
+              cwd: process.cwd(),
+              message: "start the game",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip);
+          expect(error.detail).toBe("Codex CLI command failed with code 1.");
+          expect(error.cause).toEqual(
+            new Error("network failure url: https://example.invalid/path?example=private"),
+          );
+        }),
+    ),
+  );
+
+  it.effect.each([
+    ["ERROR: HTTP 401", "Codex's sign-in was rejected (401 Unauthorized)."],
+    ["ERROR: Unauthorized", "Codex's sign-in was rejected (401 Unauthorized)."],
+    ["ERROR: Forbidden", "Codex's account was refused access (403 Forbidden)."],
+  ] as const)('names a Codex refusal reported as "%s"', ([failStderr, detail]) =>
+    withFakeCodexEnv(
+      { output: JSON.stringify({ branch: "unused" }), failStderr },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* textGeneration
+            .generateBranchName({
+              cwd: process.cwd(),
+              message: "start the game",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip);
+          expect(error.detail).toContain(detail);
+        }),
+    ),
   );
 });
