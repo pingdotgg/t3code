@@ -1861,6 +1861,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     OrchestrationV2ThreadShell,
     | "projectId"
     | "creationSource"
+    | "latestRunRequestedAt"
     | "latestRunCompletedAt"
     | "archivedAt"
     | "snoozedUntil"
@@ -1870,6 +1871,9 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "latestRunId"
     | "hasActionableProposedPlan"
     | "runningSubagentCount"
+    | "lastErrorClass"
+    | "usageLimitResetAt"
+    | "limitRecovery"
   >;
 
 type ShellThreadRow = {
@@ -14720,6 +14724,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               updatedAt: state.updatedAt,
               status: state.latestRunStatus,
               activityRunStatus: state.activityRunStatus,
+              latestRunRequestedAt: state.latestRunRequestedAt,
               latestRunCompletedAt: state.latestRunCompletedAt,
               latestRunStopRequested: state.latestRunStopRequested,
               latestRunBackgroundWake: state.latestRunBackgroundWake,
@@ -14727,6 +14732,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               pendingRuntimeRequest: state.pendingRuntimeRequest,
               pendingBackgroundTasks: state.pendingBackgroundTasks,
               runningSubagentCount: state.runningSubagentCount,
+              lastErrorClass: state.lastErrorClass,
+              usageLimitResetAt: state.usageLimitResetAt,
+              limitRecovery: state.thread.limitRecovery ?? null,
             })),
           ),
         );

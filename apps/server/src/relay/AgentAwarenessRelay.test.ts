@@ -19,6 +19,7 @@ import type {
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -162,6 +163,86 @@ describe("startup agent activity", () => {
     });
     assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed]);
   });
+
+  it("excludes usage-limited failures that are snoozed or armed for auto-resume", () => {
+    const startedAt = DateTime.toEpochMillis(DateTime.makeUnsafe(NOW));
+    const completedAt = DateTime.makeUnsafe("2026-09-04T12:00:05.000Z");
+    const resetAt = "2026-09-04T12:30:00.000Z";
+    const armedId = ThreadId.make("armed-limit");
+    const pendingArmId = ThreadId.make("pending-arm-limit");
+    const missingResetId = ThreadId.make("missing-reset-limit");
+    const providerErrorId = ThreadId.make("provider-error");
+    const limitSettings = { autoResumeLimitedThreads: true, snoozeLimitedThreads: true };
+
+    const idsWithSettingsOn = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
+      environmentId: EnvironmentId.make("relay-env"),
+      startedAt,
+      nowMs: DateTime.toEpochMillis(DateTime.makeUnsafe("2026-09-04T12:00:06.000Z")),
+      settings: limitSettings,
+      projects: [{ id: PROJECT_ID, title: "Project" }],
+      threads: [
+        shell({
+          id: armedId,
+          status: "failed",
+          latestRunId: RunId.make("run-armed"),
+          latestRunCompletedAt: completedAt,
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAt,
+          snoozedUntil: DateTime.makeUnsafe(resetAt),
+          snoozedAt: DateTime.makeUnsafe("2026-09-04T12:00:06.000Z"),
+          limitRecovery: {
+            runId: RunId.make("run-armed"),
+            resetAt,
+            autoResume: true,
+            snooze: true,
+          },
+        }),
+        shell({
+          id: pendingArmId,
+          status: "failed",
+          latestRunId: RunId.make("run-pending"),
+          latestRunCompletedAt: completedAt,
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAt,
+        }),
+        shell({
+          id: missingResetId,
+          status: "failed",
+          latestRunId: RunId.make("run-no-reset"),
+          latestRunCompletedAt: completedAt,
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: null,
+        }),
+        shell({
+          id: providerErrorId,
+          status: "failed",
+          latestRunId: RunId.make("run-error"),
+          latestRunCompletedAt: completedAt,
+          lastErrorClass: "provider_error",
+        }),
+      ],
+    });
+    assert.deepStrictEqual(idsWithSettingsOn, [missingResetId, providerErrorId]);
+
+    const idsWithSettingsOff = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
+      environmentId: EnvironmentId.make("relay-env"),
+      startedAt,
+      nowMs: DateTime.toEpochMillis(DateTime.makeUnsafe("2026-09-04T12:00:06.000Z")),
+      settings: { autoResumeLimitedThreads: false, snoozeLimitedThreads: false },
+      projects: [{ id: PROJECT_ID, title: "Project" }],
+      threads: [
+        shell({
+          id: pendingArmId,
+          status: "failed",
+          latestRunId: RunId.make("run-pending"),
+          latestRunCompletedAt: completedAt,
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAt,
+        }),
+      ],
+    });
+    assert.deepStrictEqual(idsWithSettingsOff, [pendingArmId]);
+  });
 });
 
 const makeTestRelay = Effect.fnUntraced(function* (
@@ -172,6 +253,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly sharedSecrets?: ServerSecretStore.ServerSecretStore["Service"];
+    readonly settings?: {
+      readonly autoResumeLimitedThreads: boolean;
+      readonly snoozeLimitedThreads: boolean;
+    };
   } = {},
 ) {
   const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -276,7 +361,20 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getById: () => Ref.get(currentProject).pipe(Effect.asSome),
   };
   const layerSecrets = Layer.succeed(ServerSecretStore.ServerSecretStore, secrets);
-  const relay = yield* AgentAwarenessRelay.makeWithSource({ threads, projects }).pipe(
+  const settings =
+    options.settings === undefined
+      ? undefined
+      : {
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            ...options.settings,
+          }),
+        };
+  const relay = yield* AgentAwarenessRelay.makeWithSource({
+    threads,
+    projects,
+    ...(settings === undefined ? {} : { settings }),
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(
         EnvironmentKeys.layer,
@@ -1007,6 +1105,277 @@ describe("AgentAwarenessRelay", () => {
         phase: "completed",
         updatedAt: DateTime.formatIso(next),
       });
+    }),
+  );
+
+  it.effect(
+    "suppresses failure push and clears active card when a usage-limited run will be snoozed for auto-resume",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)));
+        const { relay, currentShell, publications } = yield* makeTestRelay({
+          settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: true },
+        });
+        const runId = RunId.make("run-limited");
+        const completedAt = DateTime.makeUnsafe("2026-09-04T12:01:00.000Z");
+        const resetAt = "2026-09-04T12:30:00.000Z";
+
+        yield* Ref.set(currentShell, shell({ latestRunId: runId }));
+        yield* relay.publishThread(THREAD_ID);
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running"],
+        );
+
+        // Run fails with a usage limit before UsageLimitRecoveryWorker arms limitRecovery or snoozes.
+        yield* TestClock.adjust("1 minute");
+        const failedBeforeArm = shell({
+          status: "failed",
+          latestRunId: runId,
+          latestRunCompletedAt: completedAt,
+          updatedAt: completedAt,
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAt,
+          limitRecovery: null,
+          snoozedUntil: null,
+          snoozedAt: null,
+        });
+        yield* Ref.set(currentShell, failedBeforeArm);
+        yield* relay.publishThread(THREAD_ID);
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running"],
+        );
+
+        // Worker arms recovery and snoozes with snoozedAt > latestRunCompletedAt.
+        yield* TestClock.adjust("1 second");
+        const armedAt = yield* DateTime.now;
+        yield* Ref.set(currentShell, {
+          ...failedBeforeArm,
+          updatedAt: armedAt,
+          snoozedUntil: DateTime.makeUnsafe(resetAt),
+          snoozedAt: armedAt,
+          limitRecovery: { runId, resetAt, autoResume: true, snooze: true },
+        });
+        yield* relay.publishThread(THREAD_ID);
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running"],
+        );
+
+        // After confirmation hold, the running card clears via tombstone without a failure push.
+        yield* TestClock.adjust("4 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running", null],
+        );
+
+        // Cancelling auto-resume in-app must not retroactively fire a failure push.
+        yield* TestClock.adjust("1 minute");
+        const cancelledAt = yield* DateTime.now;
+        yield* Ref.set(currentShell, {
+          ...failedBeforeArm,
+          updatedAt: cancelledAt,
+          snoozedUntil: null,
+          snoozedAt: null,
+          limitRecovery: { runId, resetAt, autoResume: false, snooze: false },
+        });
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running", null],
+        );
+
+        // A subsequent resumed run publishes running and completed normally.
+        const nextRunId = RunId.make("run-resumed");
+        const resumedAt = yield* DateTime.now;
+        yield* Ref.set(
+          currentShell,
+          shell({
+            status: "running",
+            latestRunId: nextRunId,
+            updatedAt: resumedAt,
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("10 seconds");
+        const doneAt = yield* DateTime.now;
+        yield* Ref.set(
+          currentShell,
+          shell({
+            status: "completed",
+            latestRunId: nextRunId,
+            latestRunCompletedAt: doneAt,
+            updatedAt: doneAt,
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running", null, "running", "completed"],
+        );
+      }),
+  );
+
+  it.effect.each([
+    {
+      label: "snoozeLimitedThreads alone",
+      settings: { autoResumeLimitedThreads: false, snoozeLimitedThreads: true },
+      recovery: { autoResume: false, snooze: true },
+    },
+    {
+      label: "autoResumeLimitedThreads alone",
+      settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: false },
+      recovery: { autoResume: true, snooze: false },
+    },
+  ] as const)(
+    "suppresses usage-limit failure with $label and stays quiet after the reset passes",
+    ({ settings, recovery }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)));
+        const { relay, currentShell, publications } = yield* makeTestRelay({ settings });
+        const runId = RunId.make("run-single-setting");
+        const completedAt = DateTime.makeUnsafe("2026-09-04T12:01:00.000Z");
+        const resetAt = "2026-09-04T12:30:00.000Z";
+
+        yield* Ref.set(currentShell, shell({ latestRunId: runId }));
+        yield* relay.publishThread(THREAD_ID);
+
+        yield* TestClock.adjust("1 minute");
+        const failed = shell({
+          status: "failed",
+          latestRunId: runId,
+          latestRunCompletedAt: completedAt,
+          updatedAt: completedAt,
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAt,
+        });
+        yield* Ref.set(currentShell, failed);
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("1 second");
+        const armedAt = yield* DateTime.now;
+        yield* Ref.set(currentShell, {
+          ...failed,
+          updatedAt: armedAt,
+          snoozedUntil: recovery.snooze ? DateTime.makeUnsafe(resetAt) : null,
+          snoozedAt: recovery.snooze ? armedAt : null,
+          limitRecovery: { runId, resetAt, ...recovery },
+        });
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("4 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running", null],
+        );
+
+        // Metadata changes after the snooze window passes must not emit a delayed failure alert.
+        yield* TestClock.adjust("31 minutes");
+        yield* Ref.update(currentShell, (thread) =>
+          thread === null
+            ? null
+            : {
+                ...thread,
+                title: "Renamed after reset",
+                updatedAt: DateTime.makeUnsafe("2026-09-04T12:32:00.000Z"),
+              },
+        );
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map((publication) => publication.state?.phase ?? null),
+          ["running", null],
+        );
+      }),
+  );
+
+  it.effect.each([
+    {
+      label: "non-usage-limit provider error even when recovery settings are on",
+      settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: true },
+      overrides: {
+        lastErrorClass: "provider_error" as const,
+        usageLimitResetAt: null,
+      },
+    },
+    {
+      label: "usage-limit failure when both recovery settings are off",
+      settings: { autoResumeLimitedThreads: false, snoozeLimitedThreads: false },
+      overrides: {
+        lastErrorClass: "usage_limit" as const,
+        usageLimitResetAt: "2026-09-04T12:30:00.000Z",
+      },
+    },
+    {
+      label: "usage-limit failure with no known reset time",
+      settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: true },
+      overrides: {
+        lastErrorClass: "usage_limit" as const,
+        usageLimitResetAt: null,
+      },
+    },
+    {
+      label: "usage-limit failure whose reset time already passed before the run ended",
+      settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: true },
+      overrides: {
+        lastErrorClass: "usage_limit" as const,
+        usageLimitResetAt: "2026-09-04T12:00:30.000Z",
+      },
+    },
+    {
+      label: "usage-limit failure on a user-stopped run",
+      settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: true },
+      overrides: {
+        lastErrorClass: "usage_limit" as const,
+        usageLimitResetAt: "2026-09-04T12:30:00.000Z",
+        latestRunStopRequested: true,
+      },
+    },
+    {
+      label: "usage-limit failure blocked on an auth_refresh runtime request",
+      settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: true },
+      overrides: {
+        lastErrorClass: "usage_limit" as const,
+        usageLimitResetAt: "2026-09-04T12:30:00.000Z",
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("auth-refresh-req"),
+          kind: "auth_refresh" as const,
+          createdAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
+        },
+      },
+    },
+  ])("still publishes failure push for $label", ({ settings, overrides }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)));
+      const { relay, currentShell, publications } = yield* makeTestRelay({ settings });
+      const runId = RunId.make("run-genuine-failure");
+      const completedAt = DateTime.makeUnsafe("2026-09-04T12:01:00.000Z");
+
+      yield* Ref.set(currentShell, shell({ latestRunId: runId }));
+      yield* relay.publishThread(THREAD_ID);
+
+      yield* TestClock.adjust("1 minute");
+      yield* Ref.set(
+        currentShell,
+        shell({
+          status: "failed",
+          latestRunId: runId,
+          latestRunCompletedAt: completedAt,
+          updatedAt: completedAt,
+          ...overrides,
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase ?? null),
+        ["running", "failed"],
+      );
     }),
   );
 });

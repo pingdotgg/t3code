@@ -13,6 +13,7 @@ import {
   type RelayAgentActivityPublishProofPayload,
   type RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
+import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import {
   type SubagentRequestAwareness,
   projectThreadAwarenessV2,
@@ -55,8 +56,10 @@ import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import { MAX_OVERDUE_ARM_MS } from "../orchestration-v2/usageLimitRecovery.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 export class AgentAwarenessRelay extends Context.Service<
   AgentAwarenessRelay,
@@ -333,19 +336,37 @@ interface SubagentWait extends SubagentRequestAwareness {
   readonly child: WaitingChild;
 }
 
+export type LimitRecoverySettings = Pick<
+  ServerSettingsValue,
+  "autoResumeLimitedThreads" | "snoozeLimitedThreads"
+>;
+
+const NO_LIMIT_RECOVERY_SETTINGS: LimitRecoverySettings = {
+  autoResumeLimitedThreads: false,
+  snoozeLimitedThreads: false,
+};
+
 const waitingUser = (thread: AgentAwarenessThread | null) =>
   thread !== null && thread.archivedAt === null ? subagentUserWait(thread) : null;
 
-const hasSideChatResult = (environmentId: EnvironmentId, thread: AgentAwarenessThread) =>
-  thread.lineage.sideChat === true &&
-  thread.archivedAt === null &&
-  projectThreadAwarenessV2({ environmentId, project: { title: "" }, thread }) !== null;
+const hasSideChatResult = (
+  environmentId: EnvironmentId,
+  thread: AgentAwarenessThread,
+  nowMs: number,
+  settings: LimitRecoverySettings,
+) => {
+  if (thread.lineage.sideChat !== true || thread.archivedAt !== null) return false;
+  const state = projectThreadAwarenessV2({ environmentId, project: { title: "" }, thread });
+  return state !== null && !suppressedTerminalState(thread, state, nowMs, settings);
+};
 
 function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly environmentId: EnvironmentId;
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
   readonly pendingSubagentRequest: SubagentWait | null;
+  readonly nowMs: number;
+  readonly settings: LimitRecoverySettings;
 }): {
   readonly projectId: string | null;
   readonly state: RelayAgentActivityState | null;
@@ -389,7 +410,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   return {
     projectId: input.thread.value.projectId,
-    state: snoozedCompletion(input.thread.value, state)
+    state: suppressedTerminalState(input.thread.value, state, input.nowMs, input.settings)
       ? null
       : sanitizeRelayAgentActivityState(state),
     subagentWait,
@@ -398,6 +419,17 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       (ownRequest !== null && ownRequest.kind !== "auth_refresh" ? ownRequest.id : null),
     reason: "snapshot",
   };
+}
+
+function suppressedTerminalState(
+  thread: AgentAwarenessThread,
+  state: { readonly phase: string } | null,
+  nowMs: number,
+  settings: LimitRecoverySettings,
+): boolean {
+  return (
+    snoozedCompletion(thread, state) || suppressedUsageLimitFailure(thread, state, nowMs, settings)
+  );
 }
 
 // Checked at completion time, so a completion processed after the wake stays silent too.
@@ -413,6 +445,61 @@ function snoozedCompletion(
   return isSnoozed(thread, completedAt);
 }
 
+// A usage-limit failure that is snoozed or armed for auto-resume — or about to be by
+// UsageLimitRecoveryWorker on a later tick — is handled automatically and must not alert mobile.
+function suppressedUsageLimitFailure(
+  thread: AgentAwarenessThread,
+  state: { readonly phase: string } | null,
+  nowMs: number,
+  settings: LimitRecoverySettings,
+): boolean {
+  if (
+    state?.phase !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    thread.latestRunId === null
+  ) {
+    return false;
+  }
+  const stoppedAtMs = DateTime.toEpochMillis(
+    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+  );
+  const providerResetMs =
+    thread.usageLimitResetAt == null ? Number.NaN : Date.parse(thread.usageLimitResetAt);
+  const hasValidProviderReset = Number.isFinite(providerResetMs) && providerResetMs > stoppedAtMs;
+  const recovery = thread.limitRecovery;
+  if (
+    recovery?.runId === thread.latestRunId &&
+    (!hasValidProviderReset || recovery.resetAt === thread.usageLimitResetAt)
+  ) {
+    const recoveryResetMs = Date.parse(recovery.resetAt);
+    if (Number.isFinite(recoveryResetMs) && recoveryResetMs > stoppedAtMs) {
+      return (
+        recovery.autoResume || recovery.snooze === true || thread.latestRunStopRequested !== true
+      );
+    }
+  }
+  if (thread.latestRunCompletedAt != null) {
+    const completedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt);
+    if (
+      (thread.snoozedAt == null || completedAt >= DateTime.toEpochMillis(thread.snoozedAt)) &&
+      isSnoozed(thread, completedAt)
+    ) {
+      return true;
+    }
+  }
+  if (
+    thread.pendingRuntimeRequest !== null ||
+    thread.latestRunStopRequested === true ||
+    !hasValidProviderReset ||
+    nowMs - providerResetMs > MAX_OVERDUE_ARM_MS
+  ) {
+    return false;
+  }
+  return (
+    settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && providerResetMs > nowMs)
+  );
+}
+
 function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number): boolean {
   return (
     thread.latestRunCompletedAt != null &&
@@ -423,9 +510,13 @@ function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number)
 export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: number;
+  readonly nowMs?: number;
+  readonly settings?: LimitRecoverySettings;
   readonly projects: ReadonlyArray<Pick<Project, "id" | "title">>;
   readonly threads: ReadonlyArray<AgentAwarenessThread>;
 }): ReadonlyArray<ThreadId> {
+  const nowMs = input.nowMs ?? input.startedAt;
+  const settings = input.settings ?? NO_LIMIT_RECOVERY_SETTINGS;
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
   return input.threads
     .filter((thread) => {
@@ -440,12 +531,12 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
         project,
         thread,
       });
-      return (
-        state !== null &&
-        (state.phase !== "completed" && state.phase !== "failed"
-          ? true
-          : terminalWorkSinceStart(thread, input.startedAt))
-      );
+      if (state === null || suppressedTerminalState(thread, state, nowMs, settings)) {
+        return false;
+      }
+      return state.phase !== "completed" && state.phase !== "failed"
+        ? true
+        : terminalWorkSinceStart(thread, input.startedAt);
     })
     .map((thread) => thread.id);
 }
@@ -456,13 +547,19 @@ export interface AgentAwarenessSource {
     "getAgentAwarenessSnapshot" | "streamReactorEvents"
   >;
   readonly projects: Pick<ProjectService.ProjectService["Service"], "getById" | "snapshot">;
+  readonly settings?: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
 }
 
 /** @public */
 export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(function* ({
   threads,
   projects,
+  settings,
 }: AgentAwarenessSource) {
+  const readLimitRecoverySettings =
+    settings === undefined
+      ? Effect.succeed(NO_LIMIT_RECOVERY_SETTINGS)
+      : settings.getSettings.pipe(Effect.orElseSucceed(() => NO_LIMIT_RECOVERY_SETTINGS));
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const random = yield* SecureRandom.SecureRandom;
@@ -723,6 +820,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
+    const limitRecoverySettings = yield* readLimitRecoverySettings;
+    const snapshotNowMs = (yield* DateTime.now).epochMilliseconds;
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     const relayMayHoldRow =
       hasLivePublishedState(publishedStateByThread, threadId) || pendingRemovals.has(threadId);
@@ -731,7 +830,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       !isListedThreadLineage(threadShell.lineage) &&
       !relayMayHoldRow &&
       (!heldCompletions.has(threadId) || threadShell.activeRunId !== null) &&
-      !hasSideChatResult(environmentId, threadShell)
+      !hasSideChatResult(environmentId, threadShell, snapshotNowMs, limitRecoverySettings)
     ) {
       // Subagents and unfinished side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       // A side chat that resumes during the hold drops the result the relay never saw.
@@ -751,6 +850,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
+      nowMs: snapshotNowMs,
+      settings: limitRecoverySettings,
     });
     const publishIdentity = agentAwarenessPublishIdentity(
       snapshot.state,
@@ -840,6 +941,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               thread: Option.some({ ...thread.value, settledOverride: null }),
               project,
               pendingSubagentRequest: null,
+              nowMs,
+              settings: limitRecoverySettings,
             })
           : null;
       if (unsettled?.state?.phase === "completed") {
@@ -1105,10 +1208,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const activitySnapshot = yield* threads.getAgentAwarenessSnapshot(undefined, {
       completedAfter: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
     });
+    const nowMs = (yield* DateTime.now).epochMilliseconds;
+    const limitRecoverySettings = yield* readLimitRecoverySettings;
     const activeThreadIds = new Set([
       ...resolveAgentAwarenessRelayActiveThreadIds({
         environmentId,
         startedAt,
+        nowMs,
+        settings: limitRecoverySettings,
         projects: projectSnapshot.projects,
         threads: activitySnapshot.threads,
       }),
@@ -1271,7 +1378,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
-  return yield* makeWithSource({ threads, projects });
+  const settings = yield* ServerSettings.ServerSettingsService;
+  return yield* makeWithSource({ threads, projects, settings });
 });
 
 export const layer = Layer.effect(AgentAwarenessRelay, make);

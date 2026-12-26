@@ -12142,6 +12142,83 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   );
 
   it.effect(
+    "getAgentAwarenessSnapshot includes usage-limit failure details and armed limit recovery",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const projectId = ProjectId.make("project:awareness-limit");
+        const threadId = ThreadId.make("thread:awareness-limit");
+        const runId = RunId.make("run:awareness-limit");
+        const rootNodeId = NodeId.make("node:awareness-limit:root");
+        const requestedAt = DateTime.makeUnsafe("2026-09-29T14:00:00.000Z");
+        const completedAt = DateTime.makeUnsafe("2026-09-29T14:01:00.000Z");
+        const snoozedAt = DateTime.makeUnsafe("2026-09-29T14:01:01.000Z");
+        const resetAt = "2026-09-29T14:30:00.000Z";
+        const recovery = {
+          runId,
+          resetAt,
+          autoResume: true,
+          snooze: true,
+        } as const;
+
+        yield* store.apply(
+          threadCreatedEvent(
+            "event:awareness-limit:thread",
+            makeThread(threadId, requestedAt, {
+              projectId,
+              title: "Limited thread",
+              snoozedUntil: DateTime.makeUnsafe(resetAt),
+              snoozedAt,
+              limitRecovery: recovery,
+            }),
+          ),
+        );
+        yield* store.apply(
+          runEvent(
+            "event:awareness-limit:run",
+            "run.created",
+            makeRun(threadId, runId, requestedAt, {
+              userMessageId: MessageId.make("message:awareness-limit"),
+              rootNodeId,
+              status: "failed",
+              startedAt: requestedAt,
+              completedAt,
+            }),
+            completedAt,
+          ),
+        );
+        yield* store.apply(
+          turnItemUpdatedEvent(
+            "event:awareness-limit:error",
+            makeTurnItem(threadId, TurnItemId.make("item:awareness-limit:error"), completedAt, {
+              type: "error",
+              runId,
+              nodeId: rootNodeId,
+              ordinal: 1,
+              status: "failed",
+              title: "Usage limit reached",
+              failure: {
+                class: "usage_limit",
+                message: "Claude API rate limit reached. Try again later.",
+                resetAt,
+                code: "usageLimitExceeded",
+                retryable: null,
+              },
+            }),
+          ),
+        );
+
+        const snapshot = yield* store.getAgentAwarenessSnapshot(threadId);
+        assert.lengthOf(snapshot.threads, 1);
+        const awarenessThread = snapshot.threads[0]!;
+        assert.equal(awarenessThread.lastErrorClass, "usage_limit");
+        assert.equal(awarenessThread.usageLimitResetAt, resetAt);
+        assert.deepEqual(awarenessThread.latestRunRequestedAt, requestedAt);
+        assert.deepEqual(awarenessThread.limitRecovery, recovery);
+      }),
+  );
+
+  it.effect(
     "getThreadRecords filters a message's current run and first user_message item through the message index",
     () =>
       Effect.gen(function* () {
