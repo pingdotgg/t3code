@@ -95,7 +95,13 @@ export function replaceHiddenModel(
   const provider = source.providers.find(
     (candidate) => candidate.instanceId === selection?.instanceId,
   );
-  return selection && provider && isModelHidden(source.settings, provider, selection.model)
-    ? firstListedModel(source, projectId, provider.instanceId)
-    : selection;
+  if (!selection || !provider || !isModelHidden(source.settings, provider, selection.model)) {
+    return selection;
+  }
+  const listed = firstListedModel(source, projectId, provider.instanceId);
+  // An update brings the model back, so another provider must not replace it.
+  return modelNeedsProviderUpdate(provider, selection.model) &&
+    listed?.instanceId !== provider.instanceId
+    ? selection
+    : listed;
 }

@@ -1088,6 +1088,46 @@ it.effect("a client's launch passes over a hidden environment default", () =>
   ),
 );
 
+// regression: #54348 a default the installed CLI is too old for started threads that could not run
+it.effect("a client's launch replaces an outdated default only within its own provider", () =>
+  Effect.gen(function* () {
+    const outdated = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-next" };
+    const launchWith = Effect.fnUntraced(function* (codexModels: ReadonlyArray<string>) {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        overrideModel: outdated,
+        providers: Object.entries({ claudeAgent: ["claude-opus"], codex: codexModels }).map(
+          ([driver, models]): ServerProvider => ({
+            instanceId: ProviderInstanceId.make(driver),
+            driver: ProviderDriverKind.make(driver),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: models.map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              capabilities: null,
+            })),
+            updateRequiredModels: [{ slug: "gpt-next", name: "GPT Next", minVersion: "2.0.0" }],
+            slashCommands: [],
+            skills: [],
+          }),
+        ),
+      });
+      yield* call("t3_thread_launch", { projectId, title: "Outdated default" });
+      return launched[0]?.modelSelection;
+    }, Effect.scoped);
+    expect(yield* launchWith(["gpt-5.4"])).toEqual({ ...outdated, model: "gpt-5.4" });
+    expect(yield* launchWith([])).toEqual(outdated);
+  }),
+);
+
 it.effect("an agent cannot delete the built-in scratch project, even with force", () =>
   Effect.scoped(
     Effect.gen(function* () {
