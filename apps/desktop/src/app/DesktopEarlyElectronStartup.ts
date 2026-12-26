@@ -94,10 +94,10 @@ const featureListNames = (value: string | null): ReadonlyArray<string> =>
   (value ?? "").split(",").flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
 
 // HYPRLAND_INSTANCE_SIGNATURE can be stale; trust only the session's desktop names.
-const isHyprlandSession = (env: NodeJS.ProcessEnv): boolean =>
+export const isDesktopSession = (env: NodeJS.ProcessEnv, desktop: string): boolean =>
   (trimNonEmpty(env.XDG_CURRENT_DESKTOP) ?? trimNonEmpty(env.XDG_SESSION_DESKTOP) ?? "")
     .split(":")
-    .some((name) => name.trim().toLowerCase() === "hyprland");
+    .some((name) => name.trim().toLowerCase() === desktop);
 
 const HyprctlVersionJson = fromLenientJson(
   Schema.Struct({
@@ -144,7 +144,7 @@ export function resolveDisableFeaturesSwitch(input: {
     INPUT_VOLUME_FEATURE,
     ...(input.platform === "linux" ? [FONT_DATA_SERVICE_FEATURE, WASM_TRAP_HANDLER_FEATURE] : []),
     ...(input.ozonePlatform === "wayland" &&
-    isHyprlandSession(input.env) &&
+    isDesktopSession(input.env, "hyprland") &&
     hasBrokenColorManager(input.readHyprctlVersionJson)
       ? [WAYLAND_COLOR_MANAGER_FEATURE]
       : []),

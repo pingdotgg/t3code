@@ -55,25 +55,41 @@ function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron
   });
 }
 
+const REFRESH_CHECK_TIMEOUT_MS = 1_000;
+
 // Until the compositor advertises an output, Chromium's Wayland setup spins on this thread before
 // ready, and its platform is already fixed. Only another thread can notice and replace the process.
-function watchForWaylandWithoutOutputs(isDevelopment: boolean): void {
+function watchWaylandOutputs(isDevelopment: boolean): void {
   // Chromium uses an inherited WAYLAND_SOCKET instead of the named one, and it can't be shared.
   if (process.env.WAYLAND_SOCKET) return;
+  // The dev runner owns restarts of the dev app.
+  const canRestart = Boolean(process.env.DISPLAY) && !isDevelopment;
+  // Cinnamon has no wp_presentation (linuxmint/muffin#947), without which Chromium draws at 60 Hz.
+  const refreshCheck =
+    canRestart &&
+    DesktopEarlyElectronStartup.isDesktopSession(process.env, "x-cinnamon") &&
+    !process.argv.some((arg) => /^--?ozone-platform=/.test(arg))
+      ? new Int32Array(new SharedArrayBuffer(4))
+      : null;
   try {
     const worker = new NodeWorkerThreads.Worker(
       NodePath.join(__dirname, "app", "DesktopWaylandOutputWorker.cjs"),
       {
         workerData: {
           args: process.argv.slice(1),
-          // The dev runner owns restarts of the dev app.
-          canRestart: Boolean(process.env.DISPLAY) && !isDevelopment,
+          canRestart,
+          refreshCheck,
         } satisfies DesktopWaylandOutputWorkerData,
       },
     );
     worker.unref();
     worker.on("error", () => undefined);
     Electron.app.once("ready", () => void worker.terminate());
+    if (refreshCheck !== null) {
+      // Nothing has started yet, so this is the last moment a restart loses no work.
+      Atomics.wait(refreshCheck, 0, 0, REFRESH_CHECK_TIMEOUT_MS);
+      Atomics.store(refreshCheck, 0, 1);
+    }
   } catch {}
 }
 
@@ -277,7 +293,7 @@ export const layerWaylandOutputWatch = Layer.effectDiscard(
       linux !== null &&
       readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland"
     ) {
-      watchForWaylandWithoutOutputs(linux.isDevelopment);
+      watchWaylandOutputs(linux.isDevelopment);
     }
   }),
 );
