@@ -360,6 +360,29 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect("steers a promoted reply whose quoted response names a skill", () => {
+    const skillStory = Story.make({
+      name: "reply-quotes-skill",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$review")),
+        },
+      },
+    });
+    const t1 = Thread.ref("reply-quotes-skill");
+    return skillStory(
+      Story.runningTurn(t1, "first"),
+      Story.when(
+        Thread.queue(t1, "[$review was blocked](t3-context://v1/response/response_m1) Why?"),
+      ),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect(
     "delivers approval decline with feedback to the provider and rejects responses to expired requests",
     () => {

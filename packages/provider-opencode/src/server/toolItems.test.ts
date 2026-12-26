@@ -99,14 +99,28 @@ describe("openCodeToolTurnItem", () => {
     });
   });
 
-  it("preserves exact file content for deletion", () => {
-    const input = { filePath: "README", oldString: "old\n", newString: "", newText: "fallback" };
-    expect(project("edit", input)).toMatchObject({
-      type: "file_change",
-      fileName: "README",
-      oldStr: "old\n",
-      newStr: "",
-    });
+  it.each([
+    {
+      name: "deletion",
+      toolName: "edit",
+      input: { oldString: "old\n", newString: "", newText: "fallback" },
+      metadata: undefined,
+      expected: { oldStr: "old\n", newStr: "", operation: "edit" },
+    },
+    {
+      name: "new file",
+      toolName: "write",
+      input: { content: "new\n" },
+      metadata: { exists: false },
+      expected: { newStr: "new\n", operation: "create" },
+    },
+  ])("preserves exact file content for $name", ({ toolName, input, metadata, expected }) => {
+    const item = project(
+      toolName,
+      { filePath: "README", ...input },
+      { completedMetadata: metadata },
+    );
+    expect(item).toMatchObject({ type: "file_change", fileName: "README", ...expected });
   });
 
   it.each([

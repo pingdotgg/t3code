@@ -114,6 +114,19 @@ function openCodeFileOperation(status: string | undefined) {
   }
 }
 
+// For calls without a file status, as in OpenCode 1. There an `edit` without `oldString` may create
+// or overwrite the file, so it stays unknown.
+function statuslessFileOperation(
+  toolName: string,
+  input: Record<string, unknown>,
+  completedMetadata: unknown,
+) {
+  if (toolName === "edit") return recordText(input, "oldString") ? "edit" : undefined;
+  if (toolName !== "write") return undefined;
+  const exists = (completedMetadata as { readonly exists?: unknown } | null | undefined)?.exists;
+  return typeof exists === "boolean" ? (exists ? "edit" : "create") : undefined;
+}
+
 function openCodeFilePatches(name: string, input: Record<string, unknown>, metadata: unknown) {
   const isPatch = name === "patch" || name === "apply_patch";
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
@@ -392,8 +405,10 @@ export function openCodeToolTurnItem(
       const files = filePatches.changes ?? [];
       const single = files.length === 1 ? files[0]?.operation : undefined;
       // Clients read the diff of a lone add or delete change as raw file contents.
-      const operation = openCodeFileOperation(single);
       const changes = single === "add" || single === "delete" ? [] : files;
+      const operation =
+        openCodeFileOperation(single) ??
+        statuslessFileOperation(tool.name, input, tool.completedMetadata);
       return {
         ...base,
         type: "file_change",
@@ -403,7 +418,7 @@ export function openCodeToolTurnItem(
         ...(diffStr === undefined ? {} : { diffStr }),
         ...(filePatches.additions === undefined ? {} : { additions: filePatches.additions }),
         ...(filePatches.deletions === undefined ? {} : { deletions: filePatches.deletions }),
-        ...(operation === undefined ? {} : { operation }),
+        ...(operation === undefined || changes.length > 1 ? {} : { operation }),
         ...(changes.length === 0 ? {} : { changes }),
       };
     }
