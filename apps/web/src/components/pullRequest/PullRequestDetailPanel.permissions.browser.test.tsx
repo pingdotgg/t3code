@@ -263,6 +263,64 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   );
 });
 
+it("keeps a separate PR worktree on the requested machine when Auto would move the draft", async () => {
+  setup();
+  const checkoutDraftId = DraftId.make("separate-worktree-draft");
+  const checkoutThreadId = ThreadId.make("separate-worktree-thread");
+  const worktreePath = "/workspace-worktrees/feature";
+  const store = useComposerDraftStore.getState();
+  newThread.mockImplementation(async (projectRef, options) => {
+    store.setLogicalProjectDraftThreadId(
+      scopedProjectKey(projectRef),
+      projectRef,
+      checkoutDraftId,
+      {
+        threadId: checkoutThreadId,
+        environmentSelection: options?.environmentSelection,
+      },
+    );
+    if (store.getDraftSession(checkoutDraftId)?.environmentSelection !== "manual") {
+      store.setDraftThreadContext(checkoutDraftId, {
+        projectRef: { ...projectRef, environmentId: EnvironmentId.make("auto-selected-peer") },
+        environmentSelection: "auto",
+      });
+    }
+    return { draftId: checkoutDraftId, threadId: checkoutThreadId };
+  });
+  prepareThread.mockImplementationOnce(async () => {
+    await Promise.resolve();
+    store.setDraftThreadContext(checkoutDraftId, { branch: "main" });
+    return {
+      _tag: "Success",
+      value: {
+        branch: "feature",
+        worktreePath,
+        isOnPullRequestHead: true,
+        pullRequest: { url: detail.url },
+      },
+    };
+  });
+
+  await using screen = await render(<ToastProvider>{panel()}</ToastProvider>);
+  await screen.getByRole("button", { name: "Check out", exact: true }).click();
+  await page.getByText("In a separate worktree", { exact: true }).click();
+
+  await vi.waitFor(() => {
+    expect(prepareThread).toHaveBeenCalledWith({
+      reference: detail.url,
+      mode: "worktree",
+      threadId: checkoutThreadId,
+    });
+    expect(store.getDraftSession(checkoutDraftId)).toMatchObject({
+      environmentId,
+      environmentSelection: "manual",
+      branch: "feature",
+      worktreePath,
+    });
+  });
+  await expect.element(page.getByRole("dialog", { name: "Checked out" })).toBeVisible();
+});
+
 it("stops a detail-panel checkout handoff when its loading toast is dismissed", async () => {
   setup();
   const checkoutDraftId = DraftId.make("detail-dismiss-draft");
