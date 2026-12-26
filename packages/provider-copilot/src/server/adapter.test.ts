@@ -859,6 +859,90 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("reopens a thread after /init suppress without sending a model prompt", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          const { turn, terminal } = yield* thread.turn("/init suppress");
+          assert.equal(terminal.status, "completed");
+          assert.equal(
+            harness.assistantText(turn),
+            "Init suggestion suppressed for this repository.",
+          );
+          assert.notInclude(copilot.session.calls, "send:immediate");
+
+          const reopened = yield* AdapterHarness.open(yield* makeFakeCopilotAdapter(copilot), {
+            cwd: CWD,
+            model: "auto",
+          });
+          const resumed = yield* reopened.ensureThread({
+            existingProviderThread: thread.currentProviderThread(),
+          });
+          copilot.session.skills = { init: "Write instructions" };
+          const next = yield* resumed.turn("/init");
+          assert.equal(reopened.assistantText(next.turn), "Reply to Write instructions");
+        }),
+      ),
+    );
+
+    it.effect("retries /init suppress after a failed save and a settings reload", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          const fresh = yield* harness.ensureThread({
+            existingProviderThread: {
+              ...thread.currentProviderThread(),
+              nativeThreadRef: null,
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+            },
+          });
+          const save = vi
+            .spyOn(copilot.client, "saveSession")
+            .mockRejectedValueOnce(new Error("ENOENT: no such file or directory"));
+          const failure = yield* Effect.flip(
+            fresh.startTurn("/init suppress", {
+              runtimePolicy: { runtimeMode: "full-access" },
+            }),
+          );
+          assert.include(String(Reflect.get(failure, "cause")), "could not save");
+          const original = copilot.session;
+          assert.notInclude(original.calls, "init suppress");
+          assert.notInclude(original.calls, "send:immediate");
+
+          const supervised = { runtimePolicy: { runtimeMode: "approval-required" } } as const;
+          yield* fresh.resume(supervised);
+          assert.isTrue(original.disconnected);
+          assert.equal(copilot.session.sessionId, original.sessionId);
+          const retry = yield* fresh.turn("/init suppress", supervised);
+          assert.equal(retry.terminal.status, "completed");
+          assert.include(copilot.session.calls, "init suppress");
+          yield* fresh.turn("/init suppress", supervised);
+          assert.lengthOf(save.mock.calls, 2);
+        }),
+      ),
+    );
+
+    it.effect("declines /init suppress during a turn without changing the repository", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({
+            onSend: (session, message) => session.readPrompt(message),
+          });
+          const active = yield* thread.startTurn("Work");
+          const declined = yield* Effect.flip(active.steer(" /INIT   SUPPRESS "));
+          assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+          assert.notInclude(copilot.session.calls, "init suppress");
+          copilot.session.idle();
+          assert.equal((yield* active.awaitTerminal()).status, "completed");
+          const save = vi.spyOn(copilot.client, "saveSession");
+          yield* thread.turn("/init suppress");
+          assert.include(copilot.session.calls, "init suppress");
+          assert.lengthOf(save.mock.calls, 0);
+        }),
+      ),
+    );
+
     it.effect("sends a mentioned skill's instructions with the prompt", () =>
       Effect.scoped(
         Effect.gen(function* () {
