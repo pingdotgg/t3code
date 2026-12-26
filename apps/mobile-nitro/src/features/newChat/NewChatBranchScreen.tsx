@@ -337,6 +337,7 @@ export function BranchPickerScreen(props: {
           // The outbox starts a checkout in the project folder, so another worktree's branch waits.
           const elsewhere =
             props.checkout === true &&
+            !branch.current &&
             branch.worktreePath !== null &&
             branch.worktreePath !== project?.workspaceRoot;
           return (
