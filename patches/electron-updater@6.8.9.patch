@@ -1,8 +1,8 @@
 diff --git a/out/electronHttpExecutor.js b/out/electronHttpExecutor.js
-index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b0d202ca5 100644
+index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..10966c826bd1fe53b0be22d26fa19b7a4f900f71 100644
 --- a/out/electronHttpExecutor.js
 +++ b/out/electronHttpExecutor.js
-@@ -3,7 +3,34 @@ Object.defineProperty(exports, "__esModule", { value: true });
+@@ -3,7 +3,36 @@ Object.defineProperty(exports, "__esModule", { value: true });
  exports.ElectronHttpExecutor = exports.NET_SESSION_NAME = void 0;
  exports.getNetSession = getNetSession;
  const builder_util_runtime_1 = require("builder-util-runtime");
@@ -10,9 +10,11 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
 +const stream_1 = require("stream");
  exports.NET_SESSION_NAME = "electron-updater";
 +// A stall on a slow link is retried, resuming after the bytes earlier attempts wrote.
-+const DOWNLOAD_STALL_RETRIES = 3;
-+function isDownloadStall(error) {
-+    return error != null && (error.message === "Request timed out" || error.message === "net::ERR_TIMED_OUT");
++const DOWNLOAD_RETRIES = 3;
++function isRetryableDownloadError(error) {
++    return error != null && (error.message === "Request timed out" ||
++        error.message === "Request has been aborted by the server" ||
++        /^net::ERR_(?:TIMED_OUT|CONNECTION_(?:RESET|CLOSED|ABORTED|TIMED_OUT)|CONTENT_LENGTH_MISMATCH|NETWORK_CHANGED|INTERNET_DISCONNECTED)$/.test(error.message));
 +}
 +// doDownload turns any status >= 400 into this error before a response handler sees it.
 +function isRangeNotSatisfiable(error) {
@@ -37,7 +39,7 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
  function getNetSession() {
      return require("electron").session.fromPartition(exports.NET_SESSION_NAME, {
          cache: false,
-@@ -16,27 +43,133 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
+@@ -16,27 +45,133 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
          this.cachedSession = null;
      }
      async download(url, destination, options) {
@@ -57,7 +59,7 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
 +                    await verifyFile(destination, digest, options.cancellationToken);
 +                    return destination;
 +                }
-+                if (attempt >= DOWNLOAD_STALL_RETRIES || !isDownloadStall(e)) {
++                if (attempt >= DOWNLOAD_RETRIES || !isRetryableDownloadError(e)) {
 +                    throw e;
 +                }
 +            }
@@ -187,7 +189,7 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
          });
      }
      createRequest(options, callback) {
-@@ -61,6 +194,35 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
+@@ -61,6 +196,38 @@ class ElectronHttpExecutor extends builder_util_runtime_1.HttpExecutor {
          }
          return request;
      }
@@ -213,7 +215,10 @@ index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b
 +            arm();
 +            response.on("data", arm);
 +            response.on("end", clear);
-+            response.on("aborted", clear);
++            response.once("aborted", () => {
++                clear();
++                callback(new Error("Request has been aborted by the server"));
++            });
 +            response.on("error", clear);
 +        });
 +        request.on("abort", clear);
