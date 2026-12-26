@@ -654,6 +654,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @utility topbar-scroll-fade {
+  /* Scrolling the masked content holds about 200 MiB less VRAM with this hint
+     (Linux, NVIDIA, 4K). The mask already creates the stacking context. */
+  will-change: opacity;
   -webkit-mask-image:
     linear-gradient(
       to bottom,
