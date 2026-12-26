@@ -1,5 +1,6 @@
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { checkoutHasNoCommit } from "@t3tools/client-runtime/checkout-branch";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -151,6 +152,7 @@ type NewTaskFlowContextValue = {
   readonly workspaceMode: WorkspaceMode;
   readonly isGitRepo: boolean;
   readonly isGitRepoKnown: boolean;
+  readonly needsBaseBranch: boolean;
   /** The project tracks a Git folder, so a worktree is possible without a Git project folder. */
   readonly tracksGitRepositories: boolean;
   /** The project's tracked Git folders; null while they load. */
@@ -402,6 +404,10 @@ export function NewTaskFlowProvider(
   });
   const knownIsGitRepo = projectGitStatus.data?.isRepo ?? projectBranches.data?.isRepo ?? null;
   const isGitRepo = knownIsGitRepo ?? true;
+  // Another branch can have commits when the checked-out one has none; it is then the base to pick.
+  const needsBaseBranch =
+    isGitRepo &&
+    !(checkoutHasNoCommit(projectGitStatus.data) && projectBranches.data?.refs.length === 0);
   const {
     choices: worktreeRepositoryChoices,
     tracksGitRepositories,
@@ -819,7 +825,7 @@ export function NewTaskFlowProvider(
       ...(repositories === undefined
         ? {}
         : { repositories: repositories.map((repository) => repository.path) }),
-      ...(isGitRepo ? {} : { startsFromRepositoryDefaults: true }),
+      ...(needsBaseBranch ? {} : { startsFromRepositoryDefaults: true }),
     };
   };
 
@@ -990,6 +996,7 @@ export function NewTaskFlowProvider(
     workspaceMode,
     isGitRepo,
     isGitRepoKnown: knownIsGitRepo !== null,
+    needsBaseBranch,
     tracksGitRepositories,
     worktreeRepositoryChoices,
     refreshWorktreeRepositoryChoices,

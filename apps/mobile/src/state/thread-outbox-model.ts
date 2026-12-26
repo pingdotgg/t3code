@@ -98,7 +98,7 @@ export interface QueuedThreadCreation {
   readonly pullRequestReference?: string;
   /** Tracked repositories the new worktree takes, by path; absent leaves the choice to the server. */
   readonly repositories?: ReadonlyArray<string>;
-  /** The project folder is no Git repository, so a new worktree needs no base branch. */
+  /** The project folder is no Git repository or its checkout has no commit, so a new worktree needs no base branch. */
   readonly startsFromRepositoryDefaults?: boolean;
   /** The group the new thread joins, as the draft stored it. */
   readonly group?: ThreadGroup;

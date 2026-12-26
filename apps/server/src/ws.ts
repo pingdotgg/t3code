@@ -3885,12 +3885,7 @@ const layerWsRpc = (
                           ? DateTime.formatIso(yield* DateTime.now)
                           : undefined;
                       const workspaceStrategy =
-                        yield* threadLaunch.resolveClientWorkspaceStrategy(input);
-                      yield* threadLaunch.checkWorktreeBase({
-                        commandId: input.commandId,
-                        projectId: input.projectId,
-                        workspaceStrategy,
-                      });
+                        yield* threadLaunch.resolveCheckedClientWorkspaceStrategy(input);
                       return yield* ThreadMessageIntake.launchThread({
                         ...(projectCheckStartedAt && { projectCheckStartedAt }),
                         commandId: input.commandId,

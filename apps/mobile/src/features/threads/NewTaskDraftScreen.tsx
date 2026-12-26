@@ -697,7 +697,7 @@ export function NewTaskDraftScreen(props: {
       !modelSelection ||
       (initialMessageText.length === 0 && draft.attachments.length === 0) ||
       flow.submitting ||
-      (workspaceMode === "worktree" && flow.isGitRepo && !selectedBranchName)
+      (workspaceMode === "worktree" && flow.needsBaseBranch && !selectedBranchName)
     ) {
       return null;
     }
@@ -805,7 +805,7 @@ export function NewTaskDraftScreen(props: {
         : flow.submitting
           ? gt`Starting the thread…`
           : flow.workspaceMode === "worktree" &&
-              (!flow.isGitRepoKnown || (flow.isGitRepo && !flow.selectedBranchName))
+              (!flow.isGitRepoKnown || (flow.needsBaseBranch && !flow.selectedBranchName))
             ? gt`Choose a base branch before creating a worktree.`
             : null
       : gt`Wait for shared content to finish importing.`;

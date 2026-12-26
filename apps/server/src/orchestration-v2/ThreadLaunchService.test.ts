@@ -1,6 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CheckpointRef,
+  CommandId,
+  MessageId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -15,6 +22,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -23,6 +31,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   approveLayoutCommands,
@@ -315,13 +324,19 @@ it.live("bounds concurrent first launches to one thread per command and replays 
 );
 
 it.live(
-  "a client without a base can launch in a plain folder but must choose a branch in a Git repository",
+  "a client without a base can launch in a plain folder or a repository with no commits but must choose a branch in one with commits",
   () =>
-    withGitRepo("launch-check-project-", ({ tmp, repo }) =>
+    withGitRepo("launch-check-project-", ({ tmp, repo, git }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const plain = (yield* Path.Path).join(tmp, "plain");
         yield* fs.makeDirectory(plain);
+        const unborn = `${tmp}/unborn`;
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: tmp,
+          args: ["init", "-b", "main", unborn],
+        });
         const request = { projectId, workspaceStrategy: { type: "worktree" } } as const;
         const resolve = Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
           launches.resolveClientWorkspaceStrategy(request),
@@ -330,6 +345,74 @@ it.live(
           yield* resolve.pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: plain }).layer)),
           { type: "root" },
         );
+        // T3 Code's own snapshots are commits, but give the user no base to start from.
+        const checkpointRef = CheckpointRef.make(`${CHECKPOINT_REFS_PREFIX}/unborn/turn/1`);
+        yield* Effect.flatMap(CheckpointStore.CheckpointStore, (checkpoints) =>
+          checkpoints.captureCheckpoint({ cwd: unborn, checkpointRef }),
+        ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer));
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: unborn,
+          args: ["update-ref", "refs/t3code/handoff/one/head", checkpointRef],
+        });
+        // Web sends no base, the mobile clients send `HEAD`, and a stale draft can name a branch.
+        for (const base of [{}, { baseRef: "HEAD" }, { baseRef: "main" }]) {
+          const unbornStrategy = yield* Effect.flatMap(
+            ThreadLaunch.ThreadLaunchService,
+            (launches) =>
+              launches.resolveCheckedClientWorkspaceStrategy({
+                projectId,
+                workspaceStrategy: { type: "worktree", ...base },
+              }),
+          ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer));
+          assert.deepEqual(unbornStrategy, { type: "root" });
+        }
+        const scheduled = yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const input = launchInput({
+            command: "launch:unborn-scheduled",
+            thread: "thread:unborn-scheduled",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          });
+          const { threadId } = yield* launches.launch({
+            ...input,
+            initialMessage: {
+              ...input.initialMessage!,
+              scheduledTaskId: ScheduledTaskId.make("task:unborn"),
+            },
+          });
+          return yield* preparationSettled(threadId);
+        }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer));
+        assert.equal(scheduled.runs[0]?.status, "starting");
+        assert.isNull(scheduled.thread.worktreePath);
+        // An agent asked for isolation, so its launch is refused instead of sharing the folder.
+        const refused = yield* Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+          launches.checkWorktreeBase({
+            projectId,
+            workspaceStrategy: { type: "worktree", baseRef: "main" },
+          }),
+        ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer), Effect.flip);
+        assert.instanceOf(refused, ThreadLaunch.ThreadLaunchBaseRefError);
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: unborn,
+          args: ["remote", "add", "origin", `${tmp}/unreachable`],
+        });
+        for (const origin of [`${tmp}/unreachable`, repo]) {
+          yield* git.execute({
+            operation: "launch-test",
+            cwd: unborn,
+            args: ["remote", "set-url", "origin", origin],
+          });
+          const unfetched = yield* Effect.flatMap(ThreadLaunch.ThreadLaunchService, (launches) =>
+            launches.resolveClientWorkspaceStrategy({
+              projectId,
+              workspaceStrategy: { type: "worktree", startFromOrigin: true },
+            }),
+          ).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot: unborn }).layer));
+          assert.deepEqual(unfetched, { type: "worktree", baseRef: "main", startFromOrigin: true });
+        }
         const error = yield* resolve.pipe(
           Effect.provide(makeLaunchFixture({ workspaceRoot: repo }).layer),
           Effect.flip,
