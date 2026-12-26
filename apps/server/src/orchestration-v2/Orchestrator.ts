@@ -1023,9 +1023,13 @@ function cancelledAppOwnedTask(
   };
 }
 
-function askedForLinkedMachine(
+/** Whether a newer linked card answers an older pending card for the same machine and access. */
+export function askedForLinkedMachine(
   card: Extract<OrchestrationV2TurnItem, { readonly type: "link_request" }>,
-  linked: Extract<OrchestrationV2InternalCommand, { readonly type: "link_request.record" }>,
+  linked: Pick<
+    Extract<OrchestrationV2InternalCommand, { readonly type: "link_request.record" }>,
+    "requestedAccess" | "url" | "hint" | "linkedEnvironmentId" | "linkedLabel"
+  >,
 ): boolean {
   if (card.requestedAccess !== linked.requestedAccess) return false;
   if (card.environmentId !== undefined) return card.environmentId === linked.linkedEnvironmentId;

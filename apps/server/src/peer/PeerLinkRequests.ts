@@ -37,6 +37,7 @@ import * as Option from "effect/Option";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { askedForLinkedMachine } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
@@ -78,8 +79,8 @@ export class PeerLinkRequests extends Context.Service<
     ) => Effect.Effect<OrchestratorMcpEnvironmentLinkResult, OrchestratorMcpFailure>;
     /**
      * Answers a pending card and tells the agent. Linking uses the pairing
-     * code once; a link the other environment refuses closes the card as
-     * failed, with its reason.
+     * code once; a rejected pairing code leaves the card open for retry, while
+     * other link failures close the card as failed, with their reason.
      */
     readonly answer: (
       input: PeerLinkRequestAnswerInput,
@@ -92,21 +93,27 @@ const make = Effect.gen(function* () {
   const peerLinks = yield* PeerLinks.PeerLinks;
   const random = yield* SecureRandom.SecureRandom;
 
-  const readCard = (threadId: ThreadId, turnItemId: TurnItemId) =>
+  const readCards = (threadId: ThreadId) =>
     threadManagement
       .getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["link_request"],
         messageRoles: [],
       })
       .pipe(
-        Effect.map((records) => {
-          const item = records.turnItems.find((candidate) => candidate.id === turnItemId);
+        Effect.map((records) =>
           // A deleted thread's cards went with it.
-          return item?.type === "link_request" && records.thread.deletedAt === null
-            ? item
-            : undefined;
-        }),
+          records.thread.deletedAt === null
+            ? records.turnItems.filter(
+                (candidate): candidate is LinkRequestItem => candidate.type === "link_request",
+              )
+            : [],
+        ),
       );
+
+  const readCard = (threadId: ThreadId, turnItemId: TurnItemId) =>
+    readCards(threadId).pipe(
+      Effect.map((cards) => cards.find((candidate) => candidate.id === turnItemId)),
+    );
 
   /**
    * The stored link to `environmentId`, or nothing once it has expired: an
@@ -306,7 +313,7 @@ const make = Effect.gen(function* () {
   /** Links the machine the user picked, or finds the link they chose to keep. */
   const answerOutcome = (
     answer: PeerLinkRequestAnswerInput["answer"],
-  ): Effect.Effect<LinkRequestOutcome> => {
+  ): Effect.Effect<LinkRequestOutcome, PeerLinkError> => {
     switch (answer.type) {
       case "decline":
         return Effect.succeed({ linkStatus: "declined" });
@@ -344,13 +351,64 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.map(linkedOutcome),
-            Effect.catch((error) =>
-              Effect.succeed<LinkRequestOutcome>({ linkStatus: "failed", failure: error.message }),
-            ),
+            Effect.catchTags({
+              PeerLinkError: (error) =>
+                error.reason === "pairing_rejected" && error.codeRejected === true
+                  ? Effect.fail(error)
+                  : Effect.succeed<LinkRequestOutcome>({
+                      linkStatus: "failed",
+                      failure: error.message,
+                    }),
+            }),
           );
       }
     }
   };
+
+  /**
+   * Re-reads the thread under lifecycleLocks after a rejected pairing code so a
+   * card superseded by a newer link (skipped while answerLocks was held) or
+   * closed while in flight does not stay stuck pending.
+   */
+  const reconcileRejectedCode = Effect.fn("PeerLinkRequests.reconcileRejectedCode")(
+    function* (card: LinkRequestAsk, cause: PeerLinkError) {
+      const cards = yield* readCards(card.threadId).pipe(
+        Effect.mapError(
+          (loadError) => new PeerLinkRequestError({ reason: "load_failed", cause: loadError }),
+        ),
+      );
+      const current = cards.find((candidate) => candidate.id === card.id);
+      if (current === undefined) {
+        return yield* new PeerLinkRequestError({ reason: "not_found" });
+      }
+      if (current.linkStatus !== "pending") {
+        return yield* new PeerLinkRequestError({ reason: "already_answered" });
+      }
+      const superseded = cards.some(
+        (candidate) =>
+          candidate.ordinal > current.ordinal &&
+          candidate.linkStatus === "linked" &&
+          askedForLinkedMachine(current, candidate),
+      );
+      if (superseded) {
+        yield* record(
+          card,
+          { linkStatus: "cancelled" },
+          CommandId.make(`link-request:${card.id}:cancelled`),
+          undefined,
+          yield* answerLocks.activeKeys,
+        ).pipe(
+          Effect.mapError(
+            (recordError) =>
+              new PeerLinkRequestError({ reason: "record_failed", cause: recordError }),
+          ),
+        );
+        return;
+      }
+      return yield* new PeerLinkRequestError({ reason: "pairing_code_rejected", cause });
+    },
+    (effect, card) => lifecycleLocks.withLock(card.threadId, effect),
+  );
 
   const answer: PeerLinkRequests["Service"]["answer"] = Effect.fn("PeerLinkRequests.answer")(
     function* (input) {
@@ -377,7 +435,7 @@ const make = Effect.gen(function* () {
       );
       // An id beside an address is what answered there, recorded by an older
       // server. Linking that machine could send its pairing code to the address.
-      const outcome: LinkRequestOutcome =
+      const outcome: LinkRequestOutcome | undefined =
         card.url !== undefined &&
         card.environmentId !== undefined &&
         input.answer.type === "link" &&
@@ -386,7 +444,13 @@ const make = Effect.gen(function* () {
               linkStatus: "failed",
               failure: "This request is from before an update. Ask for the link again.",
             }
-          : yield* answerOutcome(input.answer);
+          : yield* answerOutcome(input.answer).pipe(
+              Effect.catchTags({
+                PeerLinkError: (error) =>
+                  reconcileRejectedCode(card, error).pipe(Effect.as(undefined)),
+              }),
+            );
+      if (outcome === undefined) return;
       // If Stop closed the card while linking, the card keeps that; the link
       // itself stands and Settings lists it.
       yield* lifecycleLocks.withLock(

@@ -19,15 +19,23 @@ import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 import * as Tool from "effect/ai/Tool";
@@ -761,12 +769,38 @@ it.effect("a steer that restarts the turn leaves its open card answerable", () =
   ),
 );
 
-it.effect("a code the box refuses fails the request with its reason, and links nothing", () =>
+it.effect("a rejected pairing code keeps the card pending so the user can retry", () =>
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);
       yield* a.call({ url: b.url });
       const card = yield* pendingCard(a);
+
+      const rejectedCodes = ["not-a-real-code", "another-wrong-code"];
+
+      for (const pairingCode of rejectedCodes) {
+        const error = yield* a.requests
+          .answer({
+            threadId,
+            turnItemId: card.id,
+            answer: {
+              type: "link",
+              urls: [b.url],
+              access: "auto",
+              pairingCode,
+            },
+          })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("PeerLinkRequestError");
+        expect(error.reason).toBe("pairing_code_rejected");
+        expect(error.message.length).toBeGreaterThan(0);
+        expect(error.message).not.toContain(pairingCode);
+        expect(yield* cardOf(a)).toMatchObject({ status: "waiting", linkStatus: "pending" });
+        expect((yield* outcomeMessages(a)).messages).toHaveLength(0);
+        expect(Option.isNone(yield* a.links.get(box.environmentId))).toBe(true);
+      }
+
+      const validPairing = yield* b.auth.issuePairingCredential();
       yield* a.requests.answer({
         threadId,
         turnItemId: card.id,
@@ -774,18 +808,22 @@ it.effect("a code the box refuses fails the request with its reason, and links n
           type: "link",
           urls: [b.url],
           access: "auto",
-          pairingCode: "not-a-real-code",
+          pairingCode: validPairing.credential,
         },
       });
-      const failed = yield* cardOf(a);
-      expect(failed).toMatchObject({ status: "failed", linkStatus: "failed" });
-      const reason = failed?.type === "link_request" ? failed.failure : undefined;
-      expect(reason?.length).toBeGreaterThan(0);
-      const { messages } = yield* outcomeMessages(a);
-      expect(messages[0]).toMatchObject({ notification: { outcome: "failed" } });
-      expect(messages[0]!.text).toContain(reason);
-      expect(Option.isNone(yield* a.links.get(box.environmentId))).toBe(true);
-      expect(yield* storedText(a)).not.toContain("not-a-real-code");
+      expect(yield* cardOf(a)).toMatchObject({
+        status: "completed",
+        linkStatus: "linked",
+        linkedEnvironmentId: box.environmentId,
+        linkedAccess: "auto",
+      });
+      expect((yield* outcomeMessages(a)).messages).toHaveLength(1);
+      expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))?.access).toBe("auto");
+
+      const persisted = yield* storedText(a);
+      for (const code of [...rejectedCodes, validPairing.credential]) {
+        expect(persisted).not.toContain(code);
+      }
     }),
   ),
 );
@@ -1037,4 +1075,185 @@ it.effect("a link ends older cards that asked for the same machine by hint, id o
       expect(yield* storedText(a)).not.toContain(credential);
     }),
   ),
+);
+
+const serveRaw = <E, R>(
+  handle: (
+    request: HttpServerRequest.HttpServerRequest,
+  ) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+) =>
+  Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
+    Effect.flatMap((server) =>
+      Effect.gen(function* () {
+        yield* HttpServer.serve(Effect.flatMap(HttpServerRequest.HttpServerRequest, handle)).pipe(
+          Layer.build,
+        );
+        const address = (yield* HttpServer.HttpServer).address;
+        if (address._tag === "UnixPathAddress") return yield* Effect.die("expected a TCP address");
+        return `http://127.0.0.1:${address.port}`;
+      }).pipe(Effect.provideContext(server)),
+    ),
+  );
+
+const forwardTo = (
+  target: ServedPeer,
+  request: HttpServerRequest.HttpServerRequest,
+  rewriteBody: (body: string) => string = (body) => body,
+) =>
+  Effect.gen(function* () {
+    const contentType = request.headers["content-type"] ?? "application/json";
+    const outgoing =
+      request.method === "POST"
+        ? HttpClientRequest.post(`${target.url}${request.url}`).pipe(
+            HttpClientRequest.setBody(HttpBody.text(rewriteBody(yield* request.text), contentType)),
+          )
+        : HttpClientRequest.get(`${target.url}${request.url}`);
+    const response = yield* HttpClient.execute(outgoing).pipe(
+      Effect.provide(FetchHttpClient.layer),
+    );
+    return HttpServerResponse.text(yield* response.text, {
+      status: response.status,
+      contentType: response.headers["content-type"] ?? "application/json",
+    });
+  }).pipe(Effect.orDie);
+
+/** Serves `target` from another origin; `onDecision` runs before each OAuth decision is forwarded. */
+const proxyTo = <E, R>(
+  target: ServedPeer,
+  onDecision: () => Effect.Effect<HttpServerResponse.HttpServerResponse | undefined, E, R>,
+) =>
+  Effect.gen(function* () {
+    const originRef = yield* Ref.make("");
+    const url = yield* serveRaw((request) =>
+      Effect.gen(function* () {
+        if (request.url.startsWith("/oauth/mcp/decision")) {
+          const answered = yield* onDecision();
+          if (answered !== undefined) return answered;
+        }
+        const proxyOrigin = yield* Ref.get(originRef);
+        return yield* forwardTo(target, request, (body) =>
+          body
+            .replaceAll(proxyOrigin, target.url)
+            .replaceAll(encodeURIComponent(proxyOrigin), encodeURIComponent(target.url)),
+        );
+      }),
+    );
+    yield* Ref.set(originRef, url);
+    return url;
+  });
+
+const gateFirstDecision = (target: ServedPeer) =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const gated = yield* Ref.make(false);
+    const url = yield* proxyTo(target, () =>
+      Effect.gen(function* () {
+        if (yield* Ref.modify(gated, (seen) => [!seen, true])) {
+          yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(release);
+        }
+        return undefined;
+      }),
+    );
+    yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+    return { url, entered, release };
+  });
+
+it.effect("a link refused for another reason than the code still closes the card", () =>
+  withBoth((a, b) =>
+    Effect.gen(function* () {
+      yield* seedThread(a);
+      // What a peer answers when it could not check the code, e.g. its pairing store failed.
+      const unchecked = yield* proxyTo(b, () =>
+        Effect.succeed(
+          HttpServerResponse.text(
+            JSON.stringify({
+              _tag: "AuthMcpApprovalError",
+              message: "The code could not be checked. Try again.",
+            }),
+            { status: 400, contentType: "application/json" },
+          ),
+        ),
+      );
+      const card = yield* ask(a, { url: unchecked, clientRequestId: "unchecked" });
+      yield* a.requests.answer({
+        threadId,
+        turnItemId: card.id,
+        answer: { type: "link", urls: [unchecked], access: "auto", pairingCode: "unchecked-code" },
+      });
+      const failed = (yield* linkCards(a)).find((candidate) => candidate.id === card.id);
+      expect(failed).toMatchObject({ status: "failed", linkStatus: "failed" });
+      expect(failed?.failure).toContain("could not be checked");
+
+      const { messages } = yield* outcomeMessages(a);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({ notification: { outcome: "failed" } });
+    }),
+  ),
+);
+
+it.effect(
+  "a rejected pairing code cancels its card silently if a newer matching card linked meanwhile",
+  () =>
+    withBoth((a, b) =>
+      Effect.gen(function* () {
+        yield* seedThread(a);
+        const gated = yield* gateFirstDecision(b);
+        const older = yield* ask(a, {
+          url: gated.url,
+          requestedAccess: "full-access",
+          clientRequestId: "race-older",
+        });
+        const newer = yield* ask(a, {
+          url: gated.url,
+          requestedAccess: "full-access",
+          clientRequestId: "race-newer",
+        });
+
+        const olderAttempt = yield* a.requests
+          .answer({
+            threadId,
+            turnItemId: older.id,
+            answer: {
+              type: "link",
+              urls: [gated.url],
+              access: "full-access",
+              pairingCode: "bad-in-flight-code",
+            },
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(gated.entered);
+
+        // Card 2 links while card 1 holds answerLocks, so Orchestrator skips cancelling card 1.
+        const valid = yield* b.auth.issuePairingCredential();
+        yield* a.requests.answer({
+          threadId,
+          turnItemId: newer.id,
+          answer: {
+            type: "link",
+            urls: [gated.url],
+            access: "full-access",
+            pairingCode: valid.credential,
+          },
+        });
+        const midFlight = yield* linkCards(a);
+        expect(midFlight.find((card) => card.id === newer.id)).toMatchObject({
+          linkStatus: "linked",
+        });
+        expect(midFlight.find((card) => card.id === older.id)).toMatchObject({
+          linkStatus: "pending",
+        });
+
+        yield* Deferred.succeed(gated.release, undefined);
+        yield* Fiber.join(olderAttempt);
+
+        const settled = yield* linkCards(a);
+        expect(settled.find((card) => card.id === older.id)).toMatchObject({
+          status: "cancelled",
+          linkStatus: "cancelled",
+        });
+        expect((yield* outcomeMessages(a)).messages).toHaveLength(1);
+      }),
+    ),
 );
