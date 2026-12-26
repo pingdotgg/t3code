@@ -20,7 +20,7 @@ import { FAMILIES, familyColor, familyName, leadingFamily, Logo, shownFamilies }
 import { CITY_DONE, type City, layCity, paintCity, RECORD_AT, towerAt } from "./city";
 import { MachineArt, machineAspect } from "./machineArt";
 import { layLaps, middleOf, paintLaps, partAt } from "./laps";
-import { formatHourLabel, measure } from "./scene";
+import { formatHourLabel } from "./scene";
 import { clamp, d, prefersReducedMotion, smoothPath, transportBottom, type Vp } from "./stage";
 import * as format from "./format";
 import { blockAt, layThread, paintThread, type Thread } from "./thread";
@@ -1566,9 +1566,9 @@ export function SpendSlide({ report, vp }: SlideProps) {
       line={
         spend.contrast && spend.peakDay ? (
           <T>
-            You married <Var>{familyName(spend.contrast.promptFamily)}</Var>, but{" "}
-            <Var>{familyName(spend.contrast.spendFamily)}</Var> got{" "}
-            <Var>{format.percent(spend.contrast.spendShare, locale)}</Var> of the money. Peak day:{" "}
+            You prompted <Var>{familyName(spend.contrast.promptFamily)}</Var> most, but{" "}
+            <Var>{familyName(spend.contrast.spendFamily)}</Var> was{" "}
+            <Var>{format.percent(spend.contrast.spendShare, locale)}</Var> of the spend. Peak day:{" "}
             <b>
               <Var>{format.dollars(spend.peakDay.usd, locale)}</Var>
             </b>{" "}
@@ -3179,7 +3179,6 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
   const lanes = lanesOf(spans);
   const length = endedAt - startedAt;
   const place = (time: number) => ((time - startedAt) / length) * 100;
-  const when = (time: number) => (AWAY_TIME * (time - startedAt)) / length;
   const clock = (time: number) =>
     new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(time);
   const runs = (span: Run, time: number) => span.startedAt <= time && span.endedAt > time;
@@ -3284,37 +3283,49 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
         onPointerLeave={() => setPointed(null)}
         onClick={read}
       >
-        {lanes.map((lane) => (
-          <div
-            key={`${lane[0]!.startedAt} ${lane[0]!.threadId}`}
-            style={{ position: "relative", flex: 1, minHeight: 0, maxHeight: 84 }}
-          >
-            {lane.map((span) => (
-              <span
-                key={span.startedAt}
-                data-thread={span.threadId}
-                className="wr-run"
-                style={{
-                  position: "absolute",
-                  top: "9%",
-                  bottom: "9%",
-                  left: `${place(span.startedAt)}%`,
-                  width: `max(3px, calc(${place(span.endedAt) - place(span.startedAt)}% - 2px))`,
-                  borderRadius: 4,
-                  background: THREAD_COLORS[threads.indexOf(span.threadId) % THREAD_COLORS.length],
-                  opacity:
-                    pointed === null ||
-                    (title === undefined ? runs(span, pointed) : span.threadId === thread)
-                      ? 1
-                      : 0.22,
-                  transition: "opacity 140ms ease-out",
-                  animationDuration: `${Math.max(90, Math.round(when(span.endedAt) - when(span.startedAt)))}ms`,
-                  ...d(SWEEP_DELAY + Math.round(when(span.startedAt))),
-                }}
-              />
-            ))}
-          </div>
-        ))}
+        {/* One reveal for all of them: a busy break has thousands of runs, too many to animate each. */}
+        <div
+          className="wr-reveal"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+            animationDuration: `${AWAY_TIME}ms`,
+            animationTimingFunction: "linear",
+            ...d(SWEEP_DELAY),
+          }}
+        >
+          {lanes.map((lane) => (
+            <div
+              key={`${lane[0]!.startedAt} ${lane[0]!.threadId}`}
+              style={{ position: "relative", flex: 1, minHeight: 0, maxHeight: 84 }}
+            >
+              {lane.map((span) => (
+                <span
+                  key={span.startedAt}
+                  data-thread={span.threadId}
+                  style={{
+                    position: "absolute",
+                    top: "9%",
+                    bottom: "9%",
+                    left: `${place(span.startedAt)}%`,
+                    width: `max(3px, calc(${place(span.endedAt) - place(span.startedAt)}% - 2px))`,
+                    borderRadius: 4,
+                    background:
+                      THREAD_COLORS[threads.indexOf(span.threadId) % THREAD_COLORS.length],
+                    opacity:
+                      pointed === null ||
+                      (title === undefined ? runs(span, pointed) : span.threadId === thread)
+                        ? 1
+                        : 0.22,
+                    transition: "opacity 140ms ease-out",
+                  }}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
         {pointed === null ? null : (
           <div
             aria-hidden="true"
@@ -3355,19 +3366,17 @@ export function LongestThreadSlide({ report, vp, threadTitle }: SlideProps) {
   const [thread, setThread] = useState<Thread | null>(null);
   const [pointed, setPointed] = useState<ReturnType<typeof blockAt>>(null);
   const day = pointed?.day ?? null;
-  const words = gt`Settle me.`;
   const { portrait } = vp;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the thread fills the room the sentence leaves, which only the browser knows
   useLayoutEffect(() => {
     const box = boxRef.current!;
-    const wordsAt = (size: number) => measure(words, size, 700, -0.045);
     return observeResize(box, () => {
       if (box.clientWidth === 0 || box.clientHeight === 0) return;
       setPointed(null);
-      setThread(layThread({ threadId, prompts, days }, box.clientWidth, box.clientHeight, wordsAt));
+      setThread(layThread({ threadId, prompts, days }, box.clientWidth, box.clientHeight));
     });
-  }, [threadId, prompts, days, words]);
+  }, [threadId, prompts, days]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints the canvas on every frame while the thread grows, then once for each day pointed at
   useEffect(() => {
@@ -3438,26 +3447,6 @@ export function LongestThreadSlide({ report, vp, threadTitle }: SlideProps) {
           aria-hidden="true"
           style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
         />
-        {thread ? (
-          <span
-            className="hz-lit"
-            style={{
-              position: "absolute",
-              left: thread.words.x,
-              top: thread.words.y,
-              fontSize: thread.words.size,
-              fontWeight: 700,
-              lineHeight: 1,
-              letterSpacing: "-0.045em",
-              whiteSpace: "nowrap",
-              color: "var(--hg-accent)",
-              transform: "translateY(-54%)",
-              ...d(THREAD_START + THREAD_TIME + 250),
-            }}
-          >
-            {words}
-          </span>
-        ) : null}
         {thread && pointed && sent ? (
           <div
             className="hz-abs wr-tag"
@@ -3529,7 +3518,7 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
   const { agentHours, threads } = workday;
   const laps = agentHours / 24;
   const bottom = Math.round(transportBottom(h) + 48 + (portrait ? 26 : 30));
-  const top = portrait ? vp.top + headlineSize(vp) * 4 + 66 : vp.top;
+  const top = portrait ? vp.top + headlineSize(vp) * 4 + 28 : vp.top;
   const radius = Math.max(
     40,
     Math.floor(
@@ -3641,12 +3630,6 @@ export function WorkdaySlide({ report, vp, threadTitle }: SlideProps) {
             </span>
           </span>
         </h2>
-        <p
-          className="hz-statement hz-fade"
-          style={{ marginTop: portrait ? 14 : clamp(10, h * 0.02, 22), ...d(320) }}
-        >
-          <T>A day only has 24.</T>
-        </p>
       </div>
       <div
         className="hz-abs"
