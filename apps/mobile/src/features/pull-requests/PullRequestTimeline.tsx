@@ -14,9 +14,8 @@ import {
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { StackActions, type NavigationProp } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
-import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
@@ -25,8 +24,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
-import { collapsedTimelineCommentMarkdown } from "./PullRequestTimeline.logic";
-import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
+import { collapsedTimelineCommentMarkdown, hasCommentBody } from "./PullRequestTimeline.logic";
 import { discussionCommentCountLabel } from "./pullRequestDiffComments";
 import { normalizedReviewState } from "./pullRequestStatus";
 import type { PullRequestParams } from "./usePullRequestDiff";
@@ -97,12 +95,7 @@ function TimelineComment({
   const messages = useMessages();
   const { themeVariables: colors } = useAppearancePreferences();
   const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
-  const content = useMemo(
-    () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
-    [comment.body, messages],
-  );
-  const preview = content.preview;
-  const hasBody = Boolean(preview.trim() || content.attachments.length);
+  const hasBody = hasCommentBody(comment.body);
   const collapsed = hasBody && long && !expanded;
   const toggle =
     hasBody && long ? (
