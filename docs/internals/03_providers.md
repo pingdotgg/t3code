@@ -52,7 +52,11 @@ and permission claims match what the protocol can enforce.
 - **Startup phases come from real signals.** An adapter reports the step a starting turn is on as
   `startupPhase` on its provider session, and only when the protocol says so: a notification or an
   awaited request with one meaning, never a timer. Clear it the moment the provider can be doing
-  something else. Clients show it until the run's first output. A session that serves several
+  something else. Clients show it until the run's first output. `thinking` is the exception: it
+  follows a thought that starts after a tool, because such a thought can stay without text for most
+  of a minute and an empty reasoning item would outlive it. Released clients read an unknown phase
+  as "Starting" before the first output, so report it only once the turn has shown a tool.
+  A session that serves several
   threads names the one it describes with `startupPhaseThreadId`.
   Before a turn opens, even before the server has the send, clients show "Starting" only when the
   session is not live or reports a phase. A live session with no process reports `launch` while no

@@ -109,6 +109,8 @@ export interface ThreadRunSummary {
    * generating while the server settles it.
    */
   readonly turnEnded?: boolean;
+  /** The provider reports a thought that may have no text yet. */
+  readonly thinking?: boolean;
   /**
    * Set while the run is open but its provider has not started a turn, so the
    * provider is still launching and nothing is generating. Clients show it
