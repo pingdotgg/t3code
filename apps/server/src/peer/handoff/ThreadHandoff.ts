@@ -72,6 +72,7 @@ import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { threadPullRequestsOf } from "../../sourceControl/threadPullRequests.ts";
+import { isPeerTransportFailure } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import {
@@ -239,7 +240,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group, but must not silently lose the branches.
+// An older peer can omit the group or pin, but must not silently lose the branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -276,9 +277,16 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
       ? "Update T3 Code on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
         ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-        : cause.message,
+        : // A lost transport's message ends in retry advice for an agent; a user reads this one.
+          isPeerTransportFailure(cause)
+          ? cause.diagnosis
+          : cause.message,
     cause,
   });
+
+/** The error as an agent hears it: a lost transport also says whether to retry. */
+const messageForAgent = ({ message, cause }: ThreadHandoffError) =>
+  isPeerTransportFailure(cause) ? cause.message : message;
 
 const checkoutReport = (moved: HandoffGit.HandoffExtra | undefined) => {
   if (moved === undefined) return undefined;
@@ -394,11 +402,13 @@ const make = Effect.gen(function* () {
   /**
    * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
    * the move, so it is woken with the reason, as a link request's answer wakes its agent.
+   * `agentError` is that reason when it says more than the stored one, which clients show the user.
    */
   const failMove = Effect.fnUntraced(function* (
     threadId: ThreadId,
     expected: HandoffState,
     failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
+    agentError = failed.lastError,
     /** Auto stopped the turn for this move, so the agent goes on here instead. */
     stoppedTurn = false,
   ) {
@@ -429,8 +439,8 @@ const make = Effect.gen(function* () {
           `${ThreadManagement.FAILED_MOVE_MESSAGE_ID_PREFIX}${failed.handoffId}`,
         ),
         text: stoppedTurn
-          ? `This turn was stopped to move the thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here. Continue where you left off.`
-          : `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
+          ? `This turn was stopped to move the thread to ${failed.label}, but the move failed: ${agentError} The thread stays here. Continue where you left off.`
+          : `The user accepted moving this thread to ${failed.label}, but the move failed: ${agentError} The thread stays here.`,
         notification: {
           source: { kind: "background_task" },
           outcome: "failed",
@@ -1219,6 +1229,7 @@ const make = Effect.gen(function* () {
         args: typeof importArgs & {
           readonly continuationPrompt?: string;
           readonly group?: ThreadGroup;
+          readonly pin?: OrchestratorMcpThreadImportInput["pin"];
           readonly pullRequests?: ReadonlyArray<ImportedPullRequest>;
           readonly pullRequestWatches?: OrchestratorMcpThreadImportInput["pullRequestWatches"];
           readonly closeAfterTurn?: OrchestratorMcpThreadImportInput["closeAfterTurn"];
@@ -1254,6 +1265,9 @@ const make = Effect.gen(function* () {
         );
       const optional = {
         ...(group ? { group } : {}),
+        ...(thread.pinnedAt
+          ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
+          : {}),
         ...(placementProfile === undefined ? {} : { placementProfile }),
         ...(pullRequests.length === 0 ? {} : { pullRequests }),
         ...(pullRequestWatches.length === 0 ? {} : { pullRequestWatches }),
@@ -1409,6 +1423,7 @@ const make = Effect.gen(function* () {
           label: handoff.label,
           lastError: result.failure.message,
         },
+        messageForAgent(result.failure),
         // A retry confirms an import that may have landed, so the agent may already go on there.
         handoff.autoPlaced === true && handoff.idle !== true && handoff.confirmingImport !== true,
       );

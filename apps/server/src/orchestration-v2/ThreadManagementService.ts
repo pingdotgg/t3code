@@ -91,10 +91,10 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
 import {
+  answeringRestartContinuation,
   cancelledBeforeStart,
-  carriesAwaitedWorkOf,
-  latestRestartContinuation,
   neverStarted,
+  restartContinuedRunIds,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
@@ -112,6 +112,34 @@ import { routineSpan } from "@t3tools/shared/observability";
 
 /** Message IDs that tell an agent the move of its thread failed, so it goes on here. */
 export const FAILED_MOVE_MESSAGE_ID_PREFIX = "message:handoff-failed:";
+
+/** The run without lost work of runs the wait is not for, which is only recorded on it. */
+function withOwnLostWork(
+  run: OrchestrationV2Run,
+  owns: (runId: RunId) => boolean,
+): OrchestrationV2Run {
+  const lost = run.restartCancelledBackgroundWork;
+  return lost === undefined
+    ? run
+    : {
+        ...run,
+        restartCancelledBackgroundWork: lost.filter((work) => owns(work.runId ?? run.id)),
+      };
+}
+
+/** A wake for the provider's own background work, not one of T3 Code's notices. */
+function reportsBackgroundWork(
+  message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
+): boolean {
+  const kind = message.notification?.source.kind;
+  // Pull request watches are monitors too, but only a provider's own wake is created by it.
+  return (
+    message.creationSource === "provider" ||
+    kind === "command" ||
+    kind === "subagent" ||
+    kind === "background_task"
+  );
+}
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
@@ -433,7 +461,9 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
       "failed",
       "unmatched",
     ]),
-    unmatchedKind: Schema.optional(Schema.Literals(["finished", "never_listed"])),
+    unmatchedKind: Schema.optional(
+      Schema.Literals(["finished", "never_listed", "foreground_subagent"]),
+    ),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -448,6 +478,9 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
       case "failed":
         return "Failed to update the awaited background work.";
       case "unmatched":
+        if (this.unmatchedKind === "foreground_subagent") {
+          return "T3 recorded this wait, but it cannot wake you: Claude Code stops these tasks as soon as the subagent that started them ends its turn. If you are that subagent, do not end your turn yet. Wait for them within this turn, read their output, then report.";
+        }
         return "None of these IDs is running background work on this thread, so this request registers no wait for them. If the task already finished, read its output now. Otherwise pass the task ID of a background command or Monitor you started. Subagent, Agent tool, and Workflow runs already keep the thread working until they finish, and delegate_task IDs don't go here either.";
     }
   }
@@ -752,6 +785,23 @@ const goesOnWithTurn = (run: OrchestrationV2Run, turn: ReadonlySet<RunId>) =>
       run.userMessageId === placementRestartMessageId(run.threadId, id),
   );
 
+const WAIT_RUN_WINDOW = 25;
+const waitWindowDecides = (
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  targetRunId: RunId | undefined,
+) => {
+  if (runs.length < WAIT_RUN_WINDOW) return true;
+  if (targetRunId !== undefined) {
+    const target = runs.find((run) => run.id === targetRunId);
+    return target !== undefined && target.status !== "cancelled";
+  }
+  const latest = latestUnheldRun(runs);
+  return (
+    latest !== null &&
+    latest.status !== "cancelled" &&
+    runs.filter((run) => run.ordinal > latest.ordinal).length < WAIT_RUN_WINDOW
+  );
+};
 const AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
@@ -1224,13 +1274,15 @@ const make = Effect.gen(function* () {
   const steerQueuedRun: ThreadManagementServiceShape["steerQueuedRun"] = Effect.fn(
     "ThreadManagementService.steerQueuedRun",
   )(function* (input) {
-    const target = yield* orchestrator.getThreadRecords(input.threadId, [
-      "runs",
-      "providerTurns",
-      "runtimeRequests",
-      "providerThreads",
-      "providerSessions",
-    ]);
+    const target = yield* orchestrator.getThreadRecords(
+      input.threadId,
+      ["runs", "providerTurns", "runtimeRequests", "providerThreads", "providerSessions"],
+      {
+        runStatuses: ["running"],
+        runningProviderTurnsOnly: true,
+        runtimeRequestStatuses: ["pending"],
+      },
+    );
     const steerableRun = latestSteerableRun(target);
     // Early exits only; the orchestrator decides again under the thread lock.
     if (steerableRun === undefined) return false;
@@ -1348,8 +1400,20 @@ const make = Effect.gen(function* () {
       getProjectThreadRecords(input, ["messages"], { messageIds: [messageId] }).pipe(
         Effect.map(({ messages }) => messages[0]?.runId),
       );
-    const readRuns = readRunsWith(input.runId === undefined ? undefined : [input.runId]);
-    const runs = yield* readRuns;
+    // Usually the newest runs decide a wait on the thread's latest run. Read all of them when an
+    // unread run could rank above the pick, or could have taken over a cancelled run's message.
+    const readLatestRuns = (targetRunId?: RunId) =>
+      getProjectThreadRecords(input, ["runs"], {
+        latestRunLimit: WAIT_RUN_WINDOW,
+        runStatuses: [...ACTIVE_RUN_STATUSES, "queued"],
+      }).pipe(
+        Effect.flatMap(({ runs }) =>
+          waitWindowDecides(runs, targetRunId) ? Effect.succeed(runs) : readRunsWith(undefined),
+        ),
+      );
+    const readRuns = (targetRunId?: RunId) =>
+      input.runId === undefined ? readLatestRuns(targetRunId) : readRunsWith([input.runId]);
+    const runs = yield* readRuns();
     const selectedRun =
       input.runId === undefined
         ? (latestUnheldRun(runs) ?? undefined)
@@ -1411,9 +1475,26 @@ const make = Effect.gen(function* () {
         anchorRun = current;
       }
       targetRunId = current.id;
-      const run = latestRestartContinuation(chain, current);
-      const terminal = isTerminalRunStatus(run.status);
-      const pending = terminal && (yield* orchestrator.restartContinuationPending(run));
+      // A named wait follows only the continuations that carry on that run's own work.
+      const followed = new Set([current.id]);
+      const follows = (source: OrchestrationV2Run) =>
+        input.runId === undefined ||
+        restartContinuedRunIds(source).some((runId) => followed.has(runId));
+      let latest =
+        input.runId === undefined ? answeringRestartContinuation(chain, current) : current;
+      while (input.runId !== undefined && follows(latest)) {
+        const next = chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id);
+        if (next === undefined || followed.has(next.id)) break;
+        followed.add(next.id);
+        latest = next;
+      }
+      const terminal = isTerminalRunStatus(latest.status);
+      const pending =
+        terminal && follows(latest) && (yield* orchestrator.restartContinuationPending(latest));
+      const run =
+        input.runId === undefined
+          ? latest
+          : withOwnLostWork(latest, (runId) => followed.has(runId));
       if (pending) watchContinuation(run);
       // The turn can end before an unread steer is requeued. Check ownership last so
       // a requeue committed during the delivery check cannot pass for a read steer.
@@ -1515,30 +1596,32 @@ const make = Effect.gen(function* () {
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
       const runsById = new Map(all.runs.map((run) => [run.id, run]));
       const dropped = new Set<RunId>();
-      const carriesKeptWork = (run: OrchestrationV2Run) =>
-        carriesAwaitedWorkOf(run, (runId) => !dropped.has(runId));
+      const continuesKeptWork = (source: OrchestrationV2Run) =>
+        restartContinuedRunIds(source).some((runId) => !dropped.has(runId));
       // Work an earlier run left open is that run's, unless the answering run continues it.
       if (input.runId !== undefined) {
-        const continued = new Set<RunId>();
-        for (
-          let ancestor = anchorRun.restartContinuationOfRunId;
-          ancestor !== undefined && !continued.has(ancestor);
-          ancestor = runsById.get(ancestor)?.restartContinuationOfRunId
-        ) {
-          continued.add(ancestor);
+        const continued = new Set([anchorRun.id]);
+        for (const runId of continued) {
+          const sourceId = runsById.get(runId)?.restartContinuationOfRunId;
+          const source = sourceId === undefined ? undefined : runsById.get(sourceId);
+          if (source === undefined) continue;
+          for (const ownerId of restartContinuedRunIds(source)) continued.add(ownerId);
         }
         for (const run of all.runs) {
           if (run.ordinal < anchorRun.ordinal && !continued.has(run.id)) dropped.add(run.id);
         }
       }
+      // Background wakes name no source run. After a restart reran only other runs' work, they
+      // report that work until a run of this wait starts more.
+      let wakesAreOthers = false;
       for (const run of laterRuns) {
         if (run.restartContinuationOfRunId !== undefined) {
           const source = runsById.get(run.restartContinuationOfRunId);
-          if (
-            dropped.has(run.restartContinuationOfRunId) &&
-            (source === undefined || !carriesKeptWork(source))
-          )
-            dropped.add(run.id);
+          wakesAreOthers =
+            source === undefined
+              ? dropped.has(run.restartContinuationOfRunId)
+              : !continuesKeptWork(source);
+          if (wakesAreOthers) dropped.add(run.id);
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
@@ -1551,14 +1634,21 @@ const make = Effect.gen(function* () {
           const answeredRunId = answeredRunByMessageId.get(message.id);
           return answeredRunId === undefined ? [] : [answeredRunId];
         });
-        if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;
-        if (wakes.length > 0 || own.some((message) => message.notification === undefined))
+        if (wakes.some((parentRunId) => !dropped.has(parentRunId))) {
+          wakesAreOthers = false;
+          continue;
+        }
+        if (
+          wakes.length > 0 ||
+          own.some((message) => message.notification === undefined) ||
+          (wakesAreOthers && own.some(reportsBackgroundWork))
+        )
           dropped.add(run.id);
       }
       const kept = (runId: RunId | null | undefined) => runId == null || !dropped.has(runId);
       const records = {
         ...all,
-        runs: all.runs.filter((run) => kept(run.id)),
+        runs: all.runs.filter((run) => kept(run.id)).map((run) => withOwnLostWork(run, kept)),
         // A held answer keeps the wait open, and only its message tells it from a held wake.
         messages: [...all.messages, ...laterMessages].filter((message) => kept(message.runId)),
         subagents: all.subagents.filter((task) => kept(task.runId)),
@@ -1577,7 +1667,13 @@ const make = Effect.gen(function* () {
               })).messages
             : (messagesByRun.get(run.id) ?? []);
         // A message steered into the wake asks something of it.
-        return own.length > 0 && own.every((message) => message.notification !== undefined);
+        return (
+          own.length > 0 &&
+          own.every(
+            (message) =>
+              message.notification !== undefined || message.delegatedCompletion !== undefined,
+          )
+        );
       });
       const hasReport = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
         if (run.output !== undefined) return true;
@@ -1631,10 +1727,10 @@ const make = Effect.gen(function* () {
         };
       }
       const pending = yield* Effect.findFirst(
-        all.runs.filter((run) =>
-          dropped.has(run.id)
-            ? carriesKeptWork(run)
-            : run.id === resultRun.id || runRanAfter(run, resultRun),
+        all.runs.filter(
+          (run) =>
+            continuesKeptWork(run) &&
+            (dropped.has(run.id) || run.id === resultRun.id || runRanAfter(run, resultRun)),
         ),
         orchestrator.restartContinuationPending,
       );
@@ -1783,7 +1879,7 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(
       Stream.merge(steerDeliverySettled),
-      Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
+      Stream.mapEffect(() => readRuns(targetRunId).pipe(Effect.flatMap(evaluate))),
       Stream.filter((current) => current.settled),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
@@ -1793,7 +1889,7 @@ const make = Effect.gen(function* () {
     // The run may have reached a terminal status while the timeout was
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
-    return settledResult(yield* readRuns.pipe(Effect.flatMap(evaluate)));
+    return settledResult(yield* readRuns(targetRunId).pipe(Effect.flatMap(evaluate)));
   });
 
   /** The requests of running agents to close their own threads; in memory, like the wait for each. */
@@ -1869,24 +1965,10 @@ const make = Effect.gen(function* () {
       )
     )
       return over;
-    const cancelledMessageIds = others
-      .filter((run) => run.status === "cancelled")
-      .map((run) => run.userMessageId);
-    // Send now cancels a queued run and moves its message into the running turn.
-    const steeredMessageIds =
-      cancelledMessageIds.length === 0
-        ? new Set()
-        : new Set(
-            (yield* getProjectThreadRecords(request, ["messages"], {
-              messageIds: cancelledMessageIds,
-            })).messages
-              .filter((message) => message.runId != null && turn.has(message.runId))
-              .map((message) => message.id),
-          );
+    // A message removed from the queue, or moved into this turn by Send now, leaves a run that
+    // never started. It did nothing, so it does not supersede the request.
     const following = others.filter(
-      (run) =>
-        !compactions.includes(run) &&
-        (run.status !== "cancelled" || !steeredMessageIds.has(run.userMessageId)),
+      (run) => !compactions.includes(run) && !cancelledBeforeStart(run),
     );
     if (following.length > 0) {
       const { messages } = yield* getProjectThreadRecords(request, ["messages"], {
@@ -1913,18 +1995,13 @@ const make = Effect.gen(function* () {
       following.some((run) => run.status !== "queued" && !isTerminalRunStatus(run.status))
     )
       return waiting;
-    // A wake cancelled before it started (its result was already read in-turn) did nothing.
-    if (
-      following.some(
-        (run) =>
-          run.status !== "queued" && run.status !== "completed" && !cancelledBeforeStart(run),
-      )
-    )
-      return over;
+    if (following.some((run) => run.status !== "queued" && run.status !== "completed")) return over;
     if (last.status !== "completed") {
       // The agent may still go on, on another account or machine, unless the thread leaves idle.
       return thread.handoff?.state === "departing" && thread.handoff.idle === true ? over : waiting;
     }
+    // Closing now would cancel a restart's rerun of an earlier run's work.
+    if (yield* orchestrator.restartContinuationPending(last)) return waiting;
     const latestRunId = latestRun({ runs })?.id ?? last.id;
     return { type: "due", sequence, latestRunId } as const;
   });
@@ -2032,11 +2109,10 @@ const make = Effect.gen(function* () {
   const interruptThread: ThreadManagementServiceShape["interruptThread"] = Effect.fn(
     "ThreadManagementService.interruptThread",
   )(function* (input) {
-    const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
     const explicitRun =
       input.runId === undefined
         ? undefined
-        : target.runs.find((candidate) => candidate.id === input.runId);
+        : (yield* getProjectThreadRecords(input, ["runs"], { runIds: [input.runId] })).runs[0];
     if (input.runId !== undefined && explicitRun === undefined) {
       return yield* new ThreadManagementRunNotFoundError({
         threadId: input.threadId,
@@ -2074,32 +2150,52 @@ const make = Effect.gen(function* () {
         },
       } as const;
     }
+    const requestStop = (
+      run: OrchestrationV2Run,
+      command: Parameters<typeof orchestrator.dispatch>[0],
+    ) =>
+      orchestrator.dispatch(command).pipe(
+        Effect.map((dispatch) => ({ type: "interrupt_requested", run, dispatch }) as const),
+        Effect.catchTags({
+          // The run can end between the read above and the dispatch, which then refuses it.
+          OrchestratorDispatchError: Effect.fnUntraced(function* (error) {
+            const { runs } = yield* getProjectThreadRecords(input, ["runs"], { runIds: [run.id] });
+            const current = runs.find((candidate) => candidate.id === run.id);
+            if (current === undefined || !isTerminalRunStatus(current.status)) return yield* error;
+            return {
+              type: "already_terminal",
+              run: { ...current, status: current.status },
+            } as const;
+          }),
+        }),
+      );
     if (explicitRun?.status === "queued") {
-      const dispatch = yield* orchestrator.dispatch({
+      return yield* requestStop(explicitRun, {
         type: "queued-run.cancel",
         commandId: input.commandId,
         threadId: input.threadId,
         runId: explicitRun.id,
       });
-      return { type: "interrupt_requested", run: explicitRun, dispatch } as const;
     }
-    const interruptibleRun = latestActiveRun(target);
-    if (interruptibleRun === undefined) {
-      if (input.runId === undefined) {
-        return { type: "no_active_run" } as const;
-      }
-      return yield* new ThreadManagementThreadNotInterruptibleError({
-        threadId: input.threadId,
-        runId: input.runId,
+    const interruptibleRun = latestActiveRun(
+      yield* getProjectThreadRecords(input, ["runs"], { runStatuses: ACTIVE_RUN_STATUSES }),
+    );
+    if (explicitRun !== undefined && interruptibleRun?.id !== explicitRun.id) {
+      // The named run may have finished between the two reads.
+      const { runs } = yield* getProjectThreadRecords(input, ["runs"], {
+        runIds: [explicitRun.id],
       });
-    }
-    if (explicitRun !== undefined && interruptibleRun.id !== explicitRun.id) {
+      const current = runs[0];
+      if (current !== undefined && isTerminalRunStatus(current.status)) {
+        return { type: "already_terminal", run: { ...current, status: current.status } } as const;
+      }
       return yield* new ThreadManagementThreadNotInterruptibleError({
         threadId: input.threadId,
         runId: explicitRun.id,
       });
     }
-    const dispatch = yield* orchestrator.dispatch({
+    if (interruptibleRun === undefined) return { type: "no_active_run" } as const;
+    return yield* requestStop(interruptibleRun, {
       type: "run.interrupt",
       commandId: input.commandId,
       threadId: input.threadId,
@@ -2108,7 +2204,6 @@ const make = Effect.gen(function* () {
       ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
       ...(input.forMove === undefined ? {} : { forMove: input.forMove }),
     });
-    return { type: "interrupt_requested", run: interruptibleRun, dispatch } as const;
   });
 
   const forceStopThread: ThreadManagementServiceShape["forceStopThread"] = Effect.fn(
@@ -2272,6 +2367,7 @@ const make = Effect.gen(function* () {
             throughRunOrdinal,
             // A promoted follow-up may not have marked its turn busy yet.
             keepIf: laterRunActive(providerSessionId),
+            retireProcess: true,
             reason: "manual_shutdown",
             detail: FORCE_STOP_REASON,
           })
@@ -2401,8 +2497,14 @@ const make = Effect.gen(function* () {
         reason: "unavailable",
         ...(cause === undefined ? {} : { cause }),
       });
+    const {
+      thread: { activeProviderThreadId },
+    } = yield* orchestrator.getThreadRecords(input.threadId, []).pipe(Effect.mapError(unavailable));
+    // Without the filter this also reads the provider thread of every subagent the thread ever had.
     const records = yield* orchestrator
-      .getThreadRecords(input.threadId, ["providerThreads"])
+      .getThreadRecords(input.threadId, ["providerThreads"], {
+        providerThreadIds: activeProviderThreadId === null ? [] : [activeProviderThreadId],
+      })
       .pipe(Effect.mapError(unavailable));
     const providerThread = records.providerThreads.find(
       (candidate) =>

@@ -13,6 +13,7 @@ import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-r
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -21,6 +22,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
@@ -34,6 +36,33 @@ type DiscussionRows = {
 const discussionRenderers: ListRenderers<DiscussionRows> = {
   block: ({ item }) => item.data.node,
 };
+
+/** Reads the saved reply here, so typing does not redraw the discussion's rows. */
+function ReplyComposer(props: {
+  readonly params: DetailRoutes["PullRequestDiscussion"];
+  readonly bottomInset: number;
+  readonly onSend: (body: string) => Promise<string | null>;
+}) {
+  const m = useMessages();
+  const store = usePullRequestReviewDraft(props.params, props.params.discussionId);
+  return (
+    <CommentComposer
+      placeholder={m(msg("Reply…"))}
+      bottomInset={props.bottomInset}
+      savedDraft={store.draft.comment}
+      draftError={store.error}
+      onDraftChange={(comment) => store.update((draft) => ({ ...draft, comment }))}
+      onSend={async (body) => {
+        const failure = await props.onSend(body);
+        if (failure === null) {
+          store.update((draft) => (draft.comment === body ? { ...draft, comment: "" } : draft));
+          void store.flush();
+        }
+        return failure;
+      }}
+    />
+  );
+}
 
 /** apps/mobile's PullRequestDiscussionScreen: one review thread, its replies, and resolve. */
 export function PullRequestDiscussionScreen() {
@@ -172,7 +201,11 @@ export function PullRequestDiscussionScreen() {
               tone="secondary"
               enabled
               onPress={() =>
-                navigation.push("PullRequestDiff", { ...params, path: thread.path ?? "" })
+                navigation.push("PullRequestDiff", {
+                  ...params,
+                  path: thread.path ?? "",
+                  focus: reviewThreadDiffFocus(thread),
+                })
               }
             />
           )}
@@ -292,11 +325,7 @@ export function PullRequestDiscussionScreen() {
           // Native keyboard avoidance: the composer (last child) rides the keyboard.
           <KeyboardInset layout={{ flex: 1 }}>
             {list}
-            <CommentComposer
-              placeholder={m(msg("Reply…"))}
-              bottomInset={bottomInset}
-              onSend={reply}
-            />
+            <ReplyComposer params={params} bottomInset={bottomInset} onSend={reply} />
           </KeyboardInset>
         ) : (
           list

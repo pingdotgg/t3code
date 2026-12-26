@@ -818,6 +818,13 @@ it.live.each([
             agentMessage("reply", "LAPTOP_REPLY: the test races the session cookie", 2),
           ],
         });
+        yield* a.orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("command:pin:laptop-login"),
+          threadId,
+          orderKey: "gm",
+        });
+        const { pinnedAt } = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -877,6 +884,8 @@ it.live.each([
         // Still Auto-placed, so turning Auto off for the box moves it on again.
         expect(there.thread.autoPlaced).toBe(true);
         expect((yield* b.orchestrator.getThreadShell(moved.threadId))?.autoPlaced).toBe(true);
+        expect(pinnedAt).toBeDefined();
+        expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
