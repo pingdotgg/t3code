@@ -1256,6 +1256,15 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
+/** Where each inline code span starts and ends, including spans that run over line breaks. */
+export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
+  const markdown = normalizeLoneCarriageReturns(text);
+  const ranges = new Map<number, number>();
+  const visitCode = (start: number, end: number) => ranges.set(start, end);
+  visitLinkTails(markdown, undefined, visitCode, linkScanSource(markdown, true));
+  return ranges;
+}
+
 /** Blank code blocks, code spans and HTML block comments, keeping every offset. */
 export function blankMarkdownCode(text: string): string {
   const source = linkScanSource(normalizeLoneCarriageReturns(text), true);
