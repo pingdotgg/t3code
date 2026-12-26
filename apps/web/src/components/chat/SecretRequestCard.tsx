@@ -166,7 +166,8 @@ function PendingSecretRequestForm(props: {
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [sending, setSending] = useState<SecretRequestReply["type"] | null>(null);
+  const submitting = sending !== null;
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
   const inFlight = useRef(false);
@@ -209,7 +210,7 @@ function PendingSecretRequestForm(props: {
     const input = secretRequestAnswerInput(item, reply);
     if (input === null || inFlight.current) return;
     inFlight.current = true;
-    setSubmitting(true);
+    setSending(reply.type);
     setError(null);
     // A password field that leaves the page with text in it can prompt to save a login,
     // so the card is emptied before it closes; a failed answer puts the values back.
@@ -217,7 +218,7 @@ function PendingSecretRequestForm(props: {
     setValues({});
     const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
       inFlight.current = false;
-      setSubmitting(false);
+      setSending(null);
     });
     if (result._tag === "Success") {
       setReference("");
@@ -235,6 +236,7 @@ function PendingSecretRequestForm(props: {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (inFlight.current) return;
     if (source === null) {
       void send({ type: "save", values });
     } else if (secretRequestReference(source, reference) === undefined) {
@@ -257,7 +259,7 @@ function PendingSecretRequestForm(props: {
       label={multiple ? input.label : undefined}
       prefix={prefix}
       value={secretRequestValue(values, input.key)}
-      disabled={submitting}
+      saving={submitting}
       invalid={error !== null}
       describedBy={describedBy}
       onChange={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
@@ -349,7 +351,7 @@ function PendingSecretRequestForm(props: {
               value={source?.id ?? null}
               sources={sources}
               label={item.label}
-              disabled={submitting}
+              readOnly={submitting}
               onValueChange={(next) => {
                 setSourceId(next);
                 setError(null);
@@ -372,7 +374,7 @@ function PendingSecretRequestForm(props: {
                     spellCheck={false}
                     placeholder={source.referencePlaceholder}
                     value={reference}
-                    disabled={submitting}
+                    readOnly={submitting}
                     aria-invalid={error !== null || undefined}
                     aria-describedby={describedBy}
                     onChange={(event) => {
@@ -386,13 +388,19 @@ function PendingSecretRequestForm(props: {
           )}
           {/* One group, so a narrow pane wraps both buttons together. */}
           <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-            <Button type="submit" disabled={submitting || !canSave}>
+            {/* Really disabling the control in use would drop focus into the composer, where a
+                secret typed again after a failed save is sent to the agent. */}
+            <Button
+              type="submit"
+              disabled={sending === "decline" || (!submitting && !canSave)}
+              aria-disabled={submitting || undefined}
+            >
               <T>Save securely</T>
             </Button>
             <Button
               type="button"
               variant="ghost-muted"
-              disabled={submitting}
+              aria-disabled={submitting || undefined}
               onClick={() => void send({ type: "decline" })}
             >
               <T>Decline</T>
@@ -426,7 +434,7 @@ function SecretRequestField(props: {
   readonly label: string | undefined;
   readonly prefix: string | null;
   readonly value: string;
-  readonly disabled: boolean;
+  readonly saving: boolean;
   readonly invalid: boolean;
   readonly describedBy: string;
   readonly onChange: (value: string) => void;
@@ -437,6 +445,7 @@ function SecretRequestField(props: {
   const inputRef = useRef<HTMLInputElement>(null);
   const masked = input.secret && !revealed;
   const toggleRevealed = () => {
+    if (props.saving) return;
     const field = inputRef.current;
     const start = field?.selectionStart ?? null;
     const end = field?.selectionEnd ?? null;
@@ -465,7 +474,7 @@ function SecretRequestField(props: {
         className="[&_input::-ms-reveal]:hidden"
         placeholder={input.placeholder}
         value={props.value}
-        disabled={props.disabled}
+        readOnly={props.saving}
         aria-invalid={props.invalid || undefined}
         aria-describedby={props.describedBy}
         onChange={(event) => props.onChange(event.currentTarget.value)}
@@ -478,7 +487,7 @@ function SecretRequestField(props: {
             variant="ghost"
             aria-label={gt`Show ${{ label: input.label }}`}
             aria-pressed={revealed}
-            disabled={props.disabled}
+            aria-disabled={props.saving || undefined}
             // Keep focus, and the caret, in the input.
             onMouseDown={(event) => event.preventDefault()}
             onClick={toggleRevealed}

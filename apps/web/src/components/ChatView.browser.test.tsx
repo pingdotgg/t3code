@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -44,7 +45,10 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { deriveTimelineWorking } from "~/components/ChatView.logic";
+import {
+  deriveTimelineWorking,
+  shouldRefocusComposerOnWindowFocus,
+} from "~/components/ChatView.logic";
 import { environmentCatalog } from "~/connection/catalog";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -61,6 +65,7 @@ import {
   readVoiceRecording,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   addPreparingComposerImages,
@@ -765,6 +770,109 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   await expect
     .element(page.getByRole("button", { name: "Stopping" }), { timeout: 2_000 })
     .toBeDisabled();
+});
+
+it("a requested secret stays out of the chat, also after a failed save", async () => {
+  await page.viewport(1400, 900);
+  const history = threadWithHistory("secret", 1);
+  const run = { ...history.runs[0]!, status: "running" as const, completedAt: null };
+  const request = {
+    id: TurnItemId.make("secret-request"),
+    threadId: history.id,
+    runId: run.id,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 20,
+    title: null,
+    startedAt: run.startedAt,
+    updatedAt: run.requestedAt,
+    type: "secret_request" as const,
+    label: "Demo login",
+    reason: "To sign in",
+    url: "https://example.com/keys",
+    fields: [
+      { name: "username", label: "Username", secret: false },
+      { name: "password", label: "Password" },
+    ],
+    secretStatus: "pending" as const,
+    status: "waiting" as const,
+    completedAt: null,
+  };
+  const thread = { ...history, runs: [run], items: [...history.items, request] };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using stack = new AsyncDisposableStack();
+  stack.use(
+    await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, (router) => {
+      stack.defer(startWorkspaceFocus(router));
+    }),
+  );
+  const username = page.getByLabelText("Username", { exact: true });
+  const password = page.getByLabelText("Password", { exact: true });
+  const save = page.getByRole("button", { name: "Save securely" });
+  const composer = page.getByTestId("composer-editor");
+  const holdSave = () =>
+    holdRpc(
+      WS_METHODS.secretsAnswerRequest,
+      Effect.fail(new SecretRequestError({ reason: "store_failed" })),
+    );
+
+  // Coming back from the card's own link, a pasted key still fills the card.
+  page.getByRole("link", { name: "example.com" }).element().focus();
+  window.dispatchEvent(new Event("blur"));
+  window.dispatchEvent(new Event("focus"));
+  await expect.element(composer).toHaveFocus();
+  const key = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", key);
+  composer
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(password).toHaveValue(key);
+
+  // Enter in either field, or on the button, leaves focus there and the fields locked.
+  for (const control of [username, password, save]) {
+    await userEvent.fill(username, "tester");
+    await userEvent.fill(password, "not-a-real-secret");
+    using answer = holdSave();
+    control.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(answer.calls).toHaveLength(1));
+    await userEvent.keyboard("x{Enter}");
+    await expect.element(control).toHaveFocus();
+    await expect.element(password).toHaveAttribute("readonly");
+    await expect.element(password).toHaveValue("");
+    answer.release();
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Could not store the secret.");
+    await expect.element(control).toHaveFocus();
+    await expect.element(username).toHaveValue("tester");
+    await expect.element(password).toHaveValue("not-a-real-secret");
+    expect(answer.calls).toHaveLength(1);
+    expect(
+      shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection()),
+    ).toBe(false);
+    await userEvent.keyboard("again");
+    await expect.element(composer).not.toHaveTextContent("again");
+  }
+  expect(dispatchedCommands().filter(({ type }) => type === "message.dispatch")).toEqual([]);
+
+  // Someone who moved on to the composer during the save stays there.
+  using answer = holdSave();
+  password.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(answer.calls).toHaveLength(1));
+  await userEvent.click(composer);
+  answer.release();
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect.element(composer).toHaveFocus();
+
+  // Nothing can be saved while a decline is on its way.
+  using decline = holdSave();
+  await userEvent.click(page.getByRole("button", { name: "Decline" }));
+  await vi.waitFor(() => expect(decline.calls).toHaveLength(1));
+  await expect.element(save).toHaveAttribute("disabled");
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
