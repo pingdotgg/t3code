@@ -188,19 +188,6 @@ function mapPosition(before: string, text: string, position: number, suffixFirst
   return text.length - suffix;
 }
 
-// Whether `end` lies inside a bracket that hugs the text before it, as a call or a path segment
-// does (`f(a, b`, `app/[id`). A bracket after a space is prose, so every open bracket is checked.
-// The opener can be any distance back, so this reads the draft up to `end`: call it last.
-function isInsideAttachedBracket(text: string, end: number) {
-  const brackets = /[\p{Ps}\p{Pe}]/gu;
-  const open: number[] = [];
-  for (let match = brackets.exec(text); match && match.index < end; match = brackets.exec(text)) {
-    if (/\p{Ps}/u.test(match[0])) open.push(match.index);
-    else open.pop();
-  }
-  return open.some((index) => index > 0 && /[^\s\p{Ps}\p{Pi}"']/u.test(text[index - 1]!));
-}
-
 export function resolveTranscriptCommit(
   captured: VoiceDraftSnapshot,
   current: VoiceDraftSnapshot | null,
@@ -250,7 +237,7 @@ export function resolveTranscriptCommit(
     let leftBase = caret;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
     const left = text.slice(Math.max(0, leftBase - 3), caret);
-    const right = text.slice(caret, caret + 3);
+    const right = text.slice(caret, caret + 8);
     const leftEdge = auto
       ? /(?:(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
       : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
@@ -268,37 +255,28 @@ export function resolveTranscriptCommit(
     const opensQuote = french
       ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
       : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
-    // A mark between the caret and the neighboring word separates them only when letters meet
-    // letters (a number may belong to its neighbor, as in "10px") outside a call or a path.
+    // A mark between the caret and its neighbor separates two words only when letters meet letters
+    // (a number may belong to its neighbor, as in "10px") and the mark is never code: a sentence
+    // end before whitespace, or a curly quote. Brackets, commas and straight quotes are also call
+    // and path syntax (`f(last|, next`, `app/[id|]`), where the dictated text continues an identifier.
     const joinsWords = (before: string, after: string) =>
-      /[\p{L}\p{M}]\)?$/u.test(before) &&
-      /^\p{L}/u.test(after) &&
-      !isInsideAttachedBracket(text, caret);
-    // Matched in place from the caret, so a long token is read whole without copying the draft.
-    const afterCaret = (pattern: RegExp) => {
-      pattern.lastIndex = caret;
-      return pattern.test(text);
-    };
-    // Text right after the marks continues a path, a file name or a number: `file.ts`, `[id]/page`.
-    const closingMark = /[.!?,;:…“”।॥؟،؛۔\p{Pe}][.!?,;…“”"'\p{Pe}\p{Pf}]*(?:\s|$)/uy;
-    const openingMark = /(?:^|\s)[\p{Ps}\p{Pi}]$/u;
-    const continuesPath = /[^\s\p{Ps}\p{Pe}]+\p{Pe}+\.?[-/\\_\p{L}\p{N}]/uy;
+      /[\p{L}\p{M}]$/u.test(before) && /^\p{L}/u.test(after);
+    const closingMark = /^[.!?…“”।॥؟،؛۔][.!?…“”"'\p{Pf}]{0,4}(?:\s|$)/u;
+    const openingMark = /(?:^|\s)[\p{Pi}„‚]$/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
       (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
-      (!right || /^\s/.test(right) || (afterCaret(closingMark) && joinsWords(left, replacement)));
+      (!right || /^\s/.test(right) || (closingMark.test(right) && joinsWords(left, replacement)));
     const rightNeedsBoundary =
       (!auto ||
         /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
           replacement,
         )) &&
       (rightEdge.test(right) || opensQuote.test(right)) &&
-      (!left ||
-        /\s$/.test(left) ||
-        (openingMark.test(left) && !afterCaret(continuesPath) && joinsWords(replacement, right)));
+      (!left || /\s$/.test(left) || (openingMark.test(left) && joinsWords(replacement, right)));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
