@@ -61,6 +61,10 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         ([environmentId, presentation]) => ({ ...presentation, environmentId }),
       ),
     primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),
+    loadBalancingWeights: () => {
+      const settings = getClientSettings();
+      return settings.loadBalancingEnabled ? settings.loadBalancingWeights : null;
+    },
     registry: appAtomRegistry,
     handleNewThread,
   });
