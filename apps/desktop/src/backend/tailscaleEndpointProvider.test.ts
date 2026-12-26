@@ -96,4 +96,45 @@ describe("tailscale endpoint provider", () => {
       assert.deepEqual(yield* magicDnsStatus("another-server"), ["unavailable"]);
     }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
   );
+
+  it.effect("does not offer the Tailscale IP over HTTP on the port Serve holds for HTTPS", () =>
+    Effect.gen(function* () {
+      const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
+        port: 3773,
+        serveEnabled: true,
+        servePort: 3773,
+        networkInterfaces: {
+          Tailscale: [{ address: "100.74.126.34", family: "IPv4", internal: false }],
+        },
+        statusJson: `{"Self":{"DNSName":"desktop.example.ts.net.","TailscaleIPs":["100.74.126.34"]}}`,
+      }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new URL(request.url).hostname === "100.74.126.34"
+                  ? new Response("Client sent an HTTP request to an HTTPS server.", { status: 400 })
+                  : Response.json({
+                      environmentId: "desktop-backend",
+                      label: "T3 server",
+                      platform: { os: "windows", arch: "x64" },
+                      serverVersion: "0.1.9",
+                      capabilities: { repositoryIdentity: true },
+                    }),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      assert.deepEqual(
+        endpoints
+          .filter((endpoint) => endpoint.status === "available")
+          .map((endpoint) => endpoint.httpBaseUrl),
+        ["https://desktop.example.ts.net:3773/"],
+      );
+    }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
+  );
 });
