@@ -63,7 +63,8 @@ const npmAgentRegistry = {
   ],
 };
 // Like npm, exits 0 without the optional native package; only `--include=optional` adds it here.
-// FAKE_NPM_FIRST_REPAIR_EXIT makes the first such install skip it and exit with that code.
+// FAKE_NPM_FIRST_REPAIR_EXIT makes the first such install skip it and exit with that code, or with
+// `no-command`, exit 0 without creating the command at all.
 const fakeNpm = `#!/bin/sh
 prefix="$npm_config_prefix"
 case "$1" in
@@ -74,6 +75,7 @@ case "$1" in
     case "$*" in *--include=optional*) native=1 ;; esac
     if [ -n "$native" ] && [ -n "$FAKE_NPM_FIRST_REPAIR_EXIT" ] && [ ! -f "$FAKE_NPM_LOG.repaired" ]; then
       touch "$FAKE_NPM_LOG.repaired"
+      [ "$FAKE_NPM_FIRST_REPAIR_EXIT" = no-command ] && exit 0
       [ "$FAKE_NPM_FIRST_REPAIR_EXIT" = 0 ] || exit "$FAKE_NPM_FIRST_REPAIR_EXIT"
       native=
     fi
@@ -96,7 +98,7 @@ const npmRepairCases: ReadonlyArray<{
   readonly name: string;
   readonly error: string;
   readonly inUse: boolean | "terminal" | "during repair";
-  readonly firstRepairExit?: 0 | 1;
+  readonly firstRepairExit?: 0 | 1 | "no-command";
   /** One entry per consecutive probe. */
   readonly outcomes: ReadonlyArray<string>;
   readonly repairs: number;
@@ -121,6 +123,14 @@ const npmRepairCases: ReadonlyArray<{
     error: "",
     inUse: false,
     firstRepairExit: 0,
+    outcomes: ["probe_failed", "ready"],
+    repairs: 2,
+  },
+  {
+    name: "keeps an npm agent's install when its repair creates no command",
+    error: "",
+    inUse: false,
+    firstRepairExit: "no-command",
     outcomes: ["probe_failed", "ready"],
     repairs: 2,
   },

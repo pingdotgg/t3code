@@ -1693,6 +1693,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       yield* installNpmPackage(stagedRoot, packageSpec, managerPath, environment, [
         "--include=optional",
       ]);
+      const staged = yield* discoverNpmGlobalPackage(
+        agent,
+        packageSpec,
+        managerPath,
+        stagedRoot,
+        npmPackageEnvironment(stagedRoot, environment),
+      );
+      if (Option.isNone(staged)) {
+        return yield* new AcpRegistryError({
+          reason: "install_failed",
+          detail: `ACP Registry reinstalled ${packageSpec}, but could not resolve its global command.`,
+        });
+      }
       yield* requireUnused;
       yield* fileSystem
         .rename(packageRoot, previousRoot)
