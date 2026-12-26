@@ -1,12 +1,12 @@
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { useMessages, T, useGT, Var } from "gt-react";
 
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useProjects, useThreadShell } from "../state/entities";
@@ -27,6 +27,7 @@ const DEV_REPLAY_INSTANCE_ID = ProviderInstanceId.make("devReplay");
  * opens a picker, and `window.t3dev.replay(scenario)` does the same from the console.
  */
 export function DevReplayHost() {
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();

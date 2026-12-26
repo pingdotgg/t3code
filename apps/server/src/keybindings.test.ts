@@ -1,4 +1,8 @@
-import { KeybindingRule, KeybindingsConfig } from "@t3tools/contracts";
+import {
+  KeybindingRule,
+  KeybindingsConfig,
+  KeybindingsConfigError,
+} from "@t3tools/contracts/keybindings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { assertFailure } from "@effect/vitest/utils";
@@ -11,7 +15,6 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as SharedKeybindings from "@t3tools/shared/keybindings";
-import { KeybindingsConfigError } from "@t3tools/contracts";
 
 const KeybindingsConfigJson = Schema.fromJsonString(KeybindingsConfig);
 const encodeKeybindingsConfigJson = Schema.encodeEffect(KeybindingsConfigJson);
@@ -251,6 +254,116 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("moves the saved Ctrl+Tab defaults to sidebar order only once", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const recent = { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" } as const;
+      const custom = { key: "ctrl+j", command: "thread.recent.next" } as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "mod+shift+]", command: "thread.next" },
+        { key: "mod+shift+[", command: "thread.previous" },
+        recent,
+        { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
+        custom,
+      ]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        persisted.filter((rule) => rule.key.endsWith("+tab")),
+        [
+          { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
+          { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+        ],
+      );
+      assert.deepEqual(
+        persisted.filter((rule) => rule.command === "thread.recent.next"),
+        [custom],
+      );
+
+      // A user can opt back into recent threads after upgrading.
+      yield* keybindings.upsertKeybindingRule({
+        ...recent,
+        replace: { ...recent, command: "thread.next" },
+      });
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepEqual((yield* readKeybindingsConfig(keybindingsConfigPath)).at(-1), recent);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("adds Ctrl+Tab to stable configs that already recorded the first migrations", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const saved: readonly KeybindingRule[] = [
+        { key: "mod+shift+[", command: "thread.previous" },
+        { key: "mod+shift+]", command: "thread.next" },
+      ];
+      const keybindings = yield* Keybindings.Keybindings;
+      const tabRulesAfterSync = Effect.gen(function* () {
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+        return persisted.filter((rule) => rule.key.endsWith("+tab"));
+      });
+      const tabRulesAfterUpgrade = Effect.fnUntraced(function* (rules: readonly KeybindingRule[]) {
+        yield* writeKeybindingsConfig(keybindingsConfigPath, rules);
+        yield* fileSystem.writeFileString(
+          path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
+          "thread.next:ctrl+tab\nthread.previous:ctrl+shift+tab\n",
+        );
+        return yield* tabRulesAfterSync;
+      });
+      assert.deepEqual(yield* tabRulesAfterUpgrade(saved), [
+        { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
+        { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+      ]);
+
+      // Deleting them afterwards sticks.
+      yield* writeKeybindingsConfig(keybindingsConfigPath, saved);
+      assert.deepEqual(yield* tabRulesAfterSync, []);
+
+      // A condition the user narrowed is not widened by a second rule.
+      const narrowed: readonly KeybindingRule[] = [
+        { key: "ctrl+tab", command: "thread.next", when: "isDesktop && !terminalFocus" },
+        { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop && !terminalFocus" },
+      ];
+      assert.deepEqual(yield* tabRulesAfterUpgrade([...saved, ...narrowed]), narrowed);
+
+      // A direction the user moved to another key keeps only that key.
+      const remapped: KeybindingRule = { key: "ctrl+alt+y", command: "thread.next" };
+      assert.deepEqual(yield* tabRulesAfterUpgrade([...saved, remapped]), [
+        { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+      ]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("moves configs saved with Cmd+Shift+3/4 usage shortcuts to the macOS ones", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
+        { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
+      ]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      const usageRules = persisted.filter(
+        (entry) =>
+          entry.command === "usage.period.month" || entry.command === "usage.period.quarter",
+      );
+      assert.deepEqual(usageRules, [
+        { key: "mod+alt+3", command: "usage.period.month", when: "usagePageOpen && isMac" },
+        { key: "mod+alt+4", command: "usage.period.quarter", when: "usagePageOpen && isMac" },
+        { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen && !isMac" },
+        { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen && !isMac" },
+      ]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("skips conflicting default keybindings on startup and logs a detailed warning", () => {
     const messages: string[] = [];
     const logger = Logger.make(({ message }) => {
@@ -258,10 +371,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     });
 
     return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
-      yield* writeKeybindingsConfig(keybindingsConfigPath, [
-        { key: "mod+j", command: "script.custom-action.run" },
-      ]);
+      const custom = { key: "mod+j", command: "script.custom-action.run", note: "mine" };
+      yield* fs.writeFileString(keybindingsConfigPath, JSON.stringify([custom]));
 
       const keybindings = yield* Keybindings.Keybindings;
       yield* keybindings.syncDefaultKeybindingsOnStartup;
@@ -269,6 +382,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
       assert.isFalse(persisted.some((entry) => entry.command === "terminal.toggle"));
       assert.isTrue(persisted.some((entry) => entry.command === "script.custom-action.run"));
+      assert.deepEqual(JSON.parse(yield* fs.readFileString(keybindingsConfigPath)).at(-1), custom);
 
       assert.isTrue(
         messages.some((message) =>
@@ -462,7 +576,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       yield* fs.writeFileString(
         keybindingsConfigPath,
         JSON.stringify([
-          { key: "mod+r", command: "script.run-tests.run" },
+          { key: "mod+r", command: "script.run-tests.run", note: "mine" },
           futureCommand,
           badShortcut,
         ]),
@@ -476,7 +590,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       });
       assert.equal(saved.issues.length, 2);
       assert.deepEqual(yield* persisted, [
-        { key: "mod+r", command: "script.run-tests.run" },
+        { key: "mod+r", command: "script.run-tests.run", note: "mine" },
         futureCommand,
         badShortcut,
         { key: "mod+shift+r", command: "script.run-tests.run" },

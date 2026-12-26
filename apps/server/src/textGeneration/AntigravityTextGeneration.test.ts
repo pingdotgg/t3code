@@ -1,10 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  ProviderInstanceId,
-  ProviderSetupError,
-} from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -13,7 +10,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { type AcpError, AcpRequestError } from "effect-acp/errors";
 import type * as AcpSchema from "effect-acp/compat";
@@ -46,10 +42,8 @@ interface PromptContext {
     sessionId?: string,
   ) => Effect.Effect<void, AcpError>;
   permission: Parameters<TextRuntime["handleRequestPermission"]>[0];
-  question: Parameters<TextRuntime["handleElicitation"]>[0];
   readFile: Parameters<TextRuntime["handleReadTextFile"]>[0];
   createTerminal: Parameters<TextRuntime["handleCreateTerminal"]>[0];
-  extension: Parameters<TextRuntime["handleUnknownExtRequest"]>[0];
   readonly cwd: string;
 }
 
@@ -57,8 +51,6 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   options: {
     readonly outputs?: ReadonlyArray<string>;
     readonly prompt?: (context: PromptContext) => Effect.Effect<AcpSchema.PromptResponse, AcpError>;
-    readonly startError?: AcpError;
-    readonly rejectAdmission?: boolean;
     readonly sessionId?: string;
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
@@ -89,39 +81,15 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     thinkingUpdates: [] as Array<string>,
     nativeFilesAtClose: [] as Array<boolean>,
     cancellations: 0,
-    stop: undefined as Effect.Effect<void> | undefined,
   };
   const outputs = [...(options.outputs ?? ['{"title":"Repair login"}'])];
   const incoming: Omit<PromptContext, "cwd" | "emit"> = {
     permission: () => Effect.die("No permission handler."),
-    question: () => Effect.die("No question handler."),
     readFile: () => Effect.die("No file handler."),
     createTerminal: () => Effect.die("No terminal handler."),
-    extension: () => Effect.die("No extension handler."),
   };
 
-  const withProcess: AntigravityTextGenerationOptions["withProcess"] = (stop, task) =>
-    Effect.gen(function* () {
-      if (options.rejectAdmission) {
-        return yield* new ProviderSetupError({
-          instanceId: modelSelection.instanceId,
-          operation: "launch",
-          detail: "Sign in before starting Antigravity.",
-        });
-      }
-      const scope = yield* Scope.Scope;
-      const child = yield* Effect.forkIn(task, scope);
-      state.stop = Fiber.interrupt(child).pipe(Effect.andThen(stop));
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          state.stop = undefined;
-        }),
-      );
-      return yield* Fiber.await(child).pipe(
-        Effect.flatten,
-        Effect.ensuring(Fiber.interrupt(child)),
-      );
-    });
+  const withProcess: AntigravityTextGenerationOptions["withProcess"] = (_stop, task) => task;
 
   const makeRuntime: AntigravityTextGenerationOptions["makeRuntime"] = (cwd) =>
     Effect.gen(function* () {
@@ -141,29 +109,24 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
       return {
         start: () =>
           Effect.gen(function* () {
-            if (options.startError) return yield* options.startError;
             if (options.startupSkills) {
               for (const directory of [".agents", ".gemini"]) {
-                yield* fs
-                  .makeDirectory(path.join(cwd, directory, "skills"), { recursive: true })
-                  .pipe(Effect.orDie);
+                yield* fs.makeDirectory(path.join(cwd, directory, "skills"), { recursive: true });
               }
             }
-            yield* fs.makeDirectory(brainDirectory, { recursive: true }).pipe(Effect.orDie);
-            yield* fs.writeFileString(`${sessionBase}.db`, "helper session").pipe(Effect.orDie);
-            yield* fs.writeFileString(`${sessionBase}.db-wal`, "helper journal").pipe(Effect.orDie);
-            const metadata = yield* encodeMetadata({ cwd }).pipe(Effect.orDie);
-            yield* fs.writeFileString(`${sessionBase}.meta`, metadata).pipe(Effect.orDie);
-            yield* fs
-              .writeFileString(path.join(brainDirectory, "output.txt"), "helper artifact")
-              .pipe(Effect.orDie);
+            yield* fs.makeDirectory(brainDirectory, { recursive: true });
+            yield* fs.writeFileString(`${sessionBase}.db`, "helper session");
+            yield* fs.writeFileString(`${sessionBase}.db-wal`, "helper journal");
+            const metadata = yield* encodeMetadata({ cwd });
+            yield* fs.writeFileString(`${sessionBase}.meta`, metadata);
+            yield* fs.writeFileString(path.join(brainDirectory, "output.txt"), "helper artifact");
             return {
               sessionId: nativeSessionId,
               initializeResult: { protocolVersion: 1 },
               sessionSetupResult: { sessionId: nativeSessionId },
               modelConfigId: "model",
             };
-          }),
+          }).pipe(Effect.orDie),
         setMode: (mode) =>
           Effect.sync(() => {
             state.selectedModes.push(mode);
@@ -199,13 +162,16 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
           return config;
         }),
         getEvents: () => Stream.fromQueue(events),
-        setModel: (model) =>
-          Effect.sync(() => {
-            state.selectedModels.push(model);
-            currentModel = model;
-          }),
-        setConfigOption: (id, value) =>
+        setConfigOption: (id, value, writeOptions) =>
           Effect.gen(function* () {
+            const current = id === "model" ? currentModel : thinkingLevel;
+            if (value === current && writeOptions?.resendCurrentValue !== true) {
+              return { configOptions: [] };
+            }
+            if (id === "model" && typeof value === "string") {
+              state.selectedModels.push(value);
+              currentModel = value;
+            }
             if (id === "thinking_level" && typeof value === "string") {
               state.thinkingUpdates.push(value);
               if (options.rejectThinkingUpdate) {
@@ -265,10 +231,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
           Effect.sync(() => {
             incoming.permission = handler;
           }),
-        handleElicitation: (handler) =>
-          Effect.sync(() => {
-            incoming.question = handler;
-          }),
+        handleElicitation: () => Effect.void,
         handleReadTextFile: (handler) =>
           Effect.sync(() => {
             incoming.readFile = handler;
@@ -282,10 +245,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
         handleTerminalWaitForExit: () => Effect.void,
         handleTerminalKill: () => Effect.void,
         handleTerminalRelease: () => Effect.void,
-        handleUnknownExtRequest: (handler) =>
-          Effect.sync(() => {
-            incoming.extension = handler;
-          }),
+        handleUnknownExtRequest: () => Effect.void,
       } satisfies TextRuntime;
     });
 
@@ -326,81 +286,77 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 });
 
 it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
-  it.effect.each([true])(
-    "generates all helper types and cleans up with startupSkills=%s",
-    (startupSkills) =>
-      Effect.gen(function* () {
-        const fixture = yield* makeFixture({
-          startupSkills,
-          outputs: [
-            '{"subject":"  Repair Google login.\\nExtra line","body":"  Keep the remote callback.  ","branch":"Repair Login"}',
-            '```json\n{"title":" Repair Google login\\nExtra line","body":"  ## Summary\\nSupport remote callbacks.  "}\n```',
-            '{"branch":" Repair Google Login "}',
-            '{"title":"  \\"Repair Google login\\"  "}',
-          ],
-        });
-        const common = { cwd: fixture.projectDirectory, modelSelection };
-        expect(
-          yield* fixture.textGeneration.generateCommitMessage({
-            ...common,
-            branch: "feature/login",
-            stagedSummary: "M login.ts",
-            stagedPatch: "+handleRemoteCallback()",
-            includeBranch: true,
-          }),
-        ).toEqual({
-          subject: "Repair Google login",
-          body: "Keep the remote callback.",
-          branch: "feature/repair-login",
-        });
-        expect(
-          yield* fixture.textGeneration.generatePrContent({
-            ...common,
-            baseBranch: "main",
-            headBranch: "feature/login",
-            commitSummary: "Repair login",
-            diffSummary: "M login.ts",
-            diffPatch: "+handleRemoteCallback()",
-          }),
-        ).toEqual({ title: "Repair Google login", body: "## Summary\nSupport remote callbacks." });
-        expect(
-          yield* fixture.textGeneration.generateBranchName({
-            ...common,
-            message: "Repair Google login",
-          }),
-        ).toEqual({ branch: "repair-google-login" });
-        expect(yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput)).toEqual({
-          title: "Repair Google login",
-        });
-        expect(new Set(fixture.state.workspaces).size).toBe(4);
-        expect(fixture.state.workspaces).not.toContain(fixture.projectDirectory);
-        expect(fixture.state.nativeFilesAtClose).toEqual([true, true, true, true]);
-        expect(fixture.state.selectedModes).toEqual(["default", "default", "default", "default"]);
-        expect(fixture.state.selectedModels).toEqual(Array(4).fill(modelSelection.model));
-        expect(fixture.state.prompts[0]?.prompt).toEqual([
-          { type: "text", text: expect.stringContaining("+handleRemoteCallback()") },
-        ]);
-        yield* fixture.assertCleaned;
-      }),
+  it.effect("generates all helper types and cleans up", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({
+        startupSkills: true,
+        outputs: [
+          '{"subject":"  Repair Google login.\\nExtra line","body":"  Keep the remote callback.  ","branch":"Repair Login"}',
+          '```json\n{"title":" Repair Google login\\nExtra line","body":"  ## Summary\\nSupport remote callbacks.  "}\n```',
+          '{"branch":" Repair Google Login "}',
+          '{"title":"  \\"Repair Google login\\"  "}',
+        ],
+      });
+      const common = { cwd: fixture.projectDirectory, modelSelection };
+      expect(
+        yield* fixture.textGeneration.generateCommitMessage({
+          ...common,
+          branch: "feature/login",
+          stagedSummary: "M login.ts",
+          stagedPatch: "+handleRemoteCallback()",
+          includeBranch: true,
+        }),
+      ).toEqual({
+        subject: "Repair Google login",
+        body: "Keep the remote callback.",
+        branch: "feature/repair-login",
+      });
+      expect(
+        yield* fixture.textGeneration.generatePrContent({
+          ...common,
+          baseBranch: "main",
+          headBranch: "feature/login",
+          commitSummary: "Repair login",
+          diffSummary: "M login.ts",
+          diffPatch: "+handleRemoteCallback()",
+        }),
+      ).toEqual({ title: "Repair Google login", body: "## Summary\nSupport remote callbacks." });
+      expect(
+        yield* fixture.textGeneration.generateBranchName({
+          ...common,
+          message: "Repair Google login",
+        }),
+      ).toEqual({ branch: "repair-google-login" });
+      expect(yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput)).toEqual({
+        title: "Repair Google login",
+      });
+      expect(new Set(fixture.state.workspaces).size).toBe(4);
+      expect(fixture.state.workspaces).not.toContain(fixture.projectDirectory);
+      expect(fixture.state.nativeFilesAtClose).toEqual([true, true, true, true]);
+      expect(fixture.state.selectedModes).toEqual(["default", "default", "default", "default"]);
+      expect(fixture.state.selectedModels).toEqual(Array(4).fill(modelSelection.model));
+      expect(fixture.state.prompts[0]?.prompt).toEqual([
+        { type: "text", text: expect.stringContaining("+handleRemoteCallback()") },
+      ]);
+      yield* fixture.assertCleaned;
+    }),
   );
 
-  it.effect.each(["tool_call"] as const)(
-    "aborts on %s even without a permission request",
-    (sessionUpdate) =>
-      Effect.gen(function* () {
-        const fixture = yield* makeFixture({
-          prompt: ({ emit }) =>
-            emit({ sessionUpdate, toolCallId: "tool-1", title: "Read files" }).pipe(
-              Effect.andThen(Effect.never),
-            ),
-        });
-        const error = yield* fixture.textGeneration
-          .generateThreadTitle(fixture.titleInput)
-          .pipe(Effect.flip);
-        expect(error.detail).toContain("tool work");
-        expect(fixture.state.cancellations).toBe(1);
-        yield* fixture.assertCleaned;
-      }),
+  it.effect("aborts on tool_call even without a permission request", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({
+        prompt: ({ emit }) =>
+          emit({ sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Read files" }).pipe(
+            Effect.andThen(Effect.never),
+          ),
+      });
+      const error = yield* fixture.textGeneration
+        .generateThreadTitle(fixture.titleInput)
+        .pipe(Effect.flip);
+      expect(error.detail).toContain("tool work");
+      expect(fixture.state.cancellations).toBe(1);
+      yield* fixture.assertCleaned;
+    }),
   );
 
   it.effect("rejects native permission and choice requests instead of answering them", () =>
@@ -435,19 +391,13 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.forkChild);
       yield* Deferred.await(fixture.enteredPrompt);
-      const request =
-        kind === "file"
-          ? fixture.incoming.readFile(
-              { sessionId: SESSION_ID, path: "/not-allowed" },
-              requestContext,
-            )
-          : kind === "terminal"
-            ? fixture.incoming.createTerminal(
-                { sessionId: SESSION_ID, command: "not-allowed" },
-                requestContext,
-              )
-            : fixture.incoming.extension("_ask_user", {}, requestContext);
-      const denied = yield* request.pipe(Effect.exit);
+      const denied = yield* kind === "file"
+        ? fixture.incoming
+            .readFile({ sessionId: SESSION_ID, path: "/not-allowed" }, requestContext)
+            .pipe(Effect.asVoid, Effect.exit)
+        : fixture.incoming
+            .createTerminal({ sessionId: SESSION_ID, command: "not-allowed" }, requestContext)
+            .pipe(Effect.asVoid, Effect.exit);
       expect(Exit.isFailure(denied)).toBe(true);
       const error = yield* Fiber.join(child).pipe(Effect.flip);
       expect(error.detail).toContain("tool or user input");
@@ -528,20 +478,14 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
     }),
   );
 
-  it.effect.each(["caller"] as const)("closes all helper resources when stopped by %s", (source) =>
+  it.effect("closes all helper resources when stopped by caller", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture({ prompt: () => Effect.never });
       const child = yield* fixture.textGeneration
         .generateThreadTitle(fixture.titleInput)
         .pipe(Effect.forkChild);
       yield* Deferred.await(fixture.enteredPrompt);
-      if (source === "caller") {
-        yield* Fiber.interrupt(child);
-      } else {
-        if (!fixture.state.stop) return yield* Effect.die("No tracked helper to stop.");
-        yield* fixture.state.stop;
-        yield* Fiber.await(child);
-      }
+      yield* Fiber.interrupt(child);
       expect(fixture.state.cancellations).toBe(1);
       yield* fixture.assertCleaned;
     }),

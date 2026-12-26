@@ -8,7 +8,38 @@
 # `additions` and `deletions` are asked for only with `$stats`: measured over twelve repositories
 # at a hundred rows, a search answers in ~4.0s without them and ~7.1s with them, for two numbers at
 # the end of a row. The cross-repository search reads them afterwards, in `PullRequestStats`.
+#
+# `$brief` leaves out what an agent's list does not show. A hundred open rows then take 2.4s, not
+# 3.2s, and 2 points, not 4. The reviews stay, because `reviewDecision` is worked out from them.
 fragment PullRequestRow on PullRequest {
+  ...PullRequestRowFields
+  ...PullRequestRowPages
+  additions @include(if: $stats)
+  deletions @include(if: $stats)
+}
+
+fragment PullRequestRowLegacy on PullRequest {
+  ...PullRequestRowFields
+  ...PullRequestRowPagesBase
+  latestReviews(first: 20) {
+    nodes {
+      state
+      author {
+        login
+      }
+    }
+  }
+  latestOpinionatedReviews(first: 20) {
+    nodes {
+      state
+    }
+  }
+  additions @include(if: $stats)
+  deletions @include(if: $stats)
+}
+
+fragment PullRequestRowFields on PullRequest {
+  id
   number
   title
   url
@@ -23,26 +54,19 @@ fragment PullRequestRow on PullRequest {
   baseRefName
   state
   isDraft
-  mergeable
+  mergeable @skip(if: $brief)
   reviewDecision
-  latestReviews(first: 20) {
-    nodes {
-      state
-      isMinimized
-      author {
-        login
-      }
-    }
-  }
-  additions @include(if: $stats)
-  deletions @include(if: $stats)
   createdAt
   updatedAt
   mergedAt
   repository {
     nameWithOwner
   }
-  reviewRequests(first: 20) {
+}
+
+# These change only together with `updatedAt`, but for a label that is renamed or recoloured.
+fragment PullRequestRowPagesBase on PullRequest {
+  reviewRequests(first: 20) @skip(if: $brief) {
     nodes {
       requestedReviewer {
         ... on User {
@@ -54,15 +78,39 @@ fragment PullRequestRow on PullRequest {
       }
     }
   }
-  labels(first: 20) {
+  labels(first: 20) @skip(if: $brief) {
     nodes {
       name
       color
       description
     }
   }
-  # GitHub's rollup for the head commit, one enum, rather than the whole check list: measured at a
-  # hundred rows, 0.8s -> 3.0s and 15 KB, against 425 KB for the same verdict as a check array.
+}
+
+# GitHub charges for a connection once per place that selects it, so the reviews are written out
+# whole here and in the legacy variant, which has no `isMinimized`, and not split over fragments.
+fragment PullRequestRowPages on PullRequest {
+  ...PullRequestRowPagesBase
+  latestReviews(first: 20) {
+    nodes {
+      state
+      isMinimized
+      author {
+        login
+      }
+    }
+  }
+  latestOpinionatedReviews(first: 20) {
+    nodes {
+      state
+      isMinimized
+    }
+  }
+}
+
+# GitHub's rollup for the head commit, one enum, rather than the whole check list, which is 425 KB
+# against 15 KB at a hundred rows. Enterprise Server may not have it on the pull request itself.
+fragment PullRequestRowChecks on PullRequest {
   commits(last: 1) {
     nodes {
       commit {
@@ -74,8 +122,12 @@ fragment PullRequestRow on PullRequest {
   }
 }
 
-# github.com only: Enterprise Server has no pull request stacks.
-fragment PullRequestRowStack on PullRequest {
+# github.com only. The rollup is the last commit's; asked for here, GitHub does not list the
+# commits of every row first: a hundred rows take 1.9s, not 3.7s.
+fragment PullRequestRowDotCom on PullRequest {
+  statusCheckRollup {
+    state
+  }
   stack {
     number
     size
@@ -89,7 +141,13 @@ fragment PullRequestRowStack on PullRequest {
 # Every repository of a host in one read, which is what makes a listing one request rather than
 # one per repository. `$first` is at most 100: `search` refuses anything larger with
 # EXCESSIVE_PAGINATION.
-query PullRequestSearch($q: String!, $first: Int!, $after: String, $stats: Boolean!) {
+query PullRequestSearch(
+  $q: String!
+  $first: Int!
+  $after: String
+  $stats: Boolean!
+  $brief: Boolean!
+) {
   search(query: $q, type: ISSUE, first: $first, after: $after) {
     pageInfo {
       hasNextPage
@@ -97,6 +155,26 @@ query PullRequestSearch($q: String!, $first: Int!, $after: String, $stats: Boole
     }
     nodes {
       ...PullRequestRow
+      ...PullRequestRowChecks
+    }
+  }
+}
+
+query PullRequestSearchLegacy(
+  $q: String!
+  $first: Int!
+  $after: String
+  $stats: Boolean!
+  $brief: Boolean!
+) {
+  search(query: $q, type: ISSUE, first: $first, after: $after) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      ...PullRequestRowLegacy
+      ...PullRequestRowChecks
     }
   }
 }
@@ -110,6 +188,7 @@ query PullRequestList(
   $first: Int!
   $after: String
   $stats: Boolean!
+  $brief: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
     pullRequests(
@@ -124,12 +203,47 @@ query PullRequestList(
       }
       nodes {
         ...PullRequestRow
+        ...PullRequestRowChecks
       }
     }
   }
 }
 
-query PullRequestSearchWithStacks($q: String!, $first: Int!, $after: String, $stats: Boolean!) {
+query PullRequestListLegacy(
+  $owner: String!
+  $name: String!
+  $states: [PullRequestState!]
+  $first: Int!
+  $after: String
+  $stats: Boolean!
+  $brief: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(
+      first: $first
+      after: $after
+      states: $states
+      orderBy: { field: CREATED_AT, direction: DESC }
+    ) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        ...PullRequestRowLegacy
+        ...PullRequestRowChecks
+      }
+    }
+  }
+}
+
+query PullRequestSearchWithStacks(
+  $q: String!
+  $first: Int!
+  $after: String
+  $stats: Boolean!
+  $brief: Boolean!
+) {
   search(query: $q, type: ISSUE, first: $first, after: $after) {
     pageInfo {
       hasNextPage
@@ -137,7 +251,32 @@ query PullRequestSearchWithStacks($q: String!, $first: Int!, $after: String, $st
     }
     nodes {
       ...PullRequestRow
-      ...PullRequestRowStack
+      ...PullRequestRowDotCom
+    }
+  }
+}
+
+# A list for one point, not three. GitHub charges a hundredth for each page that a row may have, and
+# only a row that moved has new pages. Such a row is at the top, where `moved` brings them, for as
+# many rows as fit into the point.
+query PullRequestSearchMoved($q: String!, $first: Int!, $after: String, $brief: Boolean!) {
+  search(query: $q, type: ISSUE, first: $first, after: $after) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      ...PullRequestRowFields
+      ...PullRequestRowDotCom
+    }
+  }
+  moved: search(query: $q, type: ISSUE, first: 49, after: $after) {
+    nodes {
+      ... on PullRequest {
+        id
+        updatedAt
+        ...PullRequestRowPages
+      }
     }
   }
 }

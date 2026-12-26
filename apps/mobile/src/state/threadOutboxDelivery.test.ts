@@ -8,9 +8,9 @@ import {
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
@@ -79,7 +79,6 @@ vi.mock("../lib/composerImages", () => ({
 
 vi.mock("../lib/uuid", () => ({
   uuidv4: () => "00000000-0000-4000-8000-000000000000",
-  randomHex: () => "abcd",
 }));
 
 vi.mock("../lib/attachmentUpload", () => ({
@@ -169,6 +168,7 @@ import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 import {
   completeQueuedMessageDelivery,
+  discardSentNewTaskDrafts,
   prepareQueuedMessageAttachments,
   restoreRejectedQueuedMessage,
 } from "./threadOutboxDelivery";
@@ -283,6 +283,26 @@ describe("thread outbox attachment preparation", () => {
 });
 
 describe("thread outbox drain delivery cleanup", () => {
+  it("drops the draft a queued task was sent from when a kill left both on disk", async () => {
+    const draft = { text: "Fix the build", attachments: [] };
+    const other = { text: "Not sent yet", attachments: [] };
+    appAtomRegistry.set(composerDrafts.composerDraftsAtom, {
+      "new-task:sent": draft,
+      "new-task:other": other,
+    });
+    await harness.manager.enqueue({
+      ...queuedMessage({ messageId: "message-sent", text: draft.text }),
+      sourceDraftKey: "new-task:sent",
+    });
+
+    await discardSentNewTaskDrafts();
+
+    expect(appAtomRegistry.get(composerDrafts.composerDraftsAtom)).toEqual({
+      "new-task:other": other,
+    });
+    expect(remainingMessages()).toHaveLength(1);
+  });
+
   it.effect(
     "drops an acknowledged row once the open thread catches up, so a reload cannot resurrect it",
     () =>

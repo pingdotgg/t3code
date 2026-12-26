@@ -1,17 +1,25 @@
-import { type RemoteOpenTarget } from "@t3tools/contracts";
+import type { RemoteOpenTarget } from "@t3tools/contracts/editor";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { readTailscaleSshEnabled, readTailscaleStatus } from "@t3tools/tailscale";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as ProcessRunner from "../processRunner.ts";
 import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 
 const SSH_PORT = 22;
+// Host addresses carry no zone, so dialing one leaves through an arbitrary interface.
+const IPV6_LINK_LOCAL = /^fe[89ab][0-9a-f]:/i;
 const TARGETS_CACHE_TTL = "60 seconds";
+// sshd's default MaxStartups 10:30:100 drops connections past 10 unauthenticated
+// ones; Docker hosts list a gateway address per running bridge network.
+const SSH_PROBE_BATCH = 4;
 
 export class RemoteOpenTargets extends Context.Service<
   RemoteOpenTargets,
@@ -26,11 +34,35 @@ export class RemoteOpenTargets extends Context.Service<
 export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const net = yield* NetService.NetService;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
+
+  // macOS publishes its Bonjour name (System Settings → Local Hostname), which can
+  // differ from the Unix hostname; elsewhere mDNS uses the hostname's first label.
+  const readMdnsHostLabel = Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "darwin") {
+      const localHostName = yield* processRunner
+        .run({
+          command: "scutil",
+          args: ["--get", "LocalHostName"],
+          timeout: "5 seconds",
+          timeoutBehavior: "timedOutResult",
+        })
+        .pipe(
+          Effect.map((result) => (result.code === 0 ? result.stdout.trim() : "")),
+          Effect.orElseSucceed(() => ""),
+        );
+      if (localHostName.length > 0) return localHostName;
+    }
+    const hostname = yield* HostProcess.Hostname;
+    return hostname.split(".")[0]?.trim() ?? "";
+  });
 
   const sshdListensOnAny = (addresses: Iterable<string>) =>
-    Effect.forEach(addresses, (address) => net.hasListenerOnHost(SSH_PORT, address), {
-      concurrency: "unbounded",
-    }).pipe(Effect.map((listening) => listening.includes(true)));
+    Effect.findFirst(Arr.chunksOf(Arr.fromIterable(addresses), SSH_PROBE_BATCH), (batch) =>
+      Effect.forEach(batch, (address) => net.hasListenerOnHost(SSH_PORT, address), {
+        concurrency: "unbounded",
+      }).pipe(Effect.map((listening) => listening.includes(true))),
+    ).pipe(Effect.map(Option.isSome));
 
   const discoverTargets = Effect.gen(function* () {
     const username = yield* HostProcess.Username;
@@ -68,18 +100,22 @@ export const make = Effect.gen(function* () {
       }
     }
 
+    // Dialing a VPN tunnel address can loop inside the VPN client (Zscaler on macOS).
+    const tunnelAddresses = yield* yield* HostProcess.TunnelAddresses;
     const lanAddresses = hostAddresses.filter(
-      (address) => !isLocalLoopbackHost(address) && !tailnetAddresses.has(address),
+      (address) =>
+        !isLocalLoopbackHost(address) &&
+        !IPV6_LINK_LOCAL.test(address) &&
+        !tailnetAddresses.has(address) &&
+        !tunnelAddresses.has(address),
     );
     if (!(yield* sshdListensOnAny(lanAddresses))) return targets;
 
-    // hostname() may be an FQDN; mDNS always uses <first-label>.local.
-    const hostname = yield* HostProcess.Hostname;
-    const shortHostname = hostname.split(".")[0]?.trim();
-    if (shortHostname !== undefined && shortHostname.length > 0) {
+    const mdnsHostLabel = yield* readMdnsHostLabel;
+    if (mdnsHostLabel.length > 0) {
       targets.push({
         kind: "mdns",
-        host: `${shortHostname}.local`,
+        host: `${mdnsHostLabel}.local`,
         ...(username === null ? {} : { username }),
       });
     }

@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { T, useGT } from "gt-react";
@@ -126,15 +127,16 @@ export function FontFamilyPicker({
 
   const families = enumeration.status === "granted" ? enumeration.families : [];
 
+  const defaultLabel = gt({ context: "marks the default font" })`default`;
   const items = (() => {
-    const trimmedQuery = query.trim().toLowerCase();
+    const needle = foldSearchText(query.trim());
+    const matches = (family: string) =>
+      needle.length === 0 || foldSearchText(family).includes(needle);
     const result: string[] = [];
-    if (trimmedQuery.length === 0) result.push(DEFAULT_FONT_VALUE);
-    result.push(
-      ...families.filter(
-        (family) => trimmedQuery.length === 0 || family.toLowerCase().includes(trimmedQuery),
-      ),
-    );
+    if (matches(defaultFamily) || matches(defaultLabel)) {
+      result.push(DEFAULT_FONT_VALUE);
+    }
+    result.push(...families.filter(matches));
     return result;
   })();
 
@@ -166,9 +168,7 @@ export function FontFamilyPicker({
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
             {isDefault ? (
-              <span className="text-3xs text-muted-foreground/60">
-                {gt({ context: "marks the default font" })`default`}
-              </span>
+              <span className="text-3xs text-muted-foreground/60">{defaultLabel}</span>
             ) : null}
             {item === selectedValue ? (
               <CheckIcon className="size-3.5 text-muted-foreground" />

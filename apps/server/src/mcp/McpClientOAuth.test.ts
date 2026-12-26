@@ -4,11 +4,12 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -434,6 +435,37 @@ it.effect("keeps a rotated grant when the request that started its refresh is ca
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("refreshes an idle sign-in ahead of its expiry", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const server: ResolvedMcpServer = {
+      name: "idle",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    /** Resolves once the next refresh reaches the token endpoint, with no caller asking. */
+    const nextRefresh = (accessToken: string) => {
+      const arrived = Promise.withResolvers<void>();
+      mock.refresh = { status: 200, body: { access_token: accessToken, expires_in: 3600 } };
+      mock.held = { arrived: arrived.resolve, release: Promise.resolve() };
+      return Effect.promise(() => arrived.promise);
+    };
+    const oauth = yield* signedIn(server);
+
+    // The first token is already inside the margin: refreshed after the minimum wait.
+    const second = nextRefresh("second");
+    yield* TestClock.adjust("1 minute");
+    yield* second;
+    assert.strictEqual(yield* oauth.accessToken(server), "second");
+
+    // Its replacement lasts an hour, so the next refresh comes five minutes before it ends.
+    const third = nextRefresh("third");
+    yield* TestClock.adjust("55 minutes");
+    yield* third;
+    assert.strictEqual(yield* oauth.accessToken(server), "third");
+    assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token", "refresh_token"]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("keeps one grant per server address, even when two share a name", () =>
   Effect.gen(function* () {
     const first = yield* oauthServer();
@@ -461,6 +493,36 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "distinguishes an untrusted MCP certificate from a failed connection and an HTTP 405",
+  () =>
+    Effect.gen(function* () {
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: "private",
+        transport: {
+          type: "http",
+          url: "https://private.example/mcp",
+          headers: [{ name: "Authorization", value: "secret", sensitive: true }],
+        },
+      };
+      const check = (code?: string) =>
+        oauth.status(server).pipe(
+          Effect.provideService(FetchHttpClient.Fetch, async (_, init) => {
+            if (init?.method === "HEAD" && code !== undefined) {
+              throw new TypeError("fetch failed", {
+                cause: Object.assign(new Error("private details"), { code }),
+              });
+            }
+            return new Response(null, { status: 405 });
+          }),
+        );
+      assert.strictEqual(yield* check("UNABLE_TO_GET_ISSUER_CERT_LOCALLY"), "untrustedCertificate");
+      assert.strictEqual(yield* check("ECONNREFUSED"), "unreachable");
+      assert.strictEqual(yield* check(), "noSignIn");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect("reads no metadata past its size limit", () =>

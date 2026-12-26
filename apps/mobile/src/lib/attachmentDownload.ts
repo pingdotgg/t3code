@@ -1,9 +1,9 @@
-import type { ChatFileAttachment } from "@t3tools/contracts";
-import type { Directory } from "expo-file-system";
+import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import * as Schema from "effect/Schema";
+import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
-import { msg } from "gt-react-native";
+import { type M, getMessages, msg } from "gt-react-native";
 
-import { m } from "../i18n/messages";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 
@@ -88,7 +88,9 @@ async function availableSharing(signal: AbortSignal) {
   const canShare = await Sharing.isAvailableAsync();
   if (signal.aborted) return null;
   if (!canShare) {
-    throw new Error(m(msg("Saving and sharing files is unavailable on this device.")));
+    throw new Error(
+      (await getMessages())(msg("Saving and sharing files is unavailable on this device.")),
+    );
   }
   return Sharing;
 }
@@ -161,7 +163,10 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
           shared = true;
         } catch (cause) {
           if (!signal.aborted) {
-            throw new Error(m(msg("Could not open the share sheet. Try again.")), { cause });
+            throw new Error(
+              (await getMessages())(msg("Could not open the share sheet. Try again.")),
+              { cause },
+            );
           }
         } finally {
           endHandoff();
@@ -181,17 +186,65 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
   };
 }
 
-export function nativeViewerErrorMessage(cause: unknown): string {
+export function nativeViewerErrorMessage(cause: unknown, m: M): string {
   const text = cause instanceof Error ? cause.message : String(cause);
   return /ActivityNotFound|cannot be previewed/i.test(text)
     ? m(msg("No app on this device can show this format. Save or share it to open it elsewhere."))
     : m(msg("The file could not be opened. Check the connection and try again."));
 }
 
+/**
+ * The response is not the file its URL names: a forge's page about that file, or an HTTP error from
+ * a site that wants the browser's login.
+ */
+export class FileResponseMismatchError extends Schema.TaggedError<FileResponseMismatchError>()(
+  "FileResponseMismatchError",
+  { message: Schema.String },
+) {}
+
+const isFileResponseMismatchError = Schema.is(FileResponseMismatchError);
+
+/** Native code reports it by message: the iOS viewer, and expo-file-system for an HTTP error. */
+export function isFileResponseMismatch(cause: unknown): boolean {
+  return (
+    isFileResponseMismatchError(cause) ||
+    (cause instanceof Error &&
+      (/did not serve the file|response has status: \d/i.test(cause.message) ||
+        isFileResponseMismatch(cause.cause)))
+  );
+}
+
+/** Saves the file a web link names, unless the server answers with an error or a web page. */
+async function downloadWebLink(uri: string, file: ExpoFile, signal: AbortSignal): Promise<void> {
+  // expo/fetch, not File.downloadFileAsync: that one does not return the Content-Type.
+  const { fetch } = await import("expo/fetch");
+  const response = await fetch(uri, { signal });
+  const mimeType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new FileResponseMismatchError({ message: "The link did not serve the file." });
+  }
+  if (!response.body) throw new Error("The link returned no content.");
+  await response.body.pipeTo(file.writableStream(), { signal });
+  if (mimeType !== "text/html" && mimeType !== "application/xhtml+xml") return;
+  // Servers also label real documents text/html, so the bytes have to look like markup too.
+  const { FileMode } = await import("expo-file-system");
+  const handle = file.open(FileMode.ReadOnly);
+  try {
+    const start = String.fromCharCode(...(await handle.readBytes(1024)));
+    if (/^(?:\u00ef\u00bb\u00bf)?\s*(?:<|$)/.test(start)) {
+      throw new FileResponseMismatchError({ message: "The link did not serve the file." });
+    }
+  } finally {
+    handle.close();
+  }
+}
+
 export async function openAttachmentInViewer(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly webLink?: boolean;
 }): Promise<void> {
   const { File } = await import("expo-file-system");
   const { requireNativeModule } = await import("expo");
@@ -200,6 +253,8 @@ export async function openAttachmentInViewer(input: {
   try {
     if (/^(file|content):/.test(input.uri)) {
       await new File(input.uri).copy(cached.file);
+    } else if (input.webLink) {
+      await downloadWebLink(input.uri, cached.file, input.signal);
     } else {
       await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
     }
@@ -266,7 +321,9 @@ export async function downloadAttachmentForPreview(input: {
     cached.preview.dispose();
     if (input.signal.aborted) return null;
     throw new Error(
-      m(msg("Could not download the attachment. Check the connection and try again.")),
+      (await getMessages())(
+        msg("Could not download the attachment. Check the connection and try again."),
+      ),
       {
         cause,
       },
@@ -305,7 +362,9 @@ export async function shareLocalAttachment(input: {
       await new File(input.uri).copy(cached.file);
     } catch (cause) {
       if (input.signal.aborted) return;
-      throw new Error(m(msg("Could not prepare the attachment for sharing.")), { cause });
+      throw new Error((await getMessages())(msg("Could not prepare the attachment for sharing.")), {
+        cause,
+      });
     }
     if (!input.signal.aborted) {
       await cached.preview.share(input.signal, input.sourceIdentifier);

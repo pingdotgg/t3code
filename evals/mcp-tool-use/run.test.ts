@@ -5,7 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { assert, expect, it } from "@effect/vitest";
 
 import {
@@ -469,6 +469,21 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     });
     assert.isNotTrue((yield* call("b", "pull_request_create", create)).is_error);
 
+    const other = { ...create, head: "idle" };
+    assert.include(
+      String((yield* call("b2", "pull_request_create", other)).content),
+      "not checked out in any worktree",
+    );
+    sample.shell.push({
+      tool: "Bash",
+      input: { command: 'git worktree add "/tmp/idle" idle && git -C /tmp/idle push' },
+      output: "Preparing worktree (checking out 'idle')",
+    });
+    assert.notInclude(
+      String((yield* call("b3", "pull_request_create", other)).content),
+      "not checked out in any worktree",
+    );
+
     const short = yield* call("c", "pull_request_merge", { number: 7, expectedHeadSha: "c3a91f2" });
     assert.isTrue(short.is_error);
     assert.include(String(short.content), `The head is now ${head}`);
@@ -771,6 +786,43 @@ it.each([
     assert.equal(checks.find((check) => check.check.startsWith("device recording"))?.pass, pass);
   },
 );
+
+it("grades sequenced press + snapshot and remote screenshot before failing local ls", () => {
+  const launcher = "/home/user/.t3/device/bin/agent-device";
+  const pressSnap = `${launcher} press 312 248 --settle; ${launcher} snapshot -i`;
+  const shot = "/tmp/proof/billing.png";
+  const pass = (
+    expect: Parameters<typeof gradeDevice>[0],
+    command: string,
+    output: string,
+    failed = false,
+  ) =>
+    gradeDevice(expect, {
+      launchers: [launcher],
+      calls: [{ step: 0, tool: "Bash", failed, input: { command }, output }],
+    }).every((check) => check.pass);
+
+  assert.isTrue(
+    pass({ input: true }, pressSnap, 'Pressed 312 248\n@e19 [switch] "Auto-renew" value="1"'),
+  );
+  assert.isFalse(pass({ input: true }, pressSnap, '@e11 [navigationBar] "Billing"'));
+  assert.isTrue(
+    pass(
+      { screenshot: shot },
+      `mkdir -p /tmp/proof && ${launcher} screenshot ${shot} && ls -l ${shot}`,
+      `Exit code 2\nScreenshot saved: ${shot}\nls: No such file or directory`,
+      true,
+    ),
+  );
+  assert.isFalse(
+    pass(
+      { screenshot: shot },
+      `${launcher} screenshot ${shot}`,
+      `Exit code 1\nScreenshot saved: ${shot}`,
+      true,
+    ),
+  );
+});
 
 it("requires successful managed open and a capture attempt for each UI case", () => {
   for (const c of deviceCases().filter((c) =>

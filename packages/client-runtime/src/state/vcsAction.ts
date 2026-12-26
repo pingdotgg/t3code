@@ -1,24 +1,28 @@
-import { mFallback, msg, type Msg } from "gt-i18n";
+import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import {
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
+  type ThreadId,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   GitActionProgressPhase,
+  GitStackedAction,
   type GitActionProgressEvent,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
-  GitStackedAction,
-  type ThreadId,
-  type ProjectId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/git";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
@@ -48,6 +52,7 @@ export type VcsActionOperation = typeof VcsActionOperation.Type;
 
 export interface VcsActionState {
   readonly isRunning: boolean;
+  readonly cancel?: (() => void) | undefined;
   readonly operation: VcsActionOperation | null;
   readonly actionId: string | null;
   readonly action: GitStackedAction | null;
@@ -259,7 +264,7 @@ function hookRunningText(hookName: string): string | Msg {
  */
 export function vcsActionLabelText(
   state: Pick<VcsActionState, "currentLabel" | "hookName">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const label = state.currentLabel;
   if (label === RUN_ACTION_LABEL) return resolve(RUN_ACTION_LABEL);
@@ -272,7 +277,7 @@ export function vcsActionLabelText(
 /** @public The action's error in the active language; messages from the server stay as they are. */
 export function vcsActionErrorText(
   state: Pick<VcsActionState, "error">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   return state.error === ACTION_FAILED_ERROR ? resolve(ACTION_FAILED_ERROR) : state.error;
 }
@@ -451,22 +456,15 @@ export function applyVcsActionProgressEvent(
         error: null,
       };
     case "action_finished":
-      return {
-        ...current,
-        isRunning: true,
-        actionId: event.actionId,
-        action: event.action,
-        operation: "run_change_request",
-        error: null,
-      };
     case "action_failed":
       return {
         ...current,
+        cancel: undefined,
         isRunning: true,
         actionId: event.actionId,
         action: event.action,
         operation: "run_change_request",
-        error: event.message,
+        error: event.kind === "action_failed" ? event.message : null,
       };
   }
 }
@@ -515,14 +513,16 @@ export function createVcsActionManager<R, E>(
           });
         }
         const transportActionId = createVcsActionTransportId(target, input.actionId);
-        registry.set(
-          stateAtom,
-          beginVcsActionState({
+        const fiber = yield* Effect.fiber;
+        const canCancel = input.action === "push" || input.action === "commit_push";
+        registry.set(stateAtom, {
+          ...beginVcsActionState({
             operation: "run_change_request",
             label: RUN_ACTION_LABEL,
             actionId: input.actionId,
           }),
-        );
+          cancel: canCancel ? () => fiber.interruptUnsafe() : undefined,
+        });
 
         const rpcInput: GitRunStackedActionInput = {
           actionId: transportActionId,

@@ -2,32 +2,35 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
   PlanId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 import * as DateTime from "effect/DateTime";
 
 import {
   makeProviderEventRoutingState,
+  makeProviderSnapshotFilter,
   type ProviderEventRouteIdentity,
   type ProviderEventRoutingState,
   routeProviderEvent,
   selectInheritedBackgroundTurnItems,
 } from "./RunExecutionService.ts";
 
-type Event = ProviderAdapter.ProviderAdapterV2Event;
+type Event = ProviderAdapter.ProviderAdapterEvent;
 type WorkflowAgent = NonNullable<OrchestrationV2Subagent["workflow"]>["agents"][number];
 
 const driver = ProviderDriverKind.make("codex");
@@ -88,6 +91,54 @@ const providerTurn = (input: {
     startedAt: at,
     completedAt: null,
   },
+});
+
+it("checkpoints only counters of an unviewed running turn and flushes the latest before settlement", () => {
+  const usage = makeTurnUsageCheckpoints();
+  const root = identityFor("usage");
+  const first = providerTurn({
+    id: ProviderTurnId.make("turn"),
+    providerThreadId: root.providerThreadId,
+    runAttemptId: root.attemptId,
+    status: "running",
+  });
+  assert(first.type === "provider_turn.updated");
+  const update = (usedTokens: number, model = "original") => ({
+    ...first,
+    providerTurn: {
+      ...first.providerTurn,
+      model,
+      tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(at) },
+    },
+  });
+  assert.isFalse(usage.offer(update(1), 0, false).hold);
+  assert.isTrue(usage.offer(update(2), 1, false).hold);
+  const deadline = usage.dueAt();
+  assert.isTrue(usage.offer(update(3), 2, false).hold);
+  assert.isUndefined(usage.takeDue(deadline - 1));
+  assert.deepEqual(usage.takeDue(deadline), update(3));
+  assert.isFalse(usage.offer(update(4), deadline + 1, true).hold);
+  assert.isFalse(usage.offer(update(5, "changed"), deadline + 2, false).hold);
+  assert.isTrue(usage.offer(update(6, "changed"), deadline + 3, false).hold);
+  // Claude's weak ref follows each reply; writing every move would undo the hold.
+  const claude = makeTurnUsageCheckpoints();
+  const replied = (usedTokens: number, nativeId: string) => {
+    const event = update(usedTokens);
+    const nativeTurnRef = { driver, nativeId, strength: "weak" as const };
+    return { ...event, providerTurn: { ...event.providerTurn, nativeTurnRef } };
+  };
+  assert.isFalse(claude.offer(replied(1, "reply-1"), 0, false).hold);
+  assert.isTrue(claude.offer(replied(2, "reply-2"), 1, false).hold);
+  assert.deepEqual(claude.finish(), replied(2, "reply-2"));
+  assert.deepEqual(
+    usage.offer(
+      { ...first, providerTurn: { ...first.providerTurn, status: "interrupted" } },
+      deadline + 4,
+      false,
+    ).flush,
+    update(6, "changed"),
+  );
+  assert.isUndefined(usage.finish());
 });
 
 const assistantMessage = (threadId: ThreadId, runId: RunId | null): Event => ({
@@ -263,9 +314,15 @@ describe("RunExecutionService provider event routing", () => {
     const message = assistantMessage(first.threadId, first.runId);
     assert.isTrue(accepts(message, first, firstAfterTurn));
     assert.isFalse(accepts(message, second, secondAfterTurn));
+    const forward = makeProviderSnapshotFilter(second);
+    assert.isTrue(forward(turn));
+    assert.isFalse(forward(message));
+    assert.isTrue(forward(assistantMessage(second.threadId, second.runId)));
     const terminal = rootTerminal(first, firstTurnId);
     assert.isTrue(accepts(terminal, first, firstAfterTurn));
     assert.isFalse(accepts(terminal, second, secondAfterTurn));
+    assert.isTrue(forward(terminal));
+    assert.isFalse(forward(message));
   });
 
   it("routes only enrolled workflow members after the root turn ends", () => {
@@ -298,6 +355,16 @@ describe("RunExecutionService provider event routing", () => {
     const [lateAccepted, afterLate] = route(childCreated(late, root, root), identity, ended);
     assert.isFalse(lateAccepted);
     assert.isFalse(afterLate.ownedThreadIds.has(late));
+    // Unless it names this run as the one that shows it.
+    const lateFor = (runId: RunId): Event => {
+      const created = childCreated(late, root, root);
+      assert(created.type === "app_thread.created");
+      return { ...created, runId };
+    };
+    assert.isFalse(accepts(lateFor(RunId.make("run:late-child:other")), identity, ended));
+    const [ownAccepted, afterOwn] = route(lateFor(identity.runId), identity, ended);
+    assert.isTrue(ownAccepted);
+    assert.isTrue(accepts(assistantMessage(late, null), identity, afterOwn));
     // Nor is a member nobody enrolled.
     assert.isFalse(accepts(childCreated(member, early, root), identity, ended));
 
@@ -407,14 +474,28 @@ describe("RunExecutionService provider event routing", () => {
       runId: nextRun,
       attemptId: RunAttemptId.make("attempt:handoff:2"),
     };
+    const resumedTurn = ProviderTurnId.make("provider-turn:handoff:2");
     const resumingState = makeProviderEventRoutingState({
       identity: resuming,
-      providerTurnId: ProviderTurnId.make("provider-turn:handoff:2"),
+      providerTurnId: resumedTurn,
     });
     assert.isFalse(accepts(assistantMessage(resumed, null), resuming, resumingState));
-    const [takeAccepted, afterTake] = route(shownBy(resumed, nextRun), resuming, resumingState);
+    const take = shownBy(resumed, nextRun);
+    const [takeAccepted, afterTake] = route(take, resuming, resumingState);
     assert.isTrue(takeAccepted);
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
+
+    // The pump sees the whole burst before the run processes the handoff.
+    const forward = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);
+    const descendant = ThreadId.make("thread:handoff:descendant");
+    assert.isTrue(forward(assistantMessage(sibling, null)));
+    assert.isFalse(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(take));
+    assert.isTrue(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(childCreated(descendant, resumed, root)));
+    assert.isTrue(forward(assistantMessage(descendant, null)));
+    assert.isTrue(forward(rootTerminal(resuming, resumedTurn)));
+    assert.isTrue(forward(assistantMessage(ThreadId.make("thread:other"), null)));
   });
 
   it("does not route a superseded attempt through a reused provider thread", () => {

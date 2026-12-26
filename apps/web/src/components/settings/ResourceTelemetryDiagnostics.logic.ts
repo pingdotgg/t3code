@@ -1,7 +1,11 @@
-import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-react";
+import type {
+  ResourceTelemetryProcess,
+  ResourceTelemetrySourceStatus,
+} from "@t3tools/contracts/resourceTelemetry";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
 import { formatFixed } from "../../lib/formatBytes";
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
@@ -76,12 +80,14 @@ export function formatDurationSeconds(value: number): string {
 }
 
 export function formatDurationMicros(value: number): string {
-  if (value < 1_000) return `${Math.round(value)} µs`;
-  if (value < 1_000_000) return `${formatDurationSeconds(value / 1_000)} ms`;
+  // Pick the unit after rounding so 999,995 µs never renders as "1000 ms".
+  if (Math.round(value) < 1_000) return `${formatFixed(Math.round(value), 0)} µs`;
+  const milliseconds = value / 1_000;
+  if (Number(milliseconds.toFixed(2)) < 1_000) return `${formatDurationSeconds(milliseconds)} ms`;
   return `${formatDurationSeconds(value / 1_000_000)} s`;
 }
 
-export function formatCpuTime(seconds: number, resolve: MessageResolver = m): string {
+export function formatCpuTime(seconds: number, resolve: MessageResolver = mSource): string {
   const format = (value: number, digits: number) =>
     formatFixed(value, Number.isInteger(value) ? 0 : digits);
   // Pick the unit after rounding so 59.97 seconds never renders as "60s".
@@ -107,27 +113,42 @@ export function formatCpuTime(seconds: number, resolve: MessageResolver = m): st
   );
 }
 
-export function formatHistoryWindowLabel(windowMs: number, resolve: MessageResolver = m): string {
+export function formatHistoryWindowLabel(
+  windowMs: number,
+  resolve: MessageResolver = mSource,
+): string {
   const minutes = Math.round(windowMs / 60_000);
   const hours = Math.round(minutes / 60);
   return minutes < 60
-    ? resolve(msg({ context: "diagnostics history period in minutes" })`${{ value: minutes }}m`)
-    : resolve(msg({ context: "diagnostics history period in hours" })`${{ value: hours }}h`);
+    ? resolve(
+        msg({
+          context: "diagnostics history period in minutes",
+        })`${{ value: formatFixed(minutes, 0) }}m`,
+      )
+    : resolve(
+        msg({
+          context: "diagnostics history period in hours",
+        })`${{ value: formatFixed(hours, 0) }}h`,
+      );
 }
 
-export function formatSamplingStatus(intervalMs: number, resolve: MessageResolver = m): string {
+export function formatSamplingStatus(
+  intervalMs: number,
+  resolve: MessageResolver = mSource,
+): string {
   // The server reports 0 while the native monitor is idle and samples only on request.
   if (intervalMs <= 0) return resolve(msg("Sampling on demand"));
   if (intervalMs < 1_000) {
-    return resolve(msg`Sampling every ${{ ms: Math.round(intervalMs) }} ms`);
+    return resolve(msg`Sampling every ${{ ms: formatFixed(Math.round(intervalMs), 0) }} ms`);
   }
   const seconds = intervalMs / 1_000;
+  const duration = seconds.toLocaleString(getFormattingLocale(), { maximumFractionDigits: 1 });
   return resolve(
     msg`${plural(
       { count: seconds },
       {
-        one: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} second`,
-        other: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} seconds`,
+        one: part`Sampling every ${{ seconds: duration }} second`,
+        other: part`Sampling every ${{ seconds: duration }} seconds`,
       },
     )}`,
   );

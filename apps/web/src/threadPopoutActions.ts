@@ -1,15 +1,14 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { type M, msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
-import { m } from "./i18n/messages";
 import { useOwnerWindow } from "./lib/ownerWindow";
 import { closeThreadPopout, openThreadPopout, useThreadPopoutStore } from "./threadPopoutStore";
 import { buildThreadRouteParams } from "./threadRoutes";
 
 /** Opens the thread in its own window. A failure leaves the thread where it is and says so. */
-export function popOutThread(threadRef: ScopedThreadRef): void {
+export function popOutThread(threadRef: ScopedThreadRef, m: M): void {
   const reportFailure = (error?: unknown) => {
     toastManager.add({
       type: "error",
@@ -17,7 +16,7 @@ export function popOutThread(threadRef: ScopedThreadRef): void {
       ...(error instanceof Error ? { description: error.message } : {}),
     });
   };
-  void openThreadPopout(threadRef).then((opened) => {
+  void openThreadPopout(threadRef, () => import("./components/threadPopoutChat")).then((opened) => {
     if (!opened) reportFailure();
   }, reportFailure);
 }

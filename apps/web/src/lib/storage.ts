@@ -1,4 +1,6 @@
 import { Debouncer } from "@tanstack/react-pacer";
+import * as Equal from "effect/Equal";
+import type { PersistStorage, StorageValue } from "zustand/middleware";
 
 export interface StateStorage<R = unknown> {
   getItem: (name: string) => string | null | Promise<string | null>;
@@ -10,7 +12,8 @@ export interface DeferredStorage<TValue> {
   getItem: (name: string) => string | null | Promise<string | null>;
   setItem: (name: string, value: TValue) => void;
   removeItem: (name: string) => void;
-  flush: () => void;
+  /** Returns false when `serialize` deferred the pending write. */
+  flush: () => boolean;
 }
 
 export function createMemoryStorage(): StateStorage {
@@ -79,30 +82,118 @@ export function resolveStorage(storage: Partial<StateStorage> | null | undefined
 
 export function createDeferredStorage<TValue>(
   baseStorage: Partial<StateStorage> | null | undefined,
-  serialize: (value: TValue) => string,
+  serialize: (value: TValue) => string | null,
   debounceMs: number = 300,
 ): DeferredStorage<TValue> {
   const resolvedStorage = resolveStorage(baseStorage);
-  const debouncedSetItem = new Debouncer(
-    (name: string, value: TValue) => {
-      resolvedStorage.setItem(name, serialize(value));
-    },
-    { wait: debounceMs },
-  );
+  let pending: { name: string; value: TValue } | undefined;
+  const writePending = () => {
+    if (!pending) return true;
+    const text = serialize(pending.value);
+    if (text === null) return false;
+    resolvedStorage.setItem(pending.name, text);
+    pending = undefined;
+    return true;
+  };
+  const debouncedSetItem = new Debouncer(writePending, { wait: debounceMs });
 
   return {
     getItem: (name) => resolvedStorage.getItem(name),
     setItem: (name, value) => {
-      debouncedSetItem.maybeExecute(name, value);
+      pending = { name, value };
+      debouncedSetItem.maybeExecute();
     },
     removeItem: (name) => {
       debouncedSetItem.cancel();
-      // cancel() leaves the captured value in Pacer's lastArgs.
-      debouncedSetItem.reset();
+      pending = undefined;
       resolvedStorage.removeItem(name);
     },
     flush: () => {
-      debouncedSetItem.flush();
+      debouncedSetItem.cancel();
+      return writePending();
     },
+  };
+}
+
+/** Applies only the entries `local` changed since `baseline` over what other tabs stored. */
+export function mergeTabRecord<V>(
+  stored: Readonly<Record<string, V>> | undefined,
+  local: Readonly<Record<string, V>>,
+  baseline: Readonly<Record<string, V>>,
+  mergeChanged?: (value: V, previous: V, stored: V | undefined, key: string) => V,
+): Record<string, V> {
+  const merged = { ...stored };
+  for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
+    if (Equal.equals(local[key], baseline[key])) continue;
+    const value = local[key];
+    if (value === undefined) delete merged[key];
+    else if (mergeChanged && baseline[key] !== undefined)
+      merged[key] = mergeChanged(value, baseline[key], stored?.[key], key);
+    else merged[key] = value;
+  }
+  return merged;
+}
+
+type RecordFields = Record<string, Record<string, unknown>>;
+
+/** Local storage for a store of keyed records that keeps the entries other tabs saved. */
+export function createTabMergedStorage(): PersistStorage<RecordFields> & {
+  /** Also drops an entry that only another tab saved, with the next write. */
+  forget: (key: string) => void;
+} {
+  const memory = createMemoryStorage();
+  const storage = () => (typeof window === "undefined" ? memory : window.localStorage);
+  const parse = (text: unknown) =>
+    typeof text === "string" ? (JSON.parse(text) as StorageValue<RecordFields> | null) : null;
+  /** This tab's own state as of its last read or write; entries it still matches were not edited here. */
+  let baseline: StorageValue<RecordFields> | null = null;
+  let lastWrite: { text: string; value: StorageValue<RecordFields> } | null = null;
+  const forgotten = new Set<string>();
+
+  const readStored = (text: unknown) => {
+    if (text === lastWrite?.text) return lastWrite?.value;
+    try {
+      return parse(text);
+    } catch {
+      return null;
+    }
+  };
+
+  return {
+    getItem: (name) => {
+      baseline = null;
+      let text: unknown = null;
+      try {
+        text = storage().getItem(name);
+      } catch {}
+      return (baseline = parse(text));
+    },
+    setItem: (name, value) => {
+      if (forgotten.size === 0 && baseline && Equal.equals(baseline, value)) return;
+      try {
+        // A failed read or write leaves the baseline alone, so the next change saves this one too.
+        const stored = readStored(storage().getItem(name));
+        const state: RecordFields = { ...value.state };
+        if (stored && stored.version === value.version) {
+          for (const [field, local] of Object.entries(value.state)) {
+            state[field] = mergeTabRecord(stored.state[field], local, baseline?.state[field] ?? {});
+            for (const key of forgotten) delete state[field][key];
+          }
+        }
+        const merged = { ...value, state };
+        const text = JSON.stringify(merged);
+        storage().setItem(name, text);
+        lastWrite = { text, value: merged };
+        baseline = value;
+        forgotten.clear();
+      } catch {}
+    },
+    removeItem: (name) => {
+      baseline = null;
+      try {
+        storage().removeItem(name);
+      } catch {}
+    },
+    forget: (key) => void forgotten.add(key),
   };
 }

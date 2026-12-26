@@ -18,6 +18,12 @@ describe("parseWslUncPath", () => {
       linuxPath: "/tmp/demo",
     });
   });
+
+  it("keeps trailing whitespace that is part of the picked folder's name", () => {
+    expect(parseWslUncPath("\\\\wsl.localhost\\Ubuntu\\home\\me\\demo ")?.linuxPath).toBe(
+      "/home/me/demo ",
+    );
+  });
 });
 
 describe("resolveWslProjectSelection", () => {

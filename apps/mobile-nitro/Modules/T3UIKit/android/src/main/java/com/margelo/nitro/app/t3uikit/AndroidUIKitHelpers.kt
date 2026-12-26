@@ -41,10 +41,20 @@ import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 internal object AttachmentImporter {
   private const val ATTACHMENTS_REL_DIR = "composer-attachments"
   private const val THUMB_EDGE_PX = 256
+  private val HEIC_MIME_TYPES = setOf("image/heic", "image/heif")
+  // Keep in sync with GENERIC_MIME_TYPES in packages/shared/src/image.ts.
+  private val GENERIC_MIME_TYPES = setOf(
+    "application/octet-stream",
+    "binary/octet-stream",
+    "application/unknown",
+    "video/mp2t",
+    "video/vnd.dlna.mpeg-tts",
+  )
 
   fun importUris(
     context: Context,
@@ -106,22 +116,25 @@ internal object AttachmentImporter {
       val ext = extensionFor(displayName, mime, "mp4")
       val fileName = "${UUID.randomUUID()}.$ext"
       val dest = File(outDir, fileName)
-      copyUriToFile(context, uri, dest)
-      if (dest.length() <= 0L) {
-        dest.delete()
-        return null
+      var attachment: PickedAttachment? = null
+      try {
+        copyUriToFile(context, uri, dest)
+        if (dest.length() <= 0L) return null
+        val (w, h, thumbRel) = extractVideoMetadata(dest, outDir)
+        attachment = PickedAttachment(
+          path = "$ATTACHMENTS_REL_DIR/$fileName",
+          name = displayName,
+          mimeType = mime,
+          sizeBytes = dest.length().toDouble(),
+          kind = "video",
+          width = w.toDouble(),
+          height = h.toDouble(),
+          thumbnailPath = thumbRel,
+        )
+        return attachment
+      } finally {
+        if (attachment == null) dest.delete()
       }
-      val (w, h, thumbRel) = extractVideoMetadata(dest, outDir)
-      return PickedAttachment(
-        path = "$ATTACHMENTS_REL_DIR/$fileName",
-        name = displayName,
-        mimeType = mime,
-        sizeBytes = dest.length().toDouble(),
-        kind = "video",
-        width = w.toDouble(),
-        height = h.toDouble(),
-        thumbnailPath = thumbRel,
-      )
     }
 
     val ext = extensionFor(displayName, mime, "bin")
@@ -242,14 +255,22 @@ internal object AttachmentImporter {
     }
 
     val outStream = ByteArrayOutputStream()
-    var quality = 88
-    var encoded: ByteArray
-    while (true) {
-      outStream.reset()
-      bitmap.compress(Bitmap.CompressFormat.JPEG, quality, outStream)
-      encoded = outStream.toByteArray()
-      if (encoded.size <= maxBytes || quality <= 35) break
-      quality -= 12
+    var encoded = encodeJpegWithinBytes(bitmap, maxBytes, outStream)
+    var shrinks = 0
+    while (encoded.size > maxBytes && shrinks < 3) {
+      val scale = sqrt(maxBytes.toDouble() / encoded.size.toDouble()) * 0.9
+      val nextW = max(1, (bitmap.width * scale).toInt())
+      val nextH = max(1, (bitmap.height * scale).toInt())
+      if (nextW >= bitmap.width && nextH >= bitmap.height) break
+      val scaled = Bitmap.createScaledBitmap(bitmap, nextW, nextH, true)
+      if (scaled !== bitmap) bitmap.recycle()
+      bitmap = scaled
+      encoded = encodeJpegWithinBytes(bitmap, maxBytes, outStream)
+      shrinks += 1
+    }
+    if (encoded.size > maxBytes) {
+      bitmap.recycle()
+      return null
     }
 
     val fileName = "${UUID.randomUUID()}.jpg"
@@ -277,6 +298,21 @@ internal object AttachmentImporter {
     )
   }
 
+  private fun encodeJpegWithinBytes(
+    bitmap: Bitmap,
+    maxBytes: Long,
+    outStream: ByteArrayOutputStream,
+  ): ByteArray {
+    var quality = 88
+    while (true) {
+      outStream.reset()
+      bitmap.compress(Bitmap.CompressFormat.JPEG, quality, outStream)
+      val encoded = outStream.toByteArray()
+      if (encoded.size <= maxBytes || quality <= 35) return encoded
+      quality -= 12
+    }
+  }
+
   private fun writeThumbnail(bitmap: Bitmap, outDir: File): String {
     val longest = max(bitmap.width, bitmap.height)
     val thumb = if (longest > THUMB_EDGE_PX) {
@@ -292,8 +328,17 @@ internal object AttachmentImporter {
     }
     val thumbName = "thumb-${UUID.randomUUID()}.jpg"
     val dest = File(outDir, thumbName)
-    FileOutputStream(dest).use { out -> thumb.compress(Bitmap.CompressFormat.JPEG, 78, out) }
-    if (thumb !== bitmap) thumb.recycle()
+    val written = try {
+      FileOutputStream(dest).use { out -> thumb.compress(Bitmap.CompressFormat.JPEG, 78, out) }
+    } catch (_: Exception) {
+      false
+    } finally {
+      if (thumb !== bitmap) thumb.recycle()
+    }
+    if (!written) {
+      dest.delete()
+      return ""
+    }
     return "$ATTACHMENTS_REL_DIR/$thumbName"
   }
 
@@ -371,14 +416,15 @@ internal object AttachmentImporter {
   }
 
   private fun resolveMimeType(context: Context, uri: Uri, displayName: String): String {
-    if (uri.scheme == "content") {
-      context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() }?.let { return it }
-    }
+    val reported =
+      if (uri.scheme == "content") context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } else null
+    val isGeneric = reported?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) in GENERIC_MIME_TYPES
+    if (reported != null && !isGeneric) return reported
     val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-    if (ext.isNotEmpty()) {
-      MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
-    }
-    return "application/octet-stream"
+    val inferred = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+    if (reported == null) return inferred ?: "application/octet-stream"
+    // Only HEIC needs conversion: resizing another picture could drop its animation or original bytes.
+    return inferred?.takeIf { it in HEIC_MIME_TYPES } ?: reported
   }
 
   private fun extensionFor(displayName: String, mime: String, fallback: String): String {
@@ -426,7 +472,8 @@ internal object CacheFilePreviewer {
     var currentIndex = startIndex.coerceIn(0, files.lastIndex)
     val initialFile = files[currentIndex]
     val initialExt = initialFile.extension.lowercase(Locale.ROOT)
-    val isMedia = initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "mp4", "mov", "webm", "mkv")
+    val playable = setOf("mp4", "mov", "webm", "mkv", "wav")
+    val isMedia = initialExt in playable || initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 
     if (!isMedia) {
       openExternally(activity, initialFile)
@@ -494,13 +541,17 @@ internal object CacheFilePreviewer {
       shareBtn.setOnClickListener { shareExistingFile(activity, file) }
 
       val ext = file.extension.lowercase(Locale.ROOT)
-      if (ext in setOf("mp4", "mov", "webm", "mkv")) {
+      if (ext in playable) {
         val video = VideoView(activity).apply {
           setVideoURI(Uri.fromFile(file))
           val controller = MediaController(activity)
           controller.setAnchorView(this)
           setMediaController(controller)
-          setOnPreparedListener { it.isLooping = false; start() }
+          setOnPreparedListener {
+            it.isLooping = false
+            start()
+            if (ext == "wav") controller.show(0)
+          }
         }
         stage.addView(
           video,
@@ -710,4 +761,10 @@ internal fun loadFontAsset(context: Context, name: String): android.graphics.Typ
     }.getOrNull()
   if (typeface != null) fontAssets[name] = typeface
   return typeface
+}
+
+internal fun themeColor(context: Context, attribute: Int): Int {
+  val value = android.util.TypedValue()
+  context.theme.resolveAttribute(attribute, value, true)
+  return if (value.resourceId != 0) context.getColor(value.resourceId) else value.data
 }

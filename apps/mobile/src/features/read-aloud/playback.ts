@@ -1,24 +1,27 @@
-import { m } from "../../i18n/messages";
 import {
+  appleSystemSpeechRate,
   createEnvironmentReadAloud,
   createReadAloudController,
+  createSystemSpeech,
   type SpeechPlayback,
-  type SpokenWord,
 } from "@t3tools/client-runtime/read-aloud";
 import { speakSpeechMath } from "@t3tools/client-runtime/voice-input";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { spokenWordAt, type SpeakMath } from "@t3tools/shared/read-aloud";
-import { getLocale } from "gt-react-native";
-import { AsyncResult } from "effect/reactivity";
+import type { SpeakMath } from "@t3tools/shared/read-aloud";
+import { getLocale, getMessages } from "gt-react-native";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createAudioPlayer } from "expo-audio";
+import { File, Paths } from "expo-file-system";
 import * as Speech from "expo-speech";
 import * as Option from "effect/Option";
 import { AppState, Platform } from "react-native";
-import type { EnvironmentId, ReadAloudSettings } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentSession } from "../../state/session";
 import { createAudioPlaybackSession, disposeAudioPlayer } from "../../lib/audioSession";
+import { uuidv4 } from "../../lib/uuid";
 import { runSpeech } from "../voice-input/voiceDestination";
 
 function pauseInBackground(settings: ReadAloudSettings) {
@@ -35,50 +38,36 @@ function watchForeground(settings: ReadAloudSettings) {
 }
 
 function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayback {
-  let done: () => void = () => {};
-  let fail: (error: Error) => void = () => {};
-  const finished = new Promise<void>((resolve, reject) => {
-    done = resolve;
-    fail = reject;
+  const speech = createSystemSpeech({
+    text,
+    voice: JSON.stringify([settings.voice, settings.language]),
+    speakPiece: (piece, { onWord, onDone, onError }) =>
+      Speech.speak(piece, {
+        ...(settings.voice ? { voice: settings.voice } : {}),
+        ...(settings.language !== "auto" ? { language: settings.language } : {}),
+        rate: Platform.OS === "ios" ? appleSystemSpeechRate(settings.speed) : settings.speed,
+        useApplicationAudioSession: true,
+        onBoundary: (event: { charIndex: number }) => onWord(event.charIndex),
+        onDone,
+        onError,
+      }),
   });
   let started = false;
-  let offset = 0;
-  let generation = 0;
-  const listeners = new Set<(word: SpokenWord | null) => void>();
   const player = {
     play() {
       if (pauseInBackground(settings)) return;
       if (started && Platform.OS === "ios") {
-        void Speech.resume().catch(fail);
+        void Speech.resume().catch(speech.fail);
         return;
       }
       started = true;
-      const current = ++generation;
-      const start = offset;
-      Speech.speak(text.slice(start), {
-        ...(settings.voice ? { voice: settings.voice } : {}),
-        ...(settings.language !== "auto" ? { language: settings.language } : {}),
-        rate: settings.speed,
-        useApplicationAudioSession: true,
-        onBoundary: (event: { charIndex: number }) => {
-          if (current !== generation) return;
-          offset = start + event.charIndex;
-          const word = spokenWordAt(text, offset);
-          for (const listener of listeners) listener(word);
-        },
-        onDone: () => {
-          if (current === generation) done();
-        },
-        onError: (error) => {
-          if (current === generation) fail(error);
-        },
-      });
+      speech.speak();
     },
     pause() {
-      if (Platform.OS === "ios") void Speech.pause().catch(fail);
+      if (Platform.OS === "ios") void Speech.pause().catch(speech.fail);
       else {
-        generation++;
-        void Speech.stop().catch(fail);
+        speech.interrupt();
+        void Speech.stop().catch(speech.fail);
       }
     },
   };
@@ -100,18 +89,31 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
     stop: () => {
       stopWatching();
       session.pause();
-      generation++;
+      speech.interrupt();
       void Speech.stop().catch(() => {});
-      done();
+      speech.finish();
     },
-    finished,
-    words: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    finished: speech.finished,
+    position: speech.position,
+    words: speech.words,
   };
+}
+
+/** The whole speech as a file, once the environment has finished making it. */
+async function downloadSpeech(url: string, signal: AbortSignal) {
+  const file = new File(Paths.cache, `read-aloud-${uuidv4()}.mp3`);
+  try {
+    return await File.downloadFileAsync(url, file, { signal, idempotent: true });
+  } catch (error) {
+    deleteSpeech(file);
+    throw error;
+  }
+}
+
+function deleteSpeech(file: File) {
+  try {
+    if (file.exists) file.delete();
+  } catch {}
 }
 
 const connection = (environmentId: EnvironmentId) =>
@@ -157,8 +159,14 @@ export const readAloudController = createReadAloudController(
       });
     }
     const speech = await environmentReadAloud.start(text, settings, signal, from);
-    const player = createAudioPlayer(speech.url, { updateInterval: 500 });
-    if (speech.rate(settings.speed) !== 1) player.setPlaybackRate(speech.rate(settings.speed));
+    const rate = speech.rate(settings.speed);
+    // AVPlayer needs a finite file to play at a rate other than 1×.
+    const file =
+      Platform.OS === "ios" && rate !== 1 ? await downloadSpeech(speech.url, signal) : null;
+    if (file && signal.aborted) deleteSpeech(file);
+    signal.throwIfAborted();
+    const player = createAudioPlayer(file?.uri ?? speech.url, { updateInterval: 500 });
+    if (rate !== 1) player.setPlaybackRate(rate);
     // Where in the speech the player's audio starts: Android opens it again to seek.
     let opensAt = 0;
     const stopWatching = watchForeground(settings);
@@ -233,6 +241,7 @@ export const readAloudController = createReadAloudController(
         stopWatching();
         session.stop();
         disposeAudioPlayer(player);
+        if (file) deleteSpeech(file);
         done();
       },
       finished,
@@ -252,13 +261,24 @@ export const readAloudController = createReadAloudController(
           );
         return true;
       },
-      setSpeed: (speed) => {
-        player.setPlaybackRate(speech.rate(speed));
-        timed?.refresh();
-      },
+      // A new rate is ignored on an iOS stream, so the controller reads on from the current word.
+      ...(Platform.OS === "ios" && !file
+        ? {}
+        : {
+            setSpeed: (speed: number) => {
+              player.setPlaybackRate(speech.rate(speed));
+              timed?.refresh();
+            },
+          }),
       levels: (listener) => timedWords().followLevels(listener),
     };
   },
-  m,
+  getMessages,
   prepareReadAloudMath,
+  {
+    bufferedChunkSize: async (settings, signal) =>
+      Platform.OS === "ios" && (await environmentReadAloud.usesPlayerSpeed(settings, signal))
+        ? 200
+        : undefined,
+  },
 );

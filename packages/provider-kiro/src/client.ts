@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { defineProviderClient } from "@t3tools/provider-core/client";
 
 import { KiroSettings } from "./settings.ts";
@@ -20,15 +20,14 @@ export const kiroClient = defineProviderClient({
   featured: false,
   badgeLabel: "Early Access",
   settingsSchema: KiroSettings,
-  environmentFields: [
-    {
-      name: "KIRO_API_KEY",
-      label: "Kiro API key",
-      description: "Optional. Signs in without `kiro-cli login` (Kiro Pro and above).",
-      placeholder: "Paste API key",
-      sensitive: true,
-    },
-  ],
+  signInKey: {
+    name: "KIRO_API_KEY",
+    label: "API key",
+    description: "Needs Kiro Pro or higher.",
+    placeholder: "Paste API key",
+    action: "Use API key",
+    choice: "Sign in, or use an API key.",
+  },
   icon: {
     viewBox: "0 0 1200 1200",
     fill: { light: "#9046FF", dark: "#9046FF" },
