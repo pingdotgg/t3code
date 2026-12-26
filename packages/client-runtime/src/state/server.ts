@@ -33,6 +33,7 @@ import {
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts/workflow";
+import { WrappedHistory, WrappedReadError } from "@t3tools/contracts/wrapped";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
@@ -61,6 +62,7 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  isEnvironmentRpcUnavailable,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -68,6 +70,7 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
+import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -253,6 +256,19 @@ export function mergeIncrementalDiagnosticsBuckets<
     }
   }
   return merged;
+}
+
+/** A server older than Wrapped rejects the method with this defect (effect RpcServer). */
+export function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
+  return cause.reasons.some((reason) => {
+    if (!Cause.isDieReason(reason)) return false;
+    const defect = reason.defect;
+    const message =
+      typeof defect === "object" && defect !== null && "message" in defect
+        ? defect.message
+        : defect;
+    return typeof message === "string" && message.startsWith("Unknown request tag");
+  });
 }
 
 export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
@@ -618,6 +634,50 @@ export function serverUpdateFailureText(
   return state.i18nMessage === undefined
     ? state.message
     : resolveMarkedText(state.i18nMessage, resolve);
+}
+
+const MORE_INFO_TRAILER_RE = /\s+More info:\s+(https:\/\/\S+)\s*$/;
+const T3_DOCS_ORIGIN = "https://github.com";
+const T3_DOCS_PATH_PREFIX = "/pingdotgg/t3code/blob/main/docs/";
+
+export interface MoreInfoLinkParts {
+  readonly text: string;
+  readonly moreInfoUrl: string | null;
+}
+
+/** Splits a trailing `More info: https://...` T3 docs link from a server error string. */
+export function splitMoreInfoLink(message: string): MoreInfoLinkParts {
+  const match = MORE_INFO_TRAILER_RE.exec(message);
+  if (match === null) return { text: message, moreInfoUrl: null };
+  const candidate = match[1]!.replace(/[.),;:!?]+$/, "");
+  try {
+    const parsed = new URL(candidate);
+    if (
+      parsed.origin !== T3_DOCS_ORIGIN ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      !parsed.pathname.startsWith(T3_DOCS_PATH_PREFIX)
+    ) {
+      return { text: message, moreInfoUrl: null };
+    }
+    return {
+      text: message.slice(0, match.index),
+      moreInfoUrl: parsed.href,
+    };
+  } catch {
+    return { text: message, moreInfoUrl: null };
+  }
+}
+
+/** Why the server refuses to install `targetVersion` until it restarts; null when it may install. */
+export function refusedUpdateReason(
+  config: Pick<ServerConfig, "refusedUpdates"> | null | undefined,
+  targetVersion: string,
+): string | null {
+  return (
+    config?.refusedUpdates?.find((refusal) => refusal.targetVersion === targetVersion)?.reason ??
+    null
+  );
 }
 
 function isRpcSocketError(error: unknown): boolean {
@@ -1815,6 +1875,49 @@ export function createServerEnvironmentAtoms<R, E>(
           ),
         );
       }),
+    }),
+    /** A finished year, so a saved answer is never read again. */
+    wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:wrapped-history",
+      tag: WS_METHODS.serverGetWrappedHistory,
+      persistence: persistQuery(WrappedHistory),
+      execute: (input, _emit, saved) =>
+        Option.isSome(saved) &&
+        saved.value.fromThreads !== 1 &&
+        saved.value.namesRetired === 1 &&
+        saved.value.spend?.byDay !== undefined &&
+        saved.value.spend.items.every(({ d }) => d !== undefined)
+          ? Effect.succeed(saved.value)
+          : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
+              Effect.catchCauseIf(
+                (cause) => isUnknownRequestTag(cause),
+                (cause) => {
+                  const rebuilt = readWrappedThreadHistory().pipe(
+                    Effect.mapError((error) =>
+                      isEnvironmentRpcUnavailable(error)
+                        ? error
+                        : new WrappedReadError({ cause: error }),
+                    ),
+                    Effect.filterOrElse(
+                      (history) => history !== null,
+                      () => Effect.failCause(cause),
+                    ),
+                  );
+                  if (Option.isNone(saved)) return rebuilt;
+                  const old = saved.value;
+                  if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
+                  // Threads that cannot be read now may have been when this year was saved.
+                  return rebuilt.pipe(
+                    Effect.map((history) => (history.namesRetired === 1 ? history : old)),
+                    Effect.catchCause(() => Effect.succeed(old)),
+                  );
+                },
+              ),
+              Effect.timeoutOrElse({
+                duration: "2 minutes",
+                orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
+              }),
+            ),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

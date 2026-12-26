@@ -178,7 +178,7 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
 >(options: {
   readonly recover: (
     config: RelayManagedEndpointRuntimeConfig,
-    context: { readonly onRelayRequest: Effect.Effect<void> },
+    context: { readonly onRelayRequest: Effect.Effect<void>; readonly dnsMissing: boolean },
   ) => Effect.Effect<boolean, E, R>;
   readonly isRetryable: (error: E) => boolean;
 }) {
@@ -245,9 +245,15 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
                 const onRelayRequest = Effect.sync(() => {
                   contactedRelay = true;
                 });
-                return options.recover(config, { onRelayRequest }).pipe(
+                let dnsMissing = request?.dnsMissing ?? false;
+                return Effect.suspend(() => {
+                  const attempt = options.recover(config, { onRelayRequest, dnsMissing });
+                  // A DNS repair is a full provision, too costly to repeat on a failing relay.
+                  dnsMissing = false;
+                  return attempt;
+                }).pipe(
                   Effect.retry({
-                    while: options.isRetryable,
+                    while: (error) => !request?.dnsOnly && options.isRetryable(error),
                     schedule: managedTunnelRecoveryRetrySchedule,
                   }),
                   Effect.onExit((exit) =>
