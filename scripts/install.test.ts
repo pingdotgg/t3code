@@ -243,7 +243,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       const binDir = NodePath.join(root, "bin");
       const tools = NodePath.join(root, "tools");
       const link = NodePath.join(binDir, "t3");
-      const desktop = "#!/bin/sh\necho 't3 v1.2.4-nightly.20261226.1'\n";
+      // Like the real CLI, FORCE_COLOR styles the version even through a pipe.
+      const desktop = `#!/bin/sh
+if [ -n "$FORCE_COLOR" ] && [ -z "$NO_COLOR" ]; then printf '\\033[1mt3\\033[0m '; else printf 't3 '; fi
+echo 'v1.2.4-nightly.20261226.1'
+`;
       for (const dir of [binDir, tools, NodePath.join(home, "bin")]) {
         await NodeFSP.mkdir(dir, { recursive: true });
       }
@@ -256,7 +260,13 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         { mode: 0o755 },
       );
 
-      const env = { HOME: root, T3CODE_VERSION: "", PATH: `${tools}:/usr/bin:/bin` };
+      const env = {
+        HOME: root,
+        T3CODE_VERSION: "",
+        PATH: `${tools}:/usr/bin:/bin`,
+        FORCE_COLOR: "1",
+        NO_COLOR: "",
+      };
       const result = await installOver({ script: "install.sh", home, binDir, env });
       expect(await NodeFSP.readFile(link, "utf8"), result.output).toBe(desktop);
       expect(result.code, result.output).toBe(0);
