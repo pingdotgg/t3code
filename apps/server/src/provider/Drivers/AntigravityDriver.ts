@@ -625,6 +625,7 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      profileMcpCsrfToken?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -706,6 +707,7 @@ export const AntigravityDriver: ProviderDriver<
           baseEnv,
           auth,
           logFile,
+          serverCsrfToken: logFile === undefined ? undefined : profileMcpCsrfToken,
         }),
       };
     });
@@ -770,13 +772,19 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const {
+        processEnvironment: threadEnvironment,
+        profileMcpLogFile,
+        profileMcpCsrfToken,
+        ...runtimeInput
+      } = input;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        profileMcpCsrfToken,
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({

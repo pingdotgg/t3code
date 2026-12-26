@@ -722,7 +722,7 @@ export const antigravityProfileMcpPollSchedule = Schedule.spaced(
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravityProfileMcpServers")(
-  function* (profileDirectory: string, logFile: string) {
+  function* (profileDirectory: string, logFile: string, csrfToken?: string) {
     const fs = yield* FileSystem.FileSystem;
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
     if (names.length === 0) return;
@@ -739,7 +739,10 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
     const settled = HttpClient.post(
       `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
       {
-        headers: { "Connect-Protocol-Version": "1" },
+        headers: {
+          "Connect-Protocol-Version": "1",
+          ...(csrfToken === undefined ? {} : { "x-antigravity-csrf-token": csrfToken }),
+        },
         body: HttpBody.text("{}", "application/json"),
       },
     ).pipe(
