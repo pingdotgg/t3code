@@ -14,9 +14,10 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import {
+  decodeUsageEnvironments,
+  encodeUsageEnvironments,
   refreshUsage,
   refreshUsageLimits,
-  shownUsageEnvironments,
   toggleUsageEnvironment,
 } from "./usage.ts";
 
@@ -165,13 +166,19 @@ describe("limits refresh cooldown", () => {
   });
 });
 
-it("keeps an environment switched off while it is away and shows one added later", () => {
+it("keeps a saved selection as picked when another environment connects", () => {
   const a = EnvironmentId.make("a");
   const b = EnvironmentId.make("b");
   const c = EnvironmentId.make("c");
-  const hidden = toggleUsageEnvironment(undefined, b);
-  expect(shownUsageEnvironments([a, b, c], hidden)).toEqual(new Set([a, c]));
-  expect(shownUsageEnvironments([a], hidden)).toBeNull();
-  expect(shownUsageEnvironments([a, b], toggleUsageEnvironment(hidden, a))).toEqual(new Set());
-  expect(shownUsageEnvironments([a, b], toggleUsageEnvironment(hidden, b))).toBeNull();
+  const environments = [a, b].map((environmentId) => ({ environmentId }));
+  const expanded = [...environments, { environmentId: c }];
+  const reopen = (selected: ReadonlySet<EnvironmentId> | null) =>
+    decodeUsageEnvironments(encodeUsageEnvironments(selected));
+
+  const onlyA = reopen(toggleUsageEnvironment(null, environments, b));
+  expect(onlyA).toEqual(new Set([a]));
+  expect(toggleUsageEnvironment(onlyA, environments, b)).toBeNull();
+  expect(toggleUsageEnvironment(onlyA, expanded, b)).toEqual(new Set([a, b]));
+  expect(reopen(toggleUsageEnvironment(onlyA, expanded, a))).toEqual(new Set());
+  expect(reopen(null)).toBeNull();
 });

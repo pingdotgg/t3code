@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   UsageProviderKind,
   type UsageModelFilter,
@@ -6,6 +6,7 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -62,23 +63,41 @@ export function toggleUsageProvider(
   return next;
 }
 
-/** Takes the environments switched off, so one added later shows. `null` means all. */
-export function shownUsageEnvironments(
-  environmentIds: Iterable<EnvironmentId>,
-  hidden: readonly EnvironmentId[] = [],
+/** Null follows all environments, including ones connected after the menu opened. */
+export function toggleUsageEnvironment(
+  selected: ReadonlySet<EnvironmentId> | null,
+  environments: readonly { readonly environmentId: EnvironmentId }[],
+  toggledId: EnvironmentId,
 ): ReadonlySet<EnvironmentId> | null {
-  const ids = [...environmentIds];
-  const shown = ids.filter((id) => !hidden.includes(id));
-  return shown.length === ids.length ? null : new Set(shown);
+  const ids = environments.map(({ environmentId }) => environmentId);
+  const next = new Set(ids.filter((id) => selected === null || selected.has(id)));
+  if (ids.includes(toggledId)) {
+    if (next.has(toggledId)) next.delete(toggledId);
+    else next.add(toggledId);
+  }
+  return ids.every((id) => next.has(id)) ? null : next;
 }
 
-export function toggleUsageEnvironment(
-  hidden: readonly EnvironmentId[] = [],
-  environmentId: EnvironmentId,
-): readonly EnvironmentId[] {
-  return hidden.includes(environmentId)
-    ? hidden.filter((id) => id !== environmentId)
-    : [...hidden, environmentId];
+const decodeEnvironmentIds = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(EnvironmentId)),
+);
+
+/**
+ * Preferences hold the selection as one string, so loading them checks no ids and an unrelated
+ * save leaves the value equal for its subscribers.
+ */
+export function encodeUsageEnvironments(selected: ReadonlySet<EnvironmentId> | null) {
+  return selected === null ? null : JSON.stringify([...selected]);
+}
+
+export function decodeUsageEnvironments(
+  saved: string | null | undefined,
+): ReadonlySet<EnvironmentId> | null {
+  if (saved == null) return null;
+  return Option.match(decodeEnvironmentIds(saved), {
+    onNone: () => null,
+    onSome: (ids) => new Set(ids),
+  });
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */

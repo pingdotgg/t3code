@@ -6,9 +6,9 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useAtomValue } from "@effect/atom-react";
 import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
 import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
-  shownUsageEnvironments,
+  decodeUsageEnvironments,
+  encodeUsageEnvironments,
   toggleUsageEnvironment,
   toggleUsageProvider,
 } from "@t3tools/client-runtime/state/usage";
@@ -65,11 +65,9 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
-import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { environmentPresentations } from "../../state/presentation";
+import { usageEnvironmentIdsAtom, useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
@@ -153,8 +151,7 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
-  const tabActivity = use(NativeWorkspaceTabActivityContext);
-  const headerOnly = tabActivity?.headerOnly === true;
+  const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
     view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
@@ -177,16 +174,8 @@ function UsageScreen(props: {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
-  const presentations = useAtomValueWhileVisible(
-    environmentPresentations.presentationsAtom,
-    tabActivity?.active ?? true,
-  );
-  const preferences = useAtomValue(mobilePreferencesAtom);
+  const selectedEnvironmentIds = useAtomValue(usageEnvironmentIdsAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const hiddenEnvironments = AsyncResult.isSuccess(preferences)
-    ? preferences.value.usageHiddenEnvironments
-    : undefined;
-  const selectedEnvironmentIds = shownUsageEnvironments(presentations.keys(), hiddenEnvironments);
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
@@ -301,7 +290,7 @@ function UsageScreen(props: {
         id: "all",
         title: gt`All environments`,
         selected: selectedEnvironmentIds === null,
-        onPress: () => void savePreferences({ usageHiddenEnvironments: [] }),
+        onPress: () => void savePreferences({ usageEnvironments: null }),
       },
       ...environments.map((environment) => ({
         id: `environment:${environment.environmentId}`,
@@ -313,9 +302,12 @@ function UsageScreen(props: {
         onPress: () =>
           void savePreferences({
             transform: (current) => ({
-              usageHiddenEnvironments: toggleUsageEnvironment(
-                current.usageHiddenEnvironments,
-                environment.environmentId,
+              usageEnvironments: encodeUsageEnvironments(
+                toggleUsageEnvironment(
+                  decodeUsageEnvironments(current.usageEnvironments),
+                  environments,
+                  environment.environmentId,
+                ),
               ),
             }),
           }),

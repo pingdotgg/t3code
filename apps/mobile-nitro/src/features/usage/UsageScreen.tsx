@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  shownUsageEnvironments,
+  decodeUsageEnvironments,
+  encodeUsageEnvironments,
   toggleUsageEnvironment,
   toggleUsageProvider,
 } from "@t3tools/client-runtime/state/usage";
@@ -45,8 +46,8 @@ import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-r
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
-import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
+import { readPreferences, savePreferences } from "../../state/preferences.ts";
+import { usageAccessPendingAtom, usageEnvironmentIdsAtom, useUsage } from "../../state/usage.ts";
 import { useWrappedUnopened } from "../../state/wrappedNotice.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -130,12 +131,7 @@ export function UsageScreen() {
   const windowDays = resolvedWindowSelection?.days ?? 30;
   const window = resolvedWindowSelection?.window ?? null;
   const isPast24Hours = windowDays === 1;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const { usageHiddenEnvironments } = useAtomValue(preferencesAtom);
-  const selectedEnvironmentIds = useMemo(
-    () => shownUsageEnvironments(presentations.keys(), usageHiddenEnvironments),
-    [presentations, usageHiddenEnvironments],
-  );
+  const selectedEnvironmentIds = useAtomValue(usageEnvironmentIdsAtom);
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
@@ -225,8 +221,16 @@ export function UsageScreen() {
   const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
   const selectEnvironment = (id: EnvironmentId | null) =>
     void savePreferences({
-      usageHiddenEnvironments:
-        id === null ? [] : toggleUsageEnvironment(readPreferences().usageHiddenEnvironments, id),
+      usageEnvironments:
+        id === null
+          ? null
+          : encodeUsageEnvironments(
+              toggleUsageEnvironment(
+                decodeUsageEnvironments(readPreferences().usageEnvironments),
+                environments,
+                id,
+              ),
+            ),
     });
 
   const symbolOf = useEnvironmentSymbol();
