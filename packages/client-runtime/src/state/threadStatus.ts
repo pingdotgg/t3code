@@ -1,5 +1,5 @@
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
-import { hasUnseenRunFailure } from "./threadSettled.ts";
+import { hasUnseenPermissionDenial, hasUnseenRunFailure } from "./threadSettled.ts";
 
 export type ThreadListStatus =
   | "connecting"
@@ -38,7 +38,9 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
     | undefined;
 };
 
-export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
+export type ThreadListRowStatusInput = ThreadListStatusInput &
+  ThreadUnseenCompletionInput &
+  Parameters<typeof hasUnseenPermissionDenial>[0];
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   // A scheduled check that said nothing has no result to mark Done, but the one before it may.
@@ -114,6 +116,8 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
 /** Row status: a failure the user has already opened settles to ready, like Done. */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
   const status = resolveThreadListStatus(thread);
+  // To everything but the row, a run that ended on blocked tool calls is a finished one.
+  if (status === "ready" && hasUnseenPermissionDenial(thread)) return "action";
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";

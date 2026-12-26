@@ -315,7 +315,9 @@ export function delegatedChildIsWorking(thread: OrchestrationV2ThreadShell): boo
 export function shellRuntime(thread: OrchestrationV2ThreadShell): ThreadRuntimeSummary | null {
   const parkAtIdle =
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
-    thread.status !== "failed";
+    // These need the user now, whatever still runs.
+    thread.status !== "failed" &&
+    thread.latestRunPermissionDenied !== true;
   // A provider-native subagent's work has no run; the server reports it as activity alone.
   if (thread.latestRunId === null && !parkAtIdle && thread.activityRunStatus == null) {
     return null;

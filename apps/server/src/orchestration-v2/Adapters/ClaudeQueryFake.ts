@@ -389,6 +389,25 @@ export const ClaudeSdkFrames = {
       session_id: o.sessionId ?? DEFAULT_SESSION_ID,
     }),
 
+  permissionDenied: (
+    toolName: string,
+    toolUseId: string,
+    reason: string,
+    agentId?: string,
+  ): SDKMessage =>
+    asFrame({
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: toolName,
+      tool_use_id: toolUseId,
+      agent_id: agentId,
+      decision_reason_type: "classifier",
+      decision_reason: reason,
+      message: `Permission for this action was denied. Reason: ${reason}`,
+      uuid: nextFrameUuid(),
+      session_id: DEFAULT_SESSION_ID,
+    }),
+
   commandLifecycle: (
     commandUuid: string,
     state: string,
