@@ -739,6 +739,7 @@ function layerTest(input: {
   readonly runtime?: Partial<ProviderAdapter.ProviderAdapterSessionRuntime>;
   readonly retired?: Deferred.Deferred<void>;
   readonly superseded?: Deferred.Deferred<void>;
+  readonly settingsReplaced?: Deferred.Deferred<void>;
   readonly releaseRecorded?: Deferred.Deferred<void>;
   readonly pauseReleaseStatusWrite?: {
     readonly paused: Deferred.Deferred<void>;
@@ -822,6 +823,9 @@ function layerTest(input: {
           ...adapter,
           ...(input.retired && { retired: Deferred.await(input.retired) }),
           ...(input.superseded && { superseded: Deferred.await(input.superseded) }),
+          ...(input.settingsReplaced && {
+            settingsReplaced: Deferred.await(input.settingsReplaced),
+          }),
         }),
       ),
     ),
@@ -1436,12 +1440,18 @@ it.effect("ProviderSessionManagerV2 releases sessions when their provider instan
   }),
 );
 
-it.effect.each([false, true])(
-  "a superseded adapter's session finishes its turn, then the next turn reopens (dev server listening: %s)",
-  (listening) =>
+it.effect.each([
+  { edit: "model list", listening: false },
+  { edit: "model list", listening: true },
+  { edit: "settings", listening: true },
+  { edit: "settings after model list", listening: true },
+])(
+  "a session superseded by a $edit edit finishes its turn, then the next turn reopens (dev server listening: $listening)",
+  ({ edit, listening }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const superseded = yield* Deferred.make<void>();
+      const settingsReplaced = yield* Deferred.make<void>();
       const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -1468,14 +1478,21 @@ it.effect.each([false, true])(
           { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
           Effect.gen(function* () {
             yield* Deferred.succeed(superseded, undefined);
+            if (edit === "settings") yield* Deferred.succeed(settingsReplaced, undefined);
             assert.isTrue(yield* manager.isLive(providerSessionId));
           }),
         );
-        if (!listening) {
+        if (edit === "settings after model list") {
+          yield* TestClock.adjust(0);
+          assert.isTrue(yield* manager.isLive(providerSessionId));
+          yield* Deferred.succeed(settingsReplaced, undefined);
+        }
+        // A listening dev server pins the session only while its process is on current settings.
+        if (!listening || edit !== "model list") {
           assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
           assert.isFalse(yield* manager.isLive(providerSessionId));
         }
-        // A listening dev server pins the session, but the next turn still opens on the new catalog.
+        // A pinned session is still replaced by the next turn, which opens on the new catalog.
         assert.notStrictEqual(yield* manager.open(input), runtime);
       }).pipe(
         Effect.provide(
@@ -1484,6 +1501,7 @@ it.effect.each([false, true])(
             idleTimeoutMs: 60_000,
             eventStreamsEnded,
             superseded,
+            settingsReplaced,
             ...(listening && {
               portDiscoveryLayer: PortScanner.layerTestWith({
                 hasAgentServerForThreads: () => Effect.succeed(true),

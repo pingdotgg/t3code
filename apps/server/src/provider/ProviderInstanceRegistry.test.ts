@@ -14,7 +14,11 @@ import {
   type ResolvedProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
-import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import {
+  AntigravitySettings,
+  type ClaudeSettings,
+  type CodexSettings,
+} from "@t3tools/contracts/settings";
 import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -435,6 +439,90 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       else if (reason === "access change") {
         yield* mutator.reconcile({ [instanceId]: { ...next, usageAccess: "allowed" } });
       } else yield* Fiber.interrupt(b);
+      yield* Fiber.join(ended);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  const token = { name: "TOKEN", value: "old", sensitive: true };
+  it.effect.each<{
+    readonly edit: string;
+    readonly finish: boolean;
+    readonly first?: Partial<ProviderInstanceConfig>;
+    readonly next: Partial<ProviderInstanceConfig>;
+  }>([
+    { edit: "a plain setting", finish: true, next: { config: { apiKey: "old", gcpProject: "b" } } },
+    {
+      edit: "the model list, then a plain setting",
+      finish: true,
+      first: { config: { apiKey: "old", customModels: ["m"] } },
+      next: { config: { apiKey: "old", customModels: ["m"], gcpProject: "b" } },
+    },
+    {
+      edit: "a plain variable beside an unchanged credential",
+      finish: true,
+      next: { environment: [token, { name: "LOG", value: "debug", sensitive: false }] },
+    },
+    {
+      edit: "a sensitive variable",
+      finish: false,
+      next: { environment: [{ ...token, value: "new" }] },
+    },
+    {
+      edit: "a plain variable that replaces a credential on Windows",
+      finish: false,
+      next: { environment: [token, { name: "token", value: "new", sensitive: false }] },
+    },
+    { edit: "a secret setting", finish: false, next: { config: { apiKey: "new" } } },
+    { edit: "the enabled switch", finish: false, next: { enabled: false } },
+  ])("editing $edit lets open sessions finish: $finish", ({ finish, first, next }) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("account-a");
+      const driver: AnyProviderDriver = {
+        ...CodexDriver,
+        configSchema: AntigravitySettings,
+        create: () =>
+          Effect.succeed({
+            instanceId,
+            snapshot: {},
+            orchestrationAdapter: { openSession: () => Effect.never },
+          } as unknown as ProviderInstance),
+      };
+      const entry: ProviderInstanceConfig = {
+        driver: driver.driverKind,
+        enabled: true,
+        environment: [token],
+        config: { apiKey: "old" },
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [instanceId]: entry },
+      });
+      const adapter = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+      const ended = yield* adapter.retired!.pipe(Effect.forkChild({ startImmediately: true }));
+      const stale = yield* adapter.settingsReplaced!.pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const session = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("a"),
+          providerSessionId: ProviderSessionId.make("a"),
+          modelSelection: { instanceId, model: "m" },
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        })
+        .pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+
+      if (first) {
+        yield* mutator.reconcile({ [instanceId]: { ...entry, ...first } });
+        // A model-list edit leaves background work with the old process.
+        expect(stale.pollUnsafe()).toBeUndefined();
+      }
+      yield* mutator.reconcile({ [instanceId]: { ...entry, ...next } });
+      if (finish) {
+        expect(ended.pollUnsafe()).toBeUndefined();
+        yield* Fiber.join(stale);
+        expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).not.toBe(adapter);
+        yield* Fiber.interrupt(session);
+      }
       yield* Fiber.join(ended);
     }).pipe(Effect.provide(layerTest)),
   );

@@ -1182,6 +1182,11 @@ export class ProviderAdapter extends Context.Service<
      * adapter opened finish their running turn, then are released so the next turn uses the new one.
      */
     readonly superseded?: Effect.Effect<void>;
+    /**
+     * Completes when the replacement changed more than the model list. The old process then runs
+     * on stale settings, so background work does not keep its sessions past their running turns.
+     */
+    readonly settingsReplaced?: Effect.Effect<void>;
     /** The running process loads helpers from the installation that an update replaces. */
     readonly requiresInstallationWhileRunning?: boolean;
     /** Start importing code in the background without constructing a session or running the CLI. */

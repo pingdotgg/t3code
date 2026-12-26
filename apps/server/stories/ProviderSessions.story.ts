@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 
@@ -33,6 +35,41 @@ describe("Spec: Provider Sessions", () => {
       Story.runs(t1, ["completed", "failed", "completed"]),
     );
   });
+
+  it.effect(
+    "[#49823] a settings edit lets a shared session finish its turn and still serve its other threads",
+    () => {
+      const edited = Deferred.makeUnsafe<void>();
+      const story = Story.make({
+        name: "session-shared-settings-edit",
+        providers: {
+          codex: {
+            driver: "codex",
+            superseded: Deferred.await(edited),
+            settingsReplaced: Deferred.await(edited),
+          },
+        },
+      });
+      const busy = Thread.ref("settings-edit-busy");
+      const idle = Thread.ref("settings-edit-idle");
+      return story(
+        Story.runningTurn(idle, "before the edit"),
+        Story.emit(Provider.turnCompleted(idle)),
+        Story.runningTurn(busy, "long turn"),
+        Story.projection(busy, () => {
+          Deferred.doneUnsafe(edited, Exit.void);
+        }),
+
+        // The old process holds both conversations until the long turn ends.
+        Story.when(Thread.rollback(idle, 0, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: idle }),
+        Story.succeed(Provider.rollbackThread),
+        Story.runs(idle, ["rolled_back"]),
+        Story.emit(Provider.turnCompleted(busy)),
+        Story.runs(busy, ["completed"]),
+      );
+    },
+  );
 
   it.effect("fails a turn whose provider retry stalls past 15 minutes plus retry delay", () => {
     const story = Story.make({ name: "session-retry-stall" });

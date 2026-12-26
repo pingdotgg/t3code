@@ -67,6 +67,11 @@ and permission claims match what the protocol can enforce.
 - **Health checks must stay passive.** Background status and model probes must never open a session
   that starts MCP servers, runs hooks, or launches a login flow. Reserve heavier probes for explicit
   refresh or setup.
+- **A settings edit replaces the instance; running turns finish on the old one.** New sessions
+  open on the replacement at once. Only a disable, a removal, a driver switch, or a usage access or
+  credential change stops running turns, so a setting that carries a credential must be a secret
+  setting or a sensitive variable. A process that serves several threads takes the new settings
+  when its last running turn ends.
 - **Updates run only through a provably owning installer.** Prove ownership from the resolved
   executable path (or use a self-updater that checks its own install); leave ambiguous, pinned, or
   read-only installs (such as Nix) manual-only.

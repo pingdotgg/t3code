@@ -417,6 +417,7 @@ interface LiveSessionEntry {
   readonly openGeneration: number;
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
   readonly superseded: Deferred.Deferred<void> | undefined;
+  readonly settingsReplaced: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
@@ -2204,8 +2205,12 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
+          // The process runs on settings that were replaced, so nothing keeps it past its turns.
+          const stale =
+            entry.settingsReplaced !== undefined &&
+            (yield* Deferred.isDone(entry.settingsReplaced));
           const hasPendingRuntimeWork =
-            probedRuntime.hasPendingBackgroundWork === undefined
+            stale || probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
@@ -2214,26 +2219,30 @@ export const layerWithOptions = (
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
-            ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const hasListeningAgentServer =
+            stale || runtimeProcessBound
+              ? false
+              : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const holdsSkillHooks =
-            probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
+            !stale &&
+            probedRuntime.holdsSkillHooks !== undefined &&
+            (yield* probedRuntime.holdsSkillHooks);
           const hasPendingWork =
-            hasPendingRuntimeWork ||
-            hasListeningAgentServer ||
-            holdsSkillHooks ||
-            // Releasing the session drops its background copies, while preparing and once ready.
-            (yield* Ref.get(entry.preparingCompactions)) > 0 ||
-            (yield* Ref.get(entry.readyCompactions)).size > 0 ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
-            Option.isSome(
-              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
-                delegatedChildArchive(threadId).pipe(
-                  Effect.map((child) => child === "awaiting_delivery"),
+            !stale &&
+            (hasPendingRuntimeWork ||
+              hasListeningAgentServer ||
+              holdsSkillHooks ||
+              // Releasing the session drops its background copies, while preparing and once ready.
+              (yield* Ref.get(entry.preparingCompactions)) > 0 ||
+              (yield* Ref.get(entry.readyCompactions)).size > 0 ||
+              // Closing now would skip the archive of a child whose parent has not taken its result.
+              Option.isSome(
+                yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+                  delegatedChildArchive(threadId).pipe(
+                    Effect.map((child) => child === "awaiting_delivery"),
+                  ),
                 ),
-              ),
-            );
+              ));
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -2286,7 +2295,13 @@ export const layerWithOptions = (
           // Adapter probes yield; guard busyTurns and idleFiber atomically when removing the entry.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
-            reason: "idle_timeout",
+            // Ends what the old process still ran, as the settings edit itself did before.
+            ...(stale
+              ? {
+                  reason: "manual_shutdown" as const,
+                  detail: `Provider instance ${probedRuntime.instanceId} was reconfigured.`,
+                }
+              : { reason: "idle_timeout" as const }),
             cancelIdleFiber: false,
             onlyIfIdleFiber: input.idleFiber,
           }).pipe(
@@ -4217,10 +4232,20 @@ export const layerWithOptions = (
               const superseded =
                 adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
               if (requestIdleRelease && adapter.superseded && superseded) {
-                // A model-list edit lets the running turn finish, then reopens on the new catalog.
+                // A settings edit lets the running turn finish, then reopens on the new instance.
                 yield* adapter.superseded.pipe(
                   Effect.andThen(Deferred.succeed(superseded, undefined)),
                   Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
+                  Effect.forkIn(sessionScope),
+                );
+              }
+              const settingsReplaced =
+                adapter.settingsReplaced === undefined ? undefined : yield* Deferred.make<void>();
+              if (adapter.settingsReplaced && settingsReplaced) {
+                // Check again: a session pinned since a model-list edit has used up that request.
+                yield* adapter.settingsReplaced.pipe(
+                  Effect.andThen(Deferred.succeed(settingsReplaced, undefined)),
+                  Effect.andThen(scheduleIdleReleaseInternal(input.providerSessionId)),
                   Effect.forkIn(sessionScope),
                 );
               }
@@ -4321,6 +4346,7 @@ export const layerWithOptions = (
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 requestIdleRelease,
                 superseded,
+                settingsReplaced,
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,
