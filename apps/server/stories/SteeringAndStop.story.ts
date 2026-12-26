@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import { ProjectionStoreReadError } from "../src/orchestration-v2/ProjectionStore.ts";
 
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
@@ -420,6 +421,41 @@ describe("Spec: Thread Stop & Held Queues", () => {
       }),
     );
   });
+
+  it.effect.each([{ read: "succeeds" }, { read: "fails" }] as const)(
+    "[#66243] interrupts a turn that starts after Stop when the ownership read $read",
+    ({ read }) => {
+      const t1 = Thread.ref(`stop-before-turn-${read}`);
+      let failRunReads = false;
+      const racing = Story.make({
+        name: `stop-before-turn-${read}`,
+        wrapProjectionStore: (store) => ({
+          ...store,
+          getRun: (threadId, runId) =>
+            Effect.suspend(() =>
+              failRunReads
+                ? Effect.fail(new ProjectionStoreReadError({ threadId }))
+                : store.getRun(threadId, runId),
+            ),
+        }),
+      });
+      return racing(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.startTurn, { threadId: t1 }),
+        Story.succeed(Provider.startTurn),
+        // The provider accepted the prompt, but no turn is stored for Stop to interrupt.
+        Story.when(Thread.stop(t1)),
+        Story.runs(t1, ["interrupted"]),
+        Story.projection(t1, () => {
+          failRunReads = read === "fails";
+        }),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+      );
+    },
+  );
 
   it.effect(
     "settles an unconfirmed stop after the 2s bound and holds a provider wake that raced it",
