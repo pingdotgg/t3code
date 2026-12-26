@@ -27,6 +27,7 @@ interface Call {
   readonly tool: string;
   readonly arguments: Record<string, unknown>;
   readonly runtimeMode: string;
+  readonly workflowRun?: unknown;
 }
 
 const TIMESTAMP = "2026-07-01T00:00:00.000Z";
@@ -86,6 +87,7 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: s
               tool: input.tool,
               arguments: input.arguments,
               runtimeMode: input.limits.runtimeMode,
+              ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
             });
             const answer = left.get(input.tool)?.shift();
             return isFailure(answer) ? Effect.fail(answer) : decodeAnswer(input.success, answer);
@@ -257,6 +259,7 @@ it.effect("starts a thread there by the project's folder, with the step's key as
       clientRequestId: "workflow:k",
       workflowRun: { environmentId: "env-a", runId: "run-1", workflow: "fix", step: "write" },
     });
+    assert.deepStrictEqual(launch?.workflowRun, launch?.arguments.workflowRun);
     // The link's own access is the ceiling, not a mode narrower than it.
     assert.equal(launch?.runtimeMode, "full-access");
   }),

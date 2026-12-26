@@ -17,6 +17,7 @@ import type {
   OrchestrationV2PlanArtifact,
   OrchestrationV2UserMessageInputIntent,
   OrchestrationV2LinkedSender,
+  OrchestrationV2WorkflowOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectScript as ContractProjectScript } from "@t3tools/contracts/project";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -93,6 +94,7 @@ export interface ChatMessage {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin;
   readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
   readonly createdAt: string;
   readonly updatedAt: string;

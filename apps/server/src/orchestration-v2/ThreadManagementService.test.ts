@@ -12,6 +12,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -181,6 +182,45 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+
+  const message = {
+    type: "message.dispatch",
+    commandId: CommandId.make("command:thread-management:send"),
+    threadId: ThreadId.make("thread:thread-management:create"),
+    messageId: MessageId.make("message:thread-management:send"),
+    text: "/compact",
+    attachments: [],
+    idleCompaction: "onReturn",
+    dispatchMode: { type: "queue_after_active" },
+  } as const;
+  expect(
+    ThreadManagementService.withCreationProvenance(
+      {
+        ...message,
+        createdBy: "system",
+        creationSource: "server",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:forged"),
+        senderThreadId: ThreadId.make("thread:elsewhere"),
+        linkedSender: {
+          environmentId: EnvironmentId.make("environment:elsewhere"),
+          threadId: ThreadId.make("thread:elsewhere"),
+          title: "Somewhere else",
+        },
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment:elsewhere"),
+          runId: "run-1",
+          workflow: "fix",
+          step: "write",
+        },
+        delegatedCompletion: {
+          parentRunId: RunId.make("run:forged"),
+          generation: 1,
+          taskIds: [],
+        },
+      },
+      { createdBy: "user", creationSource: "web" },
+    ),
+  ).toEqual({ ...message, createdBy: "user", creationSource: "web" });
 });
 
 it.effect(

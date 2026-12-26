@@ -996,9 +996,9 @@ function codexTurnTrigger(
   turn: ProviderAdapter.ProviderAdapterTurnInput,
 ): "user" | "automation" | "agent" | undefined {
   if (turn.resume === true || turn.restartContinuationOfRunId !== undefined) return undefined;
-  const { createdBy, creationSource, scheduledTaskId, senderThreadId } = turn.message;
+  const { createdBy, creationSource, scheduledTaskId, senderThreadId, workflowRun } = turn.message;
   // A task inherits its author's identity, including on manual and webhook runs.
-  if (scheduledTaskId !== undefined) return "automation";
+  if (scheduledTaskId !== undefined || workflowRun !== undefined) return "automation";
   if (createdBy === "agent" && (senderThreadId !== undefined || creationSource === "mcp")) {
     return "agent";
   }

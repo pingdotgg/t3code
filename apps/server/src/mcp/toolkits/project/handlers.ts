@@ -680,6 +680,11 @@ const launchesThread = McpToolAccess.startsThreads(
         });
       }
       const launchedFrom = McpInvocationContext.callerThread(scope);
+      const workflowRun =
+        scope.client?.workflowRun ??
+        (input.workflowRun === undefined
+          ? undefined
+          : McpInvocationContext.linkedWorkflowRun(scope, input.workflowRun));
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -716,10 +721,7 @@ const launchesThread = McpToolAccess.startsThreads(
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
         ...(launchedFrom === undefined ? {} : { launchedFrom }),
-        // A link's word for it, like `delegatedFrom`: nothing else may name a run.
-        ...(linkOrigin === undefined || input.workflowRun === undefined
-          ? {}
-          : { workflowRun: input.workflowRun }),
+        ...(workflowRun === undefined ? {} : { workflowRun }),
       }).pipe(
         Effect.mapError((error) => {
           if (error._tag === "AttachmentClaimError") {
@@ -792,13 +794,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             },
             environmentId,
           );
-        // A task or a workflow step there belongs to its run here, not to a group.
-        if (
-          caller === undefined ||
-          Option.isNone(forwarding) ||
-          input.delegatedFrom !== undefined ||
-          input.workflowRun !== undefined
-        )
+        // A task there belongs to its run here, not to a group.
+        if (caller === undefined || Option.isNone(forwarding) || input.delegatedFrom !== undefined)
           return launched;
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
         yield* SpawnGroup.groupSpawnedThread(

@@ -2,6 +2,7 @@ import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2LinkedSender,
+  OrchestrationV2WorkflowOrigin,
   OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -17,6 +18,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 
 const ALL_MCP_CAPABILITIES = [
@@ -56,6 +58,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** A linked environment's workflow run this request is made for (`T3-Workflow-Run`). */
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
@@ -80,6 +84,47 @@ export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
  * it. Read only from a linked client.
  */
 export const SENDER_THREAD_HEADER = "t3-sender-thread";
+
+/**
+ * `T3-Workflow-Run: <environmentId>/<runId>/<workflow>/<step>`, each URI-encoded: the run another
+ * environment makes a request for. A header, so an agent cannot claim one as a tool argument.
+ * Read only from a linked client.
+ */
+export const WORKFLOW_RUN_HEADER = "t3-workflow-run";
+
+const WORKFLOW_RUN_ID_MAX_LENGTH = 128;
+const WORKFLOW_NAME_MAX_LENGTH = 100;
+const CONTROL_CHARACTERS = /\p{Cc}/u;
+
+/** Names can be any length; both ends of a link shorten them so the header fits HTTP limits. */
+export const withShortWorkflowNames = (
+  run: OrchestrationV2WorkflowOrigin,
+): OrchestrationV2WorkflowOrigin => ({
+  ...run,
+  workflow: graphemePrefix(run.workflow.trim(), WORKFLOW_NAME_MAX_LENGTH).trim(),
+  step: graphemePrefix(run.step.trim(), WORKFLOW_NAME_MAX_LENGTH).trim(),
+});
+
+/**
+ * The run a linked environment says this request is for. A request made for an agent there belongs
+ * to that agent, and only this environment names its own runs.
+ */
+export const linkedWorkflowRun = (
+  scope: McpInvocationScope,
+  run: OrchestrationV2WorkflowOrigin,
+): OrchestrationV2WorkflowOrigin | undefined => {
+  if (
+    scope.thread !== undefined ||
+    scope.client?.linked !== true ||
+    scope.client.senderThread !== undefined ||
+    run.environmentId === scope.environmentId ||
+    run.environmentId.length > WORKFLOW_RUN_ID_MAX_LENGTH ||
+    run.runId.length > WORKFLOW_RUN_ID_MAX_LENGTH
+  )
+    return undefined;
+  const short = withShortWorkflowNames(run);
+  return Object.values(short).some((part) => CONTROL_CHARACTERS.test(part)) ? undefined : short;
+};
 
 /** A header because older peers reject unknown tool arguments. */
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";

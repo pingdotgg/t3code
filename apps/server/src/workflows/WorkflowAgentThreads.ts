@@ -193,6 +193,7 @@ const make = Effect.gen(function* () {
             ...outputSchema,
             createdBy: "system",
             creationSource: "server",
+            workflowRun: { environmentId: here, ...input.origin },
           })
           .pipe(Effect.mapError(failed("Could not send to the thread")));
         yield* showIssue(input.issue, threadId);

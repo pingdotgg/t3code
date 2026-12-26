@@ -4612,6 +4612,9 @@ const make = Effect.gen(function* () {
           ...(parent === undefined && scope.client?.senderThread !== undefined
             ? { linkedSender: scope.client.senderThread }
             : {}),
+          ...(scope.client?.workflowRun === undefined
+            ? {}
+            : { workflowRun: scope.client.workflowRun }),
           messageId,
           text: input.message,
           attachments: [],

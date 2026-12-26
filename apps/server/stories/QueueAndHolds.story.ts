@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -43,6 +43,97 @@ describe("Spec: Queue and Holds", () => {
               Story.rejected("OrchestratorDispatchError", /Continue the limited thread/),
               Story.runs(t1, ["failed", "queued"]),
             ]),
+      );
+    },
+  );
+
+  const workflowRun = {
+    environmentId: EnvironmentId.make("here"),
+    runId: "run-1",
+    workflow: "pr-review",
+    step: "deliver",
+  };
+
+  it.effect("a queued workflow message names its run in the chat and to the agent", () => {
+    const story = Story.make({ name: "queue-workflow-message" });
+    const t1 = Thread.ref("workflow-message");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "findings", {
+          createdBy: "system",
+          creationSource: "server",
+          workflowRun,
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /^\[T3 Code: the workflow "pr-review", .*\]\n\nfindings$/),
+      Story.projection(t1, (p) => {
+        const item = p.turnItems.find(
+          (candidate) => candidate.type === "user_message" && candidate.text === "findings",
+        );
+        assert.deepInclude(item, { workflowRun });
+      }),
+    );
+  });
+
+  const local = { createdBy: "system", creationSource: "server" } as const;
+  const linked = { createdBy: "agent", creationSource: "mcp" } as const;
+  const onPhone = { createdBy: "user", creationSource: "mobile" } as const;
+  const throughTools = { createdBy: "agent", creationSource: "mcp" } as const;
+
+  // A steer the provider declines goes back to the queue with the item the chat already shows.
+  it.effect.each([
+    { name: "waiting", sender: local, editor: onPhone, declined: false, prompt: /^my words/ },
+    { name: "declined", sender: linked, editor: onPhone, declined: true, prompt: /^my words/ },
+    {
+      name: "declined-agent",
+      sender: local,
+      editor: throughTools,
+      declined: true,
+      prompt: /^\[T3 Code: this message came through T3 Code's tools, .*\]\n\nmy words/,
+    },
+  ])(
+    "a queued workflow message belongs to whoever edits it: $name",
+    ({ name, sender, editor, declined, prompt }) => {
+      const story = Story.make({ name: `queue-workflow-edit-${name}` });
+      const t1 = Thread.ref(`workflow-edit-${name}`);
+      const image = {
+        type: "image" as const,
+        id: "shot",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+      };
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "findings", { ...sender, workflowRun })),
+        ...(declined
+          ? [
+              Story.when(Thread.promoteQueued(t1)),
+              Story.call(Provider.steerTurn, { threadId: t1, text: /findings$/ }),
+              Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+              Story.projection(t1, (p) => {
+                const item = p.turnItems.find(
+                  (candidate) => candidate.type === "user_message" && candidate.text === "findings",
+                );
+                assert.deepInclude(item, { ...sender, workflowRun, status: "pending" });
+              }),
+            ]
+          : []),
+        Story.when(Thread.editQueued(t1, 0, { text: "my words", attachments: [image], ...editor })),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, prompt),
+        Story.projection(t1, (p) => {
+          const message = p.messages.find((candidate) => candidate.text === "my words");
+          const item = p.turnItems.find(
+            (candidate) => candidate.type === "user_message" && candidate.text === "my words",
+          );
+          for (const edited of [message, item]) {
+            assert.deepInclude(edited, { ...editor, attachments: [image] });
+            assert.notProperty(edited, "workflowRun");
+          }
+        }),
       );
     },
   );
