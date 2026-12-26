@@ -184,44 +184,43 @@ describe("Spec: Queue and Holds", () => {
   );
 
   it.effect.each([
-    { name: "rewinding", rewound: true },
-    { name: "waiting out", rewound: false },
-  ])("$name a usage-limited turn never sends the message behind it first", ({ rewound }) => {
-    const story = Story.make({ name: `queue-limit-rewind-${rewound}` });
-    const t1 = Thread.ref(`limit-rewind-${rewound}`);
-    // An agent's message releases no hold on a user's, so only the unheld queue may follow it.
-    const next = rewound
-      ? Thread.send(t1, "edited prompt")
-      : Thread.send(t1, "continue", { createdBy: "agent", creationSource: "server" });
-    return story(
-      Story.runningTurn(t1, "limited"),
-      Story.when(Thread.queue(t1, "follow-up")),
-      Story.emit(
-        Provider.turnFailed(t1, {
-          message: "Usage limit reached",
-          class: "usage_limit",
-          code: "usage_limit",
-          resetInMs: 60 * 60_000,
-        }),
-      ),
-      ...(rewound
-        ? [
-            Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
-            Story.call(Provider.rollbackThread, { threadId: t1 }),
-            Story.succeed(Provider.rollbackThread),
-          ]
-        : []),
-      Story.advance("61 minutes"),
-      Story.resumeQueuedRuns(),
-      Story.runs(t1, rewound ? ["rolled_back", "queued:held"] : ["failed", "queued"]),
-
-      Story.when(next),
-      Story.turnStarts(t1, rewound ? "edited prompt" : "continue"),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "follow-up"),
-      Story.emit(Provider.turnCompleted(t1)),
-    );
-  });
+    { sent: "after", sentDuringRewind: false },
+    { sent: "before", sentDuringRewind: true },
+  ])(
+    "holds the queue behind a rewound usage-limited turn for an edit sent $sent the rewind ends",
+    ({ sent, sentDuringRewind }) => {
+      const story = Story.make({ name: `queue-limit-rewind-${sent}` });
+      const t1 = Thread.ref(`limit-rewind-${sent}`);
+      const sendEdit = Story.when(Thread.send(t1, "edited prompt"));
+      return story(
+        Story.runningTurn(t1, "limited"),
+        Story.when(Thread.queue(t1, "follow-up")),
+        Story.emit(
+          Provider.turnFailed(t1, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+            resetInMs: 60 * 60_000,
+          }),
+        ),
+        Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: t1 }),
+        ...(sentDuringRewind
+          ? [sendEdit, Story.succeed(Provider.rollbackThread)]
+          : [
+              Story.succeed(Provider.rollbackThread),
+              Story.advance("61 minutes"),
+              Story.resumeQueuedRuns(),
+              Story.runs(t1, ["rolled_back", "queued:held"]),
+              sendEdit,
+            ]),
+        Story.turnStarts(t1, "edited prompt"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
 
   it.effect("places held queued messages after a continuation that started first", () => {
     const story = Story.make({ name: "queue-continuation-order" });

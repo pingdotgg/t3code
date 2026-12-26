@@ -666,27 +666,6 @@ export const layer: Layer.Layer<
               }),
             );
           }
-          // Messages behind a usage limit wait only while the limited run is the latest one. The
-          // person is still editing its prompt, so rolling it back must not send them.
-          const queued =
-            freshContext.runsToRollback.length === 0
-              ? []
-              : (yield* projections.getThreadRecords(input.threadId, ["runs"], {
-                  runStatuses: ["queued"],
-                })).runs;
-          for (const run of queued) {
-            if (run.queueHeld === true) continue;
-            events.push(
-              yield* makeEvent({
-                type: "run.updated",
-                threadId: input.threadId,
-                runId: run.id,
-                providerInstanceId: run.providerInstanceId,
-                occurredAt: now,
-                payload: { ...run, queueHeld: true },
-              }),
-            );
-          }
           const rootNodesById = new Map(freshContext.rootNodes.map((node) => [node.id, node]));
           for (const run of freshContext.runsToRollback) {
             const rootNode =

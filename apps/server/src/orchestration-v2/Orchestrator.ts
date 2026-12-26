@@ -17986,6 +17986,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
+      // A usage limit keeps the queue waiting only while the limited run is the latest one. Hold it
+      // before the rewind removes that run, so a send or Resume during the rewind still releases it.
+      // A rewind refused for a running turn must not stop the queue from following that turn.
+      const holdsQueue =
+        projection.runs.some(
+          (run) =>
+            run.ordinal > targetOrdinal && run.status !== "queued" && run.status !== "rolled_back",
+        ) &&
+        !projection.runs.some(
+          (run) =>
+            run.status === "preparing" || run.status === "starting" || run.status === "running",
+        );
+      for (const run of projection.runs) {
+        if (!holdsQueue || run.status !== "queued" || run.queueHeld === true) continue;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...run, queueHeld: true },
+        });
+      }
       yield* emit(
         events,
         command,
@@ -18068,6 +18094,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       });
+      // Nothing was removed, so what this rewind held waits as it did before. Older holds stay.
+      const requested = yield* eventSink
+        .readByCommandId({ commandId: command.requestId })
+        .pipe(Stream.runCollect, mapDispatchError(command));
+      const heldRunIds = new Set(
+        Array.from(requested).flatMap(({ event }) =>
+          event.type === "run.updated" && event.payload.queueHeld === true
+            ? [event.payload.id]
+            : [],
+        ),
+      );
+      if (heldRunIds.size === 0) return;
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], { runStatuses: ["queued"] })
+        .pipe(mapDispatchError(command));
+      for (const run of runs) {
+        if (run.queueHeld !== true || !heldRunIds.has(run.id)) continue;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...run, queueHeld: false },
+        });
+      }
     },
   );
 
