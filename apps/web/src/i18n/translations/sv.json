@@ -6843,6 +6843,8 @@
   "69ece49dd9a80d0f": [["count", "plural", { "one": ["T3 Code tog bort ", ["count"], " dolt tecken. Läs prompten innan du skickar den."], "other": ["T3 Code tog bort ", ["count"], " dolda tecken. Läs prompten innan du skickar den."] }]],
   "0dbc4480080a386e": "Öppna i appen",
   "60abb7032bfcfda5": "Öppna i skrivbordsappen",
+  "748ec618aac182b4": "Om T3 Code öppnades kan du stänga den här fliken.",
+  "8f4518fc40bd4111": "Stäng fliken",
   "74da45ffb53c3ab1": "Den här prompten hade dolda tecken och kan vara skadlig",
   "2053d7c11214c657": "Fortsätt här",
   "5765f408ae142259": "Skaffa T3 Code",

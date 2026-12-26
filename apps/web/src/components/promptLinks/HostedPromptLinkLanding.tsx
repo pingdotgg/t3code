@@ -124,6 +124,30 @@ function summarize(
   };
 }
 
+function CloseTabNotice() {
+  const [closeRequested, setCloseRequested] = useState(false);
+  // Chrome lets a script close a tab opened from a link along with its earlier pages, and browsers
+  // may refuse to close any other tab, so the button is offered once and only without history.
+  const canClose = window.history.length === 1 && !closeRequested;
+  return (
+    <div className="mt-4 flex min-h-8 items-center justify-between gap-2 text-sm text-muted-foreground">
+      <T>If T3 Code opened, you can close this tab.</T>
+      {canClose ? (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            window.close();
+            setCloseRequested(true);
+          }}
+        >
+          <T>Close tab</T>
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
   const href = useRawLocationHref();
   const { environments, isReady } = useEnvironments();
@@ -258,6 +282,7 @@ function HostedPromptLinkLanding({
         />
         <T>Remember my choice</T>
       </label>
+      {opener === "app" && !onPhone ? <CloseTabNotice /> : null}
     </StandalonePage>
   );
 }

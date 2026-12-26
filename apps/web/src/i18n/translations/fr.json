@@ -7129,6 +7129,8 @@
   "69ece49dd9a80d0f": [["count", "plural", { "one": ["T3 Code a supprimé ", ["count"], " caractère caché. Lisez le prompt avant de l’envoyer."], "other": ["T3 Code a supprimé ", ["count"], " caractères cachés. Lisez le prompt avant de l’envoyer."] }]],
   "0dbc4480080a386e": "Ouvrir dans l’app",
   "60abb7032bfcfda5": "Ouvrir dans l’app desktop",
+  "748ec618aac182b4": "Si T3 Code s’est ouvert, vous pouvez fermer cet onglet.",
+  "8f4518fc40bd4111": "Fermer l’onglet",
   "74da45ffb53c3ab1": "Ce prompt contenait des caractères cachés, il est peut-être malveillant",
   "2053d7c11214c657": "Continuer ici",
   "5765f408ae142259": "Obtenir T3 Code",
