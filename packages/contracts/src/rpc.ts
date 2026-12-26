@@ -427,6 +427,7 @@ import {
   ServerProcessDiagnosticsResult,
   ServerProcessResourceHistoryInput,
   ServerProcessResourceHistoryResult,
+  ApiGatewayTestResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
   ServerSetTelemetryTierInput,
@@ -655,6 +656,7 @@ export const WS_METHODS = {
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
+  serverTestApiGateway: "server.testApiGateway",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
   serverUpdateServerWithProgress: "server.updateServerWithProgress",
@@ -860,8 +862,8 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
     /** Bypass model caches; explicit rediscovery may open sessions, background refreshes must not. */
     refreshModels: Schema.optional(Schema.Boolean),
     /**
-     * A model picker opened: refetch a model manifest older than a few minutes and probe providers
-     * only when it changed. The other fields are ignored and the config stream carries the result.
+     * A model picker opened: refresh gateway catalogs and refetch an old manifest. Probe other
+     * providers only when it changed. The config stream carries the result.
      */
     modelCatalogOnly: Schema.optional(Schema.Boolean),
     /**
@@ -906,6 +908,12 @@ const WsServerGetProviderRuntimeModeLimitsRpc = Rpc.make(
     error: EnvironmentAuthorizationError,
   },
 );
+
+const WsServerTestApiGatewayRpc = Rpc.make(WS_METHODS.serverTestApiGateway, {
+  payload: Schema.Struct({ instanceId: ProviderInstanceId, model: TrimmedNonEmptyString }),
+  success: ApiGatewayTestResult,
+  error: EnvironmentAuthorizationError,
+});
 
 const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
   payload: ServerProviderUpdateInput,
@@ -2825,6 +2833,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
+  WsServerTestApiGatewayRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,

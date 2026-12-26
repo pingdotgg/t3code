@@ -121,6 +121,8 @@ import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceDetail } from "./ProviderInstanceDetail";
 import { ProviderInstanceRow } from "./ProviderInstanceRow";
 import { useSecretSources } from "./SecretSourceInput";
+import { isApiGateway } from "@t3tools/client-runtime/api-gateways";
+import { ApiGatewaysSettings } from "./ApiGatewaysSettings";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, useProviderProgramActions } from "./ProviderSetupSection";
@@ -524,7 +526,17 @@ export function EnvironmentProviderSettings({
     },
   );
 
-  const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId);
+  const supportsGateways = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.codexGateways === true,
+  );
+  const showGatewaySettings = supportsGateways && projectIds.length === 0;
+  const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId).filter(
+    (row) =>
+      !showGatewaySettings ||
+      !isApiGateway(row.explicitInstance) ||
+      row.instanceId === openInstanceId,
+  );
   // A provider that was asked for but is gone is not swapped for another account.
   const openRow = rows.find(
     (row) => openInstanceId === undefined || row.instanceId === openInstanceId,
@@ -794,6 +806,14 @@ export function EnvironmentProviderSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
+
+      {showGatewaySettings ? (
+        <ApiGatewaysSettings
+          environmentId={environmentId}
+          readOnly={readOnly || !canManageProviders}
+          canRefresh={canRefreshProviders}
+        />
+      ) : null}
 
       <UsageProviderSettings
         key={environmentId}

@@ -2023,6 +2023,15 @@ export function createServerEnvironmentAtoms<R, E>(
           ]),
       },
     }),
+    testApiGateway: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:test-api-gateway",
+      tag: WS_METHODS.serverTestApiGateway,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.instanceId, input.model]),
+      },
+    }),
     updateProvider: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:update-provider",
       tag: WS_METHODS.serverUpdateProvider,

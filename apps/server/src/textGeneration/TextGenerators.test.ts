@@ -5,14 +5,19 @@ import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TextGeneratorConfig } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 
 import * as ServerSettings from "../serverSettings.ts";
 import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import * as TextGenerators from "./TextGenerators.ts";
+import { TEXT_GENERATOR_DRIVERS } from "./textGeneratorDrivers.ts";
 
 const ID = ProviderInstanceId.make("router");
 
@@ -83,6 +88,48 @@ it.effect.each([
       run!(request).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
     );
     expect(failure.detail).toMatch(/rejected the API key: Incorrect API key provided$/);
+  }),
+);
+
+it.effect("model discovery preserves rejection details but never echoes the key", () =>
+  Effect.gen(function* () {
+    const connection = { baseUrl: "https://api.test/v1", apiKey: "secret", label: "Gateway" };
+    const lookup = TEXT_GENERATOR_DRIVERS.openaiCompatible.listModels(connection).pipe(Effect.flip);
+    const upstream = vi.fn<typeof fetch>(
+      async () => new Response(new ReadableStream(), { status: 403 }),
+    );
+    upstream.mockResolvedValueOnce(
+      Response.json({ error: { message: "Key secret has expired" } }, { status: 401 }),
+    );
+    const discover = lookup.pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+    );
+    const rejected = yield* discover;
+    expect(rejected.status).toBe(401);
+    expect(rejected.detail).toContain("Key [redacted] has expired");
+    const stalled = yield* Effect.forkScoped(discover);
+    yield* TestClock.adjust("1 second");
+    expect((yield* Fiber.join(stalled)).status).toBe(403);
+    expect(upstream.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+
+    // A late rejection leaves less time than the optional body read's own timeout.
+    const late = yield* lookup.pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(new ReadableStream(), { status: 403 }),
+            ),
+          ).pipe(Effect.delay("24500 millis")),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    yield* TestClock.adjust("25 seconds");
+    expect((yield* Fiber.join(late)).status).toBe(403);
   }),
 );
 

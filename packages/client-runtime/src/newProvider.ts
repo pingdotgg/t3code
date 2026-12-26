@@ -89,6 +89,13 @@ export interface NewProviderOption extends Pick<
 }
 
 const CHATGPT_KEY = "chatgpt";
+const GATEWAY_KEY = "api-gateway";
+const GATEWAY_OPTION: NewProviderOption = {
+  key: GATEWAY_KEY,
+  driverKind: CODEX_DRIVER,
+  label: msg("API gateway"),
+  note: msg("Use an OpenAI Responses API with Codex"),
+};
 
 /** Codex on a ChatGPT account, with a runtime T3 Code installs and signs in itself. */
 const CHATGPT_OPTION: NewProviderOption = {
@@ -152,7 +159,7 @@ const newProviderDraft = (
         : resolve(option.label),
   accentColor: "",
   instanceIdOverride: null,
-  config: undefined,
+  config: option.key === GATEWAY_KEY ? { setupMode: "gateway" } : undefined,
 });
 
 /**
@@ -232,7 +239,10 @@ export function newProviderInstance(draft: NewProviderDraft): ProviderInstanceCo
   const { driver, environment = [] } = draft;
   const label = draft.label.trim();
   const accentColor = normalizeProviderAccentColor(draft.accentColor);
-  const config = driver === "codex" ? { ...draft.config, setupMode: "existing" } : draft.config;
+  const config =
+    driver === "codex" && draft.config?.setupMode !== "gateway"
+      ? { ...draft.config, setupMode: "existing" }
+      : draft.config;
   return {
     driver,
     enabled: true,
@@ -264,13 +274,13 @@ export const newProviderEnvironments = (
 export function newProviderOptions(environments: ReadonlyArray<ProvidersEnvironment>) {
   const allowed = (option: NewProviderOption) =>
     environments.some(
-      ({ config }) => config !== null && newProviderDenial(config.managedPolicy, option) === null,
+      (environment) => environment.config !== null && newProviderLock(environment, option) === null,
     );
   const options = (featured: boolean) =>
     NEW_PROVIDER_DEFINITIONS.filter((definition) => (definition.featured !== false) === featured)
       .flatMap(({ driverKind, label, badgeLabel }): NewProviderOption[] => [
         { key: driverKind, driverKind, label, ...(badgeLabel === undefined ? {} : { badgeLabel }) },
-        ...(driverKind === CODEX_DRIVER ? [CHATGPT_OPTION] : []),
+        ...(driverKind === CODEX_DRIVER ? [CHATGPT_OPTION, GATEWAY_OPTION] : []),
       ])
       .filter(allowed);
   return {
@@ -288,7 +298,7 @@ function newProviderDenial(
   const denial = managedProviderEnableDenial(policy, driverKind) ?? managedInstanceDenial(policy);
   if (denial !== null) return denial;
   return policy !== undefined &&
-    key === CHATGPT_KEY &&
+    (key === CHATGPT_KEY || key === GATEWAY_KEY) &&
     managedInstanceLocks(policy, driverKind)?.configKeys.has("setupMode")
     ? msg`Managed by ${{ organization: policy.organization }}.`
     : null;
@@ -307,6 +317,9 @@ function newProviderLock(
 ) {
   if (!environment.canManage) {
     return msg("This session can view providers but can't change their settings.");
+  }
+  if (option.key === GATEWAY_KEY && !environment.config?.environment.capabilities.codexGateways) {
+    return msg("This environment does not support this setting. Update T3 Code on it.");
   }
   return newProviderDenial(environment.config?.managedPolicy, option);
 }
@@ -624,7 +637,10 @@ export const hasSignedInAccount = (
   (driver === "codex" || driver === "claudeAgent") &&
   environments.some(({ providers }) =>
     providers.some(
-      (provider) => provider.driver === driver && provider.auth.status === "authenticated",
+      (provider) =>
+        provider.driver === driver &&
+        !provider.gatewayStatus &&
+        provider.auth.status === "authenticated",
     ),
   );
 
@@ -855,7 +871,8 @@ export const hasNewProviderInput = (
       named ||
       draft.accentColor !== "" ||
       draft.instanceIdOverride !== null ||
-      draft.config !== undefined ||
+      (draft.config !== undefined &&
+        (draft.config.setupMode !== "gateway" || Object.keys(draft.config).length > 1)) ||
       hasProviderDraft(texts) ||
       !variables.every(isBlankVariable) ||
       Object.values(secrets).some((secret) => !isBlankSecretDraft(secret)),
@@ -1075,6 +1092,13 @@ export function newProviderView(
           ...(idProblem === null ? [] : (["id"] as const)),
           ...providerDraftProblems(texts, description),
           ...secretProblems,
+          ...(option.key === GATEWAY_KEY && !readProviderConfigText(edited?.config, "gatewayUrl")
+            ? (["config.gatewayUrl"] as const)
+            : []),
+          ...(option.key === GATEWAY_KEY &&
+          !(edited?.config as Record<string, unknown> | undefined)?.gatewayKey
+            ? (["config.gatewayKey"] as const)
+            : []),
           ...(option.key === ACP_MANUAL_KEY && edited !== null ? acpManualProblems(edited) : []),
           ...(variableProblems.size > 0 ? (["variables"] as const) : []),
         ];
@@ -1092,6 +1116,7 @@ export function newProviderView(
     provider: providerName(draft.driver),
     /** Takes a name and nothing else. */
     chatGpt,
+    warnMultipleAccounts: option.key !== GATEWAY_KEY && hasSignedInAccount(picked, driver),
     agent: entry.draft.agent,
     /** The chosen environments, also where the picked agent already is. */
     searched: environments.filter(({ environmentId }) => form.choice.picked.has(environmentId)),

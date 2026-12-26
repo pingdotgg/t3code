@@ -21,6 +21,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
+  showProviderName: boolean;
   providerAccentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
@@ -58,7 +59,6 @@ export const ModelListRow = memo(function ModelListRow(props: {
           "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
       )}
     >
-      {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
       <ProviderInstanceIcon
         driverKind={props.driverKind}
         displayName={props.providerDisplayName}
@@ -84,10 +84,24 @@ export const ModelListRow = memo(function ModelListRow(props: {
           >
             {getDisplayModelName(model)}
             {/* The logo is decorative, so name the provider for screen readers. */}
-            <span className="sr-only">, {props.providerDisplayName}</span>
+            {props.showProviderName ? null : (
+              <span className="sr-only">, {props.providerDisplayName}</span>
+            )}
           </div>
           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
-          {props.subProvider ? (
+          {props.showProviderName ? (
+            <SharedTooltipTrigger
+              label={props.providerDisplayName}
+              render={
+                <span
+                  dir="auto"
+                  className="min-w-0 max-w-1/2 truncate text-xs text-muted-foreground"
+                >
+                  {props.providerDisplayName}
+                </span>
+              }
+            />
+          ) : props.subProvider ? (
             <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
               {props.subProvider}
             </span>

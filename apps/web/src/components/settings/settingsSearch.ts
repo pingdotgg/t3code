@@ -1341,6 +1341,13 @@ const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "api-gateways",
+    title: msg("API gateways"),
+    to: "/settings/providers",
+    searchTerms: [msg("API key"), msg("Base URL"), "Codex OpenAI Responses"],
+    providerSettingsOnly: true,
+  },
+  {
     id: "text-generators",
     title: msg("Text generators"),
     to: "/settings/providers",

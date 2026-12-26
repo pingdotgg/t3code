@@ -391,6 +391,11 @@ function ModelRowView(props: MainRowMap["model"]) {
                 </View>
               ) : null}
             </View>
+            {props.showProvider && props.option.isGateway ? (
+              <Text fontSize={13} color={theme.muted} numberOfLines={1} iosRenderer="label">
+                {props.option.providerLabel}
+              </Text>
+            ) : null}
             {props.option.notice ? (
               <Text fontSize={13} color={theme.muted}>
                 {props.option.notice}
@@ -859,6 +864,7 @@ function ModelPickerContent() {
             left.data.option.key === right.data.option.key &&
             left.data.option.label === right.data.option.label &&
             left.data.option.providerLabel === right.data.option.providerLabel &&
+            left.data.option.isGateway === right.data.option.isGateway &&
             left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
             left.data.option.isDefault === right.data.option.isDefault &&
             left.data.option.isLegacy === right.data.option.isLegacy &&
@@ -1125,6 +1131,14 @@ const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
 function presentModelSheet(target: PickerTarget): void {
+  const { environmentId } = target;
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  if (config?.environment.capabilities.modelCatalogRefresh) {
+    void runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
+      environmentId,
+      input: { modelCatalogOnly: true },
+    });
+  }
   appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
