@@ -23,8 +23,10 @@ interface CdpSession {
   createChildSession(...args: ReadonlyArray<unknown>): CdpSession;
 }
 
+type Launcher = Pick<BrowserType, "launch" | "launchPersistentContext">;
+
 /** Playwright's in-process object behind a client one. A Playwright update may move what it holds. */
-const implOf = <Impl>(client: Browser | BrowserContext | Page) => {
+const implOf = <Impl>(client: Browser | BrowserContext | Page | Launcher) => {
   const { _connection: connection } = client as unknown as {
     readonly _connection?: { readonly toImpl?: (client: unknown) => Impl | undefined };
   };
@@ -55,6 +57,16 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
   };
 };
 
+// On Linux the headless shell dies on any WebAssembly trap unless V8 checks bounds itself.
+// Chromium keeps only the last --disable-features, so this replaces Playwright's list with a longer one.
+const wasmTrapArgs = async (chromium: Launcher) => {
+  const defaults = await implOf<{
+    defaultArgs?(options: object, isPersistent: boolean, userDataDir: string): Promise<string[]>;
+  }>(chromium)?.defaultArgs?.({}, false, "");
+  const disabled = defaults?.find((arg) => arg.startsWith("--disable-features="));
+  return disabled ? { disabled, args: [`${disabled},WebAssemblyTrapHandler`] } : undefined;
+};
+
 interface Options {
   readonly profilesDir: string;
   readonly executable: () => Promise<string>;
@@ -72,7 +84,7 @@ interface Options {
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
-  readonly browserType?: Pick<BrowserType, "launch" | "launchPersistentContext">;
+  readonly browserType?: Launcher;
   readonly fs?: Pick<typeof NodeFSP, "mkdir" | "rm">;
 }
 
@@ -257,6 +269,8 @@ export class ServerBrowserContexts {
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent(this.options.chrome);
+    const wasm =
+      this.options.chrome.platform === "linux" ? await wasmTrapArgs(this.chromium()) : undefined;
     return {
       executable,
       env,
@@ -265,8 +279,9 @@ export class ServerBrowserContexts {
         "--force-device-scale-factor=2",
         "--disable-blink-features=AutomationControlled",
         ...(userAgent ? [`--user-agent=${userAgent}`] : []),
+        ...(wasm?.args ?? []),
       ],
-      ignoreDefaultArgs: ["--enable-automation"],
+      ignoreDefaultArgs: ["--enable-automation", ...(wasm ? [wasm.disabled] : [])],
       headless: true,
       // Only an explicit operator opt-out disables sandboxing. Launch errors never do.
       chromiumSandbox: !sandboxDisabled(env),

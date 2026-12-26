@@ -41,6 +41,21 @@ describe("mobile-nitro i18n (GT v12)", () => {
     expect(m(msg("Cancel"))).toBe("Cancel");
   });
 
+  it("shows a settings page with no environment connected in Polish", async () => {
+    await applyLanguage("pl", []);
+    expect(m(msg("Connect an environment to change its settings."))).not.toBe(
+      "Connect an environment to change its settings.",
+    );
+  });
+
+  it.each(["de", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"])(
+    "shows an empty license search in %s",
+    async (language) => {
+      await applyLanguage(language, []);
+      expect(m(msg("No licenses match that search."))).not.toBe("No licenses match that search.");
+    },
+  );
+
   it("keeps cached plural answers apart for rules that differ", () => {
     const ask = (rules: Intl.PluralRules) => [1, 2].map((count) => rules.select(count));
     expect(ask(new Intl.PluralRules("en"))).toEqual(["one", "other"]);

@@ -142,6 +142,7 @@ describe("decodePreferences", () => {
         },
       ],
       dismissedStoreUpdate: "2.7.0",
+      openedWrapped2026: true,
       reviewPrompt: {
         startedAt: 1_750_000_000_000,
         finishedRunIds: ["run-1"],

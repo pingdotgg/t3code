@@ -997,7 +997,7 @@ describe("MuseAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
-  it.effect("keeps the command and description when Muse only sends the result", () =>
+  it.effect("keeps the command and description as Muse revises streamed output", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
       const { harness, thread } = yield* openMuse(fake);
@@ -1013,9 +1013,19 @@ describe("MuseAdapter", () => {
           args: JSON.stringify({ command: "pwd", description: "Show working directory" }),
         },
       });
+      const append = (delta: string) =>
+        fake.emit("item/delta", { turnId, itemId: "shell", field: "output", delta });
+      yield* append("/old");
+      yield* fake.emit("item/updated", {
+        turnId,
+        item: { ...item, revision: 2, status: "inProgress", visibleOutput: "/work" },
+      });
+      yield* append("space");
+      // Cross the periodic flush before completion can remove a dirty item.
+      yield* TestClock.adjust("1 second");
       yield* fake.emit("item/completed", {
         turnId,
-        item: { ...item, revision: 2, status: "completed", visibleOutput: "/workspace" },
+        item: { ...item, revision: 3, status: "completed", visibleOutput: "/workspace" },
       });
       const { turnItem } = yield* harness.awaitEventOf(
         "turn_item.updated",
@@ -1027,6 +1037,21 @@ describe("MuseAdapter", () => {
         description: "Show working directory",
         output: "/workspace",
       });
+      const frames = harness.eventsOf("command_output.delta");
+      assert.deepEqual(
+        frames.map(({ chunk, replace }) => [chunk, replace]),
+        [
+          ["/old", true],
+          ["/work", true],
+          ["space", undefined],
+        ],
+      );
+      assert.equal(frames.at(-1)?.snapshot?.(), "/workspace");
+      // Only the three provider revisions are stored, never the chunks between them.
+      assert.lengthOf(
+        harness.eventsOf("turn_item.updated").filter((event) => event.turnItem.id === turnItem.id),
+        3,
+      );
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
