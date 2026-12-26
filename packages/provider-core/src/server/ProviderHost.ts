@@ -28,6 +28,9 @@ export interface ProviderCredentials {
   readonly remove: Effect.Effect<void, ProviderCredentialError>;
 }
 
+/** The folder in `attachmentsDir` where T3 saves pull request diffs for any thread's agent to read. */
+export const PULL_REQUEST_DIFFS_FOLDER = "pull-request-diffs";
+
 export class ProviderHost extends Context.Service<
   ProviderHost,
   {
@@ -49,7 +52,10 @@ export class ProviderHost extends Context.Service<
     readonly isBaseDirShared?: Effect.Effect<boolean>;
     /** Absolute attachment path, or null if the ID does not resolve inside attachmentsDir. */
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
-    /** Whether the absolute path is a file attached to this thread, or the text taken from one. */
+    /**
+     * Whether the absolute path is a file attached to this thread, the text taken from one, or a
+     * pull request diff T3 saved.
+     */
     readonly canReadThreadAttachment?: (
       threadId: ThreadId,
       attachmentPath: string,
