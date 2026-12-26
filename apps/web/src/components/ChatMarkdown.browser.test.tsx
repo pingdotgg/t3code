@@ -379,6 +379,38 @@ it("reads from a clicked block or a selected point only while that reply is read
   await reading;
 });
 
+it("paints the block and word being read aloud in the popped-out window that shows the reply", async () => {
+  const markdown = "Hello from the pop-out.";
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  onTestFinished(() => frame.remove());
+  const popout = frame.contentDocument!.defaultView!;
+  await using _screen = await render(
+    <>
+      {createPortal(
+        <div ref={readAloudHighlightRoot("reply")}>
+          <ChatMarkdown cwd={undefined} text={markdown} speechOffsets />
+        </div>,
+        popout.document.body,
+      )}
+    </>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  onTestFinished(() => readAloudController.stop());
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  await act(() => readAloudWords.emit({ start: 0, end: 5 }));
+  // A window paints only the highlights in its own registry.
+  const painted = (name: string) => [...(popout.CSS.highlights.get(name) ?? [])].map(String);
+  expect({
+    block: painted("t3-read-aloud-block"),
+    word: painted("t3-read-aloud-word"),
+  }).toEqual({ block: [markdown], word: ["Hello"] });
+  readAloudController.stop();
+  await reading;
+});
+
 it("highlights the words of a block whose last word renders as a chip or with a footnote mark", async () => {
   const markdown =
     "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
