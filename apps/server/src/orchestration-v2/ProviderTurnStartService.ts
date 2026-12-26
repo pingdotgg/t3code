@@ -3255,7 +3255,14 @@ export const layer: Layer.Layer<
           const lastAnswered = Math.max(
             0,
             ...covered
-              .filter((source) => source.status === "completed" && !ranAsCommand(source))
+              .filter(
+                (source) =>
+                  source.status === "completed" &&
+                  // Only this provider was owed the handoff, so elsewhere no delivery proves nothing.
+                  !(source.providerThreadId === providerThread.id
+                    ? ranAsCommand(source)
+                    : plainCommandMessageIds.has(source.userMessageId)),
+              )
               .map((source) => source.ordinal),
           );
           return covered

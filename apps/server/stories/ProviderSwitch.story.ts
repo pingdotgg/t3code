@@ -1263,4 +1263,50 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       ...prompt(added, "unrelated question", []),
     ).pipe(listsCommands(codexModel.instanceId, () => commands));
   });
+
+  it.effect("[#65641] a switch hands over a limited file until a prompt answers it", () => {
+    const path = Thread.ref("answered-by-path-prompt");
+    const command = Thread.ref("deferred-by-command");
+    let commands = ["git/hello"];
+    const limitedRecording = (thread: ThreadId) =>
+      [
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "", { attachments: [recording] })),
+        Story.turnStarts(thread, "", { provider: codex }),
+        Story.emit(
+          Provider.turnFailed(thread, { message: "429 Too Many Requests", class: "usage_limit" }),
+        ),
+      ] as const;
+    const switchToClaude = (thread: ThreadId, text: string) =>
+      [
+        Story.when(Thread.switchProvider(thread, claudeModel)),
+        Story.when(Thread.send(thread, text)),
+        Story.call(codex.unloadThread, { threadId: thread }),
+        Story.succeed(codex.unloadThread),
+      ] as const;
+    const claudeTurn = (thread: ThreadId, attachments: ReadonlyArray<string>) =>
+      [
+        Story.call(claude.startTurn, { threadId: thread, attachments }),
+        Story.succeed(claude.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+      ] as const;
+    return story(
+      ...limitedRecording(path),
+      Story.when(Thread.send(path, "/etc/hosts looks wrong")),
+      Story.turnStarts(path, "/etc/hosts looks wrong", { provider: codex }),
+      Story.emit(Provider.turnCompleted(path)),
+      ...switchToClaude(path, "continue"),
+      ...claudeTurn(path, []),
+
+      ...limitedRecording(command),
+      ...switchToClaude(command, "/git/hello WORLD"),
+      ...claudeTurn(command, []),
+      Story.projection(command, () => {
+        commands = [];
+      }),
+      Story.when(Thread.send(command, "continue")),
+      ...claudeTurn(command, ["recording.wav"]),
+    ).pipe(listsCommands(claudeModel.instanceId, () => commands));
+  });
 });
