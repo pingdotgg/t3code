@@ -665,8 +665,8 @@ body:
     attributes:
       label: Area
       description: Which part is affected?
-      options: [Web, Server]
-      default: 1
+      options: [null, Web, Server]
+      default: 2
     validations:
       required: true
   - type: textarea
@@ -761,24 +761,24 @@ Redact secrets before uploading.`);
     }),
   );
 
-  it.effect("accepts YAML scalars and null optional keys in issue forms and config", () =>
+  it.effect("accepts the YAML that GitHub accepts in issue forms and config", () =>
     Effect.gen(function* () {
       const blob = (text: string) => ({ __typename: "Blob", isTruncated: false, text });
       const config = blob("blank_issues_enabled:\n");
       const form = `name: Runtime bug
+description: Replaced by the repeated key.
 description: Report a runtime bug.
 title:
-labels: [bug, 2.5]
+labels: [bug, null, 2.5]
 assignees:
 body:
   - { type: dropdown, id: , attributes: { label: Node, description: , options: [20, 3.11, false], default: 0, multiple: }, validations: { required: } }
   - { type: checkboxes, attributes: { label: Flags, options: [{ label: 20, required: true }, { label: false, required: }] } }
-  - { type: input, attributes: { label: Count, placeholder: 1.5, value: 0, render: } }
-  - { type: textarea, attributes: , validations: }`;
+  - { type: input, attributes: { label: Count, placeholder: 1.5, value: 0, render: true } }
+  - { type: textarea, attributes: { render: }, validations: }
+  - { type: input, attributes: }`;
       const nonFinite =
         "name: Bad\ndescription: Bad\nbody: [{ type: input, attributes: { value: .nan } }]";
-      const nullOption =
-        "name: Bad\ndescription: Bad\nbody: [{ type: dropdown, attributes: { options: [20, null] } }]";
       const api = yield* tracker(() => {}, {
         issueTemplates: [],
         templateDirectory: {
@@ -787,7 +787,6 @@ body:
             { name: "config.yml", object: config },
             { name: "scalars.yml", object: blob(form) },
             { name: "non_finite.yml", object: blob(nonFinite) },
-            { name: "null_option.yml", object: blob(nullOption) },
           ],
         },
       });
@@ -803,7 +802,7 @@ body:
             title: "",
             labels: ["bug", "2.5"],
             assignees: [],
-            body: "### Node\n\nChoose one:\n\n- 20 (default)\n- 3.11\n- false\n\n### Flags\n\n- [ ] 20 (required)\n- [ ] false\n\n### Count\n\nExample:\n> 1.5\n\n0\n\n### textarea",
+            body: "### Node\n\nChoose one:\n\n- 20 (default)\n- 3.11\n- false\n\n### Flags\n\n- [ ] 20 (required)\n- [ ] false\n\n### Count\n\nExample:\n> 1.5\n\nFormat: true\n\n0\n\n### textarea\n\n### input",
           },
         ],
       });
