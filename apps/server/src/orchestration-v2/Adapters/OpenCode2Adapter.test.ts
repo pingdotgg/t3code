@@ -3122,9 +3122,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               minItems: 2,
               options: ["red", "blue", "green"].map((value) => ({ value, label: value })),
             },
+            {
+              key: "tone",
+              type: "string",
+              required: true,
+              custom: true,
+              options: [{ value: "", label: "Default" }],
+            },
           ],
         };
-        const answers = { q0: "Red", pair: ["red", "blue"] };
+        const answers = { q0: "Red", pair: ["red", "blue"], tone: "" };
         const gate = makeProviderReplayGate(["late-permission"]);
         let holdReads = false;
         const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];

@@ -1260,6 +1260,7 @@ function messageAnswer(
 ) {
   if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
   const allowsCustomAnswer = question.allowCustomAnswer !== false;
+  if (question.options.length === 0) return allowsCustomAnswer ? message : null;
   const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
   // Provider values are exact: two options can differ only in whitespace.
   const exact = options.some(({ value }) => value === message);

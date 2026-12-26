@@ -598,8 +598,13 @@ const formAnswer = (form: NativeForm, answers: Readonly<Record<string, unknown>>
   const answer: Record<string, string | ReadonlyArray<string>> = {};
   for (const field of form.fields) {
     const raw = answers[field.key];
+    const options =
+      field.type === "string" || field.type === "multiselect" ? (field.options ?? []) : [];
+    // A blank string is a skipped field unless the form offers it as an option.
     const values = (Array.isArray(raw) ? raw : [raw]).filter(
-      (value): value is string => typeof value === "string" && value.trim().length > 0,
+      (value): value is string =>
+        typeof value === "string" &&
+        (value.trim().length > 0 || options.some((option) => option.value === value)),
     );
     // An explicit empty list answers an optional multiselect with "none".
     if (field.type === "multiselect" && (Array.isArray(raw) || values.length > 0)) {
