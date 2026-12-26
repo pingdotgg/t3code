@@ -13,9 +13,6 @@ import {
   requireFromMobile,
 } from "./reactCompilerCoverage.worker.mts";
 
-const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
-  requireFromMobile("./metro.config.js");
-
 // Remove bailout entries and manual memoization when compilation starts; this check rejects stale entries.
 const KNOWN_BAILOUTS: Record<string, string> = {
   "src/components/ui/Menu.tsx": "ref read during render",
@@ -121,8 +118,9 @@ function compilerCachedCalls(file: string, callee: string): boolean[] {
 }
 
 describe("React Compiler coverage", () => {
-  it("Metro's transformer applies the compiler", async () => {
-    const { transformer } = await metroConfig;
+  it("Metro's transformer applies the compiler", () => {
+    const { transformer }: { transformer: { babelTransformerPath: string } } =
+      requireFromMobile("./metro.base.js");
     const metroTransformer = requireFromMobile(transformer.babelTransformerPath);
     const filename = NodePath.join(
       mobileRoot,
