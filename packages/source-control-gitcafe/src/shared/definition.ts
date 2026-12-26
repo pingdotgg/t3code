@@ -26,7 +26,6 @@ const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pulls?\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:tree|blob|pulls?|issues)\/[^/]/u;
-const ATTACHMENT_PATH = /^\/api\/attachments\/([\w-]+)$/u;
 const CHECKOUT_COMMAND = /^cafe\s+pr\s+checkout\s+(\S.*)$/iu;
 
 function parseChangeRequestUrl(url: URL) {
@@ -34,6 +33,8 @@ function parseChangeRequestUrl(url: URL) {
     ? parseChangeRequestPath(url, CHANGE_REQUEST_PATH)
     : null;
 }
+
+const ATTACHMENT_PATH = /^\/api\/attachments\/([\w-]+)$/u;
 
 /** A private repository's attachments answer 404 to a request without the viewer's token. */
 function gitCafeMediaUrl(url: URL): SourceControlMediaUrl | null {
