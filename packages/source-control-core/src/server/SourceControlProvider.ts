@@ -179,13 +179,15 @@ export class SourceControlProvider extends Context.Service<
     /**
      * Whether `createChangeRequest` from `cwd` targets `repository`, the `owner/name` of the
      * context's remote, for a host whose tools let configuration outside the remotes name another
-     * repository. Absent means it does.
+     * repository. Absent means it does. "checking" means the host is still being asked, so the
+     * answer may turn out true. With `wait`, the answer is final.
      */
     readonly createsChangeRequestsIn?: (input: {
       readonly cwd: string;
       readonly context: SourceControlProviderContext;
       readonly repository: string | null;
-    }) => Effect.Effect<boolean>;
+      readonly wait?: boolean;
+    }) => Effect.Effect<boolean | "checking">;
     /**
      * Told when T3 records `baseBranch`, a branch name on the host, as the base `branch` was cut
      * from, for a host whose own tools keep that in git config of their own.
@@ -230,7 +232,7 @@ export class SourceControlProvider extends Context.Service<
        * The head `createChangeRequest` would get, when the repository it targets depends on it.
        * `headSelector` can differ: a probe drops or adds the owner.
        */
-      readonly targetHeadSelector?: string;
+      readonly targetHeadSelector?: string | undefined;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
     readonly getChangeRequest: (input: {
       readonly cwd: string;
