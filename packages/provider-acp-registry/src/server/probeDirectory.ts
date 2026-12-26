@@ -1,4 +1,4 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { AcpRegistrySettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -13,13 +13,19 @@ export interface AcpRegistryProbeDirectory {
 /**
  * Status checks and sign-in start the agent in the server's directory, where a project's own
  * models and commands are. When that is the home folder or above it (packaged desktop, a
- * service), an agent may index all of home, so a folder in the caches replaces it.
+ * service), an agent may index all of home, so a folder in the caches replaces it, unless the
+ * command names a file that exists there: T3 cannot tell which of its arguments are paths.
  */
 export const selectAcpRegistryProbeDirectory = Effect.fn("AcpRegistryDriver.selectProbeDirectory")(
-  function* (input: { readonly serverCwd: string; readonly cacheDir: string }) {
+  function* (input: {
+    readonly serverCwd: string;
+    readonly homeDirectory: string;
+    readonly cacheDir: string;
+    readonly settings: Pick<AcpRegistrySettings, "source" | "commandPath" | "commandArgs">;
+  }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* HostProcess.HomeDirectory;
+    const home = input.homeDirectory;
     const server: AcpRegistryProbeDirectory = { cwd: input.serverCwd, fallbackCwd: undefined };
     const holds = (directory: string, child: string) => {
       const relative = path.relative(directory, child);
@@ -35,9 +41,27 @@ export const selectAcpRegistryProbeDirectory = Effect.fn("AcpRegistryDriver.sele
       ).pipe(Effect.option);
       if (real._tag === "None" || !holds(...real.value)) return server;
     }
+    const local = input.settings.source === "local";
+    // Registry agents take their arguments from the registry, so only the override is the user's.
+    const written = [input.settings.commandPath, ...(local ? input.settings.commandArgs : [])];
+    const named = new Set(
+      written
+        .flatMap((value) => [value, value.slice(value.indexOf("=") + 1)])
+        .filter((value) => value.length > 0 && !value.startsWith("-") && !path.isAbsolute(value)),
+    );
+    const found = yield* Effect.forEach(
+      named,
+      (value) =>
+        fileSystem
+          .exists(path.resolve(input.serverCwd, value))
+          .pipe(Effect.orElseSucceed(() => false)),
+      { concurrency: "unbounded" },
+    );
+    if (found.includes(true)) return server;
     const cwd = path.join(input.cacheDir, "acp-registry-status-probe");
     return yield* fileSystem.makeDirectory(cwd, { recursive: true }).pipe(
-      Effect.as({ cwd, fallbackCwd: input.serverCwd }),
+      // A local command may still need the server's directory, such as `node agent` for agent.js.
+      Effect.as({ cwd, fallbackCwd: local ? input.serverCwd : undefined }),
       Effect.orElseSucceed(() => server),
     );
   },

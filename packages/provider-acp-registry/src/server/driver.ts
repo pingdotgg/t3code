@@ -696,11 +696,14 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const path = yield* Path.Path;
     const hostEnvironment = yield* HostProcess.Environment;
     const host = yield* ProviderHost.ProviderHost;
+    const homeDirectory = yield* HostProcess.HomeDirectory;
     // Selected on first use, not on creation: an instance that never checks or signs in pays nothing.
     const probeDirectory = yield* Effect.cached(
       selectAcpRegistryProbeDirectory({
         serverCwd: host.paths.cwd,
+        homeDirectory,
         cacheDir: host.paths.providerStatusCacheDir,
+        settings: config,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),

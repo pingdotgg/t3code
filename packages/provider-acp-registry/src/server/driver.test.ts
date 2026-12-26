@@ -722,7 +722,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
     const home = path.join(root, "home");
     const cwd = serverDirectory === "home" ? home : path.join(root, "project");
     const cacheDir = path.join(root, "caches");
-    const agentPath = path.join(cwd, "agent.mjs");
+    const agentPath = path.join(cwd, "agent.js");
     const modelsPath = path.join(cwd, "models.json");
     const cwdLogPath = path.join(root, "cwd.log");
     yield* Effect.forEach([home, cwd, cacheDir], (directory) =>
@@ -733,25 +733,27 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       `import { appendFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(cwdLogPath)}, process.cwd() + "\\n");${fakeAgentSource}`,
     );
+    yield* fileSystem.writeFileString(path.join(cwd, "package.json"), '{"type":"module"}');
     yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["server-model"]));
+    const commandArgs = args({ agentPath, modelsPath });
     const instance = yield* AcpRegistryDriver.create({
       instanceId: identity.instanceId,
       displayName: identity.displayName,
       enabled: true,
       environment: [],
-      config: decodeSettings({ agentId: "test-agent" }),
+      config: decodeSettings({ source: "local", commandPath: process.execPath, commandArgs }),
     }).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
         ...catalogWithInspection({
           status: "ready",
-          agentId: "test-agent",
-          version: "1.0.0",
-          distribution: "npx",
+          agentId: "local",
+          version: null,
+          distribution: "local",
         }),
         resolve: () =>
           Effect.succeed({
-            distribution: "npx" as const,
-            spawn: { command: process.execPath, args: args({ agentPath, modelsPath }) },
+            distribution: "local" as const,
+            spawn: { command: process.execPath, args: commandArgs },
           }),
       }),
       Effect.provideService(ProviderHost.ProviderHost, {
@@ -776,9 +778,12 @@ appendFileSync(${JSON.stringify(cwdLogPath)}, process.cwd() + "\\n");${fakeAgent
 
   it.effect("checks status in a cache folder when the server runs in the home folder", () =>
     Effect.gen(function* () {
+      // A slash does not make a path: nothing in home is named openai/gpt-5.
       const { probeCwd, startedIn } = yield* probeFrom("home", (files) => [
         files.agentPath,
         files.modelsPath,
+        "--model",
+        "openai/gpt-5",
       ]);
       expect(startedIn).toEqual([probeCwd]);
     }),
@@ -786,28 +791,27 @@ appendFileSync(${JSON.stringify(cwdLogPath)}, process.cwd() + "\\n");${fakeAgent
 
   it.effect("checks status in the project the server runs in", () =>
     Effect.gen(function* () {
-      const { cwd, startedIn } = yield* probeFrom("project", () => ["agent.mjs", "./models.json"]);
+      const { cwd, startedIn } = yield* probeFrom("project", () => ["agent.js", "./models.json"]);
       expect(startedIn).toEqual([cwd]);
     }),
   );
 
-  it.effect("checks status from home when the agent's script is relative to it", () =>
+  it.effect("checks status from home when the command names a file there", () =>
     Effect.gen(function* () {
+      // Never started in the cache folder, where the agent could fail in ways T3 cannot see.
       const { cwd, startedIn } = yield* probeFrom("home", (files) => [
-        "agent.mjs",
-        files.modelsPath,
-      ]);
-      expect(startedIn).toEqual([cwd]);
-    }),
-  );
-
-  it.effect("checks status from home when the agent reads a relative file for its session", () =>
-    Effect.gen(function* () {
-      const { cwd, probeCwd, startedIn } = yield* probeFrom("home", (files) => [
         files.agentPath,
         "./models.json",
       ]);
-      expect(startedIn).toEqual([probeCwd, cwd]);
+      expect(startedIn).toEqual([cwd]);
+    }),
+  );
+
+  it.effect("checks status from home when the agent cannot start in the cache folder", () =>
+    Effect.gen(function* () {
+      // Node finds agent.js for `agent`, which no file check would.
+      const { cwd, startedIn } = yield* probeFrom("home", (files) => ["agent", files.modelsPath]);
+      expect(startedIn).toEqual([cwd]);
     }),
   );
 
