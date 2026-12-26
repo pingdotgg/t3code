@@ -660,7 +660,9 @@ function PullRequestCodeTab({
   const page = data === null ? null : toDiffSlice(data, cursor);
   const atomRegistry = useContext(RegistryContext);
   // Pages past the loaded ones may be cached from before a refresh and must be read again.
-  const [refreshedScopeKey, setRefreshedScopeKey] = useState<string | null>(null);
+  const [refreshedScopeKeys, setRefreshedScopeKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   if (reread !== null) {
     if (!diffQuery.isPending && diffQuery.error !== null) {
       // Show the pages read so far, so the footer offers a retry for the one that failed.
@@ -707,7 +709,7 @@ function PullRequestCodeTab({
     page !== null &&
     // A later page still carries its old patch while a refresh reads it, and if that fails.
     (cursor === null ||
-      (diffQuery.error === null && !(diffQuery.isPending && refreshedScopeKey === scopeKey))) &&
+      (diffQuery.error === null && !(diffQuery.isPending && refreshedScopeKeys.has(scopeKey)))) &&
     (appliedPage?.data !== data ||
       appliedPage.cursor !== cursor ||
       appliedPage.scopeKey !== scopeKey)
@@ -770,7 +772,7 @@ function PullRequestCodeTab({
   const refreshDiff = useEffectEvent(() => {
     // Keeping slices mounted preserves scroll while every one of them is read again.
     setSliceState({ key: scopeKey, cursor: null, slices: loadedSlices, reread: [] });
-    setRefreshedScopeKey(scopeKey);
+    setRefreshedScopeKeys((keys) => (keys.has(scopeKey) ? keys : new Set(keys).add(scopeKey)));
     for (const pageCursor of new Set([null, cursor, ...loadedSlices.map((slice) => slice.cursor)]))
       atomRegistry.refresh(diffPage(pageCursor));
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
@@ -1154,7 +1156,7 @@ function PullRequestCodeTab({
     diffQuery.error === null;
   const loadNextSlice = () => {
     if (nextCursor === null) return;
-    if (refreshedScopeKey === scopeKey) atomRegistry.refresh(diffPage(nextCursor));
+    if (refreshedScopeKeys.has(scopeKey)) atomRegistry.refresh(diffPage(nextCursor));
     setSliceState((previous) => ({ ...previous, cursor: nextCursor }));
   };
   const codeViewScroll = useCodeViewScrollRestore(
