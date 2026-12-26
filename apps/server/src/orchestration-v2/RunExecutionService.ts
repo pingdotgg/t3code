@@ -2675,6 +2675,17 @@ export const layer: Layer.Layer<
                   const providerThread = yield* Ref.get(latestProviderThread);
                   const rootTerminalPersisted = yield* Ref.get(rootTerminalSeen);
                   const pendingTurn = flushingUsage ?? usage.finish()?.providerTurn;
+                  // The turn the provider ended, when its stored row may still be running.
+                  const endedTurn =
+                    terminal === null
+                      ? null
+                      : pendingTurn?.id === terminal.providerTurnId
+                        ? pendingTurn
+                        : !rootTerminalPersisted &&
+                            rootProviderTurn?.id === terminal.providerTurnId &&
+                            !isTerminalProviderTurnStatus(rootProviderTurn.status)
+                          ? rootProviderTurn
+                          : null;
                   // Stop background work too; the failed consumer cannot persist terminal events.
                   const abandonedProviderTurn =
                     routing.rootProviderTurnId !== null && !routing.rootTurnEnded
@@ -2711,24 +2722,13 @@ export const layer: Layer.Layer<
                               };
                             }),
                           )
-                      : terminal !== null
-                        ? pendingTurn?.id === terminal.providerTurnId
-                          ? {
-                              ...pendingTurn,
-                              status: terminal.status,
-                              completedAt,
-                              ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
-                            }
-                          : rootProviderTurn !== null &&
-                              !isTerminalProviderTurnStatus(rootProviderTurn.status) &&
-                              !rootTerminalPersisted
-                            ? {
-                                ...rootProviderTurn,
-                                status: terminal.status,
-                                completedAt,
-                                ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
-                              }
-                            : null
+                      : terminal !== null && endedTurn !== null
+                        ? {
+                            ...endedTurn,
+                            status: terminal.status,
+                            completedAt,
+                            ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
+                          }
                         : null;
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
                   const openSubagents = yield* Ref.get(openRunOwnedSubagents);
@@ -2751,20 +2751,20 @@ export const layer: Layer.Layer<
                       )
                     : [];
                   let nextRetryWarningAt = completedAt;
-                  const failedTerminal = {
-                    ...makeFailedTerminalEvent(
-                      makeProviderFailure({
-                        cause: squashed,
-                        message:
-                          knownProviderFailureMessage(squashed) ??
-                          userFacingDatabaseErrorMessage(squashed),
-                        class: "unknown",
-                      }),
-                      latestItemOrdinal + 1,
-                    ),
+                  const failedTerminal = makeFailedTerminalEvent(
+                    makeProviderFailure({
+                      cause: squashed,
+                      message:
+                        knownProviderFailureMessage(squashed) ??
+                        userFacingDatabaseErrorMessage(squashed),
+                      class: "unknown",
+                    }),
+                    latestItemOrdinal + 1,
+                  );
+                  const settledTerminal = {
+                    ...(terminal ?? failedTerminal),
                     ...(droppedPrompt ? { promptDropped: true as const } : {}),
                   };
-                  const settledTerminal = terminal ?? failedTerminal;
                   const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
                     writeFinalRunEvents({
                       run: input.run,
