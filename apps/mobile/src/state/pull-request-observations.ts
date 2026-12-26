@@ -1,16 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
+  indexSavedPullRequestStatuses,
+  pullRequestListEntryKey,
   reconcileThreadPullRequestSnapshots,
   recordPullRequestObservation,
   type ObservedPullRequestStatus,
+  type SavedPullRequestStatuses,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+
+import { environmentThreadShells } from "./threads";
 
 const MAX_OBSERVATIONS = 500;
 
@@ -52,3 +58,18 @@ export function useReconciledThreadPullRequests(
         ),
   );
 }
+
+/** Every thread's saved links by pull request, for list rows that no host read has refreshed. */
+export const savedPullRequestStatusesAtom = Atom.make((get) =>
+  indexSavedPullRequestStatuses(
+    get(environmentThreadShells.threadShellsAtom),
+    (thread, link) => observationKey(thread.environmentId, link),
+    Option.getOrNull(get.self<SavedPullRequestStatuses>()),
+  ),
+);
+
+export const savedPullRequestStatusOf = (
+  statuses: SavedPullRequestStatuses,
+  environmentId: EnvironmentId,
+  entry: PullRequestListEntry,
+) => statuses.byKey.get(JSON.stringify([environmentId, pullRequestListEntryKey(entry)]));

@@ -239,13 +239,10 @@ const observedMetadataAtom = Atom.family((key: string) =>
   Atom.make((get) => get(pullRequestObservationsAtom(key)).metadata?.summary),
 );
 
-const observedStatusRows = new WeakMap<
-  PullRequestListEntry,
-  WeakMap<PullRequestSummary, PullRequestListEntry>
->();
+const observedStatusRows = new WeakMap<PullRequestListEntry, Map<string, PullRequestListEntry>>();
 
-// A detail read can settle a conflict or publish a draft while the page still holds an older list
-// or continuation.
+// A detail read can settle a conflict, and a detail read or a thread's saved link can publish a
+// draft, while the page still holds an older list or continuation.
 export function withObservedStatus<Entry extends PullRequestListEntry>(
   get: <A>(atom: Atom.Atom<A>) => A,
   environmentId: EnvironmentId,
@@ -255,24 +252,28 @@ export function withObservedStatus<Entry extends PullRequestListEntry>(
   const reference = entry.repository.includes("/")
     ? entry
     : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
-  const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference)));
-  if (summary === undefined) return entry;
+  const observed = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference)));
+  const saved = get(savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, reference)));
   const mergeability =
-    summary.mergeability !== undefined && acceptsObservedMergeability(entry, summary)
-      ? summary.mergeability
+    observed?.mergeability !== undefined && acceptsObservedMergeability(entry, observed)
+      ? observed.mergeability
       : entry.mergeability;
-  const { isDraft } = withNewerPullRequestDraft(entry, summary);
+  const { isDraft } = withNewerPullRequestDraft(
+    entry,
+    newestPullRequestSummary(saved, observed ?? null),
+  );
   if (mergeability === entry.mergeability && isDraft === entry.isDraft) return entry;
-  // The same row for the same observation, so list readers can compare rows by identity.
-  let bySummary = observedStatusRows.get(entry);
-  if (bySummary === undefined) {
-    bySummary = new WeakMap();
-    observedStatusRows.set(entry, bySummary);
+  // The same row for the same status, so list readers can compare rows by identity.
+  let rows = observedStatusRows.get(entry);
+  if (rows === undefined) {
+    rows = new Map();
+    observedStatusRows.set(entry, rows);
   }
-  let row = bySummary.get(summary) as Entry | undefined;
+  const key = `${mergeability}:${isDraft}`;
+  let row = rows.get(key) as Entry | undefined;
   if (row === undefined) {
     row = { ...entry, mergeability, isDraft };
-    bySummary.set(summary, row);
+    rows.set(key, row);
   }
   return row;
 }

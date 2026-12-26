@@ -5,6 +5,8 @@ import {
   pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
+  pullRequestListEntryKey,
+  withSavedPullRequestDrafts,
 } from "@t3tools/client-runtime/state/pull-requests";
 import {
   executeAtomQuery,
@@ -32,6 +34,7 @@ import {
   pullRequestListStatsFamily,
   pullRequests,
 } from "../../state/forge.ts";
+import { savedPullRequestStatusesFamily } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   appendPullRequestListPage,
@@ -67,6 +70,7 @@ const sourcesFamily = Atom.family((key: string) => {
     targets.map((target) => {
       const pages = currentPages(get, target);
       const editing = get(pullRequestPendingEditsAtom(target.environmentId)).length > 0;
+      const saved = get(savedPullRequestStatusesFamily(target.environmentId)).byKey;
       return {
         target,
         result: get(pullRequests.list(target)),
@@ -75,8 +79,14 @@ const sourcesFamily = Atom.family((key: string) => {
             ? null
             : {
                 ...pages,
-                entries: editHeldPullRequestListEntries(target.input, pages.entries, (entry) =>
-                  editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
+                // Saved links come first, so the draft filter judges what the row shows.
+                entries: editHeldPullRequestListEntries(
+                  target.input,
+                  withSavedPullRequestDrafts(pages.entries, (entry) =>
+                    saved.get(pullRequestListEntryKey(entry)),
+                  ),
+                  (entry) =>
+                    editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
                 ),
               },
         stats: get(pullRequestListStatsFamily(target.environmentId)),

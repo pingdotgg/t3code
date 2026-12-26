@@ -70,6 +70,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
+import { legacyThreadPullRequestKey, threadPullRequestKeyOf } from "../threadPullRequests.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
@@ -795,16 +796,115 @@ export function withObservedPullRequestStatus<Entry extends PullRequestListEntry
   pending: ReadonlyArray<PullRequestPendingEdit> = [],
 ): ReadonlyArray<Entry> {
   let changed = false;
-  const next = entries.flatMap((entry): Entry[] => {
-    if (!samePullRequest(entry, reference)) return [entry];
+  let dropped = false;
+  const next = entries.map((entry): Entry | null => {
+    // A row names its repository as the checkout does and a link by its full path; the host's
+    // URL is the same for both.
+    if (
+      !samePullRequest(entry, reference) &&
+      (entry.url !== observed.url ||
+        entry.projectId !== reference.projectId ||
+        reference.expectedAccountId !== undefined)
+    )
+      return entry;
     const merged =
       observed.mergeability !== undefined && acceptsObservedMergeability(entry, observed)
         ? { ...entry, mergeability: observed.mergeability }
         : entry;
     const row = withNewerPullRequestDraft(merged, observed);
-    if (row === entry) return [entry];
+    if (row === entry) return entry;
     changed = true;
-    return row === merged || listKeeps(input, row, pending) ? [row] : [];
+    if (row === merged || listKeeps(input, row, pending)) return row;
+    dropped = true;
+    return null;
+  });
+  if (!changed) return entries;
+  return dropped ? next.filter((row) => row !== null) : (next as ReadonlyArray<Entry>);
+}
+
+/** A thread's saved link as a reading that orders against host answers of the pull request. */
+export type SavedPullRequestStatus = Pick<
+  PullRequestSummary,
+  "state" | "isDraft" | "updatedAt" | "observedAt"
+>;
+
+export interface SavedPullRequestStatuses {
+  readonly sources: ReadonlyArray<ReadonlyArray<ThreadPullRequestLink>>;
+  readonly byKey: ReadonlyMap<string, SavedPullRequestStatus>;
+}
+
+/**
+ * The newest saved link per pull request across `threads`, keyed by `keyOf`. Returns `previous`
+ * while no thread's links changed, so readers stay put while threads stream.
+ */
+export function indexSavedPullRequestStatuses<
+  Thread extends { readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined },
+>(
+  threads: ReadonlyArray<Thread>,
+  keyOf: (thread: Thread, link: ThreadPullRequestLink) => string,
+  previous: SavedPullRequestStatuses | null,
+): SavedPullRequestStatuses {
+  if (previous !== null) {
+    let matched = 0;
+    let unchanged = true;
+    for (const thread of threads) {
+      if (thread.pullRequests === undefined || thread.pullRequests.length === 0) continue;
+      if (previous.sources[matched] !== thread.pullRequests) {
+        unchanged = false;
+        break;
+      }
+      matched += 1;
+    }
+    if (unchanged && matched === previous.sources.length) return previous;
+  }
+  const sources: Array<ReadonlyArray<ThreadPullRequestLink>> = [];
+  const byKey = new Map<string, SavedPullRequestStatus>();
+  for (const thread of threads) {
+    if (thread.pullRequests === undefined || thread.pullRequests.length === 0) continue;
+    sources.push(thread.pullRequests);
+    for (const link of thread.pullRequests) {
+      const snapshot = link.snapshot;
+      if (link.source === "stack-dismissed" || snapshot === null || snapshot.updatedAt === null)
+        continue;
+      const status = {
+        state: snapshot.state,
+        isDraft: snapshot.isDraft,
+        updatedAt: snapshot.updatedAt,
+        observedAt: Date.parse(snapshot.syncedAt),
+      };
+      const key = keyOf(thread, link);
+      const held = byKey.get(key);
+      if (held === undefined || comparePullRequestSummaries(held, status) > 0)
+        byKey.set(key, status);
+    }
+  }
+  return { sources, byKey };
+}
+
+const listEntryKeys = new WeakMap<object, string>();
+
+/** The key a thread link to this row's pull request has, read from the host's own URL. */
+export function pullRequestListEntryKey(
+  entry: Pick<PullRequestListEntry, "repository" | "number" | "url">,
+): string {
+  let key = listEntryKeys.get(entry);
+  if (key === undefined) {
+    key = threadPullRequestKeyOf(legacyThreadPullRequestKey(entry));
+    listEntryKeys.set(entry, key);
+  }
+  return key;
+}
+
+/** Listing rows with the draft flag of a later saved link; the same array when none change. */
+export function withSavedPullRequestDrafts<Entry extends PullRequestListEntry>(
+  entries: ReadonlyArray<Entry>,
+  savedOf: (entry: Entry) => SavedPullRequestStatus | undefined,
+): ReadonlyArray<Entry> {
+  let changed = false;
+  const next = entries.map((entry) => {
+    const row = withNewerPullRequestDraft(entry, savedOf(entry));
+    if (row !== entry) changed = true;
+    return row;
   });
   return changed ? next : entries;
 }

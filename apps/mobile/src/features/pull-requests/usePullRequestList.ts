@@ -4,6 +4,7 @@ import {
   pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
+  withSavedPullRequestDrafts,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { RegistryContext, useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import {
@@ -22,6 +23,10 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, getMessages, msg, useMessages } from "gt-react-native";
 import { use, useMemo, useState } from "react";
 import { environmentCatalog } from "../../connection/catalog";
+import {
+  savedPullRequestStatusOf,
+  savedPullRequestStatusesAtom,
+} from "../../state/pull-request-observations";
 import {
   composerPullRequests,
   pullRequestListPagesFamily,
@@ -68,6 +73,7 @@ const sourcesFamily = Atom.family((key: string) => {
       // Per-row edit atoms cost a key and a subscription each, so rows skip them while the
       // environment has no write in flight; this read still re-derives the list when one starts.
       const editing = get(pullRequestPendingEditsAtom(target.environmentId)).length > 0;
+      const saved = get(savedPullRequestStatusesAtom);
       return {
         target,
         result: get(composerPullRequests.list(target)),
@@ -76,8 +82,14 @@ const sourcesFamily = Atom.family((key: string) => {
             ? null
             : {
                 ...pages,
-                entries: editHeldPullRequestListEntries(target.input, pages.entries, (entry) =>
-                  editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
+                // Saved links come first, so the draft filter judges what the row shows.
+                entries: editHeldPullRequestListEntries(
+                  target.input,
+                  withSavedPullRequestDrafts(pages.entries, (entry) =>
+                    savedPullRequestStatusOf(saved, target.environmentId, entry),
+                  ),
+                  (entry) =>
+                    editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
                 ),
               },
         stats: get(pullRequestListStatsFamily(target.environmentId)),

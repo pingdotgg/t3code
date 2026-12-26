@@ -71,15 +71,26 @@ export { type ThreadPr, type ThreadPrPresentation } from "./thread-pr-presentati
 
 /** Seeds a pull request page with a summary already in memory, never another pull request's. */
 export function withKnownPullRequestSummary<
-  Params extends { readonly host?: string; readonly repository: string; readonly number: number },
+  Params extends {
+    readonly environmentId: string;
+    readonly host?: string;
+    readonly repository: string;
+    readonly number: number;
+  },
 >(params: Params) {
+  // Only the destination environment's readings: the page orders them against that server's
+  // detail by read time, and two servers do not share a clock.
   const initialSummary =
     params.host === undefined
       ? undefined
       : knownPullRequestSummary(
           { host: params.host, repository: params.repository, number: params.number },
-          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-          appAtomRegistry.get(pullRequestSnapshotsAtom).values(),
+          appAtomRegistry
+            .get(environmentThreadShells.threadShellsAtom)
+            .filter((thread) => thread.environmentId === params.environmentId),
+          Array.from(appAtomRegistry.get(pullRequestSnapshotsAtom)).flatMap(([key, summary]) =>
+            key.startsWith(`[${JSON.stringify(params.environmentId)},`) ? [summary] : [],
+          ),
         );
   return initialSummary === undefined ? params : { ...params, initialSummary };
 }

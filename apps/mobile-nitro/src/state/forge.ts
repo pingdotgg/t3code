@@ -10,7 +10,8 @@ import {
   editHeldPullRequestListEntries,
   patchPullRequestListEntries,
   pullRequestPendingEditsAtom,
-  comparePullRequestSummaries,
+  pullRequestListEntryKey,
+  withNewerPullRequestDraft,
   withObservedPullRequestStatus,
 } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -46,7 +47,10 @@ import {
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { environmentPresentations, environmentShell } from "./environments.ts";
-import { observePullRequestSummary } from "./pullRequestObservations.ts";
+import {
+  observePullRequestSummary,
+  savedPullRequestStatusesFamily,
+} from "./pullRequestObservations.ts";
 
 export const pullRequestListPagesKey = (target: {
   readonly environmentId: EnvironmentId;
@@ -218,7 +222,6 @@ export function findCachedPullRequestSummary(
     return parsedKey === want && (parsedHost === host || parsedKey.startsWith(`${host}/`));
   };
   const stats = registry.get(pullRequestListStatsFamily(target.environmentId)).stats;
-  let listed: PullRequestListEntry | null = null;
   for (const atom of registry.getNodes().keys()) {
     const listing = typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);
     if (listing === undefined || listing[0] !== target.environmentId) continue;
@@ -229,11 +232,16 @@ export function findCachedPullRequestSummary(
     );
     if (match !== undefined) {
       const stat = readPullRequestStat(stats, match);
-      listed =
-        stat && match.additions + match.deletions === 0
-          ? { ...match, additions: stat.additions, deletions: stat.deletions }
-          : match;
-      break;
+      // A saved link that is the later reading sets the draft flag; the row carries the rest.
+      const row = withNewerPullRequestDraft(
+        match,
+        registry
+          .get(savedPullRequestStatusesFamily(target.environmentId))
+          .byKey.get(pullRequestListEntryKey(match)),
+      );
+      return stat && row.additions + row.deletions === 0
+        ? { ...row, additions: stat.additions, deletions: stat.deletions }
+        : row;
     }
   }
   const shell = AsyncResult.getOrElse(
@@ -249,7 +257,7 @@ export function findCachedPullRequestSummary(
       );
       if (link?.snapshot != null) {
         const snap = link.snapshot;
-        const linked = {
+        return {
           provider: (
             sourceControlClients.findByChangeRequestUrl(link.url) ??
             sourceControlClients.findByPublicDomain(link.host) ??
@@ -277,14 +285,10 @@ export function findCachedPullRequestSummary(
           ...(snap.mergeability !== undefined ? { mergeability: snap.mergeability } : {}),
           ...(snap.rebaseRequired !== undefined ? { rebaseRequired: snap.rebaseRequired } : {}),
         };
-        // A listed row carries more, so the saved link replaces it only as the later reading.
-        return listed !== null && comparePullRequestSummaries(listed, linked) <= 0
-          ? listed
-          : linked;
       }
     }
   }
-  return listed;
+  return null;
 }
 
 export const issues = createIssueEnvironmentAtoms(connectionAtomRuntime);

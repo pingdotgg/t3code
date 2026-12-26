@@ -20,6 +20,15 @@ vi.mock("../../connection/catalog", async () => {
   };
 });
 
+// The real module reads thread shells, which load the native connection.
+vi.mock("../../state/pull-request-observations", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    savedPullRequestStatusesAtom: Atom.make({ sources: [], byKey: new Map() }),
+    savedPullRequestStatusOf: () => undefined,
+  };
+});
+
 vi.mock("../../state/pull-requests", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
   const Effect = await import("effect/Effect");

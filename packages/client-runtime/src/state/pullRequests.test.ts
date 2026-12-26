@@ -12,9 +12,12 @@ import {
   pullRequestRefreshMatchesStack,
   reconcileThreadPullRequestSnapshots,
   recordPullRequestObservation,
+  indexSavedPullRequestStatuses,
+  pullRequestListEntryKey,
   withKnownPullRequestDraft,
   withNewerPullRequestDraft,
   withObservedPullRequestStatus,
+  withSavedPullRequestDrafts,
 } from "./pullRequests.ts";
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
@@ -711,4 +714,58 @@ it("gives a held list row a later detail's draft flag and applies the draft filt
   const older = { ...detail, observedAt: 50 };
   const rows = [row];
   expect(withObservedPullRequestStatus({ state: "open" }, rows, reference, older)).toBe(rows);
+});
+
+it("matches a held row to a detail read through another name for the same repository", () => {
+  const projectId = ProjectId.make("project-1");
+  const url = "https://dev.azure.com/acme/web/_git/widget/pullrequest/42";
+  const row = {
+    projectId,
+    host: "dev.azure.com",
+    repository: "widget",
+    number: 42,
+    url,
+    ...answered(true, 100),
+    headBranch: "improve-widget",
+    baseBranch: "main",
+  } as unknown as PullRequestListEntry;
+  const reference = {
+    projectId,
+    host: "dev.azure.com",
+    repository: "acme/web/_git/widget",
+    number: 42,
+  };
+  const detail = { ...row, ...reference, ...answered(false, 200) } as unknown as PullRequestSummary;
+
+  expect(
+    withObservedPullRequestStatus({ state: "open" }, [row], reference, detail)[0]?.isDraft,
+  ).toBe(false);
+  const elsewhere = { ...reference, projectId: ProjectId.make("project-2") };
+  const rows = [row];
+  expect(withObservedPullRequestStatus({ state: "open" }, rows, elsewhere, detail)).toBe(rows);
+});
+
+it("gives a held list row the draft flag of a later saved link, with no host read", () => {
+  const published = savedLink(false, "2026-09-10T00:10:00.000Z");
+  const threads = [
+    { pullRequests: [savedLink(true, "2026-09-10T00:05:00.000Z")] },
+    { pullRequests: [published] },
+  ];
+  const keyOf = (_thread: unknown, link: { readonly url: string }) => link.url;
+  const index = indexSavedPullRequestStatuses(threads, keyOf, null);
+  expect(index.byKey.get(published.url)?.isDraft).toBe(false);
+  expect(indexSavedPullRequestStatuses([...threads, {}], keyOf, index)).toBe(index);
+
+  const row = {
+    repository: "widget",
+    number: 42,
+    url: published.url,
+    ...answered(true, Date.parse("2026-09-10T00:07:00.000Z")),
+  } as unknown as PullRequestListEntry;
+  expect(pullRequestListEntryKey(row)).toBe(pullRequestListEntryKey(row));
+  expect(withSavedPullRequestDrafts([row], (entry) => index.byKey.get(entry.url))[0]?.isDraft).toBe(
+    false,
+  );
+  const fresh = [{ ...row, observedAt: Date.parse("2026-09-10T00:20:00.000Z") }];
+  expect(withSavedPullRequestDrafts(fresh, (entry) => index.byKey.get(entry.url))).toBe(fresh);
 });
