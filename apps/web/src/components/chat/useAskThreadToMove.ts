@@ -21,11 +21,12 @@ export function useAskThreadToMove(thread: EnvironmentThreadShell) {
   });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [asking, setAsking] = useState(false);
-  const askToMove = async (request: string, onAsked: () => void) => {
+  const askToMove = async (request: string, onAsked: () => void, alreadyStopped = false) => {
     setAsking(true);
     const outcome = await askThreadToMove({
       thread,
       request,
+      alreadyStopped,
       messageId: newMessageId(),
       creationSource: "web",
       interruptTurn,
@@ -43,7 +44,7 @@ export function useAskThreadToMove(thread: EnvironmentThreadShell) {
           children: m(msg("Try again")),
           onClick: () => {
             toastManager.close(id);
-            void askToMove(request, onAsked);
+            void askToMove(request, onAsked, outcome.stopped);
           },
         },
       });

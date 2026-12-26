@@ -439,11 +439,12 @@ function AskToMove(props: {
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [asking, setAsking] = useState(false);
-  const ask = async () => {
+  const ask = async (alreadyStopped = false) => {
     setAsking(true);
     const outcome = await askThreadToMove({
       thread: props.thread,
       request: props.request,
+      alreadyStopped,
       messageId: MessageId.make(uuidv4()),
       creationSource: "mobile",
       interruptTurn,
@@ -457,7 +458,7 @@ function AskToMove(props: {
         title: m(outcome.title),
         message: errorDisplayMessage(outcome.error, m) ?? undefined,
         confirmText: gt`Try again`,
-        onConfirm: () => void ask(),
+        onConfirm: () => void ask(outcome.stopped),
       });
       return;
     }

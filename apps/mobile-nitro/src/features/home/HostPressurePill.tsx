@@ -519,11 +519,12 @@ function AskToMove(props: {
   const theme = useTheme();
   const m = useMessages();
   const [asking, setAsking] = useState(false);
-  const ask = async () => {
+  const ask = async (alreadyStopped = false) => {
     setAsking(true);
     const outcome = await askThreadToMove({
       thread: props.thread,
       request: props.request,
+      alreadyStopped,
       messageId: MessageId.make(randomUUID()),
       creationSource: "mobile",
       interruptTurn: (target) =>
@@ -544,7 +545,7 @@ function AskToMove(props: {
         message: errorDisplayMessage(outcome.error, mNow) ?? "",
         confirmText: mNow(msg("Try again")),
       });
-      if (again) void ask();
+      if (again) void ask(outcome.stopped);
       return;
     }
     props.onAsked();

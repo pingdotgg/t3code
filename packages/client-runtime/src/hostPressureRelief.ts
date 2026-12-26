@@ -79,13 +79,18 @@ type Command<Input, E> = (request: {
 export type AskToMoveOutcome =
   | { readonly kind: "asked" }
   | { readonly kind: "cancelled" }
-  | { readonly kind: "failed"; readonly title: string; readonly error: unknown };
+  | {
+      readonly kind: "failed";
+      readonly title: string;
+      readonly error: unknown;
+      readonly stopped: boolean;
+    };
 
 /**
  * Stops the thread, then sends it `request`. A message alone waits for the command the agent runs,
  * which may be what strains the machine. The send also releases follow-ups that an earlier Stop
- * held, which run first; clients cannot see those. Asking again after a failure is safe: stopping an
- * idle thread changes nothing.
+ * held, which run first; clients cannot see those. A retry passes the failed
+ * outcome's `stopped`, so it never stops work resumed since.
  */
 export async function askThreadToMove<E>(input: {
   readonly thread: Pick<
@@ -93,21 +98,25 @@ export async function askThreadToMove<E>(input: {
     "environmentId" | "id" | "runtimeMode" | "interactionMode"
   >;
   readonly request: string;
+  readonly alreadyStopped: boolean;
   readonly messageId: MessageId;
   readonly creationSource: NonNullable<StartThreadTurnInput["creationSource"]>;
   readonly interruptTurn: Command<InterruptThreadTurnInput, E>;
   readonly startTurn: Command<StartThreadTurnInput, E>;
 }): Promise<AskToMoveOutcome> {
   const { environmentId, id: threadId, runtimeMode, interactionMode } = input.thread;
-  const stopped = await input.interruptTurn({ environmentId, input: { threadId } });
-  if (stopped._tag === "Failure") {
-    return isAtomCommandInterrupted(stopped)
-      ? { kind: "cancelled" }
-      : {
-          kind: "failed",
-          title: msg("Could not ask the agent to move"),
-          error: squashAtomCommandFailure(stopped),
-        };
+  if (!input.alreadyStopped) {
+    const stop = await input.interruptTurn({ environmentId, input: { threadId } });
+    if (stop._tag === "Failure") {
+      return isAtomCommandInterrupted(stop)
+        ? { kind: "cancelled" }
+        : {
+            kind: "failed",
+            title: msg("Could not ask the agent to move"),
+            error: squashAtomCommandFailure(stop),
+            stopped: false,
+          };
+    }
   }
   const sent = await input.startTurn({
     environmentId,
@@ -124,6 +133,7 @@ export async function askThreadToMove<E>(input: {
         kind: "failed",
         title: msg("The thread was stopped, but asking its agent to move failed"),
         error: squashAtomCommandFailure(sent),
+        stopped: true,
       }
     : { kind: "asked" };
 }
