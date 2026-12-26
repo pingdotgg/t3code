@@ -12149,6 +12149,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const projectId = ProjectId.make("project:awareness-limit");
         const threadId = ThreadId.make("thread:awareness-limit");
         const runId = RunId.make("run:awareness-limit");
+        const sourceRunId = RunId.make("run:awareness-limit:source");
         const rootNodeId = NodeId.make("node:awareness-limit:root");
         const requestedAt = DateTime.makeUnsafe("2026-09-29T14:00:00.000Z");
         const completedAt = DateTime.makeUnsafe("2026-09-29T14:01:00.000Z");
@@ -12183,6 +12184,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               status: "failed",
               startedAt: requestedAt,
               completedAt,
+              usageLimitContinuationOfRunId: sourceRunId,
             }),
             completedAt,
           ),
@@ -12215,6 +12217,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.equal(awarenessThread.usageLimitResetAt, resetAt);
         assert.deepEqual(awarenessThread.latestRunRequestedAt, requestedAt);
         assert.deepEqual(awarenessThread.limitRecovery, recovery);
+        assert.equal(awarenessThread.latestRunProviderInstanceId, providerInstanceId);
+        assert.equal(awarenessThread.latestRunContinuationOfRunId, sourceRunId);
       }),
   );
 

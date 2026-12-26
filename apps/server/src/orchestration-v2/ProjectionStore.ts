@@ -1860,6 +1860,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
   Pick<
     OrchestrationV2ThreadShell,
     | "projectId"
+    | "providerInstanceId"
     | "creationSource"
     | "latestRunRequestedAt"
     | "latestRunCompletedAt"
@@ -1874,7 +1875,10 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "lastErrorClass"
     | "usageLimitResetAt"
     | "limitRecovery"
-  >;
+  > & {
+    readonly latestRunProviderInstanceId?: ProviderInstanceId | null;
+    readonly latestRunContinuationOfRunId?: RunId | null;
+  };
 
 type ShellThreadRow = {
   readonly thread_id: string;
@@ -1883,6 +1887,8 @@ type ShellThreadRow = {
   readonly inherits_history: number;
   readonly worktree_path: string | null;
   readonly latest_run_id: string | null;
+  readonly latest_run_provider_instance_id: string | null;
+  readonly latest_run_continuation_of_run_id: string | null;
   readonly latest_run_status: string | null;
   readonly latest_run_requested_at: string | null;
   readonly latest_run_started_at: string | null;
@@ -1900,6 +1906,8 @@ type ShellThreadRow = {
   readonly last_error: string | null;
   readonly terminal_failure_payload_json: string | null;
   readonly blocking_run_id: string | null;
+  readonly blocking_run_provider_instance_id: string | null;
+  readonly blocking_run_continuation_of_run_id: string | null;
   readonly blocking_run_requested_at: string | null;
   readonly blocking_run_started_at: string | null;
   readonly blocking_run_completed_at: string | null;
@@ -2927,6 +2935,8 @@ function isActivityRunForShell(
 type ShellThreadState = {
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly latestRunId: RunId | null;
+  readonly latestRunProviderInstanceId?: ProviderInstanceId | null;
+  readonly latestRunContinuationOfRunId?: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
   readonly latestRunRequestedAt: DateTime.Utc | null;
   readonly latestRunStartedAt: DateTime.Utc | null;
@@ -13379,6 +13389,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
               presented.run_id AS latest_run_id,
+              ${awarenessOnly ? sql`presented.provider_instance_id` : sql`NULL`} AS latest_run_provider_instance_id,
+              ${awarenessOnly ? sql`json_extract(presented.payload_json, '$.usageLimitContinuationOfRunId')` : sql`NULL`} AS latest_run_continuation_of_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
               json_extract(presented.payload_json, '$.startedAt') AS latest_run_started_at,
@@ -13432,6 +13444,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS terminal_failure_payload_json,
               blocked.run_id AS blocking_run_id,
+              ${awarenessOnly ? sql`blocked.provider_instance_id` : sql`NULL`} AS blocking_run_provider_instance_id,
+              ${awarenessOnly ? sql`json_extract(blocked.payload_json, '$.usageLimitContinuationOfRunId')` : sql`NULL`} AS blocking_run_continuation_of_run_id,
               blocked.requested_at AS blocking_run_requested_at,
               json_extract(blocked.payload_json, '$.startedAt') AS blocking_run_started_at,
               blocked.completed_at AS blocking_run_completed_at,
@@ -14216,6 +14230,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? null
             : yield* decodeTurnItemPayload(row.terminal_failure_payload_json);
         let latestRunId = row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
+        let latestRunProviderInstanceId =
+          row.latest_run_provider_instance_id === null
+            ? null
+            : ProviderInstanceId.make(row.latest_run_provider_instance_id);
+        let latestRunContinuationOfRunId =
+          row.latest_run_continuation_of_run_id === null
+            ? null
+            : RunId.make(row.latest_run_continuation_of_run_id);
         let latestRunStatus = shellStatusFromStoredRunStatus(row.latest_run_status);
         let latestRunRequestedAt =
           row.latest_run_requested_at === null
@@ -14244,6 +14266,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (blocksQueue && blockingFailure !== null) {
             terminalFailureItem = blockingFailure;
             latestRunId = RunId.make(row.blocking_run_id);
+            latestRunProviderInstanceId =
+              row.blocking_run_provider_instance_id === null
+                ? null
+                : ProviderInstanceId.make(row.blocking_run_provider_instance_id);
+            latestRunContinuationOfRunId =
+              row.blocking_run_continuation_of_run_id === null
+                ? null
+                : RunId.make(row.blocking_run_continuation_of_run_id);
             latestRunStopRequested = row.blocking_run_stop_requested === 1;
             latestRunBackgroundWake = row.blocking_run_background_wake === 1;
             latestRunQuiet = false;
@@ -14291,6 +14321,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return {
           thread,
           latestRunId,
+          latestRunProviderInstanceId,
+          latestRunContinuationOfRunId,
           latestRunStatus,
           latestRunRequestedAt,
           latestRunStartedAt,
@@ -14706,6 +14738,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             Effect.map((state): AgentAwarenessThread => ({
               id: state.thread.id,
               projectId: state.thread.projectId,
+              providerInstanceId: state.thread.providerInstanceId,
               creationSource: state.thread.creationSource,
               archivedAt: state.thread.archivedAt,
               snoozedUntil: state.thread.snoozedUntil ?? null,
@@ -14713,6 +14746,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,
+              latestRunProviderInstanceId: state.latestRunProviderInstanceId,
+              latestRunContinuationOfRunId: state.latestRunContinuationOfRunId,
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,

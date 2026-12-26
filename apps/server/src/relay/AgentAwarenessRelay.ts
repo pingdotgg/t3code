@@ -490,14 +490,19 @@ function suppressedUsageLimitFailure(
   if (
     thread.pendingRuntimeRequest !== null ||
     thread.latestRunStopRequested === true ||
+    (thread.latestRunProviderInstanceId != null &&
+      thread.latestRunProviderInstanceId !== thread.providerInstanceId) ||
     !hasValidProviderReset ||
     nowMs - providerResetMs > MAX_OVERDUE_ARM_MS
   ) {
     return false;
   }
-  return (
-    settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && providerResetMs > nowMs)
-  );
+  const resumes =
+    settings.autoResumeLimitedThreads ||
+    (recovery?.autoResume === true &&
+      thread.latestRunContinuationOfRunId != null &&
+      recovery.runId === thread.latestRunContinuationOfRunId);
+  return resumes || (settings.snoozeLimitedThreads && providerResetMs > nowMs);
 }
 
 function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number): boolean {
@@ -510,13 +515,9 @@ function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number)
 export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   readonly environmentId: EnvironmentId;
   readonly startedAt: number;
-  readonly nowMs?: number;
-  readonly settings?: LimitRecoverySettings;
   readonly projects: ReadonlyArray<Pick<Project, "id" | "title">>;
   readonly threads: ReadonlyArray<AgentAwarenessThread>;
 }): ReadonlyArray<ThreadId> {
-  const nowMs = input.nowMs ?? input.startedAt;
-  const settings = input.settings ?? NO_LIMIT_RECOVERY_SETTINGS;
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
   return input.threads
     .filter((thread) => {
@@ -531,12 +532,14 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
         project,
         thread,
       });
-      if (state === null || suppressedTerminalState(thread, state, nowMs, settings)) {
-        return false;
-      }
-      return state.phase !== "completed" && state.phase !== "failed"
-        ? true
-        : terminalWorkSinceStart(thread, input.startedAt);
+      // Keep suppressed terminal runs eligible for catch-up so re-enabling publishing still clears
+      // any live card via a tombstone in resolveAgentAwarenessRelayPublishSnapshot.
+      return (
+        state !== null &&
+        (state.phase !== "completed" && state.phase !== "failed"
+          ? true
+          : terminalWorkSinceStart(thread, input.startedAt))
+      );
     })
     .map((thread) => thread.id);
 }
@@ -1208,14 +1211,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const activitySnapshot = yield* threads.getAgentAwarenessSnapshot(undefined, {
       completedAfter: DateTime.formatIso(DateTime.makeUnsafe(startedAt)),
     });
-    const nowMs = (yield* DateTime.now).epochMilliseconds;
-    const limitRecoverySettings = yield* readLimitRecoverySettings;
     const activeThreadIds = new Set([
       ...resolveAgentAwarenessRelayActiveThreadIds({
         environmentId,
         startedAt,
-        nowMs,
-        settings: limitRecoverySettings,
         projects: projectSnapshot.projects,
         threads: activitySnapshot.threads,
       }),
