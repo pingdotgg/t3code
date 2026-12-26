@@ -65,6 +65,7 @@ import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
 } from "../vcs/removeEmptyDirectory.ts";
+import { keepWorktreeLocked, releaseKeptLock } from "../vcs/worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
@@ -286,7 +287,10 @@ export class TaskFolders extends Context.Service<
       /** The thread's branch, for a project that lays its folder out with its own command. */
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
-    }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
+    }) => Effect.Effect<
+      void,
+      TaskFolderError | TaskFolderCheckoutBlockedError | TaskFolderWorktreeUnlinkedError | E
+    >;
     /** The project's layout commands as its `t3.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
@@ -308,6 +312,21 @@ export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolde
   override get message(): string {
     const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
     return `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
+  }
+}
+
+/** Git no longer lists the thread's worktree, as after a `git worktree prune` that could not see it. */
+export class TaskFolderWorktreeUnlinkedError extends Schema.TaggedError<TaskFolderWorktreeUnlinkedError>()(
+  "TaskFolderWorktreeUnlinkedError",
+  {
+    worktreePath: Schema.String,
+    /** The folder as the user knows it: relative to the thread's folder, empty for that folder itself. */
+    folder: Schema.String,
+  },
+) {
+  override get message(): string {
+    const folder = this.folder === "" ? "the thread's folder" : `the ${this.folder} folder`;
+    return `The link between ${folder} and its repository is broken: Git no longer lists it as that repository's worktree. Its files were left as they are. Move it away to get a new worktree, then copy your changes over.`;
   }
 }
 
@@ -700,6 +719,24 @@ const make = Effect.gen(function* () {
       ? resolved
       : null;
   });
+  /** Whether the checkout's `.git` file names a registration of its repository, live or not. */
+  const namesRegistration = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
+    const resolved = yield* gitDirPointer(checkout.worktreePath);
+    if (resolved === null) return false;
+    // A pruned registration is gone, and `worktrees` with the last one: only its parent resolves.
+    const registrations = path.dirname(resolved);
+    return (
+      path.basename(registrations) === "worktrees" &&
+      (yield* comparable(path.dirname(registrations))) ===
+        (yield* comparable(yield* commonGitDir(checkout.repositoryPath)))
+    );
+  });
+  const keepLocked = (gitDir: string) =>
+    keepWorktreeLocked(gitDir).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.ignoreCause({ log: true }),
+    );
   const unadoptable = Effect.fnUntraced(function* (checkout: TaskFolderCheckout, branch: string) {
     const resolved = yield* linkedGitDir(checkout);
     if (resolved === null)
@@ -708,7 +745,10 @@ const make = Effect.gen(function* () {
     const head = yield* git
       .currentBranch(checkout.worktreePath)
       .pipe(Effect.orElseSucceed(() => null));
-    return head === branch ? null : `${checkout.worktreePath} is not on the branch ${branch}`;
+    if (head !== branch) return `${checkout.worktreePath} is not on the branch ${branch}`;
+    // The command ran `git worktree add` itself, so nothing has locked this one yet.
+    yield* keepLocked(resolved);
+    return null;
   });
 
   const mapped = (taskFolder: Pick<TaskFolder, "root" | "anchor">, source: string) =>
@@ -1064,6 +1104,19 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const releaseLock = (checkout: TaskFolderCheckout) =>
+    linkedGitDir(checkout).pipe(
+      Effect.flatMap((gitDir) =>
+        gitDir === null
+          ? Effect.void
+          : releaseKeptLock(gitDir).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ),
+      ),
+      Effect.ignoreCause({ log: true }),
+    );
+
   // A launch can retry an incomplete rollback. It must respect the same teardown and branch
   // ownership decisions until the folder is forgotten.
   const failedCreations = new Map<
@@ -1121,7 +1174,12 @@ const make = Effect.gen(function* () {
           taskFolder.repositories.map((repository) => repository.repositoryPath),
           // The wait for a turn can be long: a checkout that gained work during it is looked at
           // again, and the command stays unrun when one is now kept.
-          Effect.map(allGo, (go) => (go ? () => {} : null)),
+          // The command removes its worktrees with Git, which refuses the ones T3 keeps locked.
+          Effect.flatMap(allGo, (go) =>
+            go
+              ? Effect.forEach(checkouts, releaseLock, { discard: true }).pipe(Effect.as(() => {}))
+              : Effect.succeed(null),
+          ),
         ).pipe(Effect.ignoreCause({ log: true }));
       }
     }
@@ -2163,16 +2221,22 @@ const make = Effect.gen(function* () {
         repositories.map((repository) => repository.repositoryPath),
       ).pipe(Effect.ignoreCause({ log: true }));
     }
+    const rebuilt = layout !== null && !("refusal" in layout);
     const recreateMissing = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (yield* isRepository(checkout.worktreePath)) {
-        // Another checkout in its place is not the thread's: resuming there would work on it.
-        if ((yield* linkedGitDir(checkout)) !== null) return;
-        return yield* new TaskFolderCheckoutBlockedError({
+        const gitDir = yield* linkedGitDir(checkout);
+        // The layout command ran `git worktree add` itself for the ones it rebuilt.
+        if (gitDir !== null) return rebuilt ? yield* keepLocked(gitDir) : undefined;
+        const blocked = {
           worktreePath: checkout.worktreePath,
           folder: isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)
             ? path.relative(taskFolder.projectPath, checkout.worktreePath)
             : checkout.worktreePath,
-        });
+        };
+        // Resuming in either would work on another checkout, or on none.
+        return yield* (yield* namesRegistration(checkout))
+          ? new TaskFolderWorktreeUnlinkedError(blocked)
+          : new TaskFolderCheckoutBlockedError(blocked);
       }
       // A parent it cannot make fails `recreate` too, which reports the checkout it was for.
       yield* fileSystem

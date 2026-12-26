@@ -8940,7 +8940,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           baseRefName: initialBranch,
         });
 
-        assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked");
+        assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), "t3-create-");
         assert.equal(
           yield* fs.readFileString(path.join(worktreePath, "checkout-workers")),
           `${expectedDefault}\n`,
@@ -9565,7 +9565,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
         assert.equal(yield* fileSystem.exists(created.worktree.path), true);
 
-        yield* git(cwd, ["worktree", "remove", "--force", created.worktree.path]);
+        yield* git(cwd, ["worktree", "remove", "--force", "--force", created.worktree.path]);
         yield* git(cwd, ["branch", "-D", "feature/custom-dir"]);
         yield* fileSystem.makeDirectory(created.worktree.path);
         const leftover = pathService.join(created.worktree.path, "notes.txt");
@@ -9753,7 +9753,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           newRefName: "feature/from-previous",
         });
         yield* assertSparse(fromPrevious, "feature/from-previous");
-        assert.notInclude(yield* git(repo, ["worktree", "list", "--porcelain"]), "locked");
+        assert.notInclude(yield* git(repo, ["worktree", "list", "--porcelain"]), "t3-create-");
 
         // Only the sparse checkout runs the hook, so its failure removes the locked registration.
         yield* writeTextFile(repo, ".git/hooks/post-checkout", "#!/bin/sh\nexit 1\n");

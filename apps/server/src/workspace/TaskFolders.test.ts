@@ -763,6 +763,7 @@ it.live("leaves a project's layout commands out for a request that may not run t
       assert.equal(yield* fileSystem.readFileString(ran), "create\n");
       // A missing checkout comes back plain, and the folder goes without the project's teardown.
       yield* fileSystem.remove(path.join(taskFolder.root, "api"), { recursive: true });
+      yield* run(api, "worktree", "unlock", path.join(taskFolder.root, "api"));
       yield* run(api, "worktree", "prune");
       yield* taskFolders.restore({
         taskFolder,
@@ -880,9 +881,17 @@ it.live.each([{ linked: false }])(
         const prepared = path.join(taskFolder.projectPath, "prepared");
         assert.isTrue(yield* fileSystem.exists(prepared));
 
+        // The command ran Git itself; a prune that cannot see the folder still leaves it listed.
+        const hidden = path.join(tmp, "hidden");
+        yield* fileSystem.rename(taskFolder.projectPath, hidden);
+        yield* run(mono, "worktree", "prune");
+        yield* fileSystem.rename(hidden, taskFolder.projectPath);
+        assert.equal(yield* worktreeCount(mono), 2);
+
         // A folder that went missing is rebuilt by the same command, not as a bare checkout.
         const taskFolders = yield* TaskFolders.TaskFolders;
         yield* fileSystem.remove(taskFolder.root, { recursive: true });
+        yield* run(mono, "worktree", "unlock", taskFolder.projectPath);
         yield* run(mono, "worktree", "prune");
         yield* taskFolders.restore({
           taskFolder,
@@ -1550,6 +1559,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       // restored over, nor resumed in.
       const webWorktree = path.join(root, "web");
       const moved = path.join(tmp, "web-moved");
+      yield* run(web, "worktree", "unlock", webWorktree);
       yield* run(web, "worktree", "move", webWorktree, moved);
       yield* fileSystem.copy(moved, webWorktree);
       const refused = yield* taskFolders
@@ -1562,18 +1572,28 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
         .pipe(Effect.flip);
       assert.equal(
         refused.message,
-        "The web folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
+        "The link between the web folder and its repository is broken: Git no longer lists it as that repository's worktree. Its files were left as they are. Move it away to get a new worktree, then copy your changes over.",
       );
     }),
   ),
 );
 
 it.live.each([
-  { registration: "is pruned", reused: false },
-  { registration: "is pruned and its name goes to another worktree", reused: true },
+  { registration: "is pruned", reused: false, unlocked: false },
+  {
+    registration: "is pruned and its name goes to another worktree",
+    reused: true,
+    unlocked: false,
+  },
+  { registration: "was unlocked and is pruned", reused: false, unlocked: true },
+  {
+    registration: "was unlocked, is pruned and its name goes to another worktree",
+    reused: true,
+    unlocked: true,
+  },
 ])(
   "does not call a thread's own worktree a separate checkout when it $registration",
-  ({ reused }) =>
+  ({ reused, unlocked }) =>
     withState((state) =>
       Effect.gen(function* () {
         const { fileSystem, path, tmp, run, repository } = yield* fixture;
@@ -1589,6 +1609,7 @@ it.live.each([
 
         // Git prunes a worktree it cannot see, as from a sandbox that hides the other threads'.
         const hidden = path.join(tmp, "hidden");
+        if (unlocked) yield* run(web, "worktree", "unlock", worktree);
         yield* fileSystem.rename(worktree, hidden);
         yield* run(web, "worktree", "prune");
         yield* fileSystem.rename(hidden, worktree);
@@ -1607,6 +1628,9 @@ it.live.each([
             Effect.catch((error) => Effect.succeed(error.message)),
           );
         assert.notInclude(message, "separate checkout");
+        // The lock keeps the registration; without it the loss is named and nothing is replaced.
+        if (unlocked) assert.include(message, "The link between the web folder and its repository");
+        else assert.equal(message, "");
         assert.equal(yield* fileSystem.readFileString(draft), "uncommitted\n");
       }),
     ),
@@ -1754,6 +1778,7 @@ it.live("removes and restores a thread folder without layout commands nobody app
 
       // A missing checkout comes back plain.
       yield* fileSystem.remove(kept!.worktree.path, { recursive: true });
+      yield* run(project, "worktree", "unlock", kept!.worktree.path);
       yield* run(project, "worktree", "prune");
       yield* taskFolders.restore({
         taskFolder: keptFolder,

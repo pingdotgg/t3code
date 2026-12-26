@@ -83,7 +83,9 @@ test(
         return projection.worktreePath;
       }).pipe(Effect.scoped),
     );
-    await runPromise(run("git", ["worktree", "remove", worktreePath], { cwd: project }));
+    await runPromise(
+      run("git", ["worktree", "remove", "--force", "--force", worktreePath], { cwd: project }),
+    );
 
     await t3.open(thread);
     const exists = (file: string) =>

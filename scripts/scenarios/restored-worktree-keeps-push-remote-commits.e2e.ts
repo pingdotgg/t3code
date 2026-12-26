@@ -108,7 +108,7 @@ test(
     if ((await git(project, "rev-parse", `refs/remotes/publish/${branch}`)) !== publishedTip) {
       throw new Error("The thread tip was not published to the configured push remote");
     }
-    await git(project, "worktree", "remove", worktreePath);
+    await git(project, "worktree", "remove", "--force", "--force", worktreePath);
     await git(project, "branch", "-D", branch);
 
     await t3.open(thread);

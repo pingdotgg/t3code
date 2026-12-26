@@ -79,6 +79,8 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
 import {
+  keepCheckoutLocked,
+  KEPT_LOCK_REASON,
   linkedAdminDir,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
@@ -10950,6 +10952,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     input: VcsCreateWorktreeInput,
     options: GitVcsDriver.CreateWorktreeOptions | undefined,
     resolveCommonDir: ReturnType<typeof readGitCommonDir>,
+    // Git refuses to move a locked worktree, and one made ahead is moved to its thread's folder.
+    keepLocked = true,
   ) {
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.refName);
     yield* refuseOptionLikeRefName("GitVcsDriver.createWorktree", input.cwd, input.newRefName);
@@ -11256,15 +11260,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               )
             : Effect.void,
         ),
-        Effect.onExit(() =>
-          lockReason
+        Effect.onExit((exit) => {
+          const release = lockReason
             ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, false).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("could not unlock a created worktree", { cause }),
                 ),
               )
-            : Effect.void,
-        ),
+            : Effect.void;
+          // The lock that covered the creation becomes the one a finished worktree keeps.
+          return keepLocked && Exit.isSuccess(exit)
+            ? keepCheckoutLocked(exit.value.worktreePath, lockReason).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.orElseSucceed(() => false),
+                Effect.flatMap((kept) => (kept ? Effect.void : release)),
+              )
+            : release;
+        }),
       ),
     );
 
@@ -11409,7 +11422,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const detached = { cwd, refName: commitSha, path: folder };
       // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
       const ahead = { ...options, submodules: "none" } as const;
-      yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
+      yield* createWorktree(detached, ahead, readGitCommonDir(cwd), false).pipe(
         Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
         Effect.andThen(
           Effect.gen(function* () {
@@ -12102,13 +12115,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   )(function* (input) {
     // `git worktree prune` would also forget worktrees on a drive that is away. The invalid value
     // fails the status check Git makes only when the folder exists, so Git never deletes one.
-    const forget = (target: string) =>
+    const remove = (target: string) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.pruneWorktrees",
         input.cwd,
         ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
+    // Git refuses a locked worktree before it looks for the folder. A checkout that is gone no
+    // longer needs the lock T3 kept on it.
+    const forget = Effect.fnUntraced(function* (target: string) {
+      const refused = yield* remove(target);
+      if (
+        !refused.stderr.includes(KEPT_LOCK_REASON) ||
+        (yield* fileSystem.exists(path.join(target, ".git")).pipe(Effect.orElseSucceed(() => true)))
+      )
+        return refused;
+      yield* executeGit(
+        "GitVcsDriver.pruneWorktrees",
+        input.cwd,
+        ["worktree", "unlock", "--", target],
+        { timeoutMs: 15_000, allowNonZeroExit: true },
+      );
+      return yield* remove(target);
+    });
     const target = path.resolve(input.cwd, input.path);
     const reason = `t3-forget ${target}`;
     const { stderr } = yield* forget(target);

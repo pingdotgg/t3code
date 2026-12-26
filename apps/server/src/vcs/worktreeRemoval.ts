@@ -19,6 +19,9 @@ const STDERR_TAIL_CHARS = 2000;
 const encodeFolders = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const CREATION_LOCK_REASON =
   /^t3-create-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// T3's worktrees stay locked: `git worktree prune` drops an unlocked worktree whose folder it
+// cannot see, as from a sandbox that hides the other threads' folders. T3's own removal clears it.
+export const KEPT_LOCK_REASON = "in use by a T3 Code thread";
 // Kept in the worktree's Git admin folder while its files move out, naming where they go. It
 // outlasts a killed server and leaves with the worktree.
 export const REMOVAL_MARK = "t3-removing";
@@ -75,6 +78,52 @@ export const linkedAdminDir = Effect.fn("WorktreeRemoval.linkedAdminDir")(functi
     ),
     Effect.catch(() => annexedAdminDir(worktreePath)),
   );
+});
+
+/**
+ * Locks a worktree against `git worktree prune`. A lock someone else placed stays as it is;
+ * `replacing` names the reason of the lock that covered the worktree's creation.
+ */
+export const keepWorktreeLocked = Effect.fn("WorktreeRemoval.keepWorktreeLocked")(function* (
+  adminDir: string,
+  replacing?: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const lockFile = path.join(adminDir, "locked");
+  const mine =
+    replacing !== undefined &&
+    (yield* fileSystem.readFileString(lockFile).pipe(
+      Effect.map((reason) => reason.trim() === replacing),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+    ));
+  yield* fileSystem
+    .writeFileString(lockFile, `${KEPT_LOCK_REASON}\n`, { flag: mine ? "w" : "wx" })
+    .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
+});
+
+/** `keepWorktreeLocked` for a checkout. False when it is not a linked worktree. */
+export const keepCheckoutLocked = Effect.fn("WorktreeRemoval.keepCheckoutLocked")(function* (
+  worktreePath: string,
+  replacing?: string,
+) {
+  const adminDir = yield* linkedAdminDir(worktreePath);
+  if (Option.isNone(adminDir)) return false;
+  yield* keepWorktreeLocked(adminDir.value, replacing);
+  return true;
+});
+
+/** Removes the lock T3 keeps on its worktrees, and no other. */
+export const releaseKeptLock = Effect.fn("WorktreeRemoval.releaseKeptLock")(function* (
+  adminDir: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const lockFile = path.join(adminDir, "locked");
+  const reason = yield* fileSystem
+    .readFileString(lockFile)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+  if (reason?.trim() === KEPT_LOCK_REASON) yield* fileSystem.remove(lockFile, { force: true });
 });
 
 /** Whether everything in `from` is now in `to`. What `to` already has is newer, so it stays. */
@@ -355,11 +404,13 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
     ),
   );
-  if (locked) {
-    const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
-      Option.map((text) => text.trim()),
-      Option.getOrElse(() => ""),
-    );
+  const reason = locked
+    ? (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
+        Option.map((text) => text.trim()),
+        Option.getOrElse(() => ""),
+      )
+    : "";
+  if (locked && reason !== KEPT_LOCK_REASON) {
     // Storage cleanup reports only the first line. The reason alone cannot prove the lock is stale.
     if (CREATION_LOCK_REASON.test(reason)) {
       return yield* refuse(
@@ -425,6 +476,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
   if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
+  if (locked)
+    yield* fileSystem.remove(lockFile, { force: true }).pipe(Effect.mapError(failedToDelete));
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.

@@ -73,6 +73,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
+  KEPT_LOCK_REASON,
   linkedAdminDir,
   REMOVAL_MARK,
   removeLinkedWorktree,
@@ -1642,6 +1643,12 @@ const make = Effect.gen(function* () {
     });
     return gitDir.stdout.trim();
   });
+  // The lock T3 keeps on its own worktrees only guards them against `git worktree prune`.
+  const foreignLock = (adminDir: string) =>
+    fs.readFileString(path.join(adminDir, "locked")).pipe(
+      Effect.map((reason) => reason.trim() !== KEPT_LOCK_REASON),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+    );
   const noteLeftover = Effect.fn("StorageCleanup.noteLeftover")(
     function* (adminDir: string, entry: StorageCleanupReportEntry) {
       if (entry.path === null || path.basename(path.dirname(adminDir)) !== "worktrees") return;
@@ -2321,7 +2328,7 @@ const make = Effect.gen(function* () {
             return (
               (yield* worktreePathReason(checkoutPath)) !== null ||
               // A lock asks Git to leave the worktree alone, and removal honors it.
-              (yield* fs.exists(path.join(yield* worktreeAdminDir(checkoutPath), "locked"))) ||
+              (yield* foreignLock(yield* worktreeAdminDir(checkoutPath))) ||
               (yield* blockedSinceCheck(fresh)) !== null ||
               (yield* settingsChangedSinceCheck)
             );

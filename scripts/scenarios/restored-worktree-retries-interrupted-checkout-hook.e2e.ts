@@ -82,7 +82,7 @@ test(
     if (!(await runPromise(fs.exists(`${worktreePath}/dep/contents.txt`)))) {
       throw new Error("The demo submodule could not be initialized");
     }
-    await git(project, "worktree", "remove", "--force", worktreePath);
+    await git(project, "worktree", "remove", "--force", "--force", worktreePath);
     const realGit = (await runPromise(run("sh", ["-c", "command -v git"]))).stdout.trim();
     const connected = Promise.withResolvers<void>();
     const disconnected = Promise.withResolvers<void>();

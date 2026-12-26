@@ -263,7 +263,8 @@ it.effect(
           });
         }
         if (scenario !== "retained" && scenario !== "leftover") {
-          yield* git(workspaceRoot, ["worktree", "prune"]);
+          // Forced twice: a restored worktree is locked, which a prune would leave registered.
+          yield* git(workspaceRoot, ["worktree", "remove", "--force", "--force", worktreePath]);
           yield* git(workspaceRoot, ["branch", "-D", "feature/restore"]);
         }
         yield* restore.restore(thread);

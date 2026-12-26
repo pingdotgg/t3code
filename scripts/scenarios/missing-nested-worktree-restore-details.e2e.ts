@@ -86,7 +86,7 @@ test(
     );
     const separator = worktreePath.includes("\\") ? "\\" : "/";
     const missingCheckout = `${worktreePath}${separator}${repositoryName}`;
-    await git("worktree", "remove", missingCheckout);
+    await git("worktree", "remove", "--force", "--force", missingCheckout);
     await git("switch", branch);
 
     await t3.open(thread);

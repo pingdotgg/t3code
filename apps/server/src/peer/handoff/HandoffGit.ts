@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 
 import { branchNameFromHeadRef } from "../../vcs/gitRefs.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { keepCheckoutLocked } from "../../vcs/worktreeRemoval.ts";
 
 /** A bundle larger than one upload can carry is refused; push the branch first. */
 export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
@@ -2331,9 +2332,12 @@ const make = Effect.gen(function* () {
           }
           // Registered first: a failing checkout leaves the worktree behind.
           undo.push(
-            git(repoRoot, [...NO_HOOKS_ARGS, "worktree", "remove", "--force", input.worktreePath], {
-              env: noHooksEnv,
-            }).pipe(Effect.ignore),
+            git(
+              repoRoot,
+              // Twice, as Git asks for a locked worktree: the finished one is locked below.
+              [...NO_HOOKS_ARGS, "worktree", "remove", "--force", "--force", input.worktreePath],
+              { env: noHooksEnv },
+            ).pipe(Effect.ignore),
           );
           // Create without checking out first so worktree-scoped includeIf hooks are read before
           // any checkout runs inside the new worktree.
@@ -2433,6 +2437,11 @@ const make = Effect.gen(function* () {
         git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", ref], {
           env: noHooksEnv,
         }).pipe(Effect.ignore),
+      );
+      yield* keepCheckoutLocked(input.worktreePath).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.ignoreCause({ log: true }),
       );
       return { branch, undo: repoLocks.withLock(resolvedCommonDir, rollback) };
       // An interrupted apply is taken back like a failed one.
