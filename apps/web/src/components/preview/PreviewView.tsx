@@ -21,10 +21,7 @@ import {
   PREVIEW_ZOOM_LEVELS,
   type PreviewAdjustInput,
 } from "@t3tools/contracts/preview";
-import {
-  previewStreamDownloadUrl,
-  type PreviewStreamControl,
-} from "@t3tools/client-runtime/preview/server-browser-stream";
+import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -279,17 +276,15 @@ export function PreviewView({
       setServerToolbarWidth(Math.max(1, Math.round(entry?.contentRect.width ?? 0))),
     );
   }, [serverToolbarShown]);
-  const [serverControl, setServerControl] = useState<{
-    readonly tabId: string | null;
-    readonly controller: PreviewStreamControl["controller"];
-  } | null>(null);
-  const serverController =
-    serverControl?.tabId === runtimeTabId ? (serverControl?.controller ?? null) : null;
-  const serverInputDisabled = isServerTab && serverController !== "you";
-  // An address submitted on a new tab before its browser connected, which can take seconds.
+  const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
+  const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
+  // Recorded only for an empty tab, so joining a loaded page someone else controls renders nothing.
+  const [connectedEmptyTabId, setConnectedEmptyTabId] = useState<string | null>(null);
+  // An address submitted on an empty tab before its browser first connected, which can take seconds.
   const [heldAddress, setHeldAddress] = useState<{
     readonly tabId: string | null;
     readonly url: string;
+    readonly visitedUrl: string;
   } | null>(null);
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);
   // A desktop page that mounted before its tab went headless leaves its stale state here.
@@ -304,7 +299,8 @@ export function PreviewView({
   const refreshDisabled = navStatus._tag === "Idle";
   const isUnreachable = navStatus._tag === "LoadFailed";
   const showEmptyState = navStatus._tag === "Idle";
-  const serverTabConnecting = showEmptyState && serverController === null;
+  const serverTabConnecting =
+    serverInputDisabled && showEmptyState && connectedEmptyTabId !== runtimeTabId;
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
@@ -354,12 +350,14 @@ export function PreviewView({
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
 
-  /** Resolves to the profile of the tab that loaded the URL, or null when nothing opened. */
-  const navigateToResolvedUrl = async (resolvedUrl: string) => {
+  /** Resolves to the profile of the tab that loaded the URL, or null when nothing opened yet. */
+  const navigateToResolvedUrl = async (resolvedUrl: string, visitedUrl: string) => {
     if (isServerTab && serverSurfaceRef.current) {
-      if (serverInputDisabled && !serverTabConnecting) return null;
-      if (serverInputDisabled) setHeldAddress({ tabId: runtimeTabId, url: resolvedUrl });
-      else serverSurfaceRef.current.navigate(resolvedUrl);
+      if (serverTabConnecting) {
+        setHeldAddress({ tabId: runtimeTabId, url: resolvedUrl, visitedUrl });
+      }
+      if (serverInputDisabled) return null;
+      serverSurfaceRef.current.navigate(resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
       return activeProfileId;
     }
@@ -395,7 +393,7 @@ export function PreviewView({
   const handleSubmitUrl = async (next: string) => {
     try {
       const resolved = resolveAddressBarInput(next, resolveSearchUrlTemplate(getClientSettings()));
-      if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
+      if (isHistoryProfile(await navigateToResolvedUrl(resolved, resolved))) {
         recordVisitForThread(threadRef, resolved);
       }
     } catch (error) {
@@ -409,13 +407,26 @@ export function PreviewView({
     }
   };
 
+  const handleServerControl = (controlled: boolean | null) => {
+    setServerControlledTabId(controlled ? runtimeTabId : null);
+    // A dropped connection reports no control; the first one is still being made.
+    if (controlled === null) return;
+    if (showEmptyState) setConnectedEmptyTabId(runtimeTabId);
+    if (heldAddress === null) return;
+    setHeldAddress(null);
+    if (!controlled || !serverTabConnecting || heldAddress.tabId !== runtimeTabId) return;
+    serverSurfaceRef.current?.navigate(heldAddress.url);
+    rememberPreviewUrl(threadRef, heldAddress.url);
+    if (isHistoryProfile(activeProfileId)) recordVisitForThread(threadRef, heldAddress.visitedUrl);
+  };
+
   const handleOpenServerUrl = async (next: string) => {
     try {
       const resolved =
         isServerTab || !previewBridge
           ? normalizePreviewUrl(next)
           : resolveDiscoveredServerUrl(threadRef.environmentId, next);
-      if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
+      if (isHistoryProfile(await navigateToResolvedUrl(resolved, next))) {
         recordVisitForThread(threadRef, next);
       }
     } catch (error) {
@@ -1076,7 +1087,7 @@ export function PreviewView({
         />
       ) : null}
       <PreviewChromeRow
-        url={heldAddress?.tabId === runtimeTabId ? heldAddress.url : url}
+        url={serverTabConnecting && heldAddress?.tabId === runtimeTabId ? heldAddress.url : url}
         loading={loading || serverStreamPending}
         canGoBack={canGoBack && !serverInputDisabled}
         canGoForward={canGoForward && !serverInputDisabled}
@@ -1196,14 +1207,9 @@ export function PreviewView({
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
-                onControl={(control) => {
-                  setServerControl(
-                    control && { tabId: runtimeTabId, controller: control.controller },
-                  );
-                  if (control?.controller !== "you" || heldAddress?.tabId !== runtimeTabId) return;
-                  setHeldAddress(null);
-                  serverSurfaceRef.current?.navigate(heldAddress.url);
-                }}
+                onControl={(control) =>
+                  handleServerControl(control && control.controller === "you")
+                }
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className="absolute inset-0 h-full w-full"
