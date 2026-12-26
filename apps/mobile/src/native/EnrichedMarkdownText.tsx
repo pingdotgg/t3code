@@ -1,4 +1,5 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { protectDisplayMathOperators } from "@t3tools/shared/markdownMath";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
@@ -195,7 +196,9 @@ function codeBlockElement(
     return block.isComplete ? (
       <EnrichedMarkdownText
         // A blank line would end the paragraph, and so the math, early.
-        markdown={`$$\n${block.code.replace(/\n\s*\n/g, "\n").trim()}\n$$`}
+        markdown={protectDisplayMathOperators(
+          `$$\n${block.code.replace(/\n\s*\n/g, "\n").trim()}\n$$`,
+        )}
         markdownStyle={markdownStyle}
         md4cFlags={{ latexMath: true }}
         containerStyle={{ flexShrink: 1, minWidth: 0 }}

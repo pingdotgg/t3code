@@ -5,6 +5,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
 import { literalFileLinkLabel } from "./markdownLinks.ts";
+import { ascendingRangeLookup, type MarkdownRange } from "./markdownRanges.ts";
 
 const mathParser = unified()
   .use(remarkParse)
@@ -84,6 +85,79 @@ export function markdownMathRanges(source: string, tree?: Root) {
   };
   visit(tree ?? parseMarkdownWithMath(source));
   return ranges;
+}
+
+const DISPLAY_OPERATOR = /^[ \t>]*[=-][ \t]*$/m;
+
+function isPlainParagraphOrDisplay(text: string) {
+  if (!text.includes("$$") && !text.includes("\\[")) return !DISPLAY_OPERATOR.test(text);
+  const close = text.startsWith("$$") ? "$$" : text.startsWith("\\[") ? "\\]" : null;
+  if (!close || !text.endsWith(close)) return false;
+  const tex = text.slice(2, -2);
+  if (/\$|\\[[\]\\]|\\$/.test(tex)) return false;
+  return tex
+    .trim()
+    .split("\n")
+    .every((line) => /^[a-zA-Z\\]|^[=-]$/.test(line.trim()));
+}
+
+function joinDisplayOperators(text: string) {
+  // Keep both spaces in \text{a = b} and the offsets of everything after it.
+  return text.replace(
+    /(\r\n?|\n)((?:[ \t]*>)*)([ \t]*[=-])([ \t]*(?:\r\n?|\n)\2[ \t]*)(?=\S)/g,
+    (_, newline: string, quote: string, operator: string, gap: string, offset: number) => {
+      const padding = " ".repeat(gap.length);
+      const previous = text.slice(text.lastIndexOf("\n", offset - 1) + 1, offset);
+      if (!previous.includes("%"))
+        return " ".repeat(newline.length + quote.length) + operator + padding;
+      // End a possible TeX comment, and avoid starting a Markdown list with "- x".
+      return newline + quote + (operator.endsWith("=") ? operator + padding : padding + operator);
+    },
+  );
+}
+
+// Masking a real heading underline can turn the indented code after it into prose.
+function originalCodeBlocks(markdown: string) {
+  const ranges: MarkdownRange[] = [];
+  if (/^[ \t>]*(?: {4}|\t)/m.test(markdown)) {
+    const bom = markdown.startsWith("\uFEFF") ? 1 : 0;
+    const visit = (node: Root | Root["children"][number]) => {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (node.type === "code" && start !== undefined && end !== undefined) {
+        ranges.push([start + bom, end + bom]);
+      } else if ("children" in node) node.children.forEach(visit);
+    };
+    visit(parseMarkdownWithMath(markdown));
+  }
+  return ascendingRangeLookup(ranges);
+}
+
+export function protectDisplayMathOperators(markdown: string): string {
+  const firstDollar = markdown.indexOf("$$");
+  const dollars = firstDollar >= 0 && markdown.includes("$$", firstDollar + 2);
+  if (!dollars && !(markdown.includes("\\[") && markdown.includes("\\]"))) return markdown;
+  if (!DISPLAY_OPERATOR.test(markdown)) return markdown;
+  // Starting remark on a mobile UI thread is expensive. Only skip it if every
+  // operator is in an isolated display and no code, quote or HTML can contain it.
+  const paragraphs = markdown.trimEnd().split(/\n{2,}/);
+  if (!/[`~<>\r]/.test(markdown) && paragraphs.every(isPlainParagraphOrDisplay)) {
+    return joinDisplayOperators(markdown);
+  }
+
+  // A standalone = or - can end a Setext heading before the parser sees the closing
+  // delimiter. Mask just the operator to find closed formulas at their original offsets.
+  const probe = markdown.replace(/^([ \t>]*)[=-](?=[ \t]*[\r\n])/gm, "$1x");
+  const inCode = originalCodeBlocks(markdown);
+  let result = "";
+  let from = 0;
+  for (const { start, end } of markdownMathRanges(probe)) {
+    if (inCode(start)) continue;
+    if (!markdown.startsWith("$$", start) && !markdown.startsWith("\\[", start)) continue;
+    result += markdown.slice(from, start) + joinDisplayOperators(markdown.slice(start, end));
+    from = end;
+  }
+  return result + markdown.slice(from);
 }
 
 /** Messages without these characters skip math parsing entirely. */
