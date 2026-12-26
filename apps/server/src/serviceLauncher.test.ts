@@ -715,6 +715,7 @@ process.exit(0);
         yield* Effect.promise(() => readServiceState(statePath)),
         {
           stateDirOwnerPollMs: 10,
+          desktopRelaunchGraceMs: 10,
           writeLog: (line) => {
             if (line.includes("owns this T3 home")) refused.resolve();
           },
@@ -799,6 +800,7 @@ process.exit(0);
           yield* Effect.promise(() => readServiceState(statePath)),
           {
             stateDirOwnerPollMs: 10,
+            desktopRelaunchGraceMs: 10,
             writeLog: (line) => {
               if (line.includes("owns this T3 home")) refused.resolve();
             },
