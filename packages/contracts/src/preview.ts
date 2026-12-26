@@ -254,6 +254,12 @@ export const PreviewReportProfilesInput = Schema.Struct({
 });
 export type PreviewReportProfilesInput = typeof PreviewReportProfilesInput.Type;
 
+/** The server's profile catalog: every profile a connected client reported, minus the built-ins. */
+export const PreviewBrowserProfiles = Schema.Struct({
+  profiles: Schema.Array(BrowserProfile),
+});
+export type PreviewBrowserProfiles = typeof PreviewBrowserProfiles.Type;
+
 export const PreviewClearProfileInput = Schema.Struct({
   profileId: BrowserProfileId,
 });

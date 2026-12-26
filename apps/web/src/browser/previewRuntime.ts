@@ -27,17 +27,32 @@ const desktopLoadsLoopbackAtom = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`preview:desktop-loads-loopback:${environmentId}`)),
 );
 
+const previewRuntimeAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): PreviewRuntime | undefined => {
+    const config = get(environmentServerConfigsAtom).get(environmentId);
+    if (config?.environment.capabilities.serverBrowser !== true) return undefined;
+    // Without its tunnel, another environment's tabs stream from it, as on the web.
+    if (
+      isPreviewSupportedInRuntime() &&
+      environmentId !== get(primaryEnvironmentIdAtom) &&
+      get(desktopLoadsLoopbackAtom(environmentId))
+    ) {
+      return undefined;
+    }
+    return "server";
+  }).pipe(Atom.withLabel(`preview:runtime:${environmentId}`)),
+);
+
 export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime | undefined {
-  if (!readEnvironmentSupportsServerBrowser(environmentId)) return undefined;
-  // Without its tunnel, another environment's tabs stream from it, as on the web.
-  if (
-    isPreviewSupportedInRuntime() &&
-    environmentId !== appAtomRegistry.get(primaryEnvironmentIdAtom) &&
-    appAtomRegistry.get(desktopLoadsLoopbackAtom(environmentId))
-  ) {
-    return undefined;
-  }
-  return "server";
+  return appAtomRegistry.get(previewRuntimeAtom(environmentId));
+}
+
+const NO_PREVIEW_RUNTIME_ATOM = Atom.make<PreviewRuntime | undefined>(undefined);
+
+export function usePreviewRuntime(environmentId: EnvironmentId | null): PreviewRuntime | undefined {
+  return useAtomValue(
+    environmentId === null ? NO_PREVIEW_RUNTIME_ATOM : previewRuntimeAtom(environmentId),
+  );
 }
 
 export function alternatePreviewRuntime(

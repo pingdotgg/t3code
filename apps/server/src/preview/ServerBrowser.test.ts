@@ -4089,6 +4089,27 @@ const gateSaveCleanup = Effect.gen(function* () {
   };
 });
 
+it.effect("clients receive the profiles other connected clients reported", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const work = { id: "profile-work", name: "Work", kind: "persistent" } as const;
+      const home = { id: "profile-home", name: "Home", kind: "persistent" } as const;
+      const latest = Effect.map(Stream.runHead(browser.profiles), Option.getOrThrow);
+      const clientA = yield* Scope.make();
+      const reportFromA = yield* browser.profileReporter.pipe(
+        Effect.provideService(Scope.Scope, clientA),
+      );
+      const reportFromB = yield* browser.profileReporter;
+      yield* reportFromA({ profiles: [work], defaultProfileId: "default" });
+      yield* reportFromB({ profiles: [home], defaultProfileId: "default" });
+      expect(yield* latest).toEqual({ profiles: [work, home] });
+      yield* Scope.close(clientA, Exit.void);
+      expect(yield* latest).toEqual({ profiles: [home] });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "an agent opens a reported profile after a restart, before any client reports again",
   () =>

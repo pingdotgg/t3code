@@ -590,6 +590,25 @@ export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId
   );
 }
 
+const environmentSupportsBrowserProfileCatalogAtomFamily = Atom.family(
+  (environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(serverEnvironment.configValueAtom(environmentId))?.environment.capabilities
+          .browserProfileCatalog === true,
+    ).pipe(Atom.withLabel(`web-env-supports-browser-profile-catalog:${environmentId}`)),
+);
+
+export function useEnvironmentSupportsBrowserProfileCatalog(
+  environmentId: EnvironmentId | null,
+): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? FALSE_BOOLEAN_ATOM
+      : environmentSupportsBrowserProfileCatalogAtomFamily(environmentId),
+  );
+}
+
 export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentId): boolean {
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
