@@ -75,6 +75,38 @@ it("decodes on half the cores instead of the library's thread per core", async (
   }
 });
 
+it("keeps automatic placement off Qualcomm Adreno GPUs but honors a chosen one", async () => {
+  const adreno = {
+    kind: "vulkan",
+    name: "Vulkan0",
+    deviceId: null,
+    deviceType: "igpu",
+    description: "Qualcomm(R) Adreno(TM) X1-45 GPU",
+  };
+  const discrete = { ...adreno, name: "Vulkan1", deviceType: "gpu", description: "NVIDIA GPU" };
+  const placement = async (devices: readonly object[], acceleration: string) => {
+    const model = await loadNativeSpeechModel(
+      "unused.gguf",
+      new AbortController().signal,
+      `data:text/javascript,${encodeURIComponent(`
+        export const getAvailableBackends = () => ${JSON.stringify(devices)};
+        export const TranscribeModel = { load: async (path, options) => ({
+          backend: options.device?.name ?? options.backend,
+          capabilities: {}, supports: () => false,
+        }) };
+      `)}`,
+      acceleration,
+    );
+    await model.dispose();
+    return model.backend;
+  };
+  expect(await placement([adreno], "auto")).toBe("cpu");
+  expect(await placement([adreno, discrete], "auto")).toBe("auto");
+  expect(await placement([discrete], "auto")).toBe("auto");
+  expect(await placement([], "auto")).toBe("auto");
+  expect(await placement([adreno], `gpu:${JSON.stringify(["vulkan", "Vulkan0"])}`)).toBe("Vulkan0");
+});
+
 it("terminates hung native inference when the service shuts down", async () => {
   const controller = new AbortController();
   const model = await loadNativeSpeechModel(

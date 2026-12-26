@@ -165,9 +165,19 @@ process.on("message", async (message) => {
         : undefined;
       if (message.acceleration.startsWith("gpu:") && !device)
         throw new Error("The selected speech GPU is unavailable.");
+      // Qualcomm's own Vulkan driver loads a model, then decodes for 20 to 80 seconds and returns no
+      // text. Nothing throws, so the CPU retry never runs. A GPU the person chose is still used.
+      const gpus =
+        message.acceleration === "auto"
+          ? (getAvailableBackends?.() ?? []).filter(
+              (item) => item.deviceType === "gpu" || item.deviceType === "igpu",
+            )
+          : [];
+      const unusableGpu =
+        gpus.length > 0 && gpus.every((item) => /Qualcomm.*Adreno/i.test(item.description ?? ""));
       model = await TranscribeModel.load(
         message.path,
-        device ? { device } : { backend: message.acceleration },
+        device ? { device } : { backend: unusableGpu ? "cpu" : message.acceleration },
       );
       threads = { nThreads: message.nThreads };
       // A smaller window finalizes sooner but costs several times the compute, which only a
