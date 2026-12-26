@@ -1,0 +1,94 @@
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { expect as expectElement } from "vite-plus/test";
+
+import { RenderPierreFile } from "./pierreDiff.ts";
+
+const text = Array.from({ length: 2000 }, (_, index) => `const line${index} = ${index};`).join(
+  "\n",
+);
+
+const Host = Html.component({
+  name: "FileScrollHost",
+  props: Schema.Struct({ positionKey: Schema.String, revealLine: Schema.Number }),
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    h.div
+      .class("t3-pierre-diff h-[400px] overflow-auto")
+      .attr("data-scroller", "")
+      .onMount(
+        RenderPierreFile({
+          fileName: "linked.ts",
+          contents: text,
+          theme: "dark",
+          wrap: false,
+          positionKey: h.props.positionKey,
+          revealLine: h.props.revealLine,
+        }),
+      ),
+});
+
+const poll = <A>(read: () => A) => expectElement.poll(read, { timeout: 20_000 });
+const scroller = () => document.querySelector<HTMLElement>("[data-scroller]");
+
+const shown = (props: typeof Host.props.Type) =>
+  Effect.acquireRelease(
+    Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+    (container) => Effect.sync(() => container.remove()),
+  ).pipe(Effect.tap((container) => Layer.build(BrowserHost.mount(Host, props, container))));
+
+// The view sizes rows as they come into view, so it grows as it is scrolled.
+const readTo = (top: number) =>
+  Effect.promise(async () => {
+    await poll(() => {
+      const list = scroller()!;
+      list.scrollTop = Math.min(top, list.scrollTop + 2000);
+      return list.scrollTop;
+    }).toBe(top);
+    // The place is saved as the scroll is reported, which the frame after it has done.
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+
+it.live("a file shown again goes back to where it was read, as apps/web", () =>
+  Effect.gen(function* () {
+    const props = { positionKey: "env:thread:/repo:plain.ts", revealLine: 0 };
+    yield* Effect.scoped(Effect.andThen(shown(props), readTo(4000)));
+    expect(scroller()).toBeNull();
+    yield* Effect.scoped(
+      Effect.andThen(
+        shown(props),
+        Effect.promise(() => poll(() => scroller()?.scrollTop).toBe(4000)),
+      ),
+    );
+  }),
+);
+
+it.live("a file opened from a line link comes back where it was read, as apps/web (#65716)", () =>
+  Effect.gen(function* () {
+    const props = { positionKey: "env:thread:/repo:linked.ts", revealLine: 200 };
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* shown(props);
+        yield* Effect.promise(() => poll(() => scroller()?.scrollTop ?? 0).toBeGreaterThan(1000));
+        // A wheel event is how the user takes the scroll position over from the reveal.
+        scroller()!.dispatchEvent(new WheelEvent("wheel"));
+        yield* readTo(6000);
+      }),
+    );
+    yield* Effect.scoped(
+      Effect.andThen(
+        shown(props),
+        Effect.promise(() => poll(() => scroller()?.scrollTop).toBe(6000)),
+      ),
+    );
+  }),
+);

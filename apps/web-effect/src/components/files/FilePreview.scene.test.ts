@@ -202,6 +202,7 @@ it.effect(
           slots: [{ lineNumber: 2, ids: ["kept"] }],
           drafting: null,
           editable: true,
+          positionKey: JSON.stringify(["local", "thread-files", props.cwd, props.relativePath]),
         }),
       );
     }),
@@ -369,6 +370,7 @@ it.effect("picking the rendered view over a line reveal settles it, as apps/web 
           slots: [],
           drafting: null,
           editable: true,
+          positionKey: JSON.stringify(["local", "", "/home/julius/codething-mvp", "README.md"]),
         }),
       )
       .click(HtmlLocator.role("button", { name: "Show rendered markdown" }))
@@ -413,6 +415,12 @@ it.effect("a draft's large text file signs its download for the workspace, as ap
         theme: "dark",
         wrap: true,
         revealLine: 0,
+        positionKey: JSON.stringify([
+          "local",
+          "draft-thread",
+          "/home/julius/codething-mvp",
+          relativePath,
+        ]),
       }),
     )
       .resolve(CreateFileUrl, FilePreviewMessage.SucceededCreateFileUrl({ url: "/files/lock" }))

@@ -9,9 +9,8 @@ import { I18n } from "../../i18n/I18n.ts";
 import { DesktopCopyFile, DesktopWindow } from "../../lib/desktop.ts";
 import { DraftReviewComments } from "../composer/reviewComments.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
-import { DiffPanelMessage, DiffPanelNoDeps, RefreshDiff } from "./DiffPanel.ts";
+import { DiffPanelMessage, DiffPanelNoDeps, RefreshDiff, TrackDiffTop } from "./DiffPanel.ts";
 import { DiffViewSession, DiffWhitespaceOverride, EMPTY_DIFF_VIEW_SESSION } from "./diffSession.ts";
-import { TrackCodeTop } from "../pullRequest/codeViewTop.ts";
 
 const props = (threadId: string, turnCount = 1) =>
   ({
@@ -81,7 +80,13 @@ it.effect(
         revision: "1",
         untrackedFailed: false,
       })
-        .expectMount(TrackCodeTop({ restore: null }))
+        .expectMount(
+          TrackDiffTop({
+            restore: null,
+            panelKey: "build-box:thread-only-tests",
+            scope: "branch",
+          }),
+        )
         .expect(collapse)
         .toExist()
         .expect(tree)

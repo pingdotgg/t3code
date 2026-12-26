@@ -92,122 +92,146 @@ const lineRow = (item: HTMLElement, { lineNumber, side }: CodeTopLine) => {
  * its saved line right under the header, or its offset when the line is not drawn. While a
  * restore waits, the list's own scrolling is not reported; the user's input ends the wait.
  */
+export const trackCodeTop = (
+  node: HTMLElement,
+  initial: { readonly restore: CodeTop | null },
+  changes: Stream.Stream<{ readonly restore: CodeTop | null }>,
+  /** A scroll not reported yet as the list unmounts: the message may not land, so save it here. */
+  onLeave?: (top: CodeTop) => void,
+) =>
+  Stream.callback<CodeTop>((queue) =>
+    Effect.gen(function* () {
+      if (typeof window === "undefined") return;
+      let restore = initial.restore;
+      // The model clears its restore only once this reports, so a finished one can still arrive.
+      let given = initial.restore;
+      let settleTimer: ReturnType<typeof setTimeout> | undefined;
+      let frame: number | undefined;
+      let lineFrames = 0;
+      let stillFrames = 0;
+      let reported: CodeTop | null = null;
+      // The place after the last scrolled frame, until a report sends it.
+      let unreported: CodeTop | null = null;
+      let measureFrame: number | undefined;
+      const scroller = () => node.querySelector<HTMLElement>("[data-diff-scroll]");
+
+      const report = () => {
+        const current = scroller();
+        if (restore !== null || current === null) return;
+        unreported = null;
+        const top = measureCodeTop(current);
+        if (top === null || sameCodeTop(top, reported)) return;
+        reported = top;
+        Queue.offerUnsafe(queue, top);
+      };
+      // A list unmounts its rows before this is released, so the place is read as it scrolls.
+      const measureLater = () => {
+        if (measureFrame !== undefined || onLeave === undefined) return;
+        measureFrame = requestAnimationFrame(() => {
+          measureFrame = undefined;
+          const current = scroller();
+          if (restore === null && current !== null) unreported = measureCodeTop(current);
+        });
+      };
+      const settleLater = () => {
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(report, SETTLE_MS);
+      };
+      const finish = () => {
+        restore = null;
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        frame = undefined;
+        settleLater();
+      };
+
+      const place = () => {
+        frame = undefined;
+        const current = scroller();
+        const item = restore === null || current === null ? null : fileItem(current, restore.path);
+        if (restore === null || current === null || item === null) return;
+        const viewportTop = current.getBoundingClientRect().top;
+        const itemTop = item.getBoundingClientRect().top;
+        // The list is still bringing the file up.
+        if (
+          Math.abs(itemTop - viewportTop) > 1 &&
+          lineFrames === 0 &&
+          stillFrames++ < STILL_FRAMES
+        ) {
+          frame = requestAnimationFrame(place);
+          return;
+        }
+        const row = restore.line === null ? null : lineRow(item, restore.line);
+        if (row !== null) {
+          current.scrollTop += row.getBoundingClientRect().top - viewportTop - STICKY_HEADER_HEIGHT;
+          finish();
+          return;
+        }
+        if (restore.line !== null && lineFrames++ < LINE_FRAMES) {
+          frame = requestAnimationFrame(place);
+          return;
+        }
+        current.scrollTop += itemTop - viewportTop + restore.offset;
+        finish();
+      };
+      const resume = () => {
+        if (restore !== null && frame === undefined) frame = requestAnimationFrame(place);
+      };
+
+      const onScroll = () => {
+        stillFrames = 0;
+        if (restore === null) {
+          measureLater();
+          settleLater();
+        } else resume();
+      };
+      const onInput = () => {
+        if (restore !== null) finish();
+      };
+      const inputs = ["wheel", "touchstart", "keydown", "pointerdown"];
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          // Scroll events do not bubble, but they pass the wrapper on their way down.
+          node.addEventListener("scroll", onScroll, { capture: true, passive: true });
+          for (const type of inputs) node.addEventListener(type, onInput, { passive: true });
+          // Files and pages arrive as items; the restored one may only now be in the list.
+          const observer = new MutationObserver(resume);
+          observer.observe(node, { childList: true, subtree: true });
+          resume();
+          return observer;
+        }),
+        (observer) =>
+          Effect.sync(() => {
+            observer.disconnect();
+            node.removeEventListener("scroll", onScroll, { capture: true });
+            for (const type of inputs) node.removeEventListener(type, onInput);
+            clearTimeout(settleTimer);
+            if (frame !== undefined) cancelAnimationFrame(frame);
+            if (measureFrame !== undefined) cancelAnimationFrame(measureFrame);
+            // apps/web's leave(): the place the user left, before the scroll settled.
+            if (unreported !== null && !sameCodeTop(unreported, reported)) onLeave?.(unreported);
+          }),
+      );
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          // A place this reported coming back as the one to restore is where the list already is.
+          const echoed = sameCodeTop(next.restore, reported);
+          if (sameCodeTop(next.restore, given) || echoed) {
+            given = next.restore;
+            return;
+          }
+          given = next.restore;
+          restore = next.restore;
+          lineFrames = 0;
+          stillFrames = 0;
+          if (restore === null) finish();
+          else resume();
+        }),
+      ).pipe(Effect.forkScoped);
+    }),
+  );
+
 export const TrackCodeTop = Mount.makeStream(
   "TrackPullRequestCodeTop",
   { args: { restore: Schema.NullOr(CodeTop) } },
-  (node: HTMLElement, initial, changes) =>
-    Stream.callback<CodeTop>((queue) =>
-      Effect.gen(function* () {
-        if (typeof window === "undefined") return;
-        let restore = initial.restore;
-        // The model clears its restore only once this reports, so a finished one can still arrive.
-        let given = initial.restore;
-        let settleTimer: ReturnType<typeof setTimeout> | undefined;
-        let frame: number | undefined;
-        let lineFrames = 0;
-        let stillFrames = 0;
-        let reported: CodeTop | null = null;
-        const scroller = () => node.querySelector<HTMLElement>("[data-diff-scroll]");
-
-        const report = () => {
-          const current = scroller();
-          if (restore !== null || current === null) return;
-          const top = measureCodeTop(current);
-          if (top === null || sameCodeTop(top, reported)) return;
-          reported = top;
-          Queue.offerUnsafe(queue, top);
-        };
-        const settleLater = () => {
-          clearTimeout(settleTimer);
-          settleTimer = setTimeout(report, SETTLE_MS);
-        };
-        const finish = () => {
-          restore = null;
-          if (frame !== undefined) cancelAnimationFrame(frame);
-          frame = undefined;
-          settleLater();
-        };
-
-        const place = () => {
-          frame = undefined;
-          const current = scroller();
-          const item =
-            restore === null || current === null ? null : fileItem(current, restore.path);
-          if (restore === null || current === null || item === null) return;
-          const viewportTop = current.getBoundingClientRect().top;
-          const itemTop = item.getBoundingClientRect().top;
-          // The list is still bringing the file up.
-          if (
-            Math.abs(itemTop - viewportTop) > 1 &&
-            lineFrames === 0 &&
-            stillFrames++ < STILL_FRAMES
-          ) {
-            frame = requestAnimationFrame(place);
-            return;
-          }
-          const row = restore.line === null ? null : lineRow(item, restore.line);
-          if (row !== null) {
-            current.scrollTop +=
-              row.getBoundingClientRect().top - viewportTop - STICKY_HEADER_HEIGHT;
-            finish();
-            return;
-          }
-          if (restore.line !== null && lineFrames++ < LINE_FRAMES) {
-            frame = requestAnimationFrame(place);
-            return;
-          }
-          current.scrollTop += itemTop - viewportTop + restore.offset;
-          finish();
-        };
-        const resume = () => {
-          if (restore !== null && frame === undefined) frame = requestAnimationFrame(place);
-        };
-
-        const onScroll = () => {
-          stillFrames = 0;
-          if (restore === null) settleLater();
-          else resume();
-        };
-        const onInput = () => {
-          if (restore !== null) finish();
-        };
-        const inputs = ["wheel", "touchstart", "keydown", "pointerdown"];
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            // Scroll events do not bubble, but they pass the wrapper on their way down.
-            node.addEventListener("scroll", onScroll, { capture: true, passive: true });
-            for (const type of inputs) node.addEventListener(type, onInput, { passive: true });
-            // Files and pages arrive as items; the restored one may only now be in the list.
-            const observer = new MutationObserver(resume);
-            observer.observe(node, { childList: true, subtree: true });
-            resume();
-            return observer;
-          }),
-          (observer) =>
-            Effect.sync(() => {
-              observer.disconnect();
-              node.removeEventListener("scroll", onScroll, { capture: true });
-              for (const type of inputs) node.removeEventListener(type, onInput);
-              clearTimeout(settleTimer);
-              if (frame !== undefined) cancelAnimationFrame(frame);
-            }),
-        );
-        yield* Stream.runForEach(changes, (next) =>
-          Effect.sync(() => {
-            // A place this reported coming back as the one to restore is where the list already is.
-            const echoed = sameCodeTop(next.restore, reported);
-            if (sameCodeTop(next.restore, given) || echoed) {
-              given = next.restore;
-              return;
-            }
-            given = next.restore;
-            restore = next.restore;
-            lineFrames = 0;
-            stillFrames = 0;
-            if (restore === null) finish();
-            else resume();
-          }),
-        ).pipe(Effect.forkScoped);
-      }),
-    ),
+  (node: HTMLElement, initial, changes) => trackCodeTop(node, initial, changes),
 );

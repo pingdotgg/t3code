@@ -59,6 +59,7 @@ import {
 } from "./ThreadView.ts";
 import { type FindServer } from "./thread/threadFind.ts";
 import { findForMessageMatch } from "./sidebar/messageFind.ts";
+import { ForgetFileReveal } from "../lib/fileScroll.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -381,6 +382,8 @@ describe("ThreadView", () => {
           );
         const dialog = yield* open("dialog");
         assert.deepStrictEqual(dialog.model.fileDialog, { path: "src/app.ts", line: 3, reveal: 1 });
+        // The link's line is revealed again, even where the file was last read elsewhere.
+        dialog.resolve(ForgetFileReveal, Component.noop);
         assert.isNull(dialog.model.panelRequest);
         // "Open in panel" hands the file over to the side panel and closes the dialog.
         dialog.send(ThreadViewMessage.PressedFileDialogOpenInPanel()).emitted(

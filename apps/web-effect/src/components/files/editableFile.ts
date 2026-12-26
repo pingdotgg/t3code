@@ -24,6 +24,7 @@ import {
 import { fileRows, SourceSelection } from "@t3tools/client-runtime/source-selection";
 import { countLineBreaks } from "./lineBreaks.ts";
 import { markLongLineNotes } from "../../lib/longLineNotes.ts";
+import { keepFileScroll } from "../../lib/fileScroll.ts";
 
 /** Marks the panel's focus target that hands focus to the editor, as apps/web's. */
 export const FILE_CONTENT_FOCUS_ATTRIBUTE = "data-file-content-focus";
@@ -176,6 +177,8 @@ export const RenderEditableFile = Mount.makeStream(
       /** The lines an open draft comments on; the gutter, selection and dismissal rest meanwhile. */
       drafting: Schema.NullOr(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
       editable: Schema.Boolean,
+      /** Names the file per environment and thread, so the view goes back to where it was read. */
+      positionKey: Schema.optionalKey(Schema.String),
       /** Problems to underline, by 1-based line, as apps/web's workflow editor draws them. */
       markers: Schema.optionalKey(
         Schema.Array(Schema.Struct({ line: Schema.Number, message: Schema.String })),
@@ -391,6 +394,7 @@ export const RenderEditableFile = Mount.makeStream(
         const draw = (args: typeof initial) => {
           const previous = current;
           current = args;
+          if (previous.revealLine !== args.revealLine) scroll.revealed(args.revealLine);
           // apps/web's beginComment: a draft takes the selection's place.
           if (previous.drafting === null && args.drafting !== null) {
             editor?.setSelections([]);
@@ -477,6 +481,8 @@ export const RenderEditableFile = Mount.makeStream(
           }
         };
 
+        const scroll = yield* keepFileScroll(scroller, initial.positionKey, initial.revealLine);
+        if (scroll.restored) lastScrollKey = `${initial.revealLine}`;
         const selectionActions = observeSelectionActions({
           element: scroller,
           getActionElement: toolbar,

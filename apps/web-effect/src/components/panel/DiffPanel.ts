@@ -5,7 +5,7 @@ import { compactCount } from "../../lib/diffStats.ts";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
-import { CodeTop, sameCodeTop, TrackCodeTop } from "../pullRequest/codeViewTop.ts";
+import { CodeTop, sameCodeTop, trackCodeTop } from "../pullRequest/codeViewTop.ts";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
@@ -26,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -144,6 +145,7 @@ import {
   type DiffViewSessionState,
   DiffWhitespaceOverride,
   panelViewOf,
+  type PanelView,
 } from "./diffSession.ts";
 import {
   closedTooltip,
@@ -295,11 +297,9 @@ export const DiffPanelModel = Schema.Struct({
   /** The repository the Git scopes read, by its tracked path; null is the thread's folder. */
   gitRepositoryPath: Schema.NullOr(Schema.String),
   gitRepositoryMenuOpen: Schema.Boolean,
-  /** Where each scope was last scrolled, kept for this tab like apps/web's. */
-  anchors: Schema.Record(Schema.String, CodeTop),
   /**
-   * `collapsed` and `anchors` are not taken over yet: the session's (`DiffViewSession`) stand in,
-   * as a component reads shared state only after `init`.
+   * `collapsed` is not taken over yet: the session's (`DiffViewSession`) stands in, as a component
+   * reads shared state only after `init`. Where each scope was scrolled is only the session's.
    */
   viewFromSession: Schema.Boolean,
   /** The tree's selected file: the one last picked there, or asked for by a reveal. */
@@ -715,6 +715,28 @@ const diffLoading = (
   props.cwd.length > 0 &&
   (!settled(mainRead(model, queries)) ||
     (diff !== null && diff.incomplete && !diff.untrackedFailed));
+
+/**
+ * TrackCodeTop on the Diff's file list. A scroll the list unmounts before it reports, as when its
+ * thread is left, goes straight to the session: the panel may be gone.
+ */
+export const TrackDiffTop = Mount.makeStream(
+  "TrackDiffTop",
+  { args: { restore: Schema.NullOr(CodeTop), panelKey: Schema.String, scope: Schema.String } },
+  (node: HTMLElement, initial, changes) =>
+    Stream.unwrap(
+      Effect.map(AtomRegistry.AtomRegistry, (registry) => {
+        let latest = initial;
+        const leave = (top: CodeTop) =>
+          registry.set(DiffViewSession.atom, {
+            panelKey: latest.panelKey,
+            anchor: { scope: latest.scope, top },
+          });
+        const followed = changes.pipe(Stream.tap((next) => Effect.sync(() => (latest = next))));
+        return trackCodeTop(node, initial, followed, leave);
+      }),
+    ),
+);
 
 /** Reports whether the node is within 600px of the viewport, as apps/web's lazy diff loading. */
 const ObserveNear = Mount.makeStream("ObserveNear", { args: {} }, (node: HTMLElement) =>
@@ -1138,22 +1160,31 @@ const persistSelection = (
 const panelViewKey = (props: Pick<DiffPanelProps, "environmentId" | "threadId" | "cwd">) =>
   `${props.environmentId}:${threadKey(props)}`;
 
-/** The model with its folds and anchors, the session's until it took them over. */
-const withView = <M extends Pick<DiffPanelModel, "collapsed" | "anchors" | "viewFromSession">>(
+/** The model with its folds, the session's until it took them over. */
+const withView = <M extends Pick<DiffPanelModel, "collapsed" | "viewFromSession">>(
   model: M,
   reads: { readonly diffView: DiffViewSessionState },
   props: Pick<DiffPanelProps, "environmentId" | "threadId" | "cwd">,
 ): M =>
   model.viewFromSession
-    ? { ...model, ...panelViewOf(reads.diffView, panelViewKey(props)), viewFromSession: false }
+    ? {
+        ...model,
+        collapsed: panelViewOf(reads.diffView, panelViewKey(props)).collapsed,
+        viewFromSession: false,
+      }
     : model;
 
-const persistView = (props: DiffPanelProps, model: Pick<DiffPanelModel, "collapsed" | "anchors">) =>
-  DiffViewSession.set({
-    panelKey: panelViewKey(props),
-    collapsed: model.collapsed,
-    anchors: model.anchors,
-  });
+/**
+ * Where each scope was last scrolled. Only the session holds it: a list that unmounts before its
+ * scroll is reported saves its place there, past this panel's model.
+ */
+const anchorsOf = (
+  reads: { readonly diffView: DiffViewSessionState },
+  props: Pick<DiffPanelProps, "environmentId" | "threadId" | "cwd">,
+) => panelViewOf(reads.diffView, panelViewKey(props)).anchors;
+
+const persistView = (props: DiffPanelProps, model: Pick<DiffPanelModel, "collapsed">) =>
+  DiffViewSession.set({ panelKey: panelViewKey(props), collapsed: model.collapsed });
 
 /** apps/web's default selection: its latest turn falls back to the branch while it has none. */
 const defaultScopeOf = (props: Pick<DiffPanelProps, "turnCount">, scope: DiffDefaultScope) =>
@@ -1254,11 +1285,15 @@ const restoringTopOf = (
 ) =>
   model.jump?.top ??
   (model.viewFromSession && model.jump === null
-    ? (withView(model, reads, props).anchors[model.scope] ?? null)
+    ? (anchorsOf(reads, props)[model.scope] ?? null)
     : null);
 
-const anchorJump = (model: Pick<DiffPanelModel, "anchors" | "jump">, scope: string) => {
-  const top = model.anchors[scope];
+const anchorJump = (
+  anchors: PanelView["anchors"],
+  model: Pick<DiffPanelModel, "jump">,
+  scope: string,
+) => {
+  const top = anchors[scope];
   return top === undefined ? null : { key: top.path, id: (model.jump?.id ?? 0) + 1, top };
 };
 
@@ -1270,7 +1305,7 @@ const anchorJump = (model: Pick<DiffPanelModel, "anchors" | "jump">, scope: stri
  * apps/web's reconcileTurnSelection: once the turns load, a turn kept by its run is shown, or the
  * latest turn when its run is gone.
  */
-const placePendingRun = (model: DiffPanelModel): DiffPanelModel => {
+const placePendingRun = (model: DiffPanelModel, anchors: PanelView["anchors"]): DiffPanelModel => {
   if (model.pendingRun === null || model.turns.length === 0) return model;
   const turn = model.turns.find((entry) => entry.runId === model.pendingRun) ?? model.turns[0]!;
   const scope = `turn:${turn.count}`;
@@ -1279,12 +1314,16 @@ const placePendingRun = (model: DiffPanelModel): DiffPanelModel => {
     scope,
     pendingRun: null,
     patchLimit: INITIAL_PATCH_COUNT,
-    jump: anchorJump(model, scope),
+    jump: anchorJump(anchors, model, scope),
   };
 };
 
 const withTurnOnlyScope = (
-  $: { readonly props: DiffPanelProps; readonly queries: DiffResults },
+  $: {
+    readonly props: DiffPanelProps;
+    readonly queries: DiffResults;
+    readonly reads: { readonly diffView: DiffViewSessionState };
+  },
   model: DiffPanelModel,
 ): DiffPanelModel => {
   if (model.scope.startsWith("turn:") || isToolCallScope(model.scope)) return model;
@@ -1301,7 +1340,7 @@ const withTurnOnlyScope = (
     error: null,
     repository: "",
     patchLimit: INITIAL_PATCH_COUNT,
-    jump: anchorJump(model, scope),
+    jump: anchorJump(anchorsOf($.reads, $.props), model, scope),
   };
 };
 
@@ -1545,7 +1584,6 @@ export const DiffPanelNoDeps = Html.component({
       repositoryMenuOpen: false,
       gitRepositoryPath: selection?.gitRepository ?? null,
       gitRepositoryMenuOpen: false,
-      anchors: {},
       viewFromSession: true,
       treeSelected: null,
       // The session's anchor for the scope scrolls the list once the view reads it.
@@ -1575,7 +1613,8 @@ export const DiffPanelNoDeps = Html.component({
     },
     DismissedCommitMenu: ($) => $.evolve({ commitMenuOpen: false }),
     ObservedTurns: ($, { turns }) => {
-      const placed = placePendingRun(withView({ ...$.model, turns }, $.reads, $.props));
+      const anchors = anchorsOf($.reads, $.props);
+      const placed = placePendingRun(withView({ ...$.model, turns }, $.reads, $.props), anchors);
       const step = $.evolve(withTurnOnlyScope($, placed));
       // apps/web: a turn a revert discarded, with no turns left, goes back to the branch.
       if (turns.length === 0 && (placed.pendingRun !== null || placed.scope.startsWith("turn:"))) {
@@ -1586,7 +1625,7 @@ export const DiffPanelNoDeps = Html.component({
             error: null,
             commentDraft: null,
             patchLimit: INITIAL_PATCH_COUNT,
-            jump: anchorJump(placed, left.scope),
+            jump: anchorJump(anchors, placed, left.scope),
           })
           .run(...persistSelection($.props, { ...placed, ...left }));
       }
@@ -1603,7 +1642,7 @@ export const DiffPanelNoDeps = Html.component({
             commentDraft: null,
             repository: "",
             patchLimit: INITIAL_PATCH_COUNT,
-            jump: anchorJump(withView($.model, $.reads, $.props), `turn:${count}`),
+            jump: anchorJump(anchorsOf($.reads, $.props), $.model, `turn:${count}`),
           }),
     ObservedRepositories: ($) =>
       $.evolve(withTurnOnlyScope($, withView($.model, $.reads, $.props))),
@@ -1678,7 +1717,7 @@ export const DiffPanelNoDeps = Html.component({
         commentDraft: null,
         repository: "",
         patchLimit: INITIAL_PATCH_COUNT,
-        jump: anchorJump(withView($.model, $.reads, $.props), scope),
+        jump: anchorJump(anchorsOf($.reads, $.props), $.model, scope),
       }).run(
         ...persistSelection($.props, { ...$.model, scope, repository: "", treeSelected: null }),
         ...(defaultScope === null ? [] : [SaveDiffDefaultScope.make({ scope: defaultScope })]),
@@ -1781,14 +1820,16 @@ export const DiffPanelNoDeps = Html.component({
       const step = $.evolve({
         jump: $.model.jump === null ? null : jump,
         collapsed: view.collapsed,
-        anchors: view.anchors,
         viewFromSession: false,
       });
-      if (sameCodeTop(view.anchors[view.scope] ?? null, top)) return step;
-      const anchors = { ...view.anchors, [view.scope]: top };
-      return step
-        .evolve({ anchors })
-        .run(persistView($.props, { collapsed: view.collapsed, anchors }));
+      return sameCodeTop(anchorsOf($.reads, $.props)[view.scope] ?? null, top)
+        ? step
+        : step.run(
+            DiffViewSession.set({
+              panelKey: panelViewKey($.props),
+              anchor: { scope: view.scope, top },
+            }),
+          );
     },
     PickedLayout: ($, { layout }) =>
       $.evolve({ diffLayout: layout }).run(SaveDiffLayout.make({ layout })),
@@ -1823,7 +1864,7 @@ export const DiffPanelNoDeps = Html.component({
         ...view.collapsed,
         ...Object.fromEntries(ids.map((id) => [id, !allCollapsed])),
       };
-      return $.evolve({ collapsed, anchors: view.anchors, viewFromSession: false }).run(
+      return $.evolve({ collapsed, viewFromSession: false }).run(
         persistView($.props, { ...view, collapsed }),
       );
     },
@@ -1837,7 +1878,7 @@ export const DiffPanelNoDeps = Html.component({
         !hasPatch(patchesByPath($.queries.patches).get(path)?.status);
       const view = withView($.model, $.reads, $.props);
       const collapsed = { ...view.collapsed, [id]: pending ? false : !isCollapsed(view, id) };
-      return $.evolve({ collapsed, anchors: view.anchors, viewFromSession: false }).run(
+      return $.evolve({ collapsed, viewFromSession: false }).run(
         persistView($.props, { ...view, collapsed }),
       );
     },
@@ -1858,7 +1899,6 @@ export const DiffPanelNoDeps = Html.component({
       const collapsed = { ...view.collapsed, [id]: false };
       return $.evolve({
         collapsed,
-        anchors: view.anchors,
         viewFromSession: false,
         treeSelected: path,
         jump: { key: id, id: ($.model.jump?.id ?? 0) + 1 },
@@ -2090,10 +2130,11 @@ export const DiffPanelNoDeps = Html.component({
   view: (h, saved) => {
     const props = h.props;
     const model = withView(saved, h.reads, props);
+    const anchors = anchorsOf(h.reads, props);
     // The session's anchor for the scope, until the panel keeps its own jump.
     const jump =
       saved.viewFromSession && saved.jump === null
-        ? (anchorJump({ anchors: model.anchors, jump: null }, model.scope) ?? null)
+        ? (anchorJump(anchors, { jump: null }, model.scope) ?? null)
         : saved.jump;
     const wrap = model.wrapOverride ?? model.wordWrap;
     const ignoreWhitespace = ignoreWhitespaceOf(model, h.reads);
@@ -3393,8 +3434,10 @@ export const DiffPanelNoDeps = Html.component({
                     .onMount(
                       // apps/web's useCodeViewScrollRestore: a list drawn again, as when its
                       // thread is shown again, goes back to the scope's place.
-                      TrackCodeTop({
-                        restore: jump?.top ?? model.anchors[model.scope] ?? null,
+                      TrackDiffTop({
+                        restore: jump?.top ?? anchors[model.scope] ?? null,
+                        panelKey: panelViewKey(props),
+                        scope: model.scope,
                       }).pipe(Mount.map((top) => DiffPanelMessage.ScrolledToTop({ top }))),
                     )
                     .children(

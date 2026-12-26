@@ -17,7 +17,7 @@ import {
   RemoveReviewComment,
   threadReviewCommentsKey,
 } from "../composer/reviewComments.ts";
-import { FocusCommentField, DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
+import { FocusCommentField, DiffPanelMessage, DiffPanelNoDeps, TrackDiffTop } from "./DiffPanel.ts";
 import { DiffViewSession, DiffWhitespaceOverride, EMPTY_DIFF_VIEW_SESSION } from "./diffSession.ts";
 import { buildFileReviewComment, type ReviewCommentContext } from "./reviewCommentContext.ts";
 
@@ -85,6 +85,12 @@ const argsOf = (
 
 const slot = (line: number) => Locator.attr("slot", `annotation-additions-${line}`);
 
+const listTop = TrackDiffTop({
+  restore: null,
+  panelKey: "build-box:thread-review",
+  scope: "branch",
+});
+
 it.effect("comments sit under their lines, a gutter press drafts one there, and each deletes", () =>
   Effect.gen(function* () {
     const saved = comment("saved-1", 1, "Rename this");
@@ -98,6 +104,7 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
       .keepPending("context")
       .keepPending("vcsStatus")
       .loaded("gitDiff", preview)
+      .expectMount(listTop)
       // The client's settings arrive with files open; they start collapsed by default.
       .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
 
@@ -149,6 +156,7 @@ it.effect(
         .keepPending("context")
         .keepPending("vcsStatus")
         .loaded("gitDiff", preview)
+        .expectMount(listTop)
         .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
       s.expect(
         Locator.inside(slot(1), Locator.text(RTL_COMMENT_WITH_CODE, { exact: false })),
@@ -178,6 +186,7 @@ it.effect(
         .keepPending("context")
         .keepPending("vcsStatus")
         .loaded("gitDiff", preview)
+        .expectMount(listTop)
         .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
       const draft = comment("draft-1", 3, "");
       s.mounted(RenderCommentableReviewDiff, { _tag: "Began", comment: draft }).mounted(
