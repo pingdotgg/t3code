@@ -6,7 +6,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
-import { useThreadTitleLookup } from "../state/threadTitles";
+import { threadTitleFromLookup, useThreadTitleLookup } from "../state/threadTitles";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -1185,10 +1185,7 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const originRef = origin === null || origin.kind === "workflow" ? null : origin.ref;
   const originTitleLookup = useThreadTitleLookup(originRef, environmentId);
-  const originTitle =
-    originTitleLookup.status === "found" && originTitleLookup.title.length > 0
-      ? originTitleLookup.title
-      : null;
+  const originTitle = threadTitleFromLookup(originTitleLookup);
   // Named beside the thread when it is on another machine.
   const originEnvironmentId =
     delegatedFrom?.environmentId ??

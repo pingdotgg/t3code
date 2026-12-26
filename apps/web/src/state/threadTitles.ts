@@ -9,7 +9,7 @@ import { orchestrationEnvironment } from "./orchestration";
 import { environmentPresentations } from "./presentation";
 import { useEnvironmentQuerySelector } from "./query";
 
-export type ThreadTitleLookup =
+type ThreadTitleLookup =
   | { readonly status: "found"; readonly title: string }
   | { readonly status: "missing" }
   | { readonly status: "unknown" };
@@ -58,6 +58,10 @@ export function useThreadTitleLookup(
   return { status: "unknown" };
 }
 
+export function threadTitleFromLookup(lookup: ThreadTitleLookup): string | null {
+  return lookup.status === "found" && lookup.title.length > 0 ? lookup.title : null;
+}
+
 /**
  * A thread's title, asked of its environment when the shells leave the thread out, as they do for
  * archived, older settled and idle child threads. Null until it is known, and for a thread this
@@ -67,6 +71,5 @@ export function useThreadTitle(
   ref: ScopedThreadRef | null,
   environmentId: EnvironmentId,
 ): string | null {
-  const lookup = useThreadTitleLookup(ref, environmentId);
-  return lookup.status === "found" && lookup.title.length > 0 ? lookup.title : null;
+  return threadTitleFromLookup(useThreadTitleLookup(ref, environmentId));
 }
