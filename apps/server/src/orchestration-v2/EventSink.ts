@@ -758,7 +758,9 @@ const layerBase: Layer.Layer<
       readonly insert: Statement.Statement<{
         readonly sequence: number;
         readonly ordinal?: number;
+        readonly text_prefix_sequence?: number | null;
       }>;
+      readonly onReplyFallback: (() => void) | undefined;
       readonly projections: ReadonlyArray<Statement.Statement<unknown>>;
       readonly payloadLength: number;
     }
@@ -788,11 +790,16 @@ const layerBase: Layer.Layer<
                 statements.push(highWater);
                 return batch(statements).pipe(
                   Effect.map((results) =>
-                    writes.map(({ event }, i) => {
+                    writes.map(({ event, onReplyFallback }, i) => {
                       const row = results[rows[i]!]![0] as
-                        | { sequence: number; ordinal?: number }
+                        | {
+                            sequence: number;
+                            ordinal?: number;
+                            text_prefix_sequence?: number | null;
+                          }
                         | undefined;
                       if (!row) return undefined;
+                      if (row.text_prefix_sequence === null) onReplyFallback?.();
                       const normalized =
                         event.type === "turn-item.updated" && row.ordinal !== undefined
                           ? { ...event, payload: { ...event.payload, ordinal: row.ordinal } }
@@ -907,7 +914,8 @@ const layerBase: Layer.Layer<
           );
           const projections = yield* projectionStore.prepareProgress(
             event,
-            insert.payloadJson,
+            // A compact event cannot stand in for the full current projection.
+            insert.onReplyFallback ? undefined : insert.payloadJson,
             position?.ordinal,
           );
           return yield* coordinator.barrier(
@@ -915,6 +923,7 @@ const layerBase: Layer.Layer<
               event,
               prefix: position?.writes ?? [],
               insert: insert.statement,
+              onReplyFallback: insert.onReplyFallback,
               payloadLength: insert.payloadJson.length,
               projections,
             }),

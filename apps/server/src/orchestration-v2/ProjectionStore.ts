@@ -980,7 +980,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<void, ProjectionStoreV2Error>;
   readonly prepareProgress?: (
     event: OrchestrationV2DomainEvent,
-    payloadJson: string,
+    payloadJson: string | undefined,
     ordinal?: Statement.Fragment,
   ) => Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>, ProjectionStoreV2Error>;
   readonly applyStoredEvents: (
