@@ -696,6 +696,38 @@ it.effect("a read-only client reads threads and is refused every write before it
   );
 });
 
+it.effect("an agent turns a thread's auto-settle off and back on", () => {
+  const commands: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    for (const action of ["disable_auto_settle", "enable_auto_settle"]) {
+      const result = yield* server
+        .callTool({ name: "t3_thread_organize", arguments: { action } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(result.isError).toBe(false);
+    }
+    expect(commands).toMatchObject([
+      { type: "thread.auto-settle.set", threadId, enabled: false },
+      { type: "thread.auto-settle.set", threadId, enabled: true },
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadServer({
+        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+        wrapThreads: (real) => ({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+            }).pipe(Effect.andThen(real.dispatch(command))),
+        }),
+      }),
+    ),
+  );
+});
+
 it.effect("only a full-access client may change a thread's own agent mode", () => {
   const agentThreadId = ThreadId.make("agent-thread");
   const picks: Array<unknown> = [];
