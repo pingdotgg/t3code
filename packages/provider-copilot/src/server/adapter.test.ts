@@ -45,8 +45,7 @@ const open = (options: {
 
 const askToWrite = (session: FakeCopilotSession, file: string, humanOnly = false) => {
   const promptRequest = {
-    kind: "write",
-    toolCallId: "write-1",
+    kind: "write" as const,
     fileName: file,
     intention: "Edit a file",
     diff: "",
@@ -54,7 +53,8 @@ const askToWrite = (session: FakeCopilotSession, file: string, humanOnly = false
   };
   return Promise.resolve(
     session.options.permissions?.onRequest?.(
-      promptRequest as never,
+      // Copilot can supply the call ID only on the original permission request.
+      { ...promptRequest, toolCallId: "write-1" },
       {
         sessionId: session.sessionId,
         requestId: "permission-1",
