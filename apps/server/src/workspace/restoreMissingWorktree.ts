@@ -229,15 +229,17 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     Effect.orElseSucceed(() => null),
   );
   // Worktrees from before T3 locked them, or that a project's own command made, have no lock yet.
-  const lock = (adminDir: string) =>
-    lockWorktree(adminDir).pipe(
+  const lock = (worktreePath: string) =>
+    lockWorktree(worktreePath).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+  // A worktree the user made stays unlocked, so each is looked at once, not on every turn.
+  const lockConsidered = new Set<string>();
   const finishInterrupted = Effect.fn("restoreMissingWorktree.finishInterrupted")(
     function* (checkout: { readonly cwd: string; readonly worktreePath: string }) {
       const interrupted = yield* findInterrupted(checkout.worktreePath);
-      if (interrupted?.locked === false) yield* lock(interrupted.adminDir);
+      if (interrupted?.locked === false) yield* lock(checkout.worktreePath);
       if (interrupted?.removal)
         yield* undoStoppedRemoval(checkout.worktreePath, interrupted.adminDir).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -431,8 +433,10 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
     const interrupted = exists && !leftover ? yield* findInterrupted(worktreePath) : null;
-    if (interrupted?.locked === false && (yield* isManagedWorktreePath(worktreePath)))
-      yield* lock(interrupted.adminDir);
+    if (interrupted?.locked === false && !lockConsidered.has(worktreePath)) {
+      lockConsidered.add(worktreePath);
+      if (yield* isManagedWorktreePath(worktreePath)) yield* lock(worktreePath);
+    }
     if (interrupted?.removal) {
       yield* undoStoppedRemoval(worktreePath, interrupted.adminDir).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

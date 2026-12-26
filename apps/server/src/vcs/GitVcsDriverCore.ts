@@ -11271,10 +11271,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Git does not move a locked worktree, so one made ahead is locked once a thread takes it.
           input.ahead
             ? Effect.void
-            : linkedAdminDir(created.worktreePath).pipe(
-                Effect.flatMap(
-                  Option.match({ onNone: () => Effect.void, onSome: (dir) => lockWorktree(dir) }),
-                ),
+            : lockWorktree(created.worktreePath).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
               ),

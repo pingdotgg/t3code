@@ -94,10 +94,38 @@ const readLockReason = Effect.fnUntraced(function* (adminDir: string) {
   );
 });
 
+/** Whether Git registered `adminDir` for the worktree at `worktreePath`, which may be gone. */
+const isRegisteredFor = Effect.fnUntraced(function* (adminDir: string, worktreePath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const location = (target: string) =>
+    fileSystem.realPath(target).pipe(
+      Effect.catch(() =>
+        fileSystem
+          .realPath(path.dirname(target))
+          .pipe(Effect.map((parent) => path.join(parent, path.basename(target)))),
+      ),
+      Effect.orElseSucceed(() => target),
+      // Git on macOS writes NFC, while the path can arrive as NFD.
+      Effect.map((real) => real.normalize("NFC")),
+    );
+  const gitdir = yield* fileSystem
+    .readFileString(path.join(adminDir, "gitdir"))
+    .pipe(Effect.orElseSucceed(() => ""));
+  return (
+    gitdir !== "" &&
+    (yield* location(path.dirname(path.resolve(adminDir, gitdir.trim())))) ===
+      (yield* location(worktreePath))
+  );
+});
+
 export const lockWorktree = Effect.fn("WorktreeRemoval.lockWorktree")(
-  function* (adminDir: string) {
+  function* (worktreePath: string) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
+    // After a prune, another worktree can own the registration this `.git` file still names.
+    if (adminDir === null || !(yield* isRegisteredFor(adminDir, worktreePath))) return;
     yield* fileSystem
       .writeFileString(path.join(adminDir, "locked"), `${WORKTREE_LOCK_REASON}\n`, { flag: "wx" })
       .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
@@ -105,14 +133,20 @@ export const lockWorktree = Effect.fn("WorktreeRemoval.lockWorktree")(
   Effect.ignore({ log: true }),
 );
 
-/** Lets commands other than T3's own remove the worktree. */
+/** Lets commands other than T3's own remove the worktree, also when its folder is gone. */
 export const unlockWorktree = Effect.fn("WorktreeRemoval.unlockWorktree")(
-  function* (worktreePath: string) {
+  function* (commonDir: string, worktreePath: string) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
-    if (adminDir !== null && (yield* readLockReason(adminDir)) === WORKTREE_LOCK_REASON)
-      yield* fileSystem.remove(path.join(adminDir, "locked"));
+    const registrations = path.join(commonDir, "worktrees");
+    for (const name of yield* fileSystem.readDirectory(registrations)) {
+      const adminDir = path.join(registrations, name);
+      if (
+        (yield* readLockReason(adminDir)) === WORKTREE_LOCK_REASON &&
+        (yield* isRegisteredFor(adminDir, worktreePath))
+      )
+        yield* fileSystem.remove(path.join(adminDir, "locked"));
+    }
   },
   Effect.ignore({ log: true }),
 );

@@ -1166,7 +1166,8 @@ const make = Effect.gen(function* () {
           // again, and the command stays unrun when one is now kept.
           Effect.gen(function* () {
             if (!(yield* allGo)) return null;
-            for (const { worktreePath } of checkouts) yield* unlockWorktree(worktreePath);
+            for (const { repositoryPath, worktreePath } of checkouts)
+              yield* unlockWorktree(yield* commonGitDir(repositoryPath), worktreePath);
             return () => {};
           }).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -2204,6 +2205,19 @@ const make = Effect.gen(function* () {
       yield* fileSystem
         .makeDirectory(taskFolder.root, { recursive: true })
         .pipe(Effect.mapError(restoreFailed));
+      // T3's lock keeps a registration whose checkout is gone, and Git would refuse the command's
+      // `git worktree add` because of it.
+      for (const checkout of [
+        ...(taskFolder.projectIsWorktree
+          ? [{ worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot }]
+          : []),
+        ...repositories,
+      ]) {
+        if (yield* isRepository(checkout.worktreePath)) continue;
+        yield* git
+          .pruneWorktrees({ cwd: checkout.repositoryPath, path: checkout.worktreePath, branch })
+          .pipe(Effect.ignoreCause({ log: true }));
+      }
       yield* runLayoutCommand(
         "create",
         layout.command,

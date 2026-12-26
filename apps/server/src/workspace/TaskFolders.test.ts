@@ -582,36 +582,41 @@ it.live("keeps a checkout that gained work while its folder's remove command wai
   ),
 );
 
-it.live("lets the project's remove command remove a worktree T3 locked", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, run, repository } = yield* fixture;
-      const shop = path.join(tmp, "shop");
-      const api = yield* repository("shop/api");
-      const removed = path.join(tmp, "removed");
-      yield* fileSystem.writeFileString(
-        path.join(shop, "t3.json"),
-        JSON.stringify({
-          worktreeLayout: {
-            create: `mkdir -p "$T3_WORKTREE_PROJECT_PATH" && git -C "$T3_PROJECT_ROOT/api" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/api"`,
-            remove: `git -C "$T3_PROJECT_ROOT/api" worktree remove "$T3_WORKTREE_PROJECT_PATH/api" && touch "${removed}"`,
-          },
-        }),
-      );
-      state.workspaceRoot = shop;
-      state.trackedFolders = tracked(api);
-      yield* approveLayoutCommands;
-      const { taskFolder } = yield* create("feature");
-      yield* lockWorktree(yield* run(path.join(taskFolder.root, "api"), "rev-parse", "--git-dir"));
-      yield* (yield* TaskFolders.TaskFolders).remove({
-        root: taskFolder.root,
-        force: false,
-        forget: true,
-        projectCommands: "permitted",
-      });
-      assert.isTrue(yield* fileSystem.exists(removed));
-    }),
-  ),
+it.live.each([{ missing: false }, { missing: true }])(
+  "lets the project's remove command remove a worktree T3 locked, folder missing=$missing",
+  ({ missing }) =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository } = yield* fixture;
+        const shop = path.join(tmp, "shop");
+        const api = yield* repository("shop/api");
+        const removed = path.join(tmp, "removed");
+        yield* fileSystem.writeFileString(
+          path.join(shop, "t3.json"),
+          JSON.stringify({
+            worktreeLayout: {
+              create: `mkdir -p "$T3_WORKTREE_PROJECT_PATH" && git -C "$T3_PROJECT_ROOT/api" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/api"`,
+              remove: `git -C "$T3_PROJECT_ROOT/api" worktree remove "$T3_WORKTREE_PROJECT_PATH/api" && touch "${removed}"`,
+            },
+          }),
+        );
+        state.workspaceRoot = shop;
+        state.trackedFolders = tracked(api);
+        yield* approveLayoutCommands;
+        const { taskFolder } = yield* create("feature");
+        const checkout = path.join(taskFolder.root, "api");
+        yield* lockWorktree(checkout);
+        assert.include(yield* run(api, "worktree", "list", "--porcelain"), "locked t3-managed");
+        if (missing) yield* fileSystem.remove(checkout, { recursive: true });
+        yield* (yield* TaskFolders.TaskFolders).remove({
+          root: taskFolder.root,
+          force: false,
+          forget: true,
+          projectCommands: "permitted",
+        });
+        assert.isTrue(yield* fileSystem.exists(removed));
+      }),
+    ),
 );
 
 it.live("refuses a forced retry after another thread takes the worktree", () =>
@@ -915,6 +920,8 @@ it.live.each([{ linked: false }])(
 
         // A folder that went missing is rebuilt by the same command, not as a bare checkout.
         const taskFolders = yield* TaskFolders.TaskFolders;
+        // As a turn does.
+        yield* lockWorktree(taskFolder.projectPath);
         yield* fileSystem.remove(taskFolder.root, { recursive: true });
         yield* run(mono, "worktree", "prune");
         yield* taskFolders.restore({

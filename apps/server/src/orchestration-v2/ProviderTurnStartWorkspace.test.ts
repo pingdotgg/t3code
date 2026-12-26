@@ -309,6 +309,19 @@ it.effect("locks a thread's worktree against pruning and forgets it once its fol
     const locked = listed.filter((entry) => entry.includes("locked t3-managed"));
     assert.lengthOf(locked, 1);
     assert.include(locked[0], "branch refs/heads/feature/restore");
+
+    // Pruned while unlocked, its registration goes to someone else's worktree of the same name.
+    const hidden = path.join(baseDir, "hidden");
+    const other = path.join(baseDir, "other", path.basename(worktreePath));
+    yield* git(workspaceRoot, ["worktree", "unlock", worktreePath]);
+    yield* fs.rename(worktreePath, hidden);
+    yield* git(workspaceRoot, ["worktree", "prune"]);
+    yield* fs.rename(hidden, worktreePath);
+    yield* git(workspaceRoot, ["worktree", "add", "-b", "other", other]);
+    assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "other");
+    const restarted = yield* WorktreeRestore.makeRestoreMissingWorktree(() => Effect.void);
+    yield* restarted(thread);
+    assert.notInclude(yield* git(workspaceRoot, ["worktree", "list", "--porcelain"]), "locked");
     yield* fs.remove(worktreePath, { recursive: true });
     yield* restore.restore(thread);
     assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "feature/restore");
