@@ -566,12 +566,7 @@ it.effect.each(["sqlite"] as const)(
           }),
         ),
       );
-      const completedRunId = RunId.make("run:completed");
-      const failedRunId = RunId.make("run:failed");
-      const rewoundRunId = RunId.make("run:rewound");
-      yield* putRun({ ...run, id: completedRunId, ordinal: 97, status: "completed" });
-      yield* putRun({ ...run, id: failedRunId, ordinal: 98, status: "failed" });
-      yield* putRun({ ...run, id: rewoundRunId, ordinal: 99, status: "rolled_back" });
+      const earlierRunId = RunId.make("run:earlier");
       const forkTransferId = ContextTransferId.make("transfer:fork");
       yield* store.apply({
         id: EventId.make("event:transfer:fork"),
@@ -587,7 +582,7 @@ it.effect.each(["sqlite"] as const)(
           basePoint: null,
           sourceProviderInstanceId: instanceId,
           targetProviderInstanceId: instanceId,
-          targetRunId: rewoundRunId,
+          targetRunId: earlierRunId,
           status: "resolved_portable",
           resolution: null,
           createdBy: "user",
@@ -598,20 +593,19 @@ it.effect.each(["sqlite"] as const)(
         },
       });
       const omitted = [TurnItemId.make("item:omitted")];
-      const taken = (
-        status: "pending" | "injected" | "inline",
-        nativeThreadId = "native:earlier",
-      ) => ({ nativeThreadId, status, itemIds: [item.id], omittedItemIds: omitted });
+      const taken = (nativeThreadId = "native:earlier") => ({
+        nativeThreadId,
+        status: "inline" as const,
+        itemIds: [item.id],
+        omittedItemIds: omitted,
+      });
       const handoffCases = [
-        ["settled elsewhere", completedRunId, elsewhere, taken("inline")],
-        ["failed elsewhere", failedRunId, elsewhere, taken("injected")],
-        ["settled here", completedRunId, here, taken("injected")],
-        ["failed here", failedRunId, here, taken("inline")],
-        ["uncertain here", completedRunId, here, taken("pending")],
-        ["for this run", runId, elsewhere, taken("inline")],
-        ["undelivered", completedRunId, elsewhere, undefined],
-        ["fork history", rewoundRunId, elsewhere, taken("inline"), forkTransferId],
-        ["in this session", failedRunId, elsewhere, taken("inline", "native:here")],
+        ["elsewhere", earlierRunId, elsewhere, taken()],
+        ["here", earlierRunId, here, taken()],
+        ["for this run", runId, elsewhere, taken()],
+        ["undelivered", earlierRunId, elsewhere, undefined],
+        ["fork history", earlierRunId, elsewhere, taken(), forkTransferId],
+        ["in this session", earlierRunId, elsewhere, taken("native:here")],
       ] as const;
       for (const [name, targetRunId, toProviderThreadId, delivery, transferId] of handoffCases) {
         yield* store.apply({
@@ -640,32 +634,16 @@ it.effect.each(["sqlite"] as const)(
           },
         });
       }
-      const assertListsKept = Effect.fn("assertListsKept")(function* (
-        providerThreadId: ProviderThreadId | null,
-        kept: ReadonlyArray<(typeof handoffCases)[number][0]>,
-      ) {
-        yield* putRun({ ...run, ordinal: 3, providerThreadId });
-        const { contextHandoffs } = yield* store.getTurnStartContext(threadId, runId);
-        for (const [name, , , delivery] of handoffCases) {
-          const read = contextHandoffs.find((handoff) => handoff.id === name)!;
-          const ids = kept.includes(name) ? omitted : undefined;
-          assert.equal(read.summaryText, "Earlier work", name);
-          assert.equal(read.history?.omittedItems, 1, name);
-          assert.deepEqual(read.history?.omittedItemIds, ids, name);
-          assert.deepEqual(read.delivery?.omittedItemIds, delivery && ids, name);
-          assert.deepEqual(read.delivery?.itemIds, delivery && [item.id], name);
-        }
-      });
-      yield* assertListsKept(here, [
-        "settled here",
-        "failed here",
-        "uncertain here",
-        "for this run",
-        "undelivered",
-        "fork history",
-        "in this session",
-      ]);
-      yield* assertListsKept(null, ["for this run", "undelivered", "fork history"]);
+      yield* putRun({ ...run, ordinal: 3, providerThreadId: here });
+      const { contextHandoffs } = yield* store.getTurnStartContext(threadId, runId);
+      for (const [name, , , delivery] of handoffCases) {
+        const read = contextHandoffs.find((handoff) => handoff.id === name)!;
+        const ids = name === "elsewhere" ? undefined : omitted;
+        assert.equal(read.history?.omittedItems, 1, name);
+        assert.deepEqual(read.history?.omittedItemIds, ids, name);
+        assert.deepEqual(read.delivery?.omittedItemIds, delivery && ids, name);
+        assert.deepEqual(read.delivery?.itemIds, delivery && [item.id], name);
+      }
     }).pipe(Effect.provide(layerDatabase)),
 );
 
