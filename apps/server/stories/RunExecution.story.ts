@@ -686,6 +686,45 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
+  it.effect.each(["stream", "terminal"] as const)(
+    "[#66245] pairs a pending Stop when the run fails first: %s",
+    (failure) => {
+      const t1 = Thread.ref(`stop-then-failed-${failure}`);
+      const stop = Story.tag("stop", Provider.interruptTurn);
+      const abandon = Story.tag("abandon", Provider.interruptTurn);
+      return story(
+        Story.runningTurn(t1, "work"),
+        Story.when(Thread.stop(t1)),
+        Story.call(stop, { threadId: t1 }),
+        // The run fails before the provider confirms the Stop.
+        ...(failure === "stream"
+          ? [
+              Story.emit(Provider.streamFailed(t1, { cause: "provider process exited" })),
+              Story.call(abandon, { threadId: t1, requestRuntimeRestart: true }),
+              Story.fail(abandon, Provider.interruptError("already exited")),
+            ]
+          : [Story.emit(Provider.turnFailed(t1, { message: "provider crashed" }))]),
+        Story.runs(t1, ["failed"]),
+        // Stop's own settle runs afterwards and leaves the failed run alone.
+        Story.succeed(stop),
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.turnItems.flatMap((item) =>
+              item.type === "run_interrupt_request" || item.type === "run_interrupt_result"
+                ? [[item.type, item.message]]
+                : [],
+            ),
+            [
+              ["run_interrupt_request", "Stopped by user"],
+              ["run_interrupt_result", "Stopped by user"],
+            ],
+          );
+        }),
+      );
+    },
+  );
+
   it.effect("[#19127] fails the run when its event stream ends without a terminal", () => {
     const t1 = Thread.ref("stream-eof");
     return story(

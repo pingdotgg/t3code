@@ -116,6 +116,7 @@ import {
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
+import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
@@ -517,6 +518,29 @@ export const layer: Layer.Layer<
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
 
+    const hasUnpairedRunInterruptRequest = (threadId: ThreadId, runId: RunId) =>
+      projectionStore
+        .hasUnpairedRunInterruptRequest(
+          threadId,
+          idAllocator.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
+          idAllocator.derive.runSignalTurnItem({ runId, signal: "interrupt-result" }),
+        )
+        .pipe(Effect.catchCause(() => Effect.succeed(false)));
+    const loadRunInterruptReason = (threadId: ThreadId, runId: RunId) =>
+      projectionStore
+        .getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["run_interrupt_request"],
+          turnItemStatuses: ["completed"],
+          turnItemRunIds: [runId],
+        })
+        .pipe(
+          Effect.map(({ turnItems }) => {
+            const request = turnItems.find((item) => item.type === "run_interrupt_request");
+            return request?.type === "run_interrupt_request" ? request.message : undefined;
+          }),
+          Effect.catchCause(() => Effect.undefined),
+        );
+
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
       readonly threadId: ThreadId;
@@ -591,19 +615,7 @@ export const layer: Layer.Layer<
         shouldStartProviderTurn: () => isCurrentAttemptInStatus("running"),
         shouldFinalizeRun: () => isCurrentAttemptIn(["starting", "running"]),
         hasUnpairedRunInterruptRequest: () =>
-          projectionStore
-            .hasUnpairedRunInterruptRequest(
-              input.threadId,
-              idAllocator.derive.runSignalTurnItem({
-                runId: input.runId,
-                signal: "interrupt-request",
-              }),
-              idAllocator.derive.runSignalTurnItem({
-                runId: input.runId,
-                signal: "interrupt-result",
-              }),
-            )
-            .pipe(Effect.catchCause(() => Effect.succeed(false))),
+          hasUnpairedRunInterruptRequest(input.threadId, input.runId),
         hasWorkspaceMoved: () =>
           projectionStore.getThread(input.threadId).pipe(
             Effect.map((current) => current.worktreePath !== input.worktreePath),
@@ -661,20 +673,7 @@ export const layer: Layer.Layer<
                   Effect.succeed({ subagents: [], nodes: [], turnItems: [] }),
               }),
             ),
-        loadRunInterruptReason: () =>
-          projectionStore
-            .getThreadRecords(input.threadId, ["turnItems"], {
-              turnItemTypes: ["run_interrupt_request"],
-              turnItemStatuses: ["completed"],
-              turnItemRunIds: [input.runId],
-            })
-            .pipe(
-              Effect.map(({ turnItems }) => {
-                const request = turnItems.find((item) => item.type === "run_interrupt_request");
-                return request?.type === "run_interrupt_request" ? request.message : undefined;
-              }),
-              Effect.catchCause(() => Effect.undefined),
-            ),
+        loadRunInterruptReason: () => loadRunInterruptReason(input.threadId, input.runId),
       };
     };
 
@@ -779,8 +778,28 @@ export const layer: Layer.Layer<
           updatedAt: now,
           ...input.item,
         };
+        // thread.stop keeps its request on a run it could not interrupt.
+        const stopResult =
+          status === "failed" &&
+          run.providerThreadId !== null &&
+          (yield* hasUnpairedRunInterruptRequest(run.threadId, runId))
+            ? [
+                {
+                  type: "turn-item.updated" as const,
+                  payload: makeInterruptResultTurnItem({
+                    idAllocator,
+                    run,
+                    rootNode,
+                    providerThread: { id: run.providerThreadId },
+                    reason: yield* loadRunInterruptReason(run.threadId, runId),
+                    completedAt: now,
+                  }),
+                },
+              ]
+            : [];
         const eventPayloads = [
           { type: "turn-item.updated", payload: item },
+          ...stopResult,
           ...(status === "starting"
             ? []
             : ([

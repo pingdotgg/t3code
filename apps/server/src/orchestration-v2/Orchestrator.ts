@@ -15711,6 +15711,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       },
     });
+    // thread.stop keeps its request on a run it could not interrupt.
+    if (
+      yield* projectionStore
+        .hasUnpairedRunInterruptRequest(
+          command.threadId,
+          idAllocator.derive.runSignalTurnItem({
+            runId: state.run.id,
+            signal: "interrupt-request",
+          }),
+          idAllocator.derive.runSignalTurnItem({
+            runId: state.run.id,
+            signal: "interrupt-result",
+          }),
+        )
+        .pipe(mapDispatchError(command))
+    ) {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: state.run.id,
+        nodeId: state.rootNode.id,
+        providerInstanceId: state.run.providerInstanceId,
+        occurredAt: now,
+        payload: makeInterruptResultTurnItem({
+          idAllocator,
+          run: state.run,
+          rootNode: state.rootNode,
+          providerThread: state.providerThread,
+          reason: yield* runInterruptReason(command, events, state.run.id),
+          completedAt: now,
+        }),
+      });
+    }
     yield* emitEvent({
       type: "run.updated",
       threadId: command.threadId,
@@ -15800,8 +15833,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const item of projection.turnItems) {
       if (
         item !== failureItem &&
-        (state.run.status !== "interrupted" ||
-          (item.type !== "run_interrupt_request" && item.type !== "run_interrupt_result"))
+        item.type !== "run_interrupt_request" &&
+        item.type !== "run_interrupt_result"
       )
         continue;
       yield* emitEvent({
@@ -16068,7 +16101,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const runInterruptReason = Effect.fnUntraced(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "thread.background-work.settle" }
+      { readonly type: "run.interrupt" | "thread.background-work.settle" | "prepared-run.fail" }
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     runId: RunId,
