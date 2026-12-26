@@ -1626,18 +1626,19 @@ export const layer = Layer.effect(
       const instances = yield* instanceRegistry.listInstances;
       const resolved = yield* Effect.forEach(
         instances.filter(
-          (instance) => input.instanceId === undefined || input.instanceId === instance.instanceId,
+          (instance) =>
+            instance.enabled &&
+            (input.instanceId === undefined || input.instanceId === instance.instanceId),
         ),
         (instance) =>
           Effect.gen(function* () {
             yield* instance.invalidateCaches ?? Effect.void;
             // Instance and full refreshes resolve installer metadata fresh
             // themselves; a cached workspace refresh needs it resolved here.
-            const maintenance = yield* instance.snapshot.resolveMaintenance({
+            return yield* instance.snapshot.resolveMaintenance({
               fresh:
                 input.instanceId !== undefined && input.cwd !== undefined && input.fresh !== true,
             });
-            return { instance, maintenance };
           }),
         { concurrency: "unbounded" },
       );
@@ -1646,8 +1647,8 @@ export const layer = Layer.effect(
         // a second check started meanwhile) wait for a single refresh before reading versions.
         yield* Effect.forEach(
           new Map(
-            resolved.flatMap(({ instance, maintenance }) =>
-              instance.enabled && maintenance.refreshLatestVersionSource
+            resolved.flatMap((maintenance) =>
+              maintenance.refreshLatestVersionSource
                 ? [
                     [
                       maintenance.refreshLatestVersionSource.key,
@@ -1671,7 +1672,7 @@ export const layer = Layer.effect(
         );
       }
       yield* Effect.forEach(
-        resolved.flatMap(({ maintenance }) => latestProviderVersionCacheKeys(maintenance)),
+        resolved.flatMap(latestProviderVersionCacheKeys),
         latestVersions.invalidate,
         { discard: true },
       );

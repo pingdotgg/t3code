@@ -148,6 +148,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   );
   const initialSettings = yield* input.getSettings;
   const initialSnapshot = yield* input.initialSnapshot(initialSettings);
+  // A driver's check runs only for a provider the user turned on. The registry rebuilds the
+  // instance when that changes, so this holds for its lifetime.
+  const checkProvider = initialSnapshot.enabled
+    ? input.checkProvider
+    : input.getSettings.pipe(Effect.flatMap(input.initialSnapshot));
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
     snapshot: initialSnapshot,
     enrichmentGeneration: 0,
@@ -326,7 +331,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
     // A probe without usage must not erase a report published while its I/O was in flight.
     const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
-    const probedSnapshot = yield* input.checkProvider.pipe(
+    const probedSnapshot = yield* checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
     // One failed periodic check over a ready provider is often transient; recheck before showing it.
