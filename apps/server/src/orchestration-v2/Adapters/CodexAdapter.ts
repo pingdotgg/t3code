@@ -10183,27 +10183,62 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return false;
           }),
           // Untraced: the run's event stream calls this once per provider event.
-          hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {
-            const contexts = [
-              ...(yield* Ref.get(activeTurns)).values(),
-              ...(yield* Ref.get(settledTurns)).values(),
-            ];
-            for (const context of contexts) {
-              // A parent turn that ended is in neither list while its subagent still runs.
-              if (
-                context.providerThread.id !== providerThread.id &&
-                !isSubagentOfProviderThread(context, providerThread.id)
-              )
-                continue;
-              if (yield* turnHasRetainedBackgroundWork(context.nativeTurnId)) return true;
-              if (
-                context.subagent !== null &&
-                (yield* Ref.get(activeTurns)).has(context.nativeTurnId)
-              )
-                return true;
-            }
-            return false;
-          }),
+          hasPendingBackgroundWorkForThread: Effect.fnUntraced(
+            function* (providerThread, probeOptions) {
+              const contexts = [
+                ...(yield* Ref.get(activeTurns)).values(),
+                ...(yield* Ref.get(settledTurns)).values(),
+              ];
+              for (const context of contexts) {
+                // A parent turn that ended is in neither list while its subagent still runs.
+                if (
+                  context.providerThread.id !== providerThread.id &&
+                  !isSubagentOfProviderThread(context, providerThread.id)
+                )
+                  continue;
+                if (yield* turnHasRetainedBackgroundWork(context.nativeTurnId)) return true;
+                if (
+                  context.subagent !== null &&
+                  (yield* Ref.get(activeTurns)).has(context.nativeTurnId)
+                )
+                  return true;
+              }
+              if (probeOptions?.includeSubagents !== true) return false;
+              const registeredSubagents = yield* Ref.get(subagentThreads);
+              const belongsToProviderThread = (subagent: CodexSubagentThreadContext) =>
+                subagent.providerThread.id === providerThread.id ||
+                subagent.parentContext.providerThread.id === providerThread.id ||
+                isSubagentOfProviderThread(subagent.parentContext, providerThread.id);
+              const ownedProviderThreadIds = new Set<string>([providerThread.id]);
+              for (const subagent of registeredSubagents.values()) {
+                if (!belongsToProviderThread(subagent)) continue;
+                ownedProviderThreadIds.add(subagent.providerThread.id);
+                if (subagent.task.status === "running") return true;
+              }
+              for (const item of undeliveredResults) {
+                if (
+                  item.providerThreadId != null &&
+                  ownedProviderThreadIds.has(item.providerThreadId)
+                ) {
+                  return true;
+                }
+              }
+              if (client.windowsShellThreads !== undefined) {
+                const nativeId = providerThread.nativeThreadRef?.nativeId;
+                const threads = yield* client.windowsShellThreads;
+                if (
+                  threads.some((id) => {
+                    if (nativeId != null && id === nativeId) return true;
+                    const subagent = registeredSubagents.get(id);
+                    return subagent !== undefined && belongsToProviderThread(subagent);
+                  })
+                ) {
+                  return true;
+                }
+              }
+              return false;
+            },
+          ),
           ensureThread: (threadInput) =>
             rejectIfRetired.pipe(
               Effect.andThen(ensureInitialized),

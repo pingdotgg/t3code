@@ -227,6 +227,12 @@ export const layerExecutor: Layer.Layer<
           }
           case "provider-session.detach": {
             const { handoffRunId } = effect.request;
+            if (effect.request.onlyIfIdle === true) {
+              return providerSessions.releaseIfIdle({
+                providerSessionId: effect.request.providerSessionId,
+                threadId: effect.threadId,
+              });
+            }
             const detach = providerSessions.detach({
               providerSessionId: effect.request.providerSessionId,
               threadId: effect.threadId,
@@ -519,10 +525,10 @@ export const layerExecutor: Layer.Layer<
                   : {}),
               });
               if (transition?.type === "detach") {
-                yield* providerSessions.detach({
+                yield* providerSessions.releaseIfIdle({
                   providerSessionId: request.providerSessionId,
                   threadId,
-                  detail: "Provider thread handoff replaced this session binding.",
+                  endOnWake: true,
                 });
               } else if (transition?.type === "replace") {
                 const handoff = transition.handoffProviderThread;

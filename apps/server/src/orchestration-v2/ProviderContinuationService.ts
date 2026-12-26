@@ -17,6 +17,7 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -70,6 +71,7 @@ export const layer = Layer.effectDiscard(
     const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     // The attempts of a delivery are shared by every request for it.
     const retryAttempts = new Map<string, number>();
     const delayedRetryKeys = new Set<string>();
@@ -168,6 +170,19 @@ export const layer = Layer.effectDiscard(
 
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
+        // A buffered wake is a turn the agent already took by itself. A text wake only brings a
+        // result, such as a subagent's, which the thread's current provider can use.
+        if (request.delegatedCompletion === undefined && request.delivery !== "message_text") {
+          const replacedSessionId = yield* sessions.sessionToEndOnWake(request);
+          if (replacedSessionId !== undefined) {
+            yield* sessions.detach({
+              providerSessionId: replacedSessionId,
+              threadId: request.threadId,
+              detail: "The replaced provider session started working by itself.",
+            });
+            return yield* clearWake(request);
+          }
+        }
         // The interrupted turn is already cancelled, so a result sent now would start in its place.
         if (request.delegatedCompletion !== undefined) {
           yield* outbox.awaitRestartContinuations(request.threadId);

@@ -1999,6 +1999,23 @@ function sessionsReleasedByFreshContext(
 
 const FRESH_CONTEXT_DETACH_REASON = "Started a fresh session.";
 
+function releaseIfIdleEffect(input: {
+  readonly commandId: CommandId;
+  readonly threadId: ThreadId;
+  readonly providerSessionId: ProviderSessionId;
+}): PendingOrchestrationEffectV2 {
+  return {
+    id: `effect:${input.commandId}:provider-session.detach:${input.providerSessionId}`,
+    commandId: input.commandId,
+    threadId: input.threadId,
+    request: {
+      type: "provider-session.detach",
+      providerSessionId: input.providerSessionId,
+      onlyIfIdle: true,
+    },
+  };
+}
+
 function uniqueSessions(
   sessions: ReadonlyArray<OrchestrationV2ProviderSession>,
 ): ReadonlyArray<OrchestrationV2ProviderSession> {
@@ -3588,8 +3605,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A busy session left behind by a user's fresh run would wake on its background work and
       // take turns outside the new conversation, so it ends; its release reports that work.
       const endsBusySessions = freshContext && queuedMessage.scheduledTaskId === undefined;
+      const isHandoff = !freshContext && switchPlan?.transition.type === "create_with_handoff";
       const busySessionIds = new Set<ProviderSessionId>();
-      for (const session of endsBusySessions ? [] : releasableSessions) {
+      for (const session of endsBusySessions || isHandoff ? [] : releasableSessions) {
         if (yield* sessionHasBackgroundWork(session, projection.providerThreads)) {
           busySessionIds.add(session.id);
         }
@@ -3620,9 +3638,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         return;
       }
-      const sessionsToDetach = releasableSessions.filter(
-        (session) => !busySessionIds.has(session.id),
-      );
+      const sessionsToDetach = isHandoff
+        ? []
+        : releasableSessions.filter((session) => !busySessionIds.has(session.id));
       const canResumeAcrossInstances =
         !freshContext &&
         switchPlan?.instanceChanged === true &&
@@ -4188,6 +4206,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ],
         [
+          ...(isHandoff
+            ? releasableSessions.map(({ id }) =>
+                releaseIfIdleEffect({ commandId, threadId, providerSessionId: id }),
+              )
+            : []),
           ...sessionsToDetach.map((session) => ({
             id: `effect:${commandId}:provider-session.detach:${session.id}`,
             commandId,
@@ -6196,7 +6219,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .map((session) => session.id)
             : toolOverridesChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
-              : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
+              : // A handoff's next message releases the old session; until then a switch back keeps it.
+                providerSwitchPlan?.transition.type === "create_with_handoff"
+                ? []
+                : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
     const liveSessions = (providerContext?.providerSessions ?? []).filter(
       (session) =>
@@ -10562,15 +10588,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       ...(freshContext ? sessionsReleasedByFreshContext(projection, activeProviderThread) : []),
     ]);
+    // A handoff starts its own session, so a busy one stays up, as for a queued handoff.
+    const isHandoff =
+      !freshContext && providerSwitchPlan?.transition.type === "create_with_handoff";
     const sessionsToDetach: Array<OrchestrationV2ProviderSession> = [];
-    for (const detaching of releasableSessions) {
+    for (const detaching of isHandoff ? [] : releasableSessions) {
       if (yield* sessionHasBackgroundWork(detaching, projection.providerThreads)) {
         // A schedule has nobody to wait or press Stop; like a queued fresh start, leave it running.
         if (freshContext && command.scheduledTaskId !== undefined) continue;
-        // A handoff starts its own session, so the busy one stays up, as for a queued handoff.
-        if (!freshContext && providerSwitchPlan?.transition.type !== "restart_and_resume") {
-          continue;
-        }
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -12081,7 +12106,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       request: { type: "provider-turn.start", runId },
     } satisfies PendingOrchestrationEffectV2;
-    yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
+    yield* Ref.update(effects, (existing) => [
+      ...existing,
+      ...(isHandoff
+        ? releasableSessions.map(({ id }) =>
+            releaseIfIdleEffect({
+              commandId: command.commandId,
+              threadId: command.threadId,
+              providerSessionId: id,
+            }),
+          )
+        : []),
+      pendingEffect,
+    ]);
   });
 
   // A native background subagent keeps working, and delegating, after the latest run settles.
