@@ -22,6 +22,7 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
 })(function* (input: {
   readonly path: string;
   readonly extension: string;
+  /** With `fromOffset`, a single line longer than this is still read whole. */
   readonly byteCap: number;
   readonly tail?: boolean;
   readonly configDir?: string;
@@ -92,18 +93,25 @@ export const readContainedWorkflowFile = Effect.fn("orchestration.readContainedW
             input.fromOffset.offset <= stat.size
               ? input.fromOffset.offset
               : 0;
-          const buffer = Buffer.alloc(Math.min(stat.size - start, input.byteCap));
-          const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
-          const read = buffer.subarray(0, bytesRead);
-          // Defer partial lines; skip single over-cap lines so the cursor can advance.
-          const lineEnd = read.lastIndexOf(0x0a) + 1;
-          const consumed = lineEnd === 0 && bytesRead === input.byteCap ? bytesRead : lineEnd;
+          const available = stat.size - start;
+          let cap = input.byteCap;
+          let read: Buffer;
+          let lineEnd: number;
+          // Defer partial lines; a line longer than the cap is read again with a larger one until it is whole.
+          while (true) {
+            const buffer = Buffer.alloc(Math.min(available, cap));
+            const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+            read = buffer.subarray(0, bytesRead);
+            lineEnd = read.lastIndexOf(0x0a) + 1;
+            if (lineEnd > 0 || cap >= available) break;
+            cap *= 2;
+          }
           return {
             contents: read.subarray(0, lineEnd).toString("utf8"),
             // Only the cap signals truncation; a half-written last line does not.
-            truncated: stat.size - start > input.byteCap,
+            truncated: available > cap,
             startOffset: start,
-            endOffset: start + consumed,
+            endOffset: start + lineEnd,
             identity,
           };
         }

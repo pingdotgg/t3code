@@ -118,4 +118,28 @@ it.layer(NodeServices.layer)("readWorkflowAgentTranscript", (it) => {
       assert.deepEqual(seen, ["small", "large", "answer"]);
     }),
   );
+
+  it.effect("leaves a half-written line longer than one read for the next read", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "wf-transcript-" });
+      const transcriptDir = NodePath.join(configDir, "projects", "test");
+      yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+      const file = NodePath.join(transcriptDir, "agent-a1.jsonl");
+      const read = (cursor = initialWorkflowAgentTranscriptCursor) =>
+        readWorkflowAgentTranscript({ transcriptDir, agentId: "a1", cursor, configDir });
+
+      const long = assistant("long", "A".repeat(3 * 1024 * 1024));
+      NodeFS.writeFileSync(file, long.slice(0, 2 * 1024 * 1024));
+      const half = yield* read();
+      assert.deepEqual(half.lines, []);
+      assert.equal(half.cursor.offset, 0);
+      assert.isFalse(half.truncated);
+
+      NodeFS.appendFileSync(file, long.slice(2 * 1024 * 1024));
+      const whole = yield* read(half.cursor);
+      assert.deepEqual(uuids(whole.lines), ["long"]);
+      assert.equal(whole.cursor.offset, NodeFS.statSync(file).size);
+    }),
+  );
 });

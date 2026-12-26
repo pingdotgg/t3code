@@ -9933,7 +9933,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     else if (yield* projectSubagentTranscriptLine(target, line)) textShown = true;
                     turnEnded = isClaudeTranscriptTurnEnd(line);
                   }
-                  // A line longer than the cap can't advance; stop rather than spin.
+                  // Stop rather than spin if a read does not advance.
                   transcriptDrained = !read.value.truncated || !advanced;
                 }
                 return true;
