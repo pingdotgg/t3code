@@ -19,6 +19,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
+import { externalReadError, readExternalCodexTurns } from "../CodexExternalTurns.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -31,6 +32,7 @@ import {
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
   checkCodexProviderStatus,
+  withCodexAppServerClient,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
@@ -405,7 +407,31 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     accentColor,
     enabled,
     snapshot,
-    orchestrationAdapter,
+    orchestrationAdapter: {
+      ...orchestrationAdapter,
+      ...(enabled
+        ? {
+            readExternalTurns: (threadId: string, afterTurnId: string) =>
+              resolveRuntime.pipe(
+                Effect.flatMap(({ config, environment }) =>
+                  withCodexAppServerClient({
+                    binaryPath: config.binaryPath,
+                    homePath: config.homePath,
+                    launchArgs: config.launchArgs,
+                    environment,
+                    cwd: process.cwd(),
+                  }),
+                ),
+                Effect.flatMap(({ client }) =>
+                  readExternalCodexTurns(client, threadId, afterTurnId),
+                ),
+                Effect.scoped,
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.mapError(externalReadError),
+              ),
+          }
+        : {}),
+    },
     textGeneration,
     investigatesCheckout: true,
     auth: runtime.auth.controller,

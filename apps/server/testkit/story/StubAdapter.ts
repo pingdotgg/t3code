@@ -32,6 +32,7 @@ export interface StoryProviderConfig {
     readonly threads?: Partial<OrchestrationV2ProviderCapabilities["threads"]>;
     readonly sessions?: Partial<OrchestrationV2ProviderCapabilities["sessions"]>;
   };
+  readonly readExternalTurns?: ProviderAdapter.ProviderAdapter["Service"]["readExternalTurns"];
   readonly scriptOpenSession?: boolean;
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
@@ -101,6 +102,9 @@ export const make = (input: {
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
+    ...(input.config.readExternalTurns === undefined
+      ? {}
+      : { readExternalTurns: input.config.readExternalTurns }),
     planSelectionTransition:
       input.config.planSelectionTransition ??
       (() => Effect.succeed({ type: "apply_on_next_turn" })),

@@ -228,6 +228,7 @@ import {
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
+import { externalTurnEvents } from "./ExternalTurns.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
@@ -8954,6 +8955,83 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return runs.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
   });
 
+  // The thread dispatch lock serializes the read with other sends. Commit before planning:
+  // even a direct switch to another provider must see the new rows in getProviderSwitchHistory.
+  const syncExternalTurns = Effect.fn("Orchestrator.syncExternalTurns")(function* (
+    projection: OrchestrationV2ThreadProjection,
+  ) {
+    const { thread, runs } = projection;
+    if (
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null ||
+      runs.some((run) => isActiveRun(run) || run.status === "queued")
+    )
+      return false;
+    const previous = latestExecutedRun(runs);
+    const provider = projection.providerThreads.find((p) => p.id === thread.activeProviderThreadId);
+    if (
+      !provider ||
+      provider.driver !== "codex" ||
+      provider.appThreadId !== thread.id ||
+      provider.ownerNodeId !== null ||
+      provider.nativeThreadRef?.strength !== "strong" ||
+      !previous ||
+      previous.providerThreadId !== provider.id ||
+      !isHandoffSourceRun(previous)
+    )
+      return false;
+    const threadId = provider.nativeThreadRef.nativeId;
+    const anchor = providerTurnForRun(projection, previous);
+    const after = anchor?.nativeTurnRef?.nativeId;
+    const attempt = projection.attempts.find((row) => row.id === previous.activeAttemptId);
+    if (
+      !threadId ||
+      !after ||
+      anchor.providerThreadId !== provider.id ||
+      (attempt?.nativeThreadId !== undefined && attempt.nativeThreadId !== threadId) ||
+      anchor.nativeTurnRef?.strength !== "strong" ||
+      anchor.promptDropped ||
+      (anchor.nativeThreadRef && anchor.nativeThreadRef.nativeId !== threadId)
+    )
+      return false;
+    // Codex holds an exclusive writer lock while loaded. No other client could have appended.
+    if (
+      provider.providerSessionId &&
+      providerSessions.isThreadLoaded &&
+      (yield* providerSessions.isThreadLoaded(provider.providerSessionId, thread.id))
+    )
+      return false;
+    const adapter = yield* Effect.option(providerAdapters.get(provider.providerInstanceId));
+    if (
+      Option.isNone(adapter) ||
+      adapter.value.driver !== provider.driver ||
+      !adapter.value.readExternalTurns
+    )
+      return false;
+    const turns = yield* adapter.value.readExternalTurns(threadId, after).pipe(
+      Effect.timeout("4 seconds"),
+      Effect.catch(() =>
+        Effect.logWarning("Could not check for external provider turns", {
+          threadId: thread.id,
+        }).pipe(Effect.as([])),
+      ),
+    );
+    if (turns.length === 0) return false;
+    const history = externalTurnEvents({
+      derive: idAllocator.derive,
+      provider,
+      previous,
+      turns,
+      runOrdinal: nextRunOrdinal(projection),
+      providerOrdinal: anchor.ordinal + 1,
+      itemOrdinal: yield* nextTurnItemOrdinal(projection),
+      now: yield* DateTime.now,
+    });
+    if (!history.length) return false;
+    yield* writeSystemEvents(history);
+    return true;
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -8987,6 +9065,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    if (
+      command.createdBy === "user" &&
+      !command.freshContext &&
+      !command.guestMessageId &&
+      !command.manualContinuationOfRunId &&
+      !command.usageLimitContinuationOfRunId &&
+      !command.restartContinuationOfRunId &&
+      !command.steerFollowUpOfRunId &&
+      !command.scheduledTaskId &&
+      !command.idleCompaction &&
+      (yield* Ref.get(events)).length === 0 &&
+      (yield* syncExternalTurns(projection).pipe(mapDispatchError(command)))
+    ) {
+      projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    }
     // An answer declined as a steer comes back as a follow-up of its stored message.
     const askedOn =
       options?.askingProviderThreadId ??

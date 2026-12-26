@@ -1164,11 +1164,28 @@ export interface ViewedIdlePolicy {
   readonly invalidated: Effect.Effect<void>;
 }
 
+/** A finished native turn from another client. Only visible text crosses the adapter boundary. */
+export interface ExternalProviderTurn {
+  readonly id: string;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly messages: ReadonlyArray<{
+    readonly id: string;
+    readonly role: "user" | "assistant";
+    readonly text: string;
+  }>;
+}
+
 export class ProviderAdapter extends Context.Service<
   ProviderAdapter,
   {
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
+    /** Oldest first, strictly after an existing native turn in this exact conversation. */
+    readonly readExternalTurns?: (
+      threadId: string,
+      afterTurnId: string,
+    ) => Effect.Effect<ReadonlyArray<ExternalProviderTurn>, ProviderAdapterProtocolError>;
     /**
      * Set when `openSession` rates the version the runtime reports at its handshake. The host then
      * skips its own check, which only knows the version from the last status probe.

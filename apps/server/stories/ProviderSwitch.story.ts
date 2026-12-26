@@ -196,6 +196,134 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect(
+    "imports external Codex turns before a cold switch and does not replay them to Codex",
+    () => {
+      const thread = Thread.ref("external-codex");
+      const sync = Story.make({
+        name: "external-codex",
+        defaultModel: codexModel,
+        providers: {
+          codex: {
+            driver: "codex",
+            idleTimeoutMs: 1000,
+            readExternalTurns: (id, after) =>
+              Effect.sync(() => {
+                assert.equal(id, "native:codex:" + thread);
+                assert.match(after, /^native:/);
+                return [
+                  {
+                    id: "external",
+                    startedAt: null,
+                    completedAt: null,
+                    messages: [
+                      { id: "u", role: "user" as const, text: "integrate the cache" },
+                      { id: "a", role: "assistant" as const, text: "cache integrated externally" },
+                    ],
+                  },
+                ];
+              }),
+          },
+          claude: { driver: "claudeAgent" },
+        },
+      });
+      return sync(
+        Story.runningTurn(thread, "plan"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.advance("5 seconds"),
+        Story.when(Thread.switchProvider(thread, claudeModel)),
+        Story.when(Thread.send(thread, "verify")),
+        Story.turnStarts(
+          thread,
+          /integrate the cache[\s\S]*cache integrated externally[\s\S]*verify/,
+          { provider: sync.providers.claude },
+        ),
+        Story.emit(Provider.assistantMessage(thread, "verified")),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.switchProvider(thread, codexModel)),
+        Story.when(Thread.send(thread, "continue")),
+        Story.call(sync.providers.claude.unloadThread, { threadId: thread }),
+        Story.succeed(sync.providers.claude.unloadThread),
+        Story.turnStarts(
+          thread,
+          /^(?![\s\S]*cache integrated externally)[\s\S]*verified[\s\S]*continue/,
+          { provider: sync.providers.codex },
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.projection(thread, ({ messages, providerTurns }) => {
+          assert.lengthOf(
+            messages.filter((m) => m.text === "cache integrated externally"),
+            1,
+          );
+          assert.lengthOf(
+            providerTurns.filter((t) => t.nativeTurnRef?.nativeId === "external"),
+            1,
+          );
+        }),
+        Story.runs(thread, ["completed", "completed", "completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "a cold Codex follow-up syncs outside text once without adding it to the native prompt",
+    () => {
+      const thread = Thread.ref("external-resume");
+      const anchors: string[] = [];
+      const sync = Story.make({
+        name: "external-resume",
+        defaultModel: codexModel,
+        providers: {
+          codex: {
+            driver: "codex",
+            idleTimeoutMs: 1000,
+            readExternalTurns: (_id, after) =>
+              Effect.sync(() => {
+                anchors.push(after);
+                return anchors.length === 1
+                  ? [
+                      {
+                        id: "outside",
+                        startedAt: 0,
+                        completedAt: 0,
+                        messages: [
+                          { id: "u", role: "user" as const, text: "same prompt" },
+                          { id: "a", role: "assistant" as const, text: "done in standalone Codex" },
+                        ],
+                      },
+                    ]
+                  : [];
+              }),
+          },
+        },
+      });
+      return sync(
+        Story.runningTurn(thread, "same prompt"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.advance("5 seconds"),
+        Story.when(Thread.send(thread, "continue")),
+        Story.turnStarts(thread, /^continue$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.advance("5 seconds"),
+        Story.when(Thread.send(thread, "next")),
+        Story.turnStarts(thread, /^next$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.projection(thread, ({ turnItems, providerTurns }) => {
+          assert.deepEqual(anchors, [
+            providerTurns[0]?.nativeTurnRef?.nativeId,
+            providerTurns[2]?.nativeTurnRef?.nativeId,
+          ]);
+          assert.deepEqual(
+            turnItems.flatMap((item) =>
+              item.type === "user_message" || item.type === "assistant_message" ? [item.text] : [],
+            ),
+            ["same prompt", "same prompt", "done in standalone Codex", "continue", "next"],
+          );
+        }),
+      );
+    },
+  );
+
   it.effect("hands conversation context to the new provider and back again across switches", () => {
     const t1 = Thread.ref("round-trip-switch");
     return story(
