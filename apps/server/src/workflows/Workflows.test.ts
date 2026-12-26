@@ -466,6 +466,7 @@ const control = [
       version: 1,
       payload: Schema.Struct({
         project: Schema.String,
+        environment: Schema.optional(Schema.String),
         timeout: Schema.optional(Schema.Literal("1 minute")),
         /** Says which thread the first agent's failure came back with. */
         thread: Schema.optional(Schema.Boolean),
@@ -479,6 +480,7 @@ const control = [
           brief: "Fix it.",
           project: payload.project,
           returns: output,
+          ...(payload.environment === undefined ? {} : { environment: payload.environment }),
           ...(payload.timeout === undefined ? {} : { timeout: payload.timeout }),
         });
         if (first.outcome === "done") return first.value.head;
@@ -3760,20 +3762,40 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("an agent whose result cannot be read for a moment keeps its turn", () =>
+it.effect("a linked agent keeps its turn when only the wait for it lost the link", () =>
   Effect.gen(function* () {
-    const { boot, agents } = yield* harness();
+    let drops = 1;
+    const { boot, agents } = yield* harness(undefined, ({ service }) => ({
+      ...service,
+      result: (turn, options) =>
+        Effect.suspend(() =>
+          drops-- > 0
+            ? Effect.fail(new WorkflowAgentError({ reason: "the link is down" }))
+            : service.result(turn, options),
+        ),
+    }));
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        agents.unreadableResult("first/0");
-        const run = yield* workflows.start("fallback", { project: "p1" }, { idempotencyKey: "r" });
-        yield* agents.started(run.runId, "first/0");
-        // Lets the run end even when the job is wrongly given to a second turn.
-        yield* agents.end(run.runId, "first/1", { output: { head: "second turn" } });
-        yield* agents.end(run.runId, "first/0", { output: { head: "first turn" } });
-        const done = yield* workflows.waitFor(run.runId, status("completed", "paused"));
-        assert.deepStrictEqual([done.result, agents.interrupted], ["first turn", []]);
+        // The link is back by the next call, and the turn there never stopped working.
+        const { runId } = yield* workflows.start(
+          "fallback",
+          { project: "p1", environment: "env-b" },
+          { idempotencyKey: "blip" },
+        );
+        yield* agents.started(runId, "first/0");
+        yield* Effect.raceFirst(
+          agents.started(runId, "first/1"),
+          workflows
+            .waitFor(runId, (run) => run.detail === "agent first")
+            .pipe(
+              Effect.andThen(TestClock.adjust("5 minutes")),
+              Effect.andThen(agents.end(runId, "first/0", { output: { head: "abc" } })),
+              Effect.andThen(workflows.waitFor(runId, status("completed", "paused"))),
+            ),
+        );
+        assert.deepStrictEqual(agents.interrupted, []);
+        assert.equal((yield* workflows.get(runId)).run.result, "abc");
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
