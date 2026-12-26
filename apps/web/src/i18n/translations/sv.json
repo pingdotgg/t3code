@@ -8887,6 +8887,7 @@
   "193ef0f7d070bed2": [["via"], " kunde inte hämta en parkopplingskod från ", ["target"]],
   "bd3cdefd7c725f7f": "Ange dess adress och en parkopplingskod därifrån i stället.",
   "0e731b3862330fb5": "Kunde inte länka miljön",
+  "1334468f94d24011": [["label"], " är redan länkad på en annan adress. Om adressen har ändrats, glöm den länken först."],
   "97f7b4eb0cb13847": ["Länkade ", ["source"], " och ", ["target"], " åt båda håll"],
   "eb9b861bbe2728a8": ["Länkade ", ["label"]],
   "f9d267be945341da": ["Kunde inte länka ", ["target"], " tillbaka till ", ["source"]],

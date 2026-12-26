@@ -9,7 +9,7 @@ import type {
   PeerLinkSummary,
 } from "@t3tools/contracts/peerLink";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import {
@@ -111,16 +111,19 @@ export interface LinkableMachine {
   /**
    * Where the client knows it answers, most preferred first: the addresses it
    * reports, then its saved routes, then its T3 Connect address. The server
-   * keeps only those that answer as this machine. Empty for a machine reached
-   * only over SSH or loopback, which name this client's device.
+   * keeps only those that answer as this machine. Empty when none can carry a
+   * peer's pairing code.
    */
   readonly urls: ReadonlyArray<string>;
 }
 
-/** A loopback address names whichever machine opens it: the linking server, not this one. */
-const isLoopbackUrl = (url: string) => {
-  const hostname = parsedUrl(url)?.hostname;
-  return hostname !== undefined && isLocalLoopbackHost(hostname);
+/** PeerLinks accepts plain HTTP only over Tailscale or loopback, which names the linking server. */
+const isLinkAddress = (url: string) => {
+  const parsed = parsedUrl(url);
+  if (parsed === undefined || isLocalLoopbackHost(parsed.hostname)) return false;
+  return (
+    parsed.protocol === "https:" || (parsed.protocol === "http:" && isTailnetHost(parsed.hostname))
+  );
 };
 
 /**
@@ -166,7 +169,7 @@ export function linkableMachines(input: {
             ...routes,
             ...(connect === undefined ? [] : [connect.httpBaseUrl]),
           ]),
-        ].filter((url) => !isLoopbackUrl(url)),
+        ].filter(isLinkAddress),
       };
     });
   const savedIds = new Set<string>(saved.map((machine) => machine.environmentId));
@@ -188,7 +191,7 @@ export function linkableMachines(input: {
         connectOnly: true,
         linked: linkedIds.has(environment.environmentId),
         saved: null,
-        urls: [environment.endpoint.httpBaseUrl].filter((url) => !isLoopbackUrl(url)),
+        urls: [environment.endpoint.httpBaseUrl].filter(isLinkAddress),
       };
     });
   return [...saved, ...connectOnly];
@@ -273,6 +276,8 @@ export function linkRequestTarget(
   item: Pick<LinkRequestItem, "environmentId" | "url">,
   machines: ReadonlyArray<LinkableMachine>,
   choice: string | null,
+  /** The thread environment's links, which can name a machine this client does not know. */
+  links: ReadonlyArray<Pick<PeerLinkSummary, "environmentId" | "label" | "status">> = [],
   resolve: M = mSource,
 ): LinkRequestTarget {
   const asked = item.url === undefined ? undefined : originOf(item.url);
@@ -290,12 +295,13 @@ export function linkRequestTarget(
   if (chosen === null) return { kind: "none" };
   if (chosen === ANOTHER_ADDRESS) return { kind: "address" };
   const machine = machines.find((candidate) => candidate.environmentId === chosen);
+  const link = links.find((entry) => entry.environmentId === chosen && entry.status !== "expired");
   return {
     kind: "machine",
     environmentId: machine?.environmentId ?? (chosen as EnvironmentId),
-    label: machine?.label ?? linkRequestTargetName(item, resolve),
+    label: machine?.label ?? link?.label ?? linkRequestTargetName(item, resolve),
     urls: machine?.urls ?? [],
-    linked: machine?.linked ?? false,
+    linked: machine?.linked ?? link !== undefined,
   };
 }
 

@@ -44,7 +44,9 @@ import {
   usePreparedConnection,
 } from "../../state/session";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
@@ -219,6 +221,10 @@ function LinkRequestSheet(props: {
   const pickMachine = picksMachine(item);
   const listed = useLinkableMachines(props.environmentId, true);
   const machines = useMemo(() => rankMachinesByHint(listed, item.hint), [listed, item.hint]);
+  // The same shared list `useLinkableMachines` reads `linked` from.
+  const knownLinks = useEnvironmentQuery(
+    peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
+  );
   const [choice, setChoice] = useState<string | null>(null);
   const [address, setAddress] = useState(item.url ?? "");
   const [access, setAccess] = useState<AuthMcpClientAccess>(() => linkRequestDefaultAccess(item));
@@ -237,8 +243,12 @@ function LinkRequestSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const readLinks = useAtomQueryRunner(peerLinkEnvironment.list, {
+    reportFailure: false,
+    refresh: true,
+  });
   const selected = choice ?? linkRequestInitialMachine(item, machines);
-  const target = linkRequestTarget(item, machines, selected, m);
+  const target = linkRequestTarget(item, machines, selected, knownLinks.data?.links ?? [], m);
   const targetName =
     target.kind === "machine"
       ? target.label
@@ -288,6 +298,24 @@ function LinkRequestSheet(props: {
         environmentId: target.environmentId,
       });
     }
+    // Naming the machine lets the server move its link, which a typed address must not do. Links made
+    // elsewhere are not pushed, so this asks again; a link found now is offered as it is.
+    if (target.kind === "machine" && needsAddress) {
+      const links = await readLinks({ environmentId: props.environmentId, input: {} });
+      if (links._tag === "Failure") {
+        if (!isAtomCommandInterrupted(links)) {
+          setError(linkRequestFailureMessage(squashAtomCommandFailure(links), m));
+        }
+        return null;
+      }
+      if (
+        links.value.links.some(
+          (link) => link.environmentId === target.environmentId && link.status !== "expired",
+        )
+      ) {
+        return null;
+      }
+    }
     let code = pairingCode;
     if (canMint && targetId !== null) {
       const minted = await mintPairingCodeOn(targetId, access);
@@ -300,7 +328,12 @@ function LinkRequestSheet(props: {
     }
     return linkRequestAnswerInput(item, {
       type: "link",
-      target: target.kind === "machine" && target.urls.length > 0 ? target : { url: address },
+      target:
+        target.kind === "address"
+          ? { url: address }
+          : needsAddress
+            ? { ...target, urls: [address.trim()] }
+            : target,
       access,
       pairingCode: code,
     });
@@ -400,7 +433,7 @@ function LinkRequestSheet(props: {
             />
           </SettingsSection>
         ) : null}
-        {needsAddress && item.url === undefined ? (
+        {needsAddress && !useExisting && item.url === undefined ? (
           <View className="gap-2">
             <TextInput
               accessibilityLabel={gt`Address`}
