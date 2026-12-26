@@ -5,6 +5,7 @@ import { test } from "vite-plus/test";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import type { Task, TaskAutomation } from "@t3tools/tasks-contracts/v1";
 import { AnalyticsService } from "../../../../apps/server/src/extensionApi.ts";
@@ -33,6 +34,7 @@ interface FakeOptions {
   readonly automations: ReadonlyArray<TaskAutomation>;
   /** Slots that a previous pass already claimed. */
   readonly claimedSlots?: ReadonlySet<string>;
+  readonly pausedAfterList?: boolean;
   readonly openTaskCount?: number;
   /** Simulates a person pausing the automation before the pass writes back. */
   readonly scheduleWriteApplies?: boolean;
@@ -61,6 +63,15 @@ function fakeRepository(options: FakeOptions): {
     });
   const shape = {
     listAutomationsByStatus: () => Effect.succeed(options.automations),
+    withChangeTransaction: <A, E>(effect: Effect.Effect<A, E>) => effect,
+    getAutomationById: ({ id }: { id: string }) =>
+      Effect.succeed(
+        Option.fromNullishOr(options.automations.find((row) => row.id === id)).pipe(
+          Option.map((row) =>
+            options.pausedAfterList ? { ...row, status: "disabled", nextRunAt: null } : row,
+          ),
+        ),
+      ),
     claimAutomationSlot: (input: { slot: string; outcome: string }) =>
       Effect.sync(() => {
         calls.claims.push({ slot: input.slot, outcome: input.outcome });
@@ -247,6 +258,15 @@ test("skipIfOpen off still fires while a task is open", async () => {
   });
 
   NodeAssert.equal(calls.tasks.length, 1);
+});
+
+test("a pause after the tick lists due automations prevents the slot and task", async () => {
+  const calls = await runTick({ automations: [automation()], pausedAfterList: true });
+
+  NodeAssert.deepEqual(calls.tasks, []);
+  NodeAssert.deepEqual(calls.claims, []);
+  NodeAssert.deepEqual(calls.scheduleWrites, []);
+  NodeAssert.deepEqual(calls.events, []);
 });
 
 test("a pass that loses the row to a concurrent pause does not resurrect it", async () => {

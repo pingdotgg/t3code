@@ -199,34 +199,45 @@ const make = Effect.gen(function* () {
       updatedAt: timestamp,
       archivedAt: null,
     };
-    const saved = yield* repository.upsert(task);
-    // Agents pick the task up through the existing reconciler; automations
-    // never start a run themselves, so there stays one dispatch path.
-    yield* agents.scheduleTaskChanged({ task: saved, reason: "created" });
-    return saved;
+    return yield* repository.upsert(task);
   });
 
   const fire = Effect.fn("TaskAutomationService.fire")(
     function* (automation: TaskAutomation, slot: string, nextRunAt: string) {
       const claimedAt = yield* now;
-      // The slot is claimed pessimistically: if the process dies between the
-      // claim and the task write, the run record honestly reads as a failure
-      // rather than a fire that never produced anything.
-      const claimed = yield* repository.claimAutomationSlot({
-        automationId: automation.id,
-        slot,
-        taskId: null,
-        outcome: "failed",
-        detail: "Interrupted before the task was created.",
-        createdAt: claimedAt,
-      });
-      if (!claimed) {
-        // Another pass already owns this slot. Only re-arm the schedule.
+      // The tick's list can be stale. A pause must commit either before this
+      // check or after task creation, never between them.
+      const result = yield* repository.withChangeTransaction(
+        Effect.gen(function* () {
+          const current = yield* repository.getAutomationById({ id: automation.id });
+          if (
+            Option.isNone(current) ||
+            current.value.status !== "enabled" ||
+            current.value.nextRunAt !== automation.nextRunAt ||
+            current.value.updatedAt !== automation.updatedAt
+          )
+            return "stale" as const;
+
+          const claimed = yield* repository.claimAutomationSlot({
+            automationId: automation.id,
+            slot,
+            taskId: null,
+            outcome: "failed",
+            detail: "Interrupted before the task was recorded.",
+            createdAt: claimedAt,
+          });
+          if (!claimed) return "claimed" as const;
+          if (automation.skipIfOpen && (yield* hasOpenTask(automation))) return "open" as const;
+          // Keep the claim on a failed insert so the failure can be recorded.
+          return yield* Effect.result(createTaskForSlot(automation, slot));
+        }),
+      );
+      if (result === "stale") return;
+      if (result === "claimed") {
         yield* persistSchedule(automation, { nextRunAt });
         return;
       }
-
-      if (automation.skipIfOpen && (yield* hasOpenTask(automation))) {
+      if (result === "open") {
         yield* recordOutcome(
           automation,
           slot,
@@ -239,7 +250,8 @@ const make = Effect.gen(function* () {
         return;
       }
 
-      const task = yield* createTaskForSlot(automation, slot);
+      const task = yield* Effect.fromResult(result);
+      yield* agents.scheduleTaskChanged({ task, reason: "created" });
       yield* recordOutcome(automation, slot, "created", task.id, null);
       yield* recordFired("started", "task_created");
       yield* persistSchedule(automation, {
