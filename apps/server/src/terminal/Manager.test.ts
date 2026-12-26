@@ -2796,6 +2796,48 @@ it.layer(
     }),
   );
 
+  it.effect(
+    "shows a TUI's whole screen to a viewer whose snapshot starts after its last redraw",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        const input = { ...openInput(), maxHistoryBytes: 1024 };
+        yield* manager.open(openInput());
+        const process = ptyAdapter.processes[0]!;
+        const redraw = "\u001b[2J\u001b[24;1Hfooter";
+        const resize = process.resize.bind(process);
+        process.resize = (cols, rows) => {
+          resize(cols, rows);
+          process.emitData(redraw);
+        };
+        const readUntil = Effect.fnUntraced(function* <E>(
+          pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+          end: string,
+        ) {
+          let text = "";
+          while (!text.includes(end)) {
+            for (const event of yield* pull) {
+              if (event.type === "snapshot") text += event.snapshot.history;
+              if (event.type === "output") text += event.data;
+            }
+          }
+          return text;
+        });
+
+        const first = yield* Stream.toPull(manager.attachOutputStream(input, "first"));
+        yield* first;
+        process.emitData(redraw);
+        for (let tick = 0; tick < 200; tick += 1) process.emitData(`\u001b[1;1H${tick % 10}`);
+        process.emitData("\u001b[1;1Hbusy");
+        expect(yield* readUntil(first, "busy")).toContain("footer");
+
+        const second = yield* Stream.toPull(manager.attachOutputStream(input, "second"));
+        const replayed = yield* readUntil(second, "busy");
+        process.emitData("\u001b[1;1Hdone");
+        expect(replayed + (yield* readUntil(second, "done"))).toContain("footer");
+      }),
+  );
+
   it.effect("observes terminal history and live output without changing the process", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
