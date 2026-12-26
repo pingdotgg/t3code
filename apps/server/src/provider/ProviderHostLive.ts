@@ -57,6 +57,7 @@ export const layer = Layer.effect(
         subscribe: serverSettings.subscribeChanges,
       },
       shouldRunBackgroundWork: backgroundPolicy.shouldRunScopeWork,
+      awaitForegroundClient: backgroundPolicy.awaitForegroundClient,
       isBaseDirShared: Effect.sync(() => isOtherServerOnBaseDir(config.baseDir, config.stateDir)),
       ...Option.match(lifecycleEvents, {
         onNone: () => ({}),

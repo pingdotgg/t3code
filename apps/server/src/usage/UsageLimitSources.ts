@@ -174,7 +174,8 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
 
 // Each hub read makes management calls for every account, so minute-long health checks read it less often.
 const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
-const OVERDUE_DEMAND_RECHECK_DELAY = Duration.seconds(15);
+// Lets a returning client load first.
+const CATCH_UP_DELAY = "15 seconds";
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -281,6 +282,7 @@ export const make = Effect.gen(function* () {
   const refreshLock = yield* Semaphore.make(1);
   // An interval elapsed with no client in the foreground, and no refresh has run since.
   const overdueRef = yield* Ref.make(false);
+  const skippedIntervals = yield* Queue.sliding<void>(1);
   const refreshSources = Effect.fn("UsageLimitSources.refresh")(
     function* (automatic: boolean) {
       const settings = yield* settingsService.getSettings.pipe(
@@ -384,32 +386,42 @@ export const make = Effect.gen(function* () {
     ),
     Effect.orElseSucceed(() => DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
   );
+  const shouldRefreshOnInterval = Effect.gen(function* () {
+    // Set before the demand check, so a refresh that finishes during it can still clear this.
+    yield* Ref.set(overdueRef, true);
+    if (yield* backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })) return true;
+    yield* Queue.offer(skippedIntervals, undefined);
+    return false;
+  });
+  yield* Effect.forever(
+    interval.pipe(
+      Effect.tap((wait) => Ref.set(lastInterval, Duration.toMillis(wait))),
+      Effect.flatMap((wait) =>
+        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
+        Effect.raceFirst(
+          Effect.sleep(Duration.isPositive(wait) ? wait : "60 seconds").pipe(Effect.as(true)),
+          Queue.take(intervalChanges).pipe(Effect.as(false)),
+        ),
+      ),
+      Effect.flatMap((elapsed) => (elapsed ? interval : Effect.succeed(Duration.zero))),
+      Effect.flatMap((current) =>
+        Duration.isPositive(current) ? shouldRefreshOnInterval : Effect.succeed(false),
+      ),
+      Effect.flatMap((shouldRun) => (shouldRun ? automaticRefresh : Effect.void)),
+      Effect.ignoreCause({ log: true }),
+    ),
+  ).pipe(Effect.forkScoped);
+
+  // Runs a skipped interval's work once a client returns. The interval above keeps its schedule:
+  // a hub reading under its minimum age is reused, and restarting from it would postpone the next read.
   yield* Effect.forever(
     Effect.gen(function* () {
-      const wait = yield* interval;
-      yield* Ref.set(lastInterval, Duration.toMillis(wait));
-      const enabled = Duration.isPositive(wait);
-      if (!enabled) yield* Ref.set(overdueRef, false);
-      const overdue = yield* Ref.get(overdueRef);
-      const delay = !enabled
-        ? "60 seconds"
-        : overdue
-          ? Duration.min(wait, OVERDUE_DEMAND_RECHECK_DELAY)
-          : wait;
-      // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
-      const elapsed = yield* Effect.raceFirst(
-        Effect.sleep(delay).pipe(Effect.as(true)),
-        Queue.take(intervalChanges).pipe(Effect.as(false)),
-      );
-      if (!elapsed || !Duration.isPositive(yield* interval)) return;
-      if (overdue && !(yield* Ref.get(overdueRef))) return;
-      // Untraced: while a refresh is overdue, an idle server asks this every few seconds.
-      const shouldRun = yield* backgroundPolicy
-        .shouldRunScopeWork({ type: "provider-status" })
-        .pipe(Effect.withTracerEnabled(false));
-      if (shouldRun) return yield* automaticRefresh;
-      // Without a source there is nothing to catch up on.
-      yield* Ref.set(overdueRef, (yield* Ref.get(stateRef)).length > 0);
+      yield* Queue.take(skippedIntervals);
+      yield* backgroundPolicy.awaitForegroundClient;
+      yield* Effect.sleep(CATCH_UP_DELAY);
+      if (!Duration.isPositive(yield* interval)) return;
+      if (!(yield* Ref.get(overdueRef)) || !(yield* shouldRefreshOnInterval)) return;
+      yield* automaticRefresh;
     }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.forkScoped);
 

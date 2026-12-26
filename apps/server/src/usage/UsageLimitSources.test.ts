@@ -212,7 +212,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
   );
 });
 
-const countingHttpQuotaClient = () => {
+const countingQuotaClient = (kind: "http" | "cliproxy" = "http") => {
   const reads = { count: 0 };
   const client = HttpClient.make((request) =>
     Effect.sync(() => {
@@ -236,7 +236,7 @@ const countingHttpQuotaClient = () => {
     {
       usageLimitSources: {
         [UsageLimitSourceId.make("quota")]: {
-          kind: "http",
+          kind,
           url: "https://quota.test/v1",
           managementKey: "test-token",
           enabled: true,
@@ -266,8 +266,37 @@ const reportForegroundClient = Effect.gen(function* () {
   );
 });
 
+it.effect("a catch-up that reuses a hub reading does not postpone the next scheduled read", () =>
+  Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.streamChanges.pipe(
+      Stream.filter((rows) => rows.length > 0),
+      Stream.runHead,
+    );
+    const start = DateTime.toEpochMillis(yield* DateTime.now);
+    const readAt = Effect.map(
+      sources.current,
+      (rows) => (Date.parse(rows[0]!.checkedAt) - start) / 1000,
+    );
+    yield* TestClock.adjust("4 minutes");
+    yield* sources.refresh;
+    yield* TestClock.adjust("275 seconds");
+    yield* reportForegroundClient;
+    yield* TestClock.adjust("15 seconds");
+    expect(yield* readAt).toBe(240);
+    const next = yield* sources.streamChanges.pipe(
+      Stream.drop(1),
+      Stream.runHead,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* TestClock.adjust("70 seconds");
+    yield* Fiber.join(next);
+    expect(yield* readAt).toBe(600);
+  }).pipe(Effect.scoped, Effect.provide(countingQuotaClient("cliproxy").layer)),
+);
+
 it.effect("reads a source skipped without foreground demand soon after a client returns", () => {
-  const { reads, layer } = countingHttpQuotaClient();
+  const { reads, layer } = countingQuotaClient();
   return Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
     yield* sources.streamChanges.pipe(
@@ -288,7 +317,7 @@ const countHttpQuotaReadsAfterProfileSwitch = (
   from: "performance" | "battery-saver",
   to: "performance" | "battery-saver",
 ) => {
-  const { reads, layer } = countingHttpQuotaClient();
+  const { reads, layer } = countingQuotaClient();
   return Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     yield* reportForegroundClient;
