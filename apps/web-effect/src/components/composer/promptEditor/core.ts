@@ -1288,19 +1288,26 @@ export function createPromptEditor(
         cut: (view, event) => copyOrCut(view, event, true),
       },
       handleKeyDown: (view, event) => handleKeyDown(view, event),
-      handleTextInput: (view, from, to, text) => {
+      handleTextInput: (view, inputFrom, inputTo, text) => {
         if (!richText || view.composing || text.length !== 1) return false;
         const closer = SURROUND_CLOSE[text];
         const { selection } = view.state;
+        const textSelection =
+          selection instanceof AllSelection
+            ? TextSelection.between(selection.$from, selection.$to)
+            : selection;
+        // After Select All, a key press reports the document's range and a DOM edit the text's.
         if (
           !closer ||
-          !(selection instanceof TextSelection) ||
-          selection.empty ||
-          selection.from !== from ||
-          selection.to !== to
+          !(textSelection instanceof TextSelection) ||
+          textSelection.empty ||
+          ![selection, textSelection].some(
+            (range) => range.from === inputFrom && range.to === inputTo,
+          )
         ) {
           return false;
         }
+        const { from, to } = textSelection;
         // Do not wrap chips, atoms, or styled text; shown Markdown source is plain text.
         let touchesSpecial = false;
         view.state.doc.nodesBetween(from, to, (node) => {
@@ -1314,7 +1321,7 @@ export function createPromptEditor(
           return true;
         });
         if (touchesSpecial) return false;
-        if (!selectionInOneCodeBlock(view.state)) {
+        if (!selectionInOneCodeBlock({ selection: textSelection })) {
           const map = serializeEditorDoc(view.state.doc);
           const startMd = flatToMarkdown(map, pmToFlat(map, from));
           const endMd = flatToMarkdown(map, pmToFlat(map, to));

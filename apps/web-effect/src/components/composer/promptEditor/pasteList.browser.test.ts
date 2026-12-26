@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Editor } from "@tiptap/core";
 import { assert, it } from "@effect/vitest";
+import { userEvent } from "vite-plus/test/browser";
 
 import * as Redacted from "effect/Redacted";
 
@@ -216,6 +217,27 @@ it.each([
     assert.strictEqual(controller.current().value, expected);
     editor.commands.undo();
     assert.strictEqual(controller.current().value, value);
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+});
+
+it("Select All and an opening bracket wraps the message instead of replacing it, as apps/web (#65328)", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const controller = createPromptEditor(
+    host,
+    { ...stateFor("word"), draftKey: "select-all-wrap" },
+    () => undefined,
+  );
+  try {
+    controller.focusAt(null);
+    const selectAll = navigator.platform.includes("Mac")
+      ? "{Meta>}a{/Meta}"
+      : "{Control>}a{/Control}";
+    await userEvent.keyboard(`${selectAll}(`);
+    assert.strictEqual(controller.current().value, "(word)");
   } finally {
     controller.destroy();
     host.remove();
