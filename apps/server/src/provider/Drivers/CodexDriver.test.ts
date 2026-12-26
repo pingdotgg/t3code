@@ -1083,6 +1083,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         availableCount: 2,
         credits: [makeCredit("credit-10d", exp10d), makeCredit("credit-4h", exp4h)],
       };
+      let failNextInitialize = false;
       let failNextConsume = false;
       const consumeCalls: Array<{
         readonly idempotencyKey?: string;
@@ -1146,6 +1147,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
                   };
                   if (frame.id === undefined) return Effect.void;
                   if (frame.method === "initialize") {
+                    if (failNextInitialize) {
+                      failNextInitialize = false;
+                      return send({
+                        id: frame.id,
+                        error: { code: -32000, message: "initialize failed" },
+                      });
+                    }
                     return send({
                       id: frame.id,
                       result: {
@@ -1249,6 +1257,30 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const initial = yield* instance.snapshot.refresh;
         expect(initial.usageLimits?.resetCredits?.nextCreditId).toBe("credit-4h");
 
+        failNextInitialize = true;
+        const initFailed = yield* Effect.exit(instance.consumeResetCredit!("credit-4h"));
+        expect(Exit.isFailure(initFailed)).toBe(true);
+        expect(consumeCalls).toHaveLength(0);
+
+        currentCredits = {
+          availableCount: 3,
+          credits: [
+            makeCredit("credit-10d", exp10d),
+            makeCredit("credit-4h", exp4h),
+            makeCredit("credit-1h", exp1h),
+          ],
+        };
+        yield* TestClock.adjust("1 second");
+        const withNewSoonest = yield* instance.snapshot.refresh;
+        expect(withNewSoonest.usageLimits?.resetCredits?.nextCreditId).toBe("credit-1h");
+
+        yield* TestClock.adjust("1 second");
+        expect(yield* instance.consumeResetCredit!("credit-1h")).toBe("reset");
+        expect(consumeCalls[0]).toEqual({
+          idempotencyKey: expect.any(String),
+          creditId: "credit-1h",
+        });
+
         currentCredits = {
           availableCount: 2,
           credits: [makeCredit("credit-23d", exp23d), makeCredit("credit-10d", exp10d)],
@@ -1259,23 +1291,24 @@ it.layer(layerTest)("CodexDriver", (it) => {
 
         yield* TestClock.adjust("1 second");
         expect(yield* instance.consumeResetCredit!("credit-4h")).toBe("reset");
-        expect(consumeCalls[0]).toEqual({
+        expect(consumeCalls[1]).toEqual({
           idempotencyKey: expect.any(String),
           creditId: "credit-4h",
         });
+        expect(consumeCalls[1]?.idempotencyKey).not.toBe(consumeCalls[0]?.idempotencyKey);
 
         yield* TestClock.adjust("1 second");
         expect(yield* instance.consumeResetCredit!(undefined)).toBe("reset");
-        expect(consumeCalls[1]).toEqual({
+        expect(consumeCalls[2]).toEqual({
           idempotencyKey: expect.any(String),
           creditId: "credit-10d",
         });
-        expect(consumeCalls[1]?.idempotencyKey).not.toBe(consumeCalls[0]?.idempotencyKey);
+        expect(consumeCalls[2]?.idempotencyKey).not.toBe(consumeCalls[1]?.idempotencyKey);
 
         failNextConsume = true;
         const failed = yield* Effect.exit(instance.consumeResetCredit!(undefined));
         expect(Exit.isFailure(failed)).toBe(true);
-        expect(consumeCalls[2]).toEqual({
+        expect(consumeCalls[3]).toEqual({
           idempotencyKey: expect.any(String),
           creditId: "credit-10d",
         });
@@ -1290,28 +1323,28 @@ it.layer(layerTest)("CodexDriver", (it) => {
 
         yield* TestClock.adjust("1 second");
         expect(yield* instance.consumeResetCredit!("credit-23d")).toBe("reset");
-        expect(consumeCalls[3]).toEqual({
-          idempotencyKey: consumeCalls[2]?.idempotencyKey,
+        expect(consumeCalls[4]).toEqual({
+          idempotencyKey: consumeCalls[3]?.idempotencyKey,
           creditId: "credit-10d",
         });
 
         yield* TestClock.adjust("1 second");
         expect(yield* instance.consumeResetCredit!(undefined)).toBe("reset");
-        expect(consumeCalls[4]).toEqual({
+        expect(consumeCalls[5]).toEqual({
           idempotencyKey: expect.any(String),
           creditId: "credit-23d",
         });
-        expect(consumeCalls[4]?.idempotencyKey).not.toBe(consumeCalls[3]?.idempotencyKey);
+        expect(consumeCalls[5]?.idempotencyKey).not.toBe(consumeCalls[4]?.idempotencyKey);
 
         currentCredits = { availableCount: 1, credits: null };
         yield* TestClock.adjust("1 second");
         yield* instance.snapshot.refresh;
         yield* TestClock.adjust("1 second");
         expect(yield* instance.consumeResetCredit!(undefined)).toBe("reset");
-        expect(consumeCalls[5]).toEqual({
+        expect(consumeCalls[6]).toEqual({
           idempotencyKey: expect.any(String),
         });
-        expect("creditId" in consumeCalls[5]!).toBe(false);
+        expect("creditId" in consumeCalls[6]!).toBe(false);
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     }),
   );

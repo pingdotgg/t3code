@@ -486,6 +486,13 @@ export const CodexDriver: ProviderDriver<
         let settledIdempotencyKey: string | undefined;
         const outcome = yield* resetCreditCoordinator.redeem(accountKey, (idempotencyKey) =>
           Effect.gen(function* () {
+            const { client } = yield* withCodexAppServerClient({
+              binaryPath: effectiveConfig.binaryPath,
+              homePath: effectiveConfig.homePath,
+              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+              cwd: process.cwd(),
+              environment: processEnv,
+            });
             const pending = pendingByAccount.get(accountKey);
             let creditId: string | undefined;
             if (pending?.idempotencyKey === idempotencyKey) {
@@ -496,13 +503,6 @@ export const CodexDriver: ProviderDriver<
                 (yield* snapshot.getSnapshot).usageLimits?.resetCredits?.nextCreditId;
               pendingByAccount.set(accountKey, { idempotencyKey, creditId });
             }
-            const { client } = yield* withCodexAppServerClient({
-              binaryPath: effectiveConfig.binaryPath,
-              homePath: effectiveConfig.homePath,
-              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-              cwd: process.cwd(),
-              environment: processEnv,
-            });
             const response = yield* client.request("account/rateLimitResetCredit/consume", {
               idempotencyKey,
               ...(creditId ? { creditId } : {}),
