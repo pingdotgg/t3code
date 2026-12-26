@@ -3062,67 +3062,26 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("replaces and clears streamed output before a running terminal exits", () =>
-    Effect.gen(function* () {
-      const acp = yield* openAcpHarness({
-        runtime: {
-          onPrompt: Effect.fn("replaceTerm.onPrompt")(function* (_p, _o, ctrl) {
-            yield* emit(
-              ctrl,
-              u.term("build", { command: "make" }),
-              u.termChunk("build", "old\n"),
-              u.term("build", { output: { data: Buffer.from("new\n").toString("base64") } }),
-              u.term("build", { output: null }),
-              u.termChunk("build", "done\n"),
-              u.term("build", { exitStatus: { exitCode: 0 } }),
-            );
-            return END_TURN;
-          }),
-        },
-      });
-      yield* acp.thread.turn("run");
-      const frames = acp.harness.eventsOf("command_output.delta");
-      assert.deepEqual(
-        frames.map(({ chunk, replace }) => [chunk, replace]),
-        [
-          ["old\n", true],
-          ["new\n", true],
-          ["", true],
-          ["done\n", true],
-        ],
-      );
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect.each([true, false])(
     "flushes trailing child output at settlement (child ends first: %s)",
     (settleChild) =>
       Effect.gen(function* () {
+        let phase: "spawn" | "complete" = "spawn";
         const acp = yield* openAcpHarness({
-          flavor: {
-            extractSubagentUpdate: (tool) =>
-              tool.toolCallId === "parent"
-                ? {
-                    nativeTaskId: "agent",
-                    childSessionId: "worker",
-                    title: "Worker",
-                    prompt: "Report",
-                    model: null,
-                    status: tool.status === "completed" ? "completed" : "running",
-                    result: null,
-                  }
-                : undefined,
-          },
+          flavor: { extractSubagentUpdate: makeBgSubagentExtractor(() => phase, "worker") },
           runtime: {
             onPrompt: Effect.fn("childOutput.onPrompt")(function* (_p, _o, ctrl) {
-              yield* emit(ctrl, u.tc("parent", "Worker", "other", "in_progress"));
+              yield* emit(ctrl, u.tc("tool-call-generic-1", "Worker", "other", "in_progress"));
               yield* ctrl.emitSessionUpdate(
                 u.tc("report", "Report", "other", "in_progress"),
                 "worker",
               );
               yield* ctrl.emitSessionUpdate(u.tcc("report", "x".repeat(16384)), "worker");
               yield* ctrl.emitSessionUpdate(u.tcc("report", "END"), "worker");
-              if (settleChild) yield* emit(ctrl, u.done("parent"));
+              if (settleChild) {
+                phase = "complete";
+                yield* emit(ctrl, u.done("tool-call-generic-1"));
+              }
               return END_TURN;
             }),
           },
@@ -3130,7 +3089,7 @@ describe("AcpAdapter", () => {
         yield* acp.thread.turn("run");
         const items = acp.items();
         const last = items.findLastIndex(
-          (item) => item.nativeItemRef?.nativeId === "agent:tool:report",
+          (item) => item.nativeItemRef?.nativeId === "task-generic-1:tool:report",
         );
         assert.equal(items[last]?.status, "running");
         assert.isTrue(encodeJson(items[last]).includes("xEND"));
@@ -3179,78 +3138,49 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("bounds command content chunks and recovers the tail at each delta", () =>
-    Effect.gen(function* () {
-      const chunks = [
-        ...Array.from({ length: 12 }, (_, i) => String.fromCharCode(65 + i).repeat(60 * 1024)),
-        "END",
-      ];
-      const acp = yield* openAcpHarness({
-        runtime: {
-          onPrompt: Effect.fn("contentOutput.onPrompt")(function* (_p, _o, ctrl) {
-            yield* emit(
-              ctrl,
-              u.tc("build", "Build", "execute", "in_progress", { rawInput: { command: "make" } }),
-              ...chunks.map((chunk) => u.tcc("build", chunk)),
-              u.done("build"),
-            );
-            return END_TURN;
-          }),
-        },
-      });
-      yield* acp.thread.turn("run");
-      const rows = acp.items().filter((item) => item.type === "command_execution");
-      assert.lengthOf(rows, 2);
-      const tail = chunks.join("").slice(-320 * 1024);
-      assert.isTrue(rows.at(-1)?.output === tail);
-      const frames = acp.harness.eventsOf("command_output.delta");
-      assert.equal(frames[1]?.snapshot?.(), chunks.slice(0, 2).join(""));
-      assert.isTrue(frames.at(-1)?.snapshot?.() === tail);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("projects only the tail of long ACP terminal output", () =>
-    Effect.gen(function* () {
-      const totalBytes = 1024 * 1024;
-      const acp = yield* openAcpHarness({
-        runtime: {
-          onPrompt: Effect.fn("longTerm.onPrompt")(function* (_p, _o, ctrl) {
-            yield* ctrl.emitSessionUpdate(u.term("long-output", { command: "print long output" }));
-            for (let line = 0; line * 64 < totalBytes; line += 64) {
-              let chunk = "";
-              for (let i = line + 1; i <= line + 64; i++)
-                chunk += `${String(i).padStart(8, "0")} ${"x".repeat(54)}\n`;
-              yield* ctrl.emitSessionUpdate({
-                sessionUpdate: "terminal_output_chunk",
-                terminalId: "long-output",
-                data: Buffer.from(chunk)
-                  .subarray(0, totalBytes - line * 64)
-                  .toString("base64"),
-              });
-            }
-            yield* ctrl.emitSessionUpdate(u.term("long-output", { exitStatus: { exitCode: 0 } }));
-            return END_TURN;
-          }),
-        },
-      });
-      yield* acp.thread.turn("run");
-      const outputs = acp
-        .items()
-        .flatMap((i) => (i.type === "command_execution" ? [i.output ?? ""] : []));
-      const full = Array.from(
-        { length: totalBytes / 64 },
-        (_, i) => `${String(i + 1).padStart(8, "0")} ${"x".repeat(54)}\n`,
-      ).join("");
-      // Chunks stream to viewers; storing each one would write the whole output again.
-      assert.lengthOf(outputs, 2);
-      assert.equal(outputs.at(-1), full.slice(-320 * 1024));
-      const deltas = acp.harness.eventsOf("command_output.delta");
-      assert.deepEqual(
-        deltas.map((delta) => delta.replace === true),
-        deltas.map((_, index) => index === 0),
-      );
-      assert.equal(deltas.map((delta) => delta.chunk).join(""), full);
-    }).pipe(Effect.provide(layerTest)),
+  it.effect.each(["terminal", "content"] as const)(
+    "streams every ACP %s chunk and stores only the final command tail",
+    (source) =>
+      Effect.gen(function* () {
+        const chunks = Array.from(
+          { length: 256 },
+          (_, i) => String(i).padStart(4, "0") + "x".repeat(4091) + "\n",
+        );
+        const terminal = source === "terminal";
+        const acp = yield* openAcpHarness({
+          runtime: {
+            onPrompt: (_p, _o, ctrl) =>
+              emit(
+                ctrl,
+                terminal
+                  ? u.term("build", { command: "make" })
+                  : u.tc("build", "Build", "execute", "in_progress", {
+                      rawInput: { command: "make" },
+                    }),
+                ...chunks.map((chunk) =>
+                  terminal ? u.termChunk("build", chunk) : u.tcc("build", chunk),
+                ),
+                terminal ? u.term("build", { exitStatus: { exitCode: 0 } }) : u.done("build"),
+              ).pipe(Effect.as(END_TURN)),
+          },
+        });
+        yield* acp.thread.turn("run");
+        const rows = acp.items().filter((item) => item.type === "command_execution");
+        const tail = chunks.join("").slice(-320 * 1024);
+        assert.lengthOf(rows, 2);
+        assert.equal(rows.at(-1)?.output, tail);
+        const frames = acp.eventsOf("command_output.delta");
+        assert.deepEqual(
+          frames.map((frame) => frame.chunk),
+          chunks,
+        );
+        assert.deepEqual(
+          frames.filter((frame) => frame.replace),
+          [frames[0]],
+        );
+        assert.equal(frames[1]?.snapshot?.(), chunks.slice(0, 2).join(""));
+        assert.equal(frames.at(-1)?.snapshot?.(), tail);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("stores long tool output as it grows and completes it when the turn ends", () =>
@@ -3293,7 +3223,7 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("stores streamed ACP command output when the turn fails", () =>
+  it.effect("replaces and clears live output and saves the latest text if the turn fails", () =>
     Effect.gen(function* () {
       const acp = yield* openAcpHarness({
         runtime: {
@@ -3301,6 +3231,9 @@ describe("AcpAdapter", () => {
             yield* emit(
               ctrl,
               u.term("unfinished", { command: "make" }),
+              u.termChunk("unfinished", "old"),
+              u.term("unfinished", { output: { data: Buffer.from("new").toString("base64") } }),
+              u.term("unfinished", { output: null }),
               u.termChunk("unfinished", "one\n"),
               u.termChunk("unfinished", "two\n"),
             );
@@ -3311,11 +3244,19 @@ describe("AcpAdapter", () => {
           }),
         },
       });
-      yield* acp.thread.turn("run").pipe(Effect.exit);
-      const outputs = acp
-        .items()
-        .flatMap((i) => (i.type === "command_execution" ? [i.output ?? ""] : []));
-      assert.equal(outputs.at(-1), "one\ntwo\n");
+      assert.equal((yield* acp.thread.turn("run")).terminal.status, "failed");
+      assert.deepEqual(
+        acp.eventsOf("command_output.delta").map(({ chunk, replace }) => [chunk, replace]),
+        [
+          ["old", true],
+          ["new", true],
+          ["", true],
+          ["one\n", true],
+          ["two\n", undefined],
+        ],
+      );
+      const last = acp.items().findLast((item) => item.type === "command_execution");
+      assert.equal(last?.output, "one\ntwo\n");
     }).pipe(Effect.provide(layerTest)),
   );
 
