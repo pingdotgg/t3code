@@ -1,3 +1,4 @@
+import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Router from "effect/ui/Router";
@@ -9,6 +10,8 @@ import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
@@ -16,9 +19,16 @@ import { MountPromptEditor } from "../src/components/composer/promptEditor/Promp
 import { AppRoute } from "../src/routes.ts";
 import { edited } from "../testkit/ComposerHost.ts";
 import type { WrappedOptions } from "../testkit/server/Wrapped.ts";
-import { SHORT_WRAPPED_HISTORY, WRAPPED_HISTORY } from "../testkit/fixtures/Wrapped.ts";
+import {
+  OLD_SERVER_MESSAGES,
+  OLD_SERVER_RUNS,
+  OLD_SERVER_THREAD,
+  SHORT_WRAPPED_HISTORY,
+  TOO_OLD_TIMELINES,
+  WRAPPED_HISTORY,
+} from "../testkit/fixtures/Wrapped.ts";
 import { type PageStorage, storedLocally } from "../testkit/FakeBrowser.ts";
-import { makePlayApp, type PlayHost } from "../testkit/PlayApp.ts";
+import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 
 const wrappedApp = (
   url: string,
@@ -103,7 +113,7 @@ it.effect("a year with too few prompts says so instead of starting", () =>
 );
 
 it.effect(
-  "a machine on an older T3 Code asks for an update, and the story starts with the rest",
+  "a machine too old to tell its year asks for an update, and the story starts with the rest",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -119,6 +129,7 @@ it.effect(
             environmentId: EnvironmentId.make("build-box"),
             label: "Build box",
             wrapped: { history: "outdated" },
+            threads: { timelines: TOO_OLD_TIMELINES },
           },
         ]),
       ),
@@ -176,6 +187,160 @@ it.effect("Wrapped opened in apps/web shows no dot", () =>
   }).pipe(
     Effect.provide(
       wrappedApp("/", { history: WRAPPED_HISTORY }, [], { local: { [OPENED_KEY]: "true" } }),
+    ),
+  ),
+);
+
+it.effect("Pause keeps the slide's place, and Play plays only what was left of it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(button("Start"));
+    yield* play.expect(firstSlide).toExist();
+    yield* TestClock.adjust("5 seconds");
+    yield* play.click(button("Pause"));
+    yield* TestClock.adjust("1 minute");
+    yield* play.click(button("Play"));
+    // The first slide plays for 7 seconds, and 5 of them had played.
+    yield* TestClock.adjust("2 seconds");
+    yield* play.expect(heading("Regular")).toExist();
+  }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect("the dot reads every machine's threads, also those the sidebar's filter hides", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.inside(button("Wrapped 2026"), unopenedDot)).toExist();
+  }).pipe(
+    Effect.provide(
+      wrappedApp(
+        "/",
+        { history: WRAPPED_HISTORY },
+        [
+          {
+            environmentId: EnvironmentId.make("build-box"),
+            label: "Build box",
+            shell: { threads: [] },
+          },
+        ],
+        // apps/web's sidebar filter, set to show only Build box, which has no threads.
+        {
+          local: {
+            "t3code:ui-state:v1": JSON.stringify({ sidebarExcludedEnvironmentIds: ["local"] }),
+          },
+        },
+      ),
+    ),
+  ),
+);
+
+/** apps/web's per-query cache as this browser keeps it, keyed as client-runtime's store is. */
+const queryCache = (records: Map<string, string>) =>
+  Layer.succeed(EnvironmentQueryStore, {
+    load: Effect.fn("EnvironmentQueryStore.load")((environmentId: EnvironmentId, key: string) =>
+      Effect.sync(() => Option.fromUndefinedOr(records.get(`${environmentId} ${key}`))),
+    ),
+    save: Effect.fn("EnvironmentQueryStore.save")(
+      (environmentId: EnvironmentId, key: string, payload: string) =>
+        Effect.sync(() => void records.set(`${environmentId} ${key}`, payload)),
+    ),
+  });
+
+const decodeSavedYear = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ fromThreads: Schema.optional(Schema.Number) })),
+);
+
+/** apps/web's key for a machine's year: its wrapped-history query's label and empty input. */
+const SAVED_YEAR_KEY = JSON.stringify(["environment-data:server:wrapped-history", {}]);
+
+it.effect("a machine that is offline now counts with the year this device saved of it", () => {
+  const records = new Map([[`build-box ${SAVED_YEAR_KEY}`, JSON.stringify(WRAPPED_HISTORY)]]);
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+    yield* play.click(button("Start"));
+    yield* play.expect(firstSlide).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/wrapped",
+          primary: { wrapped: {} },
+          saved: [
+            {
+              environmentId: EnvironmentId.make("build-box"),
+              label: "Build box",
+              transport: (host) => {
+                host.endpointBehavior().failSocketOpen = true;
+              },
+            },
+          ],
+        }).pipe(Layer.provide(queryCache(records))),
+        queryCache(records),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+it.effect("a server from before Wrapped tells its year from its threads, and it is saved", () => {
+  const records = new Map<string, string>();
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Local", { exact: true })).toExist();
+    yield* play.click(button("Start"));
+    yield* play.expect(heading(/^24 prompts since /)).toExist();
+    // Saved as apps/web saves it, marked as read from threads so a newer server reads it again.
+    const stored = yield* decodeSavedYear(records.get(`local ${SAVED_YEAR_KEY}`));
+    assert.strictEqual(stored.fromThreads, 1);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/wrapped",
+          primary: {
+            wrapped: { history: "outdated" },
+            shell: { threads: [OLD_SERVER_THREAD] },
+            threads: {
+              timelines: {
+                [OLD_SERVER_THREAD.id]: {
+                  projection: { runs: OLD_SERVER_RUNS, messages: OLD_SERVER_MESSAGES },
+                },
+              },
+            },
+          },
+        }).pipe(Layer.provide(queryCache(records))),
+        queryCache(records),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+it.effect("Reconnect tries a machine that is offline again, and its year counts", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // Past the first retries, the machine counts as offline.
+    yield* TestClock.adjust("20 seconds");
+    yield* play.expect(Locator.text("Build box · offline", { exact: true })).toExist();
+    (yield* PlayServers)
+      .get(EnvironmentId.make("build-box"))
+      .host.endpointBehavior().failSocketOpen = false;
+    yield* play.click(button("Reconnect"));
+    yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+    yield* play.click(button("Start"));
+    yield* play.expect(heading(/^56 prompts since /)).toExist();
+  }).pipe(
+    Effect.provide(
+      wrappedApp("/wrapped", { history: WRAPPED_HISTORY }, [
+        {
+          environmentId: EnvironmentId.make("build-box"),
+          label: "Build box",
+          wrapped: { history: { ...WRAPPED_HISTORY, threads: ["thread-build-box"] } },
+          transport: (host) => {
+            host.endpointBehavior().failSocketOpen = true;
+          },
+        },
+      ]),
     ),
   ),
 );

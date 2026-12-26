@@ -172,7 +172,6 @@ import {
   treeKeyOf,
 } from "./sidebar/sidebarTree.ts";
 import { branchCheckOf } from "./sidebar/SidebarBranchMismatch.ts";
-import { hasWrappedYear } from "@t3tools/client-runtime/state/wrapped-notice";
 import {
   clampWidth,
   maxWidthOf,
@@ -2781,14 +2780,7 @@ export const SidebarNoDeps = SidebarDef.make({
                               LucideIcon(h, Gift, { size: 16 }),
                               // apps/web's SidebarChrome: marks Wrapped until it is opened.
                               !h.reads.wrappedOpened &&
-                                hasWrappedYear(
-                                  h.props.threads.flatMap((thread) =>
-                                    thread.createdAt === undefined
-                                      ? []
-                                      : [{ createdAt: thread.createdAt }],
-                                  ),
-                                  (h.props.olderSettledCuts ?? []).map(({ cut }) => cut.count),
-                                ) &&
+                                h.props.hasWrappedYear === true &&
                                 h.span
                                   .attr("aria-hidden", "true")
                                   .attr("data-wrapped-unopened", "")

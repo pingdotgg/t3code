@@ -1,4 +1,5 @@
 import {
+  connectableWrappedEnvironments,
   deduplicateWrappedEnvironments,
   type EnvironmentWrappedStatus,
 } from "@t3tools/client-runtime/state/wrapped";
@@ -15,11 +16,13 @@ import {
   WRAPPED_MIN_PROMPTS,
   type WrappedReport,
 } from "@t3tools/shared/wrappedReport";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -34,7 +37,15 @@ import {
   GetWrappedHistory,
   type WrappedHistoryError,
 } from "../queries/wrapped/GetWrappedHistory.ts";
+import * as Environments from "../services/Environments.ts";
 import { Button, LucideIcon } from "../ui/index.ts";
+import {
+  ConnectDiscovery,
+  ConnectRelayEnvironment,
+  connectDiscoverySubscription,
+  refreshDiscoveryOnMount,
+} from "./cloud/cloudConnectionCommands.ts";
+import { RefreshRelayDiscovery } from "./cloud/t3ConnectCommands.ts";
 import { finaleStats, slideHeadline, titleSlide } from "./wrapped/wrappedCopy.ts";
 import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
@@ -55,6 +66,8 @@ export type WrappedEnvironment = typeof WrappedEnvironment.Type;
 
 export const WrappedProps = Schema.Struct({
   environments: Schema.Array(WrappedEnvironment),
+  /** A build with T3 Connect, whose account's machines the start page offers to add. */
+  connect: Schema.optional(Schema.Boolean),
 });
 
 export const WrappedEvents = UiSchema.TaggedEnum({
@@ -70,6 +83,15 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   PressedStep: { delta: Schema.Number },
   PressedToggle: {},
   ElapsedSlide: {},
+  /** The slide's timer started or resumed at `at`. */
+  PlayedFrom: { at: Schema.Number },
+  /** Pause was pressed at `at`. */
+  PausedAt: { at: Schema.Number },
+  ReceivedDiscovery: { discovery: ConnectDiscovery },
+  PressedConnect: { environmentId: EnvironmentId, label: Schema.String },
+  PressedConnectAll: {},
+  CompletedConnect: { environmentId: EnvironmentId },
+  PressedReconnect: {},
   /** The page showed, which marks Wrapped opened as apps/web's route does on entering. */
   Showed: {},
 });
@@ -88,11 +110,25 @@ const WrappedModel = Schema.Struct({
   /** Counts slide changes, so the same slide shown again restarts its timer. */
   run: Schema.Number,
   paused: Schema.Boolean,
+  /** How long the slide had played before its timer last started, so Play resumes mid-slide. */
+  played: Schema.Number,
+  /** When the slide's timer last started; null while paused. */
+  playedFrom: Schema.NullOr(Schema.Number),
+  /** The account's T3 Connect machines; null until discovery answers. */
+  discovery: Schema.NullOr(ConnectDiscovery),
+  /** T3 Connect machines being added. */
+  connecting: Schema.Array(EnvironmentId),
+  /** Reconnect reads a machine whose read failed again: its count is part of the read's args. */
+  retries: Schema.Record(Schema.String, Schema.Number),
 });
 type WrappedModel = typeof WrappedModel.Type;
 
 type HistoryResult = {
-  readonly args: { readonly environmentId: EnvironmentId };
+  readonly args: {
+    readonly environmentId: EnvironmentId;
+    readonly connected: boolean;
+    readonly attempt: number;
+  };
   readonly result: AsyncResult.AsyncResult<WrappedHistory, WrappedHistoryError>;
 };
 
@@ -107,15 +143,16 @@ const wrappedState = (
   const statuses = environments.map((env): EnvironmentWrappedStatus => {
     const result = byId.get(env.environmentId);
     const status = ((): EnvironmentWrappedStatus["status"] => {
-      if (!env.connected || result === undefined) return env.connecting ? "loading" : "offline";
-      if (result._tag === "Success") {
+      // A saved year answers at once, also for a machine that is offline now.
+      if (result?._tag === "Success") {
         ready.push(result.value);
         return "ready";
       }
+      if (!env.connected || result === undefined) return env.connecting ? "loading" : "offline";
       if (result._tag === "Initial" || result.waiting) return "loading";
       return Option.match(AsyncResult.error(result), {
         onNone: () => "failed" as const,
-        onSome: (error) => error.reason,
+        onSome: (error) => (error.reason === "offline" ? "failed" : error.reason),
       });
     })();
     return { environmentId: env.environmentId, label: env.label, status };
@@ -124,6 +161,52 @@ const wrappedState = (
   const isPending = isLoading && (ready.length === 0 || !patience);
   return { statuses, ready, isPending, isLoading };
 };
+
+class RetryEnvironments extends Command.Service<RetryEnvironments>()(
+  "t3/WrappedView/RetryEnvironments",
+  { args: { environmentIds: Schema.Array(EnvironmentId) }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentIds }) =>
+        Effect.forEach(environmentIds, (id) => environments.retry(id), { discard: true }).pipe(
+          Effect.as(Component.noop),
+        );
+    }),
+  );
+}
+
+/** apps/web's start page: which machines it lists, offers to add, and what it can do now. */
+const startState = (
+  props: { readonly environments: ReadonlyArray<WrappedEnvironment> },
+  model: WrappedModel,
+  histories: ReadonlyArray<HistoryResult>,
+) => {
+  const state = wrappedState(props.environments, histories, model.patience);
+  const machines = deduplicateWrappedEnvironments(state.statuses);
+  const addable = connectableWrappedEnvironments(
+    state.statuses,
+    (model.discovery?.machines ?? []).map((environment) => ({ environment })),
+  );
+  const isBusy =
+    state.isPending ||
+    model.connecting.length > 0 ||
+    (machines.length === 0 && model.discovery?.refreshing === true);
+  const report =
+    model.tried && !state.isPending && state.ready.length > 0
+      ? buildWrappedReport(state.ready, timeZone())
+      : null;
+  // Another computer can still bring enough.
+  const isTooFew = report !== null && report.prompts < WRAPPED_MIN_PROMPTS;
+  const canStart = !isBusy && !isTooFew && state.ready.length > 0;
+  const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
+  return { ...state, machines, addable, isBusy, isTooFew, canStart, canRetry };
+};
+
+const ReadPauseTime = Command.make("t3/WrappedView/ReadPauseTime", { args: {} }, () =>
+  Effect.map(Clock.currentTimeMillis, (at) => WrappedMessage.PausedAt({ at })),
+);
 
 const timeZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
@@ -136,7 +219,9 @@ const stepTo = ($: { readonly model: WrappedModel }, index: number) => {
   const { playing } = $.model;
   if (playing === null) return null;
   const next = Math.max(0, Math.min(index, slidesOf(playing).length - 1));
-  return next === $.model.index ? null : { index: next, run: $.model.run + 1 };
+  return next === $.model.index
+    ? null
+    : { index: next, run: $.model.run + 1, played: 0, playedFrom: null };
 };
 
 const WrappedViewBase = Html.component({
@@ -149,10 +234,12 @@ const WrappedViewBase = Html.component({
   queries: {
     histories: {
       queryMany: GetWrappedHistory,
-      args: ({ props }) =>
-        props.environments
-          .filter((env) => env.connected)
-          .map(({ environmentId }) => ({ environmentId })),
+      args: ({ props, model }) =>
+        props.environments.map(({ environmentId, connected }) => ({
+          environmentId,
+          connected,
+          attempt: model.retries[environmentId] ?? 0,
+        })),
     },
   },
   restore: false,
@@ -164,16 +251,66 @@ const WrappedViewBase = Html.component({
     index: 0,
     run: 1,
     paused: false,
+    played: 0,
+    playedFrom: null,
+    discovery: null,
+    connecting: [],
+    retries: {},
   }),
   update: {
+    ReceivedDiscovery: ($, { discovery }) => $.evolve({ discovery }),
+    PressedConnect: ($, { environmentId, label }) =>
+      $.model.connecting.includes(environmentId)
+        ? $
+        : $.evolve({ connecting: (ids) => [...ids, environmentId] }).run(
+            ConnectRelayEnvironment.make({ environmentId, label }).pipe(
+              Command.map(() => WrappedMessage.CompletedConnect({ environmentId })),
+            ),
+          ),
+    PressedConnectAll: ($) => {
+      const { addable } = startState($.props, $.model, $.queries.histories);
+      return $.evolve({ connecting: addable.map(({ environmentId }) => environmentId) }).run(
+        ...addable.map(({ environmentId, label }) =>
+          ConnectRelayEnvironment.make({ environmentId, label }).pipe(
+            Command.map(() => WrappedMessage.CompletedConnect({ environmentId })),
+          ),
+        ),
+      );
+    },
+    CompletedConnect: ($, { environmentId }) =>
+      $.evolve({ connecting: (ids) => ids.filter((id) => id !== environmentId) }),
+    PressedReconnect: ($) => {
+      const { statuses } = wrappedState($.props.environments, $.queries.histories, true);
+      const retried = statuses.filter(({ status }) => status === "offline" || status === "failed");
+      const failed = retried.filter(({ status }) => status === "failed");
+      return $.evolve({
+        retries: (counts) => ({
+          ...counts,
+          ...Object.fromEntries(
+            failed.map(({ environmentId }) => [environmentId, (counts[environmentId] ?? 0) + 1]),
+          ),
+        }),
+      }).run(
+        RetryEnvironments.make({
+          environmentIds: retried.map(({ environmentId }) => environmentId),
+        }),
+      );
+    },
     ElapsedPatience: ($) => $.evolve({ patience: true }),
     PressedStart: ($) => {
-      const state = wrappedState($.props.environments, $.queries.histories, $.model.patience);
-      if (state.isPending || state.ready.length === 0) return $;
+      const state = startState($.props, $.model, $.queries.histories);
+      if (state.isBusy || state.ready.length === 0) return $;
       const report = buildWrappedReport(state.ready, timeZone());
       return report.prompts < WRAPPED_MIN_PROMPTS
         ? $.evolve({ tried: true })
-        : $.evolve({ playing: report, index: 0, run: $.model.run + 1, paused: false });
+        : $.evolve({
+            playing: report,
+            index: 0,
+            run: $.model.run + 1,
+            paused: false,
+            played: 0,
+            playedFrom: null,
+          });
     },
     PressedClose: ($) => $.emit(WrappedEvents.RequestedClose()),
     PressedConnectDevices: ($) => $.emit(WrappedEvents.RequestedConnectDevices()),
@@ -188,10 +325,23 @@ const WrappedViewBase = Html.component({
       const { playing } = $.model;
       if (playing === null) return $;
       if ($.model.index === slidesOf(playing).length - 1) {
-        return $.evolve({ index: 0, run: $.model.run + 1, paused: false });
+        return $.evolve({
+          index: 0,
+          run: $.model.run + 1,
+          paused: false,
+          played: 0,
+          playedFrom: null,
+        });
       }
-      return $.evolve({ paused: !$.model.paused });
+      return $.model.paused
+        ? $.evolve({ paused: false })
+        : $.evolve({ paused: true }).run(ReadPauseTime.make({}));
     },
+    PlayedFrom: ($, { at }) => $.evolve({ playedFrom: at }),
+    PausedAt: ($, { at }) =>
+      $.model.playedFrom === null
+        ? $
+        : $.evolve({ played: $.model.played + at - $.model.playedFrom, playedFrom: null }),
     Showed: ($) => ($.reads.opened ? $ : $.run(StoredWrappedOpened.set(true))),
     ElapsedSlide: ($) => {
       const next = stepTo($, $.model.index + 1);
@@ -206,6 +356,15 @@ const WrappedViewBase = Html.component({
     const last = playing === null ? 0 : slidesOf(playing).length - 1;
     return [
       Subscription.make("wrapped-showed", Stream.make(WrappedMessage.Showed())),
+      // apps/web looks for the account's machines once, on opening.
+      playing === null &&
+        props.connect === true &&
+        connectDiscoverySubscription("wrapped-discovery", (discovery) =>
+          WrappedMessage.ReceivedDiscovery({ discovery }),
+        ),
+      playing === null &&
+        props.connect === true &&
+        refreshDiscoveryOnMount("wrapped-discover-on-mount"),
       !model.patience &&
         Subscription.make(
           "wrapped-patience",
@@ -217,9 +376,16 @@ const WrappedViewBase = Html.component({
         model.index < last &&
         Subscription.make(
           "wrapped-slide",
-          [model.run, lookOf(playing, model.index).dur],
-          ([, dur]) =>
-            Stream.fromEffect(Effect.as(Effect.sleep(dur), WrappedMessage.ElapsedSlide())),
+          [model.run, model.played, lookOf(playing, model.index).dur],
+          ([, played, dur]) =>
+            Stream.concat(
+              Stream.fromEffect(
+                Effect.map(Clock.currentTimeMillis, (at) => WrappedMessage.PlayedFrom({ at })),
+              ),
+              Stream.fromEffect(
+                Effect.as(Effect.sleep(Math.max(0, dur - played)), WrappedMessage.ElapsedSlide()),
+              ),
+            ),
         ),
       HtmlSubscription.onDocument(
         "keydown",
@@ -245,15 +411,8 @@ const WrappedViewBase = Html.component({
     const locale = h.reads.i18n.locale;
     const m = messagesFor(locale);
     if (model.playing !== null) return storyView(h, model, model.playing, m, locale);
-    const state = wrappedState(h.props.environments, h.queries.histories, model.patience);
-    const machines = deduplicateWrappedEnvironments(state.statuses);
-    const report =
-      model.tried && !state.isPending && state.ready.length > 0
-        ? buildWrappedReport(state.ready, timeZone())
-        : null;
-    // Another computer can still bring enough.
-    const isTooFew = report !== null && report.prompts < WRAPPED_MIN_PROMPTS;
-    const canStart = !state.isPending && !isTooFew && state.ready.length > 0;
+    const start = startState(h.props, model, h.queries.histories);
+    const { machines, addable, isTooFew, canStart, canRetry, isBusy } = start;
     const note = (status: EnvironmentWrappedStatus["status"]) => {
       switch (status) {
         case "ready":
@@ -295,6 +454,24 @@ const WrappedViewBase = Html.component({
                 )
                 .children(shown === null ? env.label : `${env.label} · ${shown}`);
             }),
+            ...addable.map((env) => {
+              const adding = model.connecting.includes(env.environmentId);
+              return h.p
+                .key(`add:${env.environmentId}`)
+                .class("flex items-center gap-2 sm:justify-end")
+                .children(
+                  env.label,
+                  Button(h, {
+                    size: "sm",
+                    variant: "secondary",
+                    disabled: adding,
+                    onPress: WrappedMessage.PressedConnect({
+                      environmentId: env.environmentId,
+                      label: env.label,
+                    }),
+                  }).children(adding ? m(msg("Connecting…")) : m(msg("Connect"))),
+                );
+            }),
           ),
           h.div
             .class("flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end")
@@ -305,31 +482,55 @@ const WrappedViewBase = Html.component({
                   variant: "ghost",
                   onPress: WrappedMessage.PressedClose(),
                 }).children(m(msg("Back"))),
+                canRetry &&
+                  (canStart || isTooFew) &&
+                  Button(h, {
+                    size: "lg",
+                    variant: "ghost",
+                    onPress: WrappedMessage.PressedReconnect(),
+                  }).children(m(msg("Reconnect"))),
                 Button(h, {
                   size: "lg",
                   variant: "ghost",
                   onPress: WrappedMessage.PressedConnectDevices(),
                 }).children(m(msg("Connect devices"))),
               ),
-              // A slow machine is still being read: Start waits for it, Start anyway does not.
-              !isTooFew &&
-                canStart &&
-                state.isLoading &&
-                Button(h, {
-                  size: "lg",
-                  variant: "ghost",
-                  onPress: WrappedMessage.PressedStart(),
-                }).children(m(msg("Start anyway"))),
-              !isTooFew &&
-                Button(h, {
-                  size: "lg",
-                  disabled: !canStart || state.isLoading,
-                  onPress: WrappedMessage.PressedStart(),
-                }).children(
-                  state.isPending || state.isLoading
-                    ? m(msg("Reading your year…"))
-                    : m(msg("Start")),
-                ),
+              ...(isTooFew
+                ? []
+                : canRetry && !canStart && !isBusy
+                  ? [
+                      Button(h, {
+                        size: "lg",
+                        onPress: WrappedMessage.PressedReconnect(),
+                      }).children(m(msg("Reconnect"))),
+                    ]
+                  : machines.length === 0 && addable.length > 0
+                    ? [
+                        Button(h, {
+                          size: "lg",
+                          disabled: model.connecting.length > 0,
+                          onPress: WrappedMessage.PressedConnectAll(),
+                        }).children(m(msg("Connect all"))),
+                      ]
+                    : [
+                        // A slow machine is still being read: Start waits for it, Start anyway does not.
+                        canStart &&
+                          start.isLoading &&
+                          Button(h, {
+                            size: "lg",
+                            variant: "ghost",
+                            onPress: WrappedMessage.PressedStart(),
+                          }).children(m(msg("Start anyway"))),
+                        Button(h, {
+                          size: "lg",
+                          disabled: !canStart || start.isLoading,
+                          onPress: WrappedMessage.PressedStart(),
+                        }).children(
+                          isBusy || start.isLoading
+                            ? m(msg("Reading your year…"))
+                            : m(msg("Start")),
+                        ),
+                      ]),
             ),
         ),
       );
@@ -426,4 +627,11 @@ const storyView = (
     );
 };
 
-export const WrappedView = WrappedViewBase.pipe(Component.provide(GetWrappedHistory.layer));
+export const WrappedView = WrappedViewBase.pipe(
+  Component.provide([
+    GetWrappedHistory.layer,
+    ConnectRelayEnvironment.layer,
+    RefreshRelayDiscovery.layer,
+    RetryEnvironments.layer,
+  ]),
+);

@@ -94,15 +94,17 @@ export function deduplicateWrappedEnvironments<
 }
 
 /** The account's T3 Connect machines this device can still add: one per name, none already reachable. */
-export function connectableWrappedEnvironments(
+export function connectableWrappedEnvironments<
+  T extends Pick<RelayClientEnvironmentRecord, "environmentId" | "label">,
+>(
   saved: readonly EnvironmentWrappedStatus[],
-  discovered: Iterable<{ readonly environment: RelayClientEnvironmentRecord }>,
-): readonly RelayClientEnvironmentRecord[] {
+  discovered: Iterable<{ readonly environment: T }>,
+): readonly T[] {
   const savedIds = new Set(saved.map((env) => env.environmentId));
   const labels = new Set(
     saved.flatMap((env) => (env.status === "offline" ? [] : [env.label.trim().toLowerCase()])),
   );
-  const connectable: RelayClientEnvironmentRecord[] = [];
+  const connectable: T[] = [];
   for (const { environment } of discovered) {
     const label = environment.label.trim().toLowerCase();
     if (savedIds.has(environment.environmentId) || labels.has(label)) continue;

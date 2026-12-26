@@ -1,3 +1,4 @@
+import { hasWrappedYear } from "@t3tools/client-runtime/state/wrapped-notice";
 import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -529,4 +530,23 @@ export function mostRecentProject(
     recent[0] ??
     null
   );
+}
+
+const wrappedYears = new WeakMap<Shells, boolean>();
+
+/**
+ * apps/web's has-wrapped-year: any thread of every enabled machine, listed in the sidebar or not,
+ * or older settled ones, is from Wrapped's year.
+ */
+export function wrappedYearOf(shells: Shells): boolean {
+  const cached = wrappedYears.get(shells);
+  if (cached !== undefined) return cached;
+  const value = hasWrappedYear(
+    shells.threads.flatMap((thread) =>
+      thread.createdAt === undefined ? [] : [{ createdAt: thread.createdAt }],
+    ),
+    shells.olderSettledCuts.map(({ cut }) => cut.count),
+  );
+  wrappedYears.set(shells, value);
+  return value;
 }

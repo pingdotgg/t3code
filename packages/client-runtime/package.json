@@ -194,6 +194,7 @@
     "./state/wrapped-format": "./src/state/wrappedFormat.ts",
     "./state/wrapped-notice": "./src/state/wrappedNotice.ts",
     "./state/wrapped-slides": "./src/state/wrappedSlides.ts",
+    "./state/wrapped-thread-history": "./src/state/wrappedThreadHistory.ts",
     "./state/usage-access": "./src/state/usageAccess.ts",
     "./state/client-state": "./src/state/clientState.ts",
     "./state/shared-settings": "./src/state/sharedSettings.ts",

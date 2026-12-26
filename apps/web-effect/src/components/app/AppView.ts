@@ -49,7 +49,13 @@ import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
 import { ThreadHandoffDialog } from "../thread/ThreadHandoff.ts";
 import { AppMessage } from "./appSchema.ts";
 import { newThreadFallbacks } from "./newThreadProject.ts";
-import { type AppState, groupedShells, shellArgs, sidebarShells } from "./appShells.ts";
+import {
+  type AppState,
+  groupedShells,
+  shellArgs,
+  sidebarShells,
+  wrappedYearOf,
+} from "./appShells.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { GitHubStarPrompt } from "./GitHubStarPrompt.ts";
 import { PermissionUpdateNotices } from "./PermissionUpdateNotices.ts";
@@ -848,6 +854,7 @@ export function AppView(
                 },
                 olderSettled: model.olderSettled,
                 olderSettledCuts: sidebarShown.olderSettledCuts,
+                hasWrappedYear: wrappedYearOf(model.shells),
                 primaryEnvironmentId: primaryId,
                 homeEnvironmentId: page.homeId,
                 activeDraftKey:
@@ -1665,6 +1672,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             connected: env.primary || env.phase === "connected",
             connecting: env.connectionPhase === "connecting",
           })),
+          connect: hasCloudPublicConfig(),
         },
         onEmit: (event) =>
           event._tag === "RequestedClose"
