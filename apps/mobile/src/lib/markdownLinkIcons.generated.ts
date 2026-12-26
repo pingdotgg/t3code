@@ -5,6 +5,7 @@ export const SOURCE_CONTROL_LINK_ICON_SOURCES: Readonly<Record<string, ImageSour
   bitbucket: require("../../assets/link-icons/bitbucket.png"),
   "bitbucket-data-center": require("../../assets/link-icons/bitbucket-data-center.png"),
   "cursor-origin": require("../../assets/link-icons/cursor-origin.png"),
+  entire: require("../../assets/link-icons/entire.png"),
   forgejo: require("../../assets/link-icons/forgejo.png"),
   gitcafe: require("../../assets/link-icons/gitcafe.png"),
   github: require("../../assets/link-icons/github.png"),
