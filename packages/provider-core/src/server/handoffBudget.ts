@@ -241,7 +241,8 @@ function renderHistoricalMessage(
   const source = sameRun
     ? "same thread and run"
     : `thread=${message.threadId}; run=${message.runId ?? "imported"}; provider-thread=${message.providerThreadId ?? "none"}`;
-  return `[Historical ${message.role}; ${message.kind}; ${source}; item=${message.itemId}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
+  const attached = `${message.attachedComments === undefined ? "" : `\n${message.attachedComments}`}${message.attachedExcerpts === undefined ? "" : `\n${message.attachedExcerpts}`}`;
+  return `[Historical ${message.role}; ${message.kind}; ${source}; item=${message.itemId}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}${attached}`;
 }
 
 export function historyResponseItems(
@@ -287,6 +288,11 @@ export function historyCost(
   );
 }
 
+export type HistoricalAttachedContext = Pick<
+  OrchestrationV2HistoricalMessage,
+  "attachedComments" | "attachedExcerpts"
+>;
+
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 // These carry only a name and an item ID, so they never stand in for the newest outcome.
@@ -298,6 +304,8 @@ export function selectHistory(input: {
   readonly omittedItems?: number;
   readonly omittedItemIds?: ReadonlyArray<string>;
   readonly budget: number;
+  /** Comments and excerpts for the message at an index, asked only of messages that were selected. */
+  readonly attached?: (index: number) => HistoricalAttachedContext | undefined;
 }) {
   const messages = input.messages;
   const selected = new Set<number>();
@@ -330,14 +338,16 @@ export function selectHistory(input: {
     input.budget -
     // Reserve both counters and the ID list at maximum width so the final context cannot exceed the budget.
     historyCost([], contextFor(messages.length, maxOmitted, widestIds, true));
-  const tryAdd = (index: number) => {
-    const message = messages[index];
-    if (message === undefined || selected.has(index) || message.text.length > remaining) return;
-    // Selection visits items out of order. Reserve full IDs until we know which items are adjacent.
-    const cost = Math.max(
+  // Selection visits items out of order. Reserve full IDs until we know which items are adjacent.
+  const costOf = (message: OrchestrationV2HistoricalMessage) =>
+    Math.max(
       Buffer.byteLength(JSON.stringify(historyResponseItems([message], "")[1])) + 1,
       Buffer.byteLength(JSON.stringify(renderHistoricalMessage(message))) + 4,
     );
+  const tryAdd = (index: number) => {
+    const message = messages[index];
+    if (message === undefined || selected.has(index) || message.text.length > remaining) return;
+    const cost = costOf(message);
     if (cost > remaining) return;
     selected.add(index);
     remaining -= cost;
@@ -360,12 +370,39 @@ export function selectHistory(input: {
     if (isTurn(messages[index]!)) tryAdd(index);
   }
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
+  // Attached context takes only the room the messages left, so it never costs a message its place.
+  // Comments go to every selected message, in the order selected, before any excerpt does.
+  let expanded: Array<OrchestrationV2HistoricalMessage> | undefined;
+  const expand = (index: number, context: HistoricalAttachedContext) => {
+    const current = (expanded ?? messages)[index]!;
+    const next = { ...current, ...context };
+    const extra = costOf(next) - costOf(current);
+    if (extra > remaining) return;
+    (expanded ??= [...messages])[index] = next;
+    remaining -= extra;
+  };
+  if (input.attached !== undefined) {
+    const attached = Array.from(selected, (index) => [index, input.attached!(index)] as const);
+    for (const [index, context] of attached) {
+      const comments = context?.attachedComments;
+      if (comments !== undefined) expand(index, { attachedComments: comments });
+    }
+    for (const [index, context] of attached) {
+      const excerpts = context?.attachedExcerpts;
+      // An excerpt is no use without the comment made on it.
+      if (
+        excerpts !== undefined &&
+        (expanded ?? messages)[index]!.attachedComments === context?.attachedComments
+      )
+        expand(index, { attachedExcerpts: excerpts });
+    }
+  }
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
     .map((message) => message.itemId);
   const omittedItems = maxOmitted - selected.size;
   return {
-    messages: messages.filter((_, index) => selected.has(index)),
+    messages: (expanded ?? messages).filter((_, index) => selected.has(index)),
     omittedItemIds,
     context: contextFor(selected.size, omittedItems, [...priorOmittedIds, ...omittedItemIds]),
     omittedItems,

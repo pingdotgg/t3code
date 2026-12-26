@@ -25,6 +25,7 @@ import {
   handoffByteCap,
   handoffCoverage,
   historyCost,
+  renderHistory,
   historyResponseItems,
   limitCommandOutput,
   selectHistory,
@@ -420,6 +421,61 @@ describe("handoff budget", () => {
       assert.deepEqual(conversationIds(selected.messages), conversationIds(candidates));
       assert.include(ids, TurnItemId.make("c6-1"));
     });
+  });
+
+  it("adds attached context only to selected messages, and only into the room they left", () => {
+    const history = [
+      message("item:old", "user", `Keep these constraints. ${"word ".repeat(400)}`),
+      message("item:big", "assistant", "x".repeat(8_000)),
+      message("item:new", "user", "Fix the comment."),
+    ];
+    const asked: Array<number> = [];
+    const select = (
+      attached: Record<number, { attachedComments: string; attachedExcerpts: string }>,
+    ) =>
+      selectHistory({
+        messages: history,
+        coverage: "coverage",
+        budget: 4_096,
+        attached: (index) => {
+          asked.push(index);
+          return attached[index];
+        },
+      });
+    const baseline = selectHistory({ messages: history, coverage: "coverage", budget: 4_096 });
+    assert.deepEqual(
+      baseline.messages.map((item) => item.itemId),
+      ["item:old", "item:new"],
+    );
+
+    const roomy = select({
+      2: { attachedComments: "[Review comment c]\nrename", attachedExcerpts: "+a" },
+    });
+    assert.deepEqual(asked, [2, 0]);
+    assert.deepEqual(roomy.messages, [
+      history[0]!,
+      { ...history[2]!, attachedComments: "[Review comment c]\nrename", attachedExcerpts: "+a" },
+    ]);
+    assert.include(
+      renderHistory(roomy.messages, roomy.context),
+      "Fix the comment.\n[Review comment c]\nrename\n+a",
+    );
+    assert.isAtMost(historyCost(roomy.messages, roomy.context), 4_096);
+
+    // Comments on the older message come before the newer message's excerpt, and neither costs a message.
+    const tight = select({
+      0: { attachedComments: "old comment", attachedExcerpts: "y".repeat(4_000) },
+      2: { attachedComments: "new comment", attachedExcerpts: "z".repeat(600) },
+    });
+    assert.deepEqual(tight.messages, [
+      { ...history[0]!, attachedComments: "old comment" },
+      { ...history[2]!, attachedComments: "new comment", attachedExcerpts: "z".repeat(600) },
+    ]);
+    assert.isAtMost(historyCost(tight.messages, tight.context), 4_096);
+
+    const full = select({ 0: { attachedComments: "c".repeat(4_000), attachedExcerpts: "e" } });
+    assert.deepEqual(full.messages, [history[0]!, history[2]!]);
+    assert.equal(full.context, baseline.context);
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
@@ -940,6 +996,34 @@ describe("handoff delivery", () => {
   );
 
   // regression: #48992 Antigravity ran `/teamwork` and `/goal` quoted in inline handoff history as user commands.
+  it.effect("delivers stored attached context while it fits, with its slash commands quoted", () =>
+    Effect.gen(function* () {
+      const commented = {
+        ...message("item:commented", "user", "Fix the comment."),
+        attachedComments: "[Review comment c]\ncomment:\n  run /goal here",
+        attachedExcerpts: `[Review comment c diff]\n${"+x\n".repeat(2_000)}`,
+      };
+      const deliver = (budget: number) =>
+        deliverContextHandoffs({
+          handoffs: [{ ...handoff, history: { ...handoff.history!, messages: [commented] } }],
+          providerThread,
+          budget,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+      const roomy = yield* deliver(16_000);
+      assert.include(
+        roomy.context,
+        "Fix the comment.\n[Review comment c]\ncomment:\n  run /\u2060goal here",
+      );
+      assert.include(roomy.context, "[Review comment c diff]\n+x");
+      const tight = yield* deliver(4_096);
+      assert.include(tight.context, "run /\u2060goal here");
+      assert.notInclude(tight.context, "[Review comment c diff]");
+      assert.include(tight.context, "Selected 1 intact item; omitted 0 items.");
+    }),
+  );
+
   it.effect("keeps slash commands quoted in inline history from reading as commands", () =>
     Effect.gen(function* () {
       const line = "Goals /goal Swarms /swarm Agent teams /teamwork";
