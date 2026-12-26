@@ -243,10 +243,17 @@ export function evaluatePullRequestWatch(
   }
   const required = checks.filter((check) => check.required === true);
   // Holds this read shows leave the other checks to pass alone. Required ones wait for a held
-  // workflow run, whose jobs may be required, but not for an optional job.
+  // workflow run, whose jobs may be required, but not for an optional job or another app's check.
+  // A hold without a URL could be such a run.
   const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
   const apart = checks
-    .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
+    .filter(
+      (check) =>
+        required.length === 0 ||
+        (check.required !== true &&
+          check.url !== null &&
+          (isRunJob(check) || workflowRunOf(check.url) === null)),
+    )
     .map(approvalKey);
   const passedNow =
     gate.length > 0 &&
