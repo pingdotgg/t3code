@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import type { MatrixEnvironment } from "./environmentMatrix.ts";
@@ -91,9 +92,12 @@ function mixedSwitchNote(
   return resolve(msg`Mixed · on for ${{ count: on.length }} of ${{ total: targets.length }}`);
 }
 
+const isolated = (name: string) => textDirectionIsolate(name) + name + POP_DIRECTIONAL_ISOLATE;
+
 /**
- * What a settings row's mixed switch says. An environment counts once while its checkouts agree;
- * where they differ, each is named by its folder.
+ * Which environments a settings row's mixed switch is on and off for. Null when all agree. An
+ * environment is listed once while its checkouts agree; where they differ, each is named by its
+ * folder.
  */
 export function mixedSettingNote(
   targets: ReadonlyArray<{
@@ -109,19 +113,25 @@ export function mixedSettingNote(
   }>,
   resolve: M,
 ): string | null {
-  return mixedSwitchNote(
-    targets.flatMap((target) => {
-      const { environmentId, projectId, label, on } = target;
-      const siblings = targets.filter((entry) => entry.environmentId === environmentId);
-      if (siblings.every((entry) => entry.on === on)) return siblings[0] === target ? [target] : [];
-      const folder = checkouts
-        .find((entry) => entry.environmentId === environmentId && entry.id === projectId)
-        ?.workspaceRoot.split(/[\\/]/)
-        .filter(Boolean)
-        .slice(-2)
-        .join("/");
-      return [{ label: folder ? `${label} · ${folder}` : label, on }];
-    }),
-    resolve,
-  );
+  if (targets.every(({ on }) => on === targets[0]!.on)) return null;
+  const names = (state: boolean) =>
+    targets
+      .filter(({ on }) => on === state)
+      .flatMap((target) => {
+        const { environmentId, projectId, label } = target;
+        const siblings = targets.filter((entry) => entry.environmentId === environmentId);
+        if (siblings.every(({ on }) => on === state))
+          return siblings[0] === target ? [isolated(label)] : [];
+        const folder = checkouts
+          .find((entry) => entry.environmentId === environmentId && entry.id === projectId)
+          ?.workspaceRoot.split(/[\\/]/)
+          .filter(Boolean)
+          .slice(-2)
+          .join("/");
+        return [folder ? `${isolated(label)} (${isolated(folder)})` : isolated(label)];
+      })
+      .join(", ");
+  const on = resolve(msg({ context: "state on one environment" })`On`);
+  const off = resolve(msg({ context: "state on one environment" })`Off`);
+  return `${on}: ${names(true)} · ${off}: ${names(false)}`;
 }
