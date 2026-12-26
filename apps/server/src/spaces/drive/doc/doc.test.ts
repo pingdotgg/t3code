@@ -607,6 +607,27 @@ describe("docRequests", () => {
     assert.isFalse(JSON.stringify(both).includes("deleteContentRange"));
   });
 
+  it("never removes the newline of a paragraph that anchors a floating image", () => {
+    for (const caption of [[], ["Figure"]]) {
+      const anchor: Part = (start) => {
+        const element = para(caption)(start);
+        return {
+          ...element,
+          paragraph: { ...element.paragraph!, positionedObjectIds: ["float-1"] },
+        };
+      };
+      const document = googleDoc(para("Intro"), anchor, para("Last"));
+      const last = docElements(document).at(-1)!;
+      assert.deepStrictEqual(docRequests(document, [{ kind: "delete", target: last }]), [
+        {
+          deleteContentRange: {
+            range: { startIndex: last.startIndex, endIndex: last.endIndex - 1 },
+          },
+        },
+      ]);
+    }
+  });
+
   it("keeps the newline Docs needs before a section break or table of contents", () => {
     for (const sealed of [{ sectionBreak: {} }, { tableOfContents: {} }]) {
       const following: Part = (start) => ({ startIndex: start, endIndex: start + 1, ...sealed });

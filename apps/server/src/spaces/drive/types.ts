@@ -89,6 +89,8 @@ export interface DriveBaseEntry {
   readonly blockId: SpaceBlockId;
   readonly element: DriveElement;
   readonly hash: string;
+  /** One side holds this list item here, deeper than `element`, which the other cannot follow. */
+  readonly deeper?: number;
   /** The page asset holding an image element. */
   readonly assetId?: SpaceAssetId;
   /** Conflicted and no longer in the Doc: only the same content coming back is this block. */

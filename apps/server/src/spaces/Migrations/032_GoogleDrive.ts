@@ -35,6 +35,7 @@ export default Effect.gen(function* () {
     block_id TEXT NOT NULL,
     element TEXT NOT NULL CHECK (json_valid(element)),
     hash TEXT NOT NULL,
+    deeper INTEGER,
     asset_id TEXT,
     gone INTEGER NOT NULL DEFAULT 0 CHECK (gone IN (0,1)),
     opaque INTEGER NOT NULL DEFAULT 0 CHECK (opaque IN (0,1)),

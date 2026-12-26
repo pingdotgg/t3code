@@ -433,6 +433,28 @@ describe("mergeDrive", () => {
     expect(settled.next.page[1]!.element).toEqual(item("Step one", 1));
   });
 
+  it.each(["page", "doc"] as const)(
+    "takes a delete on the %s of an item only the other side can indent",
+    (deletedOn) => {
+      const state = synced("Plan", "Step one", "end");
+      // The line above conflicts, so the page keeps it a paragraph while the Doc nests under it.
+      const first = sync({
+        ...state,
+        page: [block("b0", p("Plan for May")), ...state.page.slice(1)],
+        doc: [node(item("Plan")), node(item("Step one", 1)), state.doc[2]!],
+      });
+      const { next } = first;
+      const without = <A>(side: ReadonlyArray<A>) => [side[0]!, side[2]!];
+      const { result } = sync(
+        deletedOn === "page"
+          ? { ...next, page: without(next.page) }
+          : { ...next, doc: without(next.doc) },
+      );
+      expect(result.conflicts.map((conflict) => conflict.blockId)).toEqual(["b0"]);
+      expect(writes(result)).toMatchObject([{ kind: "delete" }]);
+    },
+  );
+
   it("keeps a page indent past a nested paragraph the Doc holds at the top", () => {
     const state = synced(item("item"), "note", item("sub"), "end");
     const [parent, note, , end] = state.page;
@@ -455,6 +477,23 @@ describe("mergeDrive", () => {
     expect(added.result.pageOps).toEqual([]);
     expect(added.result.docOps).toMatchObject([{ kind: "insert", element: item("new") }]);
     expect(writes(sync(added.next).result)).toEqual([]);
+  });
+
+  it.each([
+    ["a divider", rule],
+    ["the same words", p("Action items")],
+  ])("never retypes an untouched line to pair %s added on both sides", (_, added) => {
+    const state = synced("Alpha", "Beta", "Gamma");
+    const [alpha, beta, gamma] = state.page;
+    const [first, second, third] = state.doc;
+    const { result, next } = sync({
+      ...state,
+      page: [alpha!, block("x", added), beta!, gamma!],
+      doc: [first!, second!, node(added), third!],
+    });
+    expect(result.docOps.filter((op) => op.kind !== "insert")).toEqual([]);
+    for (const op of result.docOps) expect(op).toMatchObject({ kind: "insert", element: added });
+    expect(writes(sync(next).result)).toEqual([]);
   });
 
   it.each([

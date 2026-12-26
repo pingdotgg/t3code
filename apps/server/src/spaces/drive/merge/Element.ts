@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the merge is pure and synchronous, so it hashes with the platform SHA-256.
 import * as NodeCrypto from "node:crypto";
 
-import type { DriveElement, DriveRun } from "../types.ts";
+import type { DriveBaseEntry, DriveElement, DriveRun } from "../types.ts";
 
 const sha256 = (value: unknown) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -37,6 +37,17 @@ export function hashDriveElement(element: DriveElement): string {
     case "image":
       return sha256([element.kind, element.objectId]);
   }
+}
+
+/** Whether a side with this hash still holds what the entry recorded. */
+export function driveEntryHolds(entry: DriveBaseEntry, hash: string): boolean {
+  const { element, deeper } = entry;
+  return (
+    hash === entry.hash ||
+    (deeper !== undefined &&
+      "depth" in element &&
+      hash === hashDriveElement({ ...element, depth: deeper }))
+  );
 }
 
 export function driveElementText(element: DriveElement): string {

@@ -2,7 +2,13 @@ import type { SpaceBlockId } from "@t2code/contracts/spaces";
 
 import type { DriveBaseEntry, DriveDocElement, DriveElement, DrivePageElement } from "../types.ts";
 import { heaviestChain, type ChainPair } from "./Chain.ts";
-import { driveElementFamily, driveElementSimilarity, driveElementText } from "./Element.ts";
+import {
+  driveElementFamily,
+  driveElementSimilarity,
+  driveElementText,
+  driveEntryHolds,
+  hashDriveElement,
+} from "./Element.ts";
 
 const SIMILAR = 0.5;
 /** Below this, two texts have nothing to do with each other. */
@@ -61,6 +67,51 @@ function indexByHash(doc: ReadonlyArray<Hashed<DriveDocElement>>) {
   return byHash;
 }
 
+/** The pairs a longest chain cannot do without. Where two orders are as good, neither is one. */
+function certain(pairs: ReadonlyArray<ChainPair>, width: number) {
+  const mirrored = pairs.map(({ i, j, weight }) => ({ i: -i, j: width - 1 - j, weight }));
+  const other = new Set(heaviestChain(mirrored, width).map(({ i }) => -i));
+  return heaviestChain(pairs, width).filter(({ i }) => other.has(i));
+}
+
+/**
+ * Tells whether a page block and a Doc element sit between the same unmoved lines: those that
+ * kept their base order on the page and in the Doc, and whose text the Doc holds once.
+ */
+function unmoved(
+  base: ReadonlyArray<DriveBaseEntry>,
+  page: ReadonlyArray<Hashed<DrivePageElement>>,
+  pageRanks: ReadonlyArray<Rank>,
+  byHash: ReadonlyMap<string, ReadonlyArray<number>>,
+  docLength: number,
+) {
+  const baseAt = new Map(base.map((entry, index) => [entry.blockId, index]));
+  const inOrder = certain(
+    page.flatMap((item, i) => {
+      const j = baseAt.get(item.value.blockId);
+      return j === undefined ? [] : [{ i, j, weight: 1 }];
+    }),
+    base.length,
+  );
+  // A line with several copies only shows that another may have moved past it.
+  const lines = certain(
+    inOrder.flatMap(({ i }) =>
+      near(byHash.get(page[i]!.hash) ?? [], pageRanks[i]!).map((j) => ({ i, j, weight: 1 })),
+    ),
+    docLength,
+  ).filter(({ i }) => byHash.get(page[i]!.hash)!.length === 1);
+  return (i: number, j: number) => {
+    let low = 0;
+    let high = lines.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (lines[middle]!.i < i) low = middle + 1;
+      else high = middle;
+    }
+    return (lines[low - 1]?.j ?? -1) < j && j < (lines[low]?.j ?? Infinity);
+  };
+}
+
 /**
  * Says which Doc element each base entry and new page block is. Doc elements have no stable id, so
  * they match by unchanged content in order, then moved content, then edited content in place.
@@ -89,13 +140,15 @@ export function matchDoc(
   const agreed = new Map<number, SpaceBlockId>();
   const agreedPairs: Array<ChainPair> = [];
   const pageRanks = ranks(page.map((item) => item.hash));
+  const anchored = unmoved(base, page, pageRanks, byHash, doc.length);
   page.forEach((item, i) => {
     if (newBlank[i]) return;
     const known = inBase.has(item.value.blockId);
     const weight = known ? 1000 : 1001;
     for (const j of near(byHash.get(item.hash) ?? [], pageRanks[i]!))
-      // What the page cannot hold is never a new page block.
-      if (known || !doc[j]!.value.opaque)
+      // What the page cannot hold is never a new page block, and a new one is never taken for
+      // an element on the far side of a line nobody moved: that line would be retyped to suit it.
+      if (known || (!doc[j]!.value.opaque && anchored(i, j)))
         agreedPairs.push({ i, j, weight: weight + spare(j, page[i + 1]?.value.element.kind) });
   });
   for (const { i, j } of heaviestChain(agreedPairs, doc.length))
@@ -110,18 +163,21 @@ export function matchDoc(
     // old text is another paragraph.
     const landed =
       current &&
-      current.hash !== entry.hash &&
+      !driveEntryHolds(entry, current.hash) &&
       (byHash.get(current.hash)?.length ?? 0) >= copies.get(current.hash)!;
-    const hashes = new Set([landed ? current.hash : entry.hash, current?.hash ?? entry.hash]);
+    const recorded = landed ? current.hash : entry.hash;
+    const hashes = new Set([recorded, current?.hash ?? entry.hash]);
+    if (!landed && entry.deeper !== undefined && "depth" in entry.element)
+      hashes.add(hashDriveElement({ ...entry.element, depth: entry.deeper }));
     // Ties go to the untouched duplicate, which also keeps an open conflict from moving later.
-    const presence = !current ? 1 : current.hash === entry.hash ? 3 : 2;
+    const presence = !current ? 1 : driveEntryHolds(entry, current.hash) ? 3 : 2;
     const found = [...hashes].flatMap((hash) =>
       near(byHash.get(hash) ?? [], baseRanks[index]!).map((j) => {
         const owner = agreed.get(j);
         const weight =
           1_000_000 +
           (owner === entry.blockId ? 1000 : 0) +
-          (hash === entry.hash ? 10 : 0) +
+          (driveEntryHolds(entry, hash) ? 10 : 0) +
           presence +
           spare(j, base[index + 1]?.element.kind);
         return { j, weight, presence, ofNew: owner !== undefined && !inBase.has(owner) };
@@ -169,7 +225,7 @@ export function matchDoc(
   // Edited: pair what is left between the same two anchors.
   const changed = (i: number) => {
     const current = pageById.get(base[i]!.blockId);
-    return !current || current.hash !== base[i]!.hash;
+    return !current || !driveEntryHolds(base[i]!, current.hash);
   };
   const compatible = (i: number, j: number) =>
     driveElementFamily(base[i]!.element) === driveElementFamily(doc[j]!.value.element);

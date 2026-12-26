@@ -410,7 +410,12 @@ const sealed = (element: GoogleStructuralElement | undefined) =>
   element?.sectionBreak !== undefined ||
   element?.tableOfContents !== undefined;
 
+/** A floating image goes with the paragraph that anchors it, which the page may not even show. */
+const anchors = (element: GoogleStructuralElement | undefined) =>
+  (element?.paragraph?.positionedObjectIds?.length ?? 0) > 0;
+
 const mergesCleanly = (a: GoogleStructuralElement, b: GoogleStructuralElement) =>
+  !anchors(a) &&
   a.paragraph !== undefined &&
   b.paragraph !== undefined &&
   a.paragraph.paragraphStyle?.namedStyleType === b.paragraph.paragraphStyle?.namedStyleType &&
@@ -578,7 +583,7 @@ export function docRequests(
           // emptied paragraph ends up there, and must not keep its bullet or heading.
           // Only the table right before the text drops it: one before another table needs it.
           const tail = split
-            ? typedAt.delete(index)
+            ? typedAt.delete(index) && !anchors(endingAt.get(index))
               ? "drop"
               : "plain"
             : emptied.has(index)

@@ -13,7 +13,12 @@ import type {
   DrivePageOp,
 } from "../types.ts";
 import { heaviestChain } from "./Chain.ts";
-import { driveElementFamily, driveElementText, hashDriveElement } from "./Element.ts";
+import {
+  driveElementFamily,
+  driveElementText,
+  driveEntryHolds,
+  hashDriveElement,
+} from "./Element.ts";
 import { matchDoc } from "./Match.ts";
 
 interface Item {
@@ -246,10 +251,10 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       // Typing on an image's line stops it reading as an image; it is still in the Doc.
       if (entry.element.kind === "image" && input.heldImages?.has(entry.element.objectId))
         frozen.add(item);
-      else if (p.hash === entry.hash) pageDeletes++;
+      else if (driveEntryHolds(entry, p.hash)) pageDeletes++;
       else conflict();
     } else if (d) {
-      if (d.hash !== entry!.hash) conflict();
+      if (!driveEntryHolds(entry!, d.hash)) conflict();
       // Images only travel from the Doc to the page.
       else if (d.value.element.kind === "image") frozen.add(item);
       else if (d.value.locked) conflict();
@@ -382,7 +387,7 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
     const p = item.pageAt === undefined ? undefined : page[item.pageAt]!;
     const d = item.docAt === undefined ? undefined : doc[item.docAt]!;
     const element = merged.get(item);
-    const remember = (value: DriveElement) => {
+    const remember = (value: DriveElement, deepest = 0) => {
       const { entry } = item;
       const sameAsset =
         entry?.assetId !== undefined &&
@@ -393,6 +398,7 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
         blockId: item.blockId,
         element: value,
         hash: hashDriveElement(value),
+        ...(deepest > depthOf(value) ? { deeper: deepest } : {}),
         ...(sameAsset ? { assetId: entry.assetId } : {}),
       });
     };
@@ -416,7 +422,10 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       const inDoc =
         d && depthOf(d.value.element) === depthOf(element) ? element : atDepth(element, fit.doc);
       const hash = hashDriveElement(inDoc);
-      remember(atDepth(element, Math.min(fit.page, fit.doc)));
+      remember(
+        atDepth(element, Math.min(fit.page, fit.doc)),
+        Math.max(depthOf(onPage), depthOf(inDoc)),
+      );
 
       if (addedSet.has(item) || pageMoves.has(item)) {
         if (p) pageDeleteOps.push({ kind: "delete", blockId: item.blockId });
@@ -463,7 +472,7 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
         const onPage = atDepth(value, fit.page);
         if (onPage !== value)
           pageUpdateOps.push({ kind: "update", blockId: item.blockId, element: onPage });
-        remember(atDepth(value, Math.min(fit.page, fit.doc)));
+        remember(atDepth(value, Math.min(fit.page, fit.doc)), Math.max(fit.page, fit.doc));
         insertInDoc(atDepth(value, fit.doc), docEnd);
       }
       afterBlockId = item.blockId;
