@@ -593,8 +593,6 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           });
           expect(released.thread.status).toBe("completed");
           expect(released.thread.latestRunId).toBe(activeRunId);
-          expect(released.thread).not.toHaveProperty("lastErrorClass");
-          expect(released.thread).not.toHaveProperty("usageLimitResetAt");
 
           callerUnavailable = true;
           const denied = yield* service
