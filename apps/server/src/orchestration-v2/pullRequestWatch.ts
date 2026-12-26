@@ -100,6 +100,14 @@ function preMergeFailuresDigest(body: string): string | null {
   return NodeCrypto.createHash("sha256").update(section.slice(failures)).digest("base64url");
 }
 
+const vercelProject =
+  /^(?:<a href="https:\/\/vercel\.com\/[^"]+"><sup><img [^<>]+><\/sup><\/a> )?\[[\w.-]+\]\(https:\/\/vercel\.com\/[^\s()]+\)$/;
+const vercelDeployment =
+  /^!\[(Ready|Building|Skipped|Ignored)\]\(https:\/\/[^\s()]+\) \[\1\]\(https:\/\/[^\s()]+\)$/;
+const vercelAction = /^\[(Preview|v0)\]\(https:\/\/[^\s()]+\)$/;
+const vercelUpdated =
+  /^<relative-time datetime="[\dT:.Z-]+">[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}[ap]m UTC<\/relative-time>$/;
+
 function isRoutineVercelUpdate(body: string): boolean {
   if (!/^\[vc\]: #\S+\r?\n/.test(body)) return false;
   const [, intro, ...lines] = body.split(/\r?\n/);
@@ -125,12 +133,13 @@ function isRoutineVercelUpdate(body: string): boolean {
     }
     if (!line.startsWith("| ") || !line.endsWith(" |")) return false;
     const cells = line.slice(2, -2).split(" | ");
-    const [, deployment, actions] = cells;
+    const [project, deployment, actions, updated] = cells;
     if (
       cells.length !== 4 ||
-      !/^!\[(Ready|Building|Skipped|Ignored)\]\(\S+\) \[\1\]\(\S+\)$/.test(deployment!) ||
-      (actions !== "" &&
-        !actions!.split(", ").every((action) => /^\[(Preview|v0)\]\(\S+\)$/.test(action)))
+      !vercelProject.test(project!) ||
+      !vercelDeployment.test(deployment!) ||
+      (actions !== "" && !actions!.split(", ").every((action) => vercelAction.test(action))) ||
+      !vercelUpdated.test(updated!)
     ) {
       return false;
     }

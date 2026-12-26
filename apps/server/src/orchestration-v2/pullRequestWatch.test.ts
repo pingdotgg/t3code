@@ -895,9 +895,11 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
-  it("skips routine Vercel deployments but reports a failure edited into the same table", () => {
+  it("skips routine Vercel deployments but reports actionable edits to the same table", () => {
+    const updated =
+      '<relative-time datetime="2026-10-02T12:05:00.000Z">Oct 2, 2026 12:05pm UTC</relative-time>';
     const deployment = (status: string, actions = "") =>
-      `| app | ![${status}](https://vercel.com/static/status/icon.svg) [${status}](https://vercel.com/app) | ${actions} | now |`;
+      `| [app](https://vercel.com/app) | ![${status}](https://vercel.com/static/status/icon.svg) [${status}](https://vercel.com/app) | ${actions} | ${updated} |`;
     const ready = deployment(
       "Ready",
       "[Preview](https://app.vercel.app), [v0](https://v0.app/app)",
@@ -922,13 +924,19 @@ ${deployment("Skipped")}`,
     assert.equal(first.next.wakes, 0);
     assert.equal(first.next.remarksThrough, summary.createdAt);
 
-    const failed = {
-      ...summary,
-      body: summary.body.replace(ready, deployment("Error")),
-      editedAt: "2026-10-02T12:06:00Z",
-    };
-    const report = evaluatePullRequestWatch(first.next, detail(), [failed]);
-    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [failed] }]);
+    for (const row of [
+      deployment("Error"),
+      deployment("Ready", "[v0](https://v0.app/app),[Inspect](https://vercel.com/error)"),
+      ready.replace(updated, "Action required"),
+    ]) {
+      const edited = {
+        ...summary,
+        body: summary.body.replace(ready, row),
+        editedAt: "2026-10-02T12:06:00Z",
+      };
+      const report = evaluatePullRequestWatch(first.next, detail(), [edited]);
+      assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [edited] }]);
+    }
   });
 
   it("records Codex progress without waking the agent and reports findings and the edited result", () => {
