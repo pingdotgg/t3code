@@ -6,7 +6,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
-import { useThreadTitle } from "../state/threadTitles";
+import { useThreadTitleLookup } from "../state/threadTitles";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -1184,7 +1184,11 @@ export default function ChatView(props: ChatViewProps) {
       )
     : null;
   const originRef = origin === null || origin.kind === "workflow" ? null : origin.ref;
-  const originTitle = useThreadTitle(originRef, environmentId);
+  const originTitleLookup = useThreadTitleLookup(originRef, environmentId);
+  const originTitle =
+    originTitleLookup.status === "found" && originTitleLookup.title.length > 0
+      ? originTitleLookup.title
+      : null;
   // Named beside the thread when it is on another machine.
   const originEnvironmentId =
     delegatedFrom?.environmentId ??
@@ -3014,6 +3018,7 @@ export default function ChatView(props: ChatViewProps) {
       };
     }
     const { ref } = origin;
+    if (originTitleLookup.status === "missing") return null;
     const isSource = origin.kind === "fork" || origin.kind === "launched";
     const title =
       originTitle || origin.title?.trim() || (isSource ? gt`Source thread` : gt`Parent thread`);
@@ -4251,8 +4256,8 @@ export default function ChatView(props: ChatViewProps) {
               originTitle={originLink?.title ?? null}
               originDescription={originLink?.description ?? null}
               onOpenOrigin={openOriginStable}
-              originThreadEnvironmentId={originRef?.environmentId}
-              originThreadId={originRef?.threadId}
+              originThreadEnvironmentId={originLink === null ? undefined : originRef?.environmentId}
+              originThreadId={originLink === null ? undefined : originRef?.threadId}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               // A pop-out is pinned to its thread, so its project is a label there.
               {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
