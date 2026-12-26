@@ -683,20 +683,32 @@ export const make = Effect.gen(function* () {
             detail: `${stopped} because the remote "${remoteName}" could not be set to only ${url}. Check the addresses with "git config --show-origin --get-regexp url", then try again.`,
             cause,
           });
-        const run = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
+        const run = (
+          args: ReadonlyArray<string>,
+          options?: Pick<GitVcsDriver.ExecuteGitInput, "allowNonZeroExit" | "writesSharedConfig">,
+        ) =>
           git
             .execute({
               operation: "SourceControlRepositoryService.publishRepository.pointRemoteAt",
               cwd: input.cwd,
               args,
-              allowNonZeroExit,
+              // Only `git config` honors GIT_CONFIG; a push reads the full config stack.
+              env: { GIT_CONFIG: undefined },
+              ...options,
             })
             .pipe(Effect.mapError(notSet));
-        // The repository key leaves the port out, but another port can be another server.
+        // The repository key leaves these out, but another port can be another server, and Git
+        // sends an ssh:// query or fragment as part of the path.
+        const suffixOf = (address: string) => {
+          const parsed = URL.parse(address);
+          return parsed ? `${parsed.search}${parsed.hash}` : "";
+        };
         const key = (address: string) =>
-          `${sourceControlDefinitions.repositoryKeyFromRemote(address)}:${URL.parse(address)?.port ?? ""}`;
-        const pathOf = (address: string) =>
-          parseGitRemoteRepository(address, { keepGitSuffix: true })?.path;
+          `${sourceControlDefinitions.repositoryKeyFromRemote(address)}:${URL.parse(address)?.port ?? ""}${suffixOf(address)}`;
+        const pathOf = (address: string) => {
+          const path = parseGitRemoteRepository(address, { keepGitSuffix: true })?.path;
+          return path === undefined ? undefined : path + suffixOf(address);
+        };
         const allowed = [urls.url, urls.sshUrl].map(key);
         for (const address of [urls.url, urls.sshUrl]) {
           // A user's `insteadOf` rule may name a host alias or a mirror, but no other repository.
@@ -718,14 +730,13 @@ export const make = Effect.gen(function* () {
         if (addresses.every((address) => cloneUrlProtocol(address) === protocol)) return;
         // A push address of its own wins over a new URL, and even an empty one can be what keeps
         // pushes away from another address. Git exits with 1 only when there is none.
-        const pushUrl = yield* run(["config", "--get-all", `remote.${remoteName}.pushurl`], true);
+        const pushUrl = yield* run(["config", "--get-all", `remote.${remoteName}.pushurl`], {
+          allowNonZeroExit: true,
+        });
         if (pushUrl.exitCode !== 1) return yield* notSet();
-        const urlKey = `remote.${remoteName}.url`;
-        const previous = yield* run(["config", "-z", "--local", urlKey]);
+        const previous = yield* run(["config", "-z", "--local", `remote.${remoteName}.url`]);
         const setUrl = (value: string) =>
-          git
-            .writeConfigValue({ cwd: input.cwd, key: urlKey, value })
-            .pipe(Effect.mapError(notSet));
+          run(["remote", "set-url", "--", remoteName, value], { writesSharedConfig: true });
         yield* setUrl(url).pipe(
           Effect.andThen(checkPushes),
           Effect.onError(() => Effect.ignore(setUrl(previous.stdout.slice(0, -1)))),
