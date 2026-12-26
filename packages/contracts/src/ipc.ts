@@ -1271,6 +1271,17 @@ export interface DesktopBridge {
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
+  /** Writes a PNG with optional text/html clipboard flavors from the main process. */
+  writeClipboardRichPng?: (input: {
+    readonly png: Uint8Array;
+    readonly text?: string;
+    readonly html?: string;
+  }) => Promise<void>;
+  /** Copies a local PNG file directly from disk in the main process; returns false when unsupported or non-PNG. */
+  writeClipboardImageFile: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly path: string;
+  }) => Promise<boolean>;
   /** Puts a file itself on the OS clipboard; absent in desktop versions without it. */
   copyFile?: (input: DesktopCopyFileInput) => Promise<DesktopCopyFileResult>;
   /** Consumes a native Ctrl+V in a WSL desktop window when Chromium supplied no paste data. */
