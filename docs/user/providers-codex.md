@@ -31,6 +31,7 @@ CODEX_HOME=~/.codex_personal codex login
 
 - Both instances must share the same **Config folder**. Keep the account folder fresh—don't copy your full Codex home into it.
 - The second account needs file-based credential storage (`auth.json`); see [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
+- Restart the environment's T3 Code server to share a new local marketplace install with the other account. The install can stay in the account folder if the shared marketplace already contains files or the two folders are on different filesystems.
 - Use a separate **Config folder** (no account folder) if you want completely isolated sessions.
 
 To switch accounts mid-thread, pick another compatible Codex instance sharing the same **Config folder** from the model picker.
