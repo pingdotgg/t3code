@@ -465,24 +465,26 @@ export const CodexDriver: ProviderDriver<
     )(
       function* (requestedCreditId) {
         // Older clients name no credit; without one Codex picks, and may spend a later-expiring one.
-        const creditId =
-          requestedCreditId ??
-          (yield* snapshot.getSnapshot).usageLimits?.resetCredits?.nextCreditId;
-        return yield* resetCreditCoordinator.redeem(accountKey, creditId, (idempotencyKey) =>
-          Effect.gen(function* () {
-            const { client } = yield* withCodexAppServerClient({
-              binaryPath: effectiveConfig.binaryPath,
-              homePath: effectiveConfig.homePath,
-              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-              cwd: process.cwd(),
-              environment: processEnv,
-            });
-            const response = yield* client.request("account/rateLimitResetCredit/consume", {
-              idempotencyKey,
-              ...(creditId ? { creditId } : {}),
-            });
-            return response.outcome;
-          }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
+        const displayed = (yield* snapshot.getSnapshot).usageLimits?.resetCredits?.nextCreditId;
+        const credit = { requested: requestedCreditId, displayed };
+        return yield* resetCreditCoordinator.redeem(
+          accountKey,
+          credit,
+          (idempotencyKey, creditId) =>
+            Effect.gen(function* () {
+              const { client } = yield* withCodexAppServerClient({
+                binaryPath: effectiveConfig.binaryPath,
+                homePath: effectiveConfig.homePath,
+                launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+                cwd: process.cwd(),
+                environment: processEnv,
+              });
+              const response = yield* client.request("account/rateLimitResetCredit/consume", {
+                idempotencyKey,
+                ...(creditId ? { creditId } : {}),
+              });
+              return response.outcome;
+            }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
         );
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

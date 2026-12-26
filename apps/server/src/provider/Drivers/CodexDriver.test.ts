@@ -132,7 +132,10 @@ interface CodexRequestParams {
   readonly cwds?: ReadonlyArray<string>;
   readonly forceReload?: boolean;
   readonly creditId?: string;
+  readonly idempotencyKey?: string;
 }
+
+const noReply = Symbol("noReply");
 
 /** A fake `codex app-server`; `open` runs per process and answers what the handshake does not. */
 const codexAppServerSpawner = (
@@ -205,7 +208,8 @@ const codexAppServerSpawner = (
                 });
               }
               const fallback = frame.method === "model/list" ? { data: [] } : {};
-              return reply(frame.id, respond(frame.method, frame.params ?? {}) ?? fallback);
+              const result = respond(frame.method, frame.params ?? {});
+              return result === noReply ? Effect.void : reply(frame.id, result ?? fallback);
             },
             { discard: true },
           ),
@@ -1070,7 +1074,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }),
   );
 
-  it.effect("spends the requested reset credit, or the displayed one when none is named", () =>
+  it.effect("spends the named or displayed reset credit, and repeats it after a lost answer", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-reset-credit-" });
@@ -1085,7 +1089,9 @@ it.layer(layerTest)("CodexDriver", (it) => {
         resetType: "codexRateLimits",
         status: "available",
       });
-      const spent: Array<string | undefined> = [];
+      let credits = [credit("later", 1_796_864_000), credit("soonest", 1_796_014_400)];
+      const spent = yield* Queue.unbounded<CodexRequestParams>();
+      let answers = true;
       const spawner = codexAppServerSpawner(codexHome, () => ({
         respond: (method, params) => {
           switch (method) {
@@ -1102,13 +1108,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
               return {
                 rateLimits: { limitId: "codex", planType: "plus" },
                 rateLimitResetCredits: {
-                  availableCount: 2,
-                  credits: [credit("later", 1_796_864_000), credit("soonest", 1_796_014_400)],
+                  availableCount: credits.length,
+                  credits,
                 },
               };
             case "account/rateLimitResetCredit/consume":
-              spent.push(params.creditId);
-              return { outcome: "nothingToReset" };
+              Queue.offerUnsafe(spent, params);
+              return answers ? { outcome: "nothingToReset" } : noReply;
           }
         },
       }));
@@ -1125,8 +1131,24 @@ it.layer(layerTest)("CodexDriver", (it) => {
         );
         yield* instance.snapshot.refresh;
         yield* instance.consumeResetCredit!("later");
+        expect((yield* Queue.take(spent)).creditId).toBe("later");
+
+        answers = false;
+        const lost = yield* instance.consumeResetCredit!(undefined).pipe(
+          Effect.exit,
+          Effect.forkChild,
+        );
+        const first = yield* Queue.take(spent);
+        expect(first.creditId).toBe("soonest");
+        yield* TestClock.adjust("20 seconds");
+        expect(Exit.isFailure(yield* Fiber.join(lost))).toBe(true);
+
+        answers = true;
+        credits = [credit("later", 1_796_864_000)];
+        const refreshed = yield* instance.snapshot.refresh;
+        expect(refreshed.usageLimits?.resetCredits?.nextCreditId).toBe("later");
         yield* instance.consumeResetCredit!(undefined);
-        expect(spent).toEqual(["later", "soonest"]);
+        expect(yield* Queue.take(spent)).toEqual(first);
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     }),
   );

@@ -7,6 +7,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 
+const creditA = { requested: "a", displayed: "a" };
+const creditB = { requested: "b", displayed: "b" };
+
 describe("ResetCreditCoordinator", () => {
   it.effect("re-sends a credit's idempotency key after a failed attempt, then clears it", () =>
     Effect.gen(function* () {
@@ -21,12 +24,12 @@ describe("ResetCreditCoordinator", () => {
           return "reset" as const;
         });
 
-      const first = yield* redeem("acct", "credit-a", consume).pipe(Effect.result);
+      const first = yield* redeem("acct", creditA, consume).pipe(Effect.result);
       assert.isTrue(first._tag === "Failure");
-      yield* redeem("acct", "credit-b", consume);
-      const second = yield* redeem("acct", "credit-a", consume);
+      yield* redeem("acct", creditB, consume);
+      const second = yield* redeem("acct", creditA, consume);
       assert.strictEqual(second, "reset");
-      yield* redeem("acct", "credit-a", consume);
+      yield* redeem("acct", creditA, consume);
 
       const seen = yield* Ref.get(keys);
       assert.strictEqual(seen.length, 4);
@@ -47,8 +50,8 @@ describe("ResetCreditCoordinator", () => {
         );
       const isSettled = (error: "cooldown") => error === "cooldown";
 
-      yield* redeem("acct", "credit-a", consume, isSettled).pipe(Effect.result);
-      yield* redeem("acct", "credit-a", consume, isSettled).pipe(Effect.result);
+      yield* redeem("acct", creditA, consume, isSettled).pipe(Effect.result);
+      yield* redeem("acct", creditA, consume, isSettled).pipe(Effect.result);
 
       const seen = yield* Ref.get(keys);
       assert.strictEqual(seen.length, 2);
@@ -71,8 +74,8 @@ describe("ResetCreditCoordinator", () => {
           return "reset" as const;
         });
 
-      const a = yield* redeem("acct", "credit-a", consume).pipe(Effect.forkChild);
-      const b = yield* redeem("acct", "credit-a", consume).pipe(Effect.forkChild);
+      const a = yield* redeem("acct", creditA, consume).pipe(Effect.forkChild);
+      const b = yield* redeem("acct", creditA, consume).pipe(Effect.forkChild);
       yield* Effect.yieldNow;
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(a);
