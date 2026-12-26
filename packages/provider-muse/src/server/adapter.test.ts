@@ -29,6 +29,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeMuseAdapter } from "./adapter.ts";
@@ -1215,6 +1216,1306 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect(
+    "holds a yielded bash command through turn completion and across the owed wake gap until continuation starts",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const offered = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openMuse(fake, {
+          adapterOverrides: {
+            continuationRequests: {
+              offer: (request) =>
+                Effect.sync(() => {
+                  offers.push(request);
+                }).pipe(Effect.andThen(Deferred.succeed(offered, undefined)), Effect.asVoid),
+            },
+          },
+        });
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        const cmdArgs = JSON.stringify({
+          command: "sleep 12 && echo DONE",
+          description: "Run Greptile review",
+          yield_time_ms: 5000,
+        });
+        yield* fake.emit("item/started", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-1",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: cmdArgs,
+            revision: 1,
+            status: "inProgress",
+          },
+        });
+        // Muse 1.5.0 auto-yields with statusLine only (without background: true).
+        yield* fake.emit("item/updated", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-1",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: cmdArgs,
+            revision: 2,
+            status: "inProgress",
+            statusLine: "terminal process running",
+          },
+        });
+        const yieldedRoster = yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) => (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+        );
+        assert.deepStrictEqual(yieldedRoster.providerThread.pendingBackgroundTasks, [
+          {
+            taskId: "cmd-1",
+            kind: "command",
+            awaited: true,
+            description: "Run Greptile review",
+          },
+        ]);
+
+        fake.queueResponse("task/list", {
+          tasks: [
+            {
+              taskId: "cmd-1",
+              kind: "tool.bash",
+              status: "inProgress",
+              tool: "bash",
+              command: "sleep 12 && echo DONE",
+              executionMode: "background",
+            },
+          ],
+        });
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+        assert.isTrue(fake.calls.some((call) => call.method === "task/list"));
+        // The yielded command must stay running and awaited after Turn 1 finishes.
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [
+            {
+              taskId: "cmd-1",
+              kind: "command",
+              awaited: true,
+              description: "Run Greptile review",
+            },
+          ],
+        );
+        assert.isFalse(
+          harness
+            .turnItems()
+            .some(
+              (item) => item.nativeItemRef?.nativeId === "cmd-1" && item.status === "completed",
+            ),
+        );
+
+        // Background command exits while idle; owed wake MUST hold pendingBackgroundTasks
+        // until Muse sends turn/started and the continuation turn adopts it.
+        const seenThreadEvents = new Set(harness.eventsOf("provider_thread.updated"));
+        yield* fake.emit("item/completed", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-1",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: cmdArgs,
+            revision: 3,
+            status: "completed",
+            exitCode: 0,
+            visibleOutput: "DONE",
+          },
+        });
+        const owedRoster = yield* awaitNext(harness, "provider_thread.updated", seenThreadEvents);
+        assert.deepStrictEqual(owedRoster.providerThread.pendingBackgroundTasks, [
+          {
+            taskId: "cmd-1",
+            kind: "background_task",
+            awaited: true,
+            description: "Run Greptile review",
+          },
+        ]);
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+        // Muse starts the follow-up wake turn and streams the final answer.
+        yield* fake.emit("turn/started", { turnId: "wake-turn-1" });
+        yield* Deferred.await(offered);
+        assert.lengthOf(offers, 1);
+        assert.deepStrictEqual(offers[0]?.notification, {
+          source: { kind: "command", commandCount: 1 },
+          outcome: "completed",
+          summary: 'Command "Run Greptile review" finished',
+        });
+        yield* fake.emit("item/completed", {
+          turnId: "wake-turn-1",
+          item: {
+            itemId: "wake-msg-1",
+            turnId: "wake-turn-1",
+            kind: "agentMessage",
+            revision: 1,
+            status: "completed",
+            text: "FINAL_DONE: DONE",
+          },
+        });
+        fake.queueResponse("task/list", { tasks: [] });
+        yield* fake.emit("turn/completed", { turnId: "wake-turn-1", terminal: "completed" });
+
+        // Continuation turn adopts the buffered wake, replays its reply, and clears pending work.
+        const continuationTurn = yield* thread.startTurn("Background task completed.", {
+          createdBy: "agent",
+          creationSource: "provider",
+        });
+        assert.strictEqual((yield* continuationTurn.awaitTerminal()).status, "completed");
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [],
+        );
+        assert.isTrue(
+          harness
+            .eventsOf("message.updated")
+            .some((event) => event.message.text === "FINAL_DONE: DONE"),
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "holds an owed wake when a yielded command finishes between turn/foregroundCompleted and turn/completed",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const offered = yield* Queue.unbounded<void>();
+        const { harness, thread } = yield* openMuse(fake, {
+          adapterOverrides: {
+            continuationRequests: {
+              offer: () => Queue.offer(offered, undefined).pipe(Effect.asVoid),
+            },
+          },
+        });
+        // Muse wakes the session, T3 adopts the wake, and the wake ends after its own reminder hold.
+        const runWake = Effect.fnUntraced(function* (
+          wakeId: string,
+          list?: Record<string, unknown>,
+        ) {
+          yield* fake.emit("turn/started", { turnId: wakeId });
+          yield* Queue.take(offered);
+          const adopted = yield* thread.startTurn("Background task completed.", {
+            createdBy: "agent",
+            creationSource: "provider",
+          });
+          yield* fake.emit("turn/foregroundCompleted", {
+            turnId: wakeId,
+            blockingAgents: ["goal-reminder"],
+          });
+          if (list) fake.queueResponse("task/list", list);
+          yield* fake.emit("turn/completed", { turnId: wakeId, terminal: "completed" });
+          assert.strictEqual((yield* adopted.awaitTerminal()).status, "completed");
+        });
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        const cmdArgs = JSON.stringify({ command: "sleep 12", description: "Long build" });
+        yield* fake.emit("item/updated", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-fg",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: cmdArgs,
+            revision: 1,
+            status: "inProgress",
+            statusLine: "terminal process running",
+          },
+        });
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) => (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+        );
+        yield* fake.emit("turn/foregroundCompleted", {
+          turnId: nativeId,
+          blockingAgents: ["goal-reminder"],
+        });
+        // Command completes after foreground work ended; Muse will wake a follow-up turn after turn/completed.
+        yield* fake.emit("item/completed", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-fg",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: cmdArgs,
+            revision: 2,
+            status: "completed",
+          },
+        });
+        fake.queueResponse("task/list", { tasks: [] });
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [
+            {
+              taskId: "cmd-fg",
+              kind: "background_task",
+              awaited: true,
+              description: "Long build",
+            },
+          ],
+        );
+
+        yield* fake.emit("turn/started", { turnId: "wake-after-fg" });
+        yield* Queue.take(offered);
+        yield* fake.emit("turn/completed", { turnId: "wake-after-fg", terminal: "completed" });
+        const continuation = yield* thread.startTurn("Background task completed.", {
+          createdBy: "agent",
+          creationSource: "provider",
+        });
+        assert.strictEqual((yield* continuation.awaitTerminal()).status, "completed");
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+
+        // A monitor's watch has no terminal item: it ends as a row missing from `task/list`.
+        const monitorTurn = yield* startTurn(thread, fake, "Watch CI");
+        yield* fake.emit("item/completed", {
+          turnId: monitorTurn.nativeId,
+          item: {
+            itemId: "mon-fg",
+            turnId: monitorTurn.nativeId,
+            kind: "toolCall",
+            tool: "monitor",
+            revision: 1,
+            status: "completed",
+            background: true,
+          },
+        });
+        yield* fake.emit("turn/foregroundCompleted", {
+          turnId: monitorTurn.nativeId,
+          blockingAgents: ["goal-reminder"],
+        });
+        fake.queueResponse("task/list", { tasks: [] });
+        yield* fake.emit("turn/completed", { turnId: monitorTurn.nativeId, terminal: "completed" });
+        assert.strictEqual((yield* monitorTurn.turn.awaitTerminal()).status, "completed");
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [{ taskId: "mon-fg", kind: "background_task", awaited: true, description: "monitor" }],
+        );
+        yield* runWake("wake-mon-fg");
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+
+        // A monitor that outlives its turn and ends while idle is consumed by its wake, not owed again.
+        const outliving = yield* startTurn(thread, fake, "Watch deploy");
+        yield* fake.emit("item/completed", {
+          turnId: outliving.nativeId,
+          item: {
+            itemId: "mon-idle",
+            turnId: outliving.nativeId,
+            kind: "toolCall",
+            tool: "monitor",
+            revision: 1,
+            status: "completed",
+            background: true,
+          },
+        });
+        yield* fake.emit("turn/foregroundCompleted", {
+          turnId: outliving.nativeId,
+          blockingAgents: ["goal-reminder"],
+        });
+        fake.queueResponse("task/list", {
+          tasks: [
+            { taskId: "mon-idle", kind: "tool.monitor", status: "inProgress", tool: "monitor" },
+          ],
+        });
+        yield* fake.emit("turn/completed", { turnId: outliving.nativeId, terminal: "completed" });
+        assert.strictEqual((yield* outliving.turn.awaitTerminal()).status, "completed");
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        yield* runWake("wake-mon-idle", { tasks: [] });
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "tracks background:true commands, monitors, and resumed task/list rows while ignoring foreground tasks",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        fake.queueResponse("task/list", {
+          tasks: [
+            {
+              taskId: "resumed-mon",
+              kind: "tool.monitor",
+              status: "inProgress",
+              tool: "monitor",
+              executionMode: "background",
+            },
+            {
+              taskId: "fg-only",
+              kind: "tool.bash",
+              status: "inProgress",
+              tool: "bash",
+              executionMode: "foreground",
+            },
+          ],
+        });
+        const { harness, thread } = yield* openMuse(fake, {
+          initialNativeThreadId: "saved-bg-session",
+        });
+        const resumedRoster = yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) => (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+        );
+        assert.deepStrictEqual(resumedRoster.providerThread.pendingBackgroundTasks, [
+          { taskId: "resumed-mon", kind: "monitor", awaited: true, description: "monitor" },
+        ]);
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+        // An unreadable task/list must not drop a monitor that is still only held in the live roster.
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/updated", {
+          turnId: nativeId,
+          item: {
+            itemId: "timeout-cmd",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: JSON.stringify({ command: "npm test", description: "Run suite" }),
+            revision: 1,
+            status: "inProgress",
+            background: true,
+            backgroundInitiator: "timeout",
+          },
+        });
+        yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "timeout-cmd" && task.kind === "command" && task.awaited,
+          ),
+        );
+        yield* fake.emit("item/completed", {
+          turnId: nativeId,
+          item: {
+            itemId: "timeout-cmd",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: JSON.stringify({ command: "npm test", description: "Run suite" }),
+            revision: 2,
+            status: "completed",
+            background: true,
+          },
+        });
+        fake.queueResponse("task/list", new Error("task/list unavailable"));
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [{ taskId: "resumed-mon", kind: "monitor", awaited: true, description: "monitor" }],
+        );
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "stops settled background tasks via task/stopAll, retries on failure, discards stale task/list reads, and mutes post-stop wakes",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const { harness, thread } = yield* openMuse(fake, {
+          adapterOverrides: {
+            continuationRequests: {
+              offer: (request) =>
+                Effect.sync(() => {
+                  offers.push(request);
+                }),
+            },
+          },
+        });
+        const { turn, nativeId, providerTurn } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/completed", {
+          turnId: nativeId,
+          item: {
+            itemId: "mon-1",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "monitor",
+            revision: 1,
+            status: "completed",
+            background: true,
+          },
+        });
+        yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "mon-1" && task.kind === "monitor" && task.awaited,
+          ),
+        );
+        // Hold task/list open across turn completion, then resolve it with mon-1.
+        fake.queueResponse("task/list", {
+          tasks: [{ taskId: "mon-1", kind: "tool.monitor", status: "inProgress", tool: "monitor" }],
+        });
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+        // First Stop fails on task/stopAll: error surfaces and listing remains for retry.
+        fake.queueResponse("task/stopAll", new Error("host busy"));
+        yield* assertFails(
+          harness.session.interruptTurn({
+            providerThread: thread.currentProviderThread(),
+            providerTurnId: providerTurn.id,
+            requestRuntimeRestart: true,
+          }),
+        );
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+        // Second Stop succeeds, sends task/stopAll, and clears the listing only after a
+        // post-Stop task/list read confirms the monitor is gone.
+        fake.queueResponse("task/list", { tasks: [] });
+        const beforeClear = new Set(harness.eventsOf("provider_thread.updated"));
+        yield* harness.session.interruptTurn({
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: providerTurn.id,
+          requestRuntimeRestart: true,
+        });
+        assert.isTrue(fake.calls.some((call) => call.method === "task/stopAll"));
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        const cleared = yield* awaitNext(
+          harness,
+          "provider_thread.updated",
+          beforeClear,
+          (event) => (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        assert.deepStrictEqual(cleared.providerThread.pendingBackgroundTasks, []);
+
+        // Muse's stop-report wake turn is muted and interrupted instead of offered as a continuation.
+        yield* fake.emit("turn/started", { turnId: "stop-report-wake" });
+        const mutedInterrupt = yield* fake.takeCall("turn/interrupt");
+        assert.strictEqual(mutedInterrupt.params.turnId, "stop-report-wake");
+        assert.lengthOf(offers, 0);
+
+        // Next user turn unmutes wakes cleanly.
+        const next = yield* startTurn(thread, fake, "Next prompt");
+        yield* fake.emit("turn/completed", { turnId: next.nativeId, terminal: "completed" });
+        assert.strictEqual((yield* next.turn.awaitTerminal()).status, "completed");
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("fails Stop on a running turn when Muse cannot stop its background command", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId, providerTurn } = yield* startTurn(thread, fake);
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: {
+          itemId: "cmd-stuck",
+          turnId: nativeId,
+          kind: "toolCall",
+          tool: "bash",
+          args: JSON.stringify({ command: "sleep 60" }),
+          revision: 1,
+          status: "inProgress",
+          background: true,
+        },
+      });
+      yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+        (event.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === "cmd-stuck",
+        ),
+      );
+      fake.queueResponse("task/stopAll", new Error("host busy"));
+      const interrupt = yield* turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.forkScoped);
+      yield* fake.takeCall("task/stopAll");
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+      yield* assertFails(Fiber.join(interrupt));
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+
+      // The cancelled turn no longer lists the command, so a retried Stop must still stop it.
+      const retry = harness.session.interruptTurn({
+        providerThread: thread.currentProviderThread(),
+        providerTurnId: providerTurn.id,
+        requestRuntimeRestart: true,
+      });
+      fake.queueResponse("task/stopAll", new Error("host busy"));
+      yield* assertFails(retry);
+      fake.queueResponse("task/list", { tasks: [] });
+      yield* retry;
+      assert.lengthOf(
+        fake.calls.filter((call) => call.method === "task/stopAll"),
+        3,
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "stops a running turn's background command via task/stopAll and discards stale in-flight task/list reads",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        const cmdArgs = JSON.stringify({ command: "sleep 60", description: "Long task" });
+        yield* fake.emit("item/updated", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-running",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: cmdArgs,
+            revision: 1,
+            status: "inProgress",
+            statusLine: "terminal process running",
+          },
+        });
+        yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "cmd-running",
+          ),
+        );
+        // Simulate a slow task/list read started at turn completion while Stop arrives concurrently.
+        const pendingList = pendingPromise<Record<string, unknown>>();
+        fake.queueResponse("task/list", pendingList.promise);
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        yield* fake.takeCall("task/list");
+
+        const beforeClear = new Set(harness.eventsOf("provider_thread.updated"));
+        // The post-Stop confirmation read sees the command gone; the older in-flight
+        // listing stays stale and must not restore the roster after Stop clears it.
+        fake.queueResponse("task/list", { tasks: [] });
+        const interrupt = yield* turn
+          .interrupt({ requestRuntimeRestart: true })
+          .pipe(Effect.forkScoped);
+        // Stop clears the roster while the older listing is still in flight.
+        const cleared = yield* awaitNext(
+          harness,
+          "provider_thread.updated",
+          beforeClear,
+          (event) => (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        assert.deepStrictEqual(cleared.providerThread.pendingBackgroundTasks, []);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        // The late listing arrives only after that clear. It must not restore the roster.
+        pendingList.resolve({
+          tasks: [
+            {
+              taskId: "cmd-running",
+              kind: "tool.bash",
+              status: "inProgress",
+              tool: "bash",
+              executionMode: "background",
+            },
+          ],
+        });
+        yield* Fiber.join(interrupt);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "replays Muse task/stopAll on a live background command: ack, item terminal, muted wake, cleared roster",
+    () =>
+      Effect.gen(function* () {
+        const replay: { turnId: string } = { turnId: "" };
+        const fake = yield* makeFakeMuse({
+          idPrefix: "native",
+          defaultModelId: MODEL,
+          onTaskStopAll: ({ fake }) => {
+            // Recorded Muse order after the stopAll ack: the command's item
+            // terminal, then a wake turn started to report the stop. The
+            // assertions below read this order back from adapter-visible
+            // signals (host calls and harness events), not from this handler.
+            fake.emitSync("item/completed", {
+              turnId: replay.turnId,
+              item: {
+                itemId: "cmd-replay",
+                turnId: replay.turnId,
+                kind: "toolCall",
+                tool: "bash",
+                args: JSON.stringify({ command: "sleep 60", description: "Replay task" }),
+                revision: 2,
+                status: "failed",
+                background: true,
+              },
+            });
+            fake.emitSync("turn/started", { turnId: "stop-report-wake" });
+          },
+        });
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const { harness, thread } = yield* openMuse(fake, {
+          adapterOverrides: {
+            continuationRequests: {
+              offer: (request) =>
+                Effect.sync(() => {
+                  offers.push(request);
+                }),
+            },
+          },
+        });
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        replay.turnId = nativeId;
+        yield* fake.emit("item/updated", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-replay",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: JSON.stringify({ command: "sleep 60", description: "Replay task" }),
+            revision: 1,
+            status: "inProgress",
+            background: true,
+          },
+        });
+        yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "cmd-replay",
+          ),
+        );
+        // Muse confirms the stop with an empty post-Stop task/list read.
+        fake.queueResponse("task/list", { tasks: [] });
+        const interrupt = yield* turn
+          .interrupt({ requestRuntimeRestart: true })
+          .pipe(Effect.forkScoped);
+        yield* fake.takeCall("task/stopAll");
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+        yield* Fiber.join(interrupt);
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+        // Adapter-observed replay order, from signals outside the fake handler:
+        // the stopAll host call precedes the wake interrupt host call, the
+        // adapter processed Muse's item terminal (a failed turn_item.updated
+        // for cmd-replay), and the roster clear followed the listing.
+        const stopAllIndex = fake.calls.findIndex((call) => call.method === "task/stopAll");
+        assert.isAbove(stopAllIndex, -1);
+        const events = harness.events();
+        const listedIndex = events.findIndex(
+          (event) =>
+            event.type === "provider_thread.updated" &&
+            (event.providerThread.pendingBackgroundTasks ?? []).some(
+              (task) => task.taskId === "cmd-replay",
+            ),
+        );
+        assert.isAbove(listedIndex, -1);
+        const terminalIndex = events.findIndex(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "cmd-replay" &&
+            event.turnItem.status === "failed",
+        );
+        assert.isAbove(terminalIndex, listedIndex);
+        const clearedIndex = events.findIndex(
+          (event, index) =>
+            index > listedIndex &&
+            event.type === "provider_thread.updated" &&
+            !(event.providerThread.pendingBackgroundTasks ?? []).some(
+              (task) => task.taskId === "cmd-replay",
+            ),
+        );
+        assert.isAbove(clearedIndex, listedIndex);
+        // The stop-report wake is muted: Muse's wake turn is interrupted, never offered onward.
+        const wakeInterrupt = yield* fake.takeCall("turn/interrupt");
+        assert.strictEqual(wakeInterrupt.params.turnId, "stop-report-wake");
+        const wakeInterruptIndex = fake.calls.findIndex(
+          (call) => call.method === "turn/interrupt" && call.params.turnId === "stop-report-wake",
+        );
+        assert.isAbove(wakeInterruptIndex, stopAllIndex);
+        assert.lengthOf(offers, 0);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "holds the roster after the task/stopAll ack until a post-Stop task/list confirms the command stopped",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/updated", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-unconfirmed",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: JSON.stringify({ command: "sleep 60", description: "Unconfirmed task" }),
+            revision: 1,
+            status: "inProgress",
+            background: true,
+          },
+        });
+        yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "cmd-unconfirmed",
+          ),
+        );
+        // First confirmation read still lists the command; a later read confirms it stopped.
+        fake.queueResponse("task/list", {
+          tasks: [
+            {
+              taskId: "cmd-unconfirmed",
+              kind: "tool.bash",
+              status: "inProgress",
+              tool: "bash",
+              executionMode: "background",
+            },
+          ],
+        });
+        fake.queueResponse("task/list", { tasks: [] });
+        const interrupt = yield* turn
+          .interrupt({ requestRuntimeRestart: true })
+          .pipe(Effect.forkScoped);
+        yield* fake.takeCall("task/stopAll");
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+        yield* fake.takeCall("task/list");
+        // The ack alone has not settled the stop: Stop is still waiting on confirmation.
+        assert.isUndefined(interrupt.pollUnsafe());
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(interrupt);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "does not block Stop or native events while a scheduled task/list retry read is stalled",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId, providerTurn } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/updated", {
+          turnId: nativeId,
+          item: {
+            itemId: "cmd-stalled",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "bash",
+            args: JSON.stringify({ command: "sleep 60" }),
+            revision: 1,
+            status: "inProgress",
+            background: true,
+          },
+        });
+        yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "cmd-stalled",
+          ),
+        );
+        fake.queueResponse("task/list", new Error("task/list unavailable"));
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+        // The failed reconciliation schedules a retry; hold that read open.
+        const pendingList = pendingPromise<Record<string, unknown>>();
+        fake.queueResponse("task/list", pendingList.promise);
+        yield* TestClock.adjust("500 millis");
+        yield* fake.takeCall("task/list");
+        // Stop settles the roster without waiting for the stalled scheduled read;
+        // its own confirmation read sees the command gone.
+        fake.queueResponse("task/list", { tasks: [] });
+        const beforeClear = new Set(harness.eventsOf("provider_thread.updated"));
+        const interrupt = yield* harness.session
+          .interruptTurn({
+            providerThread: thread.currentProviderThread(),
+            providerTurnId: providerTurn.id,
+            requestRuntimeRestart: true,
+          })
+          .pipe(Effect.forkScoped);
+        const cleared = yield* awaitNext(
+          harness,
+          "provider_thread.updated",
+          beforeClear,
+          (event) => (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+        );
+        assert.deepStrictEqual(cleared.providerThread.pendingBackgroundTasks, []);
+        pendingList.resolve({
+          tasks: [
+            {
+              taskId: "cmd-stalled",
+              kind: "tool.bash",
+              status: "inProgress",
+              tool: "bash",
+              executionMode: "background",
+            },
+          ],
+        });
+        yield* Fiber.join(interrupt);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect(
+    "bounds task/list retries for a live monitor and keeps its hold after the budget ends",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* fake.emit("item/completed", {
+          turnId: nativeId,
+          item: {
+            itemId: "mon-retry",
+            turnId: nativeId,
+            kind: "toolCall",
+            tool: "monitor",
+            revision: 1,
+            status: "completed",
+            background: true,
+          },
+        });
+        yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "mon-retry",
+          ),
+        );
+        fake.queueResponse("task/list", new Error("task/list unavailable"));
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+        // Five bounded retries, each dispatched only after its backoff elapses.
+        for (let attempt = 0; attempt < 5; attempt++) {
+          yield* TestClock.adjust("20 seconds");
+          yield* fake.takeCall("task/list");
+        }
+        yield* TestClock.adjust("120 seconds");
+        assert.lengthOf(
+          fake.calls.filter((call) => call.method === "task/list"),
+          6,
+        );
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        assert.deepStrictEqual(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+          [{ taskId: "mon-retry", kind: "monitor", awaited: true, description: "monitor" }],
+        );
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("owes a wake for a monitor that finishes after an earlier wake joined", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake, {
+        adapterOverrides: {
+          continuationRequests: { offer: () => Effect.void },
+        },
+      });
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      yield* fake.emit("turn/started", { turnId: "wake-earlier" });
+      yield* fake.emit("item/completed", {
+        turnId: nativeId,
+        item: {
+          itemId: "mon-late",
+          turnId: nativeId,
+          kind: "toolCall",
+          tool: "monitor",
+          revision: 1,
+          status: "completed",
+          background: true,
+        },
+      });
+      yield* fake.emit("turn/foregroundCompleted", {
+        turnId: nativeId,
+        blockingAgents: ["goal-reminder"],
+      });
+      fake.queueResponse("task/list", { tasks: [] });
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      assert.deepStrictEqual(
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+        [{ taskId: "mon-late", kind: "background_task", awaited: true, description: "monitor" }],
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("stops background work when the foreground interrupt fails", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: {
+          itemId: "cmd-interrupt",
+          turnId: nativeId,
+          kind: "toolCall",
+          tool: "bash",
+          args: JSON.stringify({ command: "sleep 30" }),
+          revision: 1,
+          status: "inProgress",
+          background: true,
+        },
+      });
+      yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+        (event.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === "cmd-interrupt",
+        ),
+      );
+      fake.queueResponse("turn/interrupt", new Error("host busy"));
+      fake.queueResponse("task/list", { tasks: [] });
+      const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+      assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
+      yield* fake.takeCall("task/stopAll");
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+      yield* assertFails(Fiber.join(stop));
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("still stops background work when the foreground turn has already settled", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: {
+          itemId: "cmd-settled",
+          turnId: nativeId,
+          kind: "toolCall",
+          tool: "bash",
+          args: JSON.stringify({ command: "sleep 30" }),
+          revision: 1,
+          status: "inProgress",
+          background: true,
+        },
+      });
+      yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+        (event.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === "cmd-settled",
+        ),
+      );
+      const ack = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("task/list", { tasks: [] });
+      fake.queueResponse("turn/interrupt", ack.promise);
+      const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+      assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+      ack.reject(new Error("turn already completed"));
+      yield* fake.takeCall("task/stopAll");
+      yield* Fiber.join(stop);
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("publishes an empty background roster when resume cannot list live tasks", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      for (const listing of [{ tasks: [] }, new Error("task/list unavailable")] as const) {
+        const fake = yield* makeMuse();
+        const adapter = yield* makeMuseAdapter({
+          instanceId: INSTANCE_ID,
+          settings: ENABLED_MUSE_SETTINGS,
+          environment: { PATH: "/fake/bin" },
+          createHost: async () => fake.host,
+        });
+        const providerSessionId = ProviderSessionId.make(`session-empty-roster`);
+        const harness = yield* AdapterHarness.open(adapter, {
+          threadId: THREAD_ID,
+          providerSessionId,
+          modelSelection: MODEL_SELECTION,
+          runtimePolicy: { runtimeMode: "full-access", cwd: null },
+          initialNativeThreadId: "saved-empty-roster",
+        });
+        fake.queueResponse("task/list", listing);
+        const thread = yield* harness.ensureThread({
+          existingProviderThread: {
+            id: ProviderThreadId.make("saved-empty-roster-thread"),
+            driver: MUSE_DRIVER,
+            providerInstanceId: INSTANCE_ID,
+            providerSessionId,
+            appThreadId: THREAD_ID,
+            ownerNodeId: null,
+            nativeThreadRef: {
+              driver: MUSE_DRIVER,
+              nativeId: "saved-empty-roster",
+              strength: "strong",
+            },
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            pendingBackgroundTasks: [
+              { taskId: "stale-mon", kind: "monitor", awaited: true, description: "monitor" },
+            ],
+          },
+        });
+        assert.deepStrictEqual(thread.currentProviderThread().pendingBackgroundTasks, []);
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        // Nothing unresolved remains, so a failed listing must not retry on a timer.
+        yield* TestClock.adjust("60 seconds");
+        assert.lengthOf(
+          fake.calls.filter((call) => call.method === "task/list"),
+          1,
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("keeps a stopped monitor interrupted when foreground completion resumes", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: {
+          itemId: "mon-stop",
+          turnId: nativeId,
+          kind: "toolCall",
+          tool: "monitor",
+          revision: 1,
+          status: "inProgress",
+          background: true,
+        },
+      });
+      yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+        (event.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === "mon-stop",
+        ),
+      );
+      const pendingList = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("task/list", pendingList.promise);
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      yield* fake.takeCall("task/list");
+      const beforeClear = new Set(harness.eventsOf("provider_thread.updated"));
+      fake.queueResponse("task/list", { tasks: [] });
+      const interrupt = yield* turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.forkScoped);
+      yield* awaitNext(
+        harness,
+        "provider_thread.updated",
+        beforeClear,
+        (event) => (event.providerThread.pendingBackgroundTasks?.length ?? 0) === 0,
+      );
+      pendingList.resolve({
+        tasks: [
+          {
+            taskId: "mon-stop",
+            kind: "tool.monitor",
+            status: "inProgress",
+            tool: "monitor",
+            executionMode: "background",
+          },
+        ],
+      });
+      yield* Fiber.join(interrupt);
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+      assert.strictEqual(
+        harness.turnItems().find((item) => item.nativeItemRef?.nativeId === "mon-stop")?.status,
+        "interrupted",
+      );
+      assert.deepStrictEqual(
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+        [],
+      );
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("returns a rejected foreground interrupt without waiting for the turn to finish", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      fake.queueResponse("turn/interrupt", new Error("host busy"));
+      yield* assertFails(turn.interrupt());
+      assert.notStrictEqual(
+        harness.eventsOf("provider_session.updated").at(-1)?.providerSession.status,
+        "error",
+      );
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+      const next = yield* startTurn(thread, fake, "Still up");
+      yield* fake.emit("turn/completed", { turnId: next.nativeId, terminal: "completed" });
+      assert.strictEqual((yield* next.turn.awaitTerminal()).status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("keeps owed and held wakes when Muse rejects turn/start", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const offered = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openMuse(fake, {
+        adapterOverrides: {
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                offers.push(request);
+              }).pipe(Effect.andThen(Deferred.succeed(offered, undefined)), Effect.asVoid),
+          },
+        },
+      });
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      const cmdArgs = JSON.stringify({ command: "sleep 12", description: "Long build" });
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: {
+          itemId: "cmd-fg",
+          turnId: nativeId,
+          kind: "toolCall",
+          tool: "bash",
+          args: cmdArgs,
+          revision: 1,
+          status: "inProgress",
+          statusLine: "terminal process running",
+        },
+      });
+      yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+        (event.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === "cmd-fg",
+        ),
+      );
+      yield* fake.emit("turn/foregroundCompleted", {
+        turnId: nativeId,
+        blockingAgents: ["goal-reminder"],
+      });
+      yield* fake.emit("item/completed", {
+        turnId: nativeId,
+        item: {
+          itemId: "cmd-fg",
+          turnId: nativeId,
+          kind: "toolCall",
+          tool: "bash",
+          args: cmdArgs,
+          revision: 2,
+          status: "completed",
+        },
+      });
+      fake.queueResponse("task/list", { tasks: [] });
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepStrictEqual(
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.pendingBackgroundTasks,
+        [
+          {
+            taskId: "cmd-fg",
+            kind: "background_task",
+            awaited: true,
+            description: "Long build",
+          },
+        ],
+      );
+      yield* fake.emit("turn/started", { turnId: "held-wake" });
+      yield* Deferred.await(offered);
+      assert.lengthOf(offers, 1);
+
+      fake.queueResponse("turn/start", new Error("rejected"));
+      const beforeFailure = new Set(harness.eventsOf("provider_thread.updated"));
+      yield* assertFails(thread.startTurn("Next prompt"));
+      const restored = yield* awaitNext(
+        harness,
+        "provider_thread.updated",
+        beforeFailure,
+        (event) =>
+          (event.providerThread.pendingBackgroundTasks ?? []).some(
+            (task) => task.taskId === "cmd-fg",
+          ),
+      );
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      assert.deepStrictEqual(restored.providerThread.pendingBackgroundTasks, [
+        {
+          taskId: "cmd-fg",
+          kind: "background_task",
+          awaited: true,
+          description: "Long build",
+        },
+      ]);
+      assert.isTrue(Option.isSome(yield* offers[0]!.dispatchIfCurrent!(Effect.void)));
+      assert.notStrictEqual(
+        harness.eventsOf("provider_session.updated").at(-1)?.providerSession.status,
+        "error",
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("interrupts a wake held while Stop waits for the foreground interrupt", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const offered = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openMuse(fake, {
+        adapterOverrides: {
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                offers.push(request);
+              }).pipe(Effect.andThen(Deferred.succeed(offered, undefined)), Effect.asVoid),
+          },
+        },
+      });
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: {
+          itemId: "cmd-held",
+          turnId: nativeId,
+          kind: "toolCall",
+          tool: "bash",
+          args: JSON.stringify({ command: "sleep 30", description: "Long task" }),
+          revision: 1,
+          status: "inProgress",
+          background: true,
+        },
+      });
+      yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+        (event.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === "cmd-held",
+        ),
+      );
+      const ack = pendingPromise<Record<string, unknown>>();
+      fake.queueResponse("turn/interrupt", ack.promise);
+      const stop = yield* turn.interrupt({ requestRuntimeRestart: true }).pipe(Effect.forkScoped);
+      assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, nativeId);
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* fake.emit("turn/started", { turnId: "held-wake" });
+      yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+        (event.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === "held-wake",
+        ),
+      );
+      yield* Deferred.await(offered);
+      assert.lengthOf(offers, 1);
+      fake.queueResponse("task/list", { tasks: [] });
+      ack.resolve({});
+      yield* fake.takeCall("task/stopAll");
+      assert.strictEqual((yield* fake.takeCall("turn/interrupt")).params.turnId, "held-wake");
+      yield* Fiber.join(stop);
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      assert.isTrue(Option.isNone(yield* offers[0]!.dispatchIfCurrent!(Effect.void)));
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
   it.effect(
     "settles an unlaunched subagent without childSessionId as failed when its turn completes",
     () =>
