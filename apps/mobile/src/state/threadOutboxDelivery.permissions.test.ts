@@ -669,6 +669,23 @@ describe("queued delivery timing", () => {
     expect(state.start).toHaveBeenCalledTimes(2);
   });
 
+  it("hands a message back when another client has since written in its thread", async () => {
+    setOperateGrant("secondary", true);
+    const newerMessageAt = "2026-09-05T01:00:00.000Z";
+    appAtomRegistry.set(state.threadShells, [
+      {
+        ...state.thread,
+        latestUserMessageAt: newerMessageAt,
+        latestUserAuthoredMessageAt: newerMessageAt,
+      },
+    ]);
+    await state.manager.enqueue(message({ createdAt: "2026-09-05T00:00:00.000Z" }));
+    await runDrain();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain("Keep this queued");
+  });
+
   it("sends at once when its environment reconnects instead of waiting out the backoff", async () => {
     setOperateGrant("secondary", true);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
