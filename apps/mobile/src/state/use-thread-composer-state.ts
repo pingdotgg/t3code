@@ -20,10 +20,7 @@ import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import {
-  runStopRequested,
-  threadSteersDuringCompaction,
-} from "@t3tools/client-runtime/state/thread-workflows";
+import { runStopRequested, threadCanSteer } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
@@ -111,10 +108,13 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  isNativeMaintenanceCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
-  compactionBlocksSteering,
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -432,10 +432,8 @@ export function useThreadComposerState(input: {
     selectedThreadShell?.latestRun ?? null,
   );
 
-  const activeRunId =
-    selectedThreadRuntime?.activeRunId && threadRuntimeIsActive(selectedThreadRuntime)
-      ? selectedThreadRuntime.activeRunId
-      : null;
+  const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  const activeRunId = activeThreadBusy ? (selectedThreadRuntime?.activeRunId ?? null) : null;
   const selectCompaction = useMemo(() => selectRunCompaction(activeRunId), [activeRunId]);
   const runCompaction = useQuietVisibleTurnItemsValue(
     activeRunId === null ? null : selectedThreadDetailRef,
@@ -450,23 +448,31 @@ export function useThreadComposerState(input: {
     ) || runCompaction.commandActive;
   const compactionRunning = runCompaction.running;
   const isCompacting = compactCommandIsActive || compactionRunning;
-  const compactionBlocksSteer = compactionBlocksSteering({
-    compactCommandIsActive,
-    compactionRunning,
-    steersDuringCompaction: threadSteersDuringCompaction(selectedThreadProjection?.projection),
-    run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
-    messages: selectedThreadMessages,
-  });
-  const steerAwaitsStop = queueWorkflow?.canPromoteToSteer === true && !compactionBlocksSteer;
+  // A receipt can precede its run in the projection and is older than the remaining outbox.
+  const pendingTurnMessage =
+    selectedThreadPendingAcknowledgedMessages[0] ?? selectedThreadQueuedMessages[0];
+  const sentTurnPending = !activeThreadBusy && pendingTurnMessage !== undefined;
+  const steerableUnlessStopped =
+    (activeThreadBusy
+      ? queueWorkflow?.canPromoteToSteer === true
+      : sentTurnPending &&
+        !pendingTurnMessage.compactBeforeSend &&
+        !isNativeMaintenanceCommand(pendingTurnMessage)) &&
+    threadCanSteer(selectedThreadProjection?.projection ?? null, {
+      compactCommandIsActive,
+      compactionRunning,
+      activeRunId,
+      stopRequested: false,
+    });
   const selectStopRequested = useMemo(
     () => (structure: ThreadStructure | null) => runStopRequested(structure, activeRunId),
     [activeRunId],
   );
   const stopRequested = useThreadStructureValue(
-    steerAwaitsStop ? selectedThreadDetailRef : null,
+    steerableUnlessStopped && activeRunId !== null ? selectedThreadDetailRef : null,
     selectStopRequested,
   );
-  const canSteerActiveTurn = steerAwaitsStop && !stopRequested;
+  const canSteerFollowUp = steerableUnlessStopped && !stopRequested;
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;
@@ -505,12 +511,7 @@ export function useThreadComposerState(input: {
     selectProviderSubagentStatus,
   );
 
-  const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
-  const threadIdle =
-    !activeThreadBusy &&
-    !runlessWorkActive &&
-    !isCompacting &&
-    selectedThreadQueuedMessages.length === 0;
+  const threadIdle = !activeThreadBusy && !runlessWorkActive && !isCompacting && !sentTurnPending;
   // Only a send into an idle thread can compact first, so the rows are read only then.
   const idleDetailRef = threadIdle ? selectedThreadDetailRef : null;
   const idleStructure = useQuietThreadStructure(idleDetailRef);
@@ -963,18 +964,12 @@ export function useThreadComposerState(input: {
     // An approval redirect must steer the waiting turn instead of queueing behind it.
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
     const followUpAction = resolveComposerDispatchMode({
-      running: activeThreadBusy && canSteerActiveTurn,
+      running: activeThreadBusy || sentTurnPending,
+      canSteer: canSteerFollowUp,
       alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
       activeTurnDefault,
     });
-    const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
-      (status) => status === "preparing" || status === "starting",
-    );
-    const followUpDispatchMode = setupRunning
-      ? "queue"
-      : followUpAction === "auto"
-        ? null
-        : followUpAction;
+    const followUpDispatchMode = followUpAction === "auto" ? null : followUpAction;
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
@@ -1174,7 +1169,8 @@ export function useThreadComposerState(input: {
           },
     composerDraftKey,
     followUpBehavior,
-    canSteerActiveTurn,
+    canSteerActiveTurn: canSteerFollowUp,
+    sentTurnPending,
     queueHeld,
     resumableRunId,
     canResume,

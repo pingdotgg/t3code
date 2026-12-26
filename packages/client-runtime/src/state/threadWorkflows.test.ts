@@ -68,6 +68,32 @@ describe("thread workflows", () => {
     },
   );
 
+  it("queues follow-ups to the active maintenance command only", () => {
+    const canSteer = (text: string, attachments: ReadonlyArray<unknown> = []) =>
+      threadCanSteer(
+        {
+          thread: { activeProviderThreadId: null },
+          runs: [{ id: "active", userMessageId: "current", status: "starting" }],
+          messages: [
+            { id: "current", text, attachments },
+            { id: "queued", text: "/compact" },
+          ],
+          providerThreads: [],
+          providerSessions: [],
+          turnItems: [],
+        } as unknown as OrchestrationV2ThreadProjection,
+        {
+          activeRunId: RunId.make("active"),
+          compactionRunning: false,
+          compactCommandIsActive: false,
+        },
+      );
+    expect(canSteer("/compact")).toBe(false);
+    expect(canSteer(" /LOGOUT ")).toBe(false);
+    expect(canSteer("/logout", [{}])).toBe(true);
+    expect(canSteer("ordinary prompt")).toBe(true);
+  });
+
   it("allows a completed thread to switch providers after its session detaches", () => {
     const projection = {
       thread: {

@@ -97,6 +97,8 @@ export interface ChatMessage {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
+  /** Only on an optimistic message queued behind its own /compact. */
+  readonly compactBeforeSend?: boolean;
 }
 
 export interface ProposedPlan {

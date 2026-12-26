@@ -11,21 +11,27 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
+  resolveActiveThreadRun,
+  threadCanSteer,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
   startIdleThreadPageSaver,
+  threadHasCaughtUpTo,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type ProjectId,
+  type RunId,
   type ThreadId,
   MessageId,
 } from "@t3tools/contracts/baseSchemas";
@@ -34,6 +40,7 @@ import type { OrchestrationMessageContext } from "@t3tools/contracts/composerCon
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { isNativeMaintenanceCommand } from "@t3tools/shared/composerTrigger";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -360,6 +367,65 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "waiting",
 ]);
 
+type PendingSend = {
+  readonly messageId: MessageId;
+  readonly maintenance: boolean;
+  readonly sequence?: number;
+};
+
+// Match the thread snapshot's warm return window without holding its live subscription open.
+const pendingSendsAtom = Atom.family((_key: string) =>
+  Atom.make<ReadonlyArray<PendingSend>>([]).pipe(Atom.setIdleTTL("5 minutes")),
+);
+
+// Retire an echo permanently, even when a later bounded snapshot omits the message.
+export const unechoedSendsAtom = Atom.family((key: string) => {
+  const sends = pendingSendsAtom(key);
+  const state = environmentThreadDetails.stateAtom(parseScopedThreadKey(key)!);
+  return Atom.make((get) => {
+    const pending = get(sends);
+    if (pending.length === 0) return pending;
+    get.subscribe(
+      state,
+      (thread) => {
+        const sent = get.once(sends);
+        const snapshot = {
+          sequence: thread.sequence,
+          messages: Option.getOrUndefined(thread.data)?.messages,
+        };
+        const remaining = sent.filter((entry) => !threadHasCaughtUpTo(entry, snapshot));
+        if (remaining.length !== sent.length) get.set(sends, remaining);
+      },
+      { immediate: true },
+    );
+    return get.once(sends);
+  }).pipe(Atom.withLabel(`nitro:unechoed-sends:${key}`));
+});
+
+export function pendingSentTurn(sent: ReadonlyArray<PendingSend>, projection: ThreadStructure) {
+  return projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status)) ? undefined : sent[0];
+}
+
+export function canSteerTurn(
+  projection: ThreadStructure,
+  activeRunId: RunId | null,
+  pending?: PendingSend,
+): boolean {
+  return (
+    !pending?.maintenance &&
+    threadCanSteer(projection, {
+      compactCommandIsActive: false,
+      compactionRunning:
+        activeRunId !== null &&
+        projection.turnItems.some(
+          (item) =>
+            item.runId === activeRunId && item.type === "compaction" && item.status === "running",
+        ),
+      activeRunId,
+    })
+  );
+}
+
 /**
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
@@ -372,7 +438,7 @@ export function sendMessage(
     /** Records the text's context chips name, such as review comments. */
     readonly context?: OrchestrationMessageContext;
     /** The send-mode menu's pick while a turn runs; else the follow-up setting. */
-    readonly followUp?: ActiveTurnComposerAction;
+    readonly followUp?: ActiveTurnComposerAction | "approvalRedirect";
     readonly canSteer?: boolean;
     /** `/clear`: starts a new provider session without the thread's earlier context. */
     readonly freshContext?: boolean;
@@ -390,67 +456,87 @@ export function sendMessage(
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
-  const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
-  // Queued, since steering a running turn with a compaction is rejected.
-  const dispatchMode = input.compactFirst
+  const key = scopedThreadKey(input);
+  const sends = pendingSendsAtom(key);
+  const pending = pendingSentTurn(appAtomRegistry.get(unechoedSendsAtom(key)), thread.projection);
+  const running =
+    pending !== undefined ||
+    thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
+  const compactFirst = input.compactFirst && !running;
+  // The menu selection can predate dictation or an upload. An approval redirect follows a
+  // successful decline, so the waiting turn can take it even when the menu offered only Queue.
+  const redirect = input.followUp === "approvalRedirect";
+  const dispatchMode = compactFirst
     ? ("queue" as const)
-    : running && input.followUp !== undefined
-      ? input.followUp
-      : resolveComposerDispatchMode({
-          running,
-          alternateModifier: false,
-          activeTurnDefault: readPreferences().followUpBehavior,
-          ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
-        });
+    : resolveComposerDispatchMode({
+        running,
+        alternateModifier: false,
+        activeTurnDefault: redirect
+          ? "steer"
+          : (input.followUp ?? readPreferences().followUpBehavior),
+        canSteer:
+          (pending !== undefined || redirect || input.canSteer !== false) &&
+          canSteerTurn(
+            thread.projection,
+            resolveActiveThreadRun(thread.projection)?.id ?? null,
+            pending,
+          ),
+      });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
-          },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
-          waitForSession: input.onSent !== undefined,
-        },
-      })
-    : null;
-  const send = () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-      environmentId: input.environmentId,
-      input: {
-        threadId: input.threadId,
-        message: {
-          messageId: MessageId.make(randomUUID()),
-          role: "user",
+  const send = async (compact: boolean) => {
+    const messageId = MessageId.make(randomUUID());
+    const message = compact
+      ? {
+          messageId,
+          role: "user" as const,
+          text: "/compact",
+          attachments: [],
+          idleCompaction: "onReturn" as const,
+        }
+      : {
+          messageId,
+          role: "user" as const,
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,
             (input.attachments ?? []).length > 0,
           ),
           attachments: input.attachments ?? [],
           ...(input.context === undefined ? {} : { context: input.context }),
-        },
+        };
+    appAtomRegistry.update(sends, (sent) => [
+      ...sent,
+      { messageId, maintenance: isNativeMaintenanceCommand(message) },
+    ]);
+    const result = await runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        message,
         ...(modelSelection ? { modelSelection } : {}),
         runtimeMode,
         interactionMode,
         dispatchMode,
-        ...(input.freshContext ? { freshContext: true } : {}),
-        ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
+        ...(!compact && input.freshContext ? { freshContext: true } : {}),
+        waitForSession: input.onSent !== undefined,
+        ...(!compact && input.onSent ? { onSent: input.onSent } : {}),
       },
     });
+    if (appAtomRegistry.getNodes().has(sends)) {
+      appAtomRegistry.update(sends, (sent) =>
+        result._tag === "Failure"
+          ? sent.filter((entry) => entry.messageId !== messageId)
+          : sent.map((entry) =>
+              entry.messageId === messageId ? { ...entry, sequence: result.value.sequence } : entry,
+            ),
+      );
+    }
+    return result;
+  };
   return (
-    compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
+    compactFirst
+      ? send(true).then((result) => (result._tag === "Success" ? send(false) : result))
+      : send(false)
   ).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>

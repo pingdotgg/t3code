@@ -699,6 +699,34 @@ it("a message sends in browsers without Promise.withResolvers, such as Safari be
   await expect.element(editor).not.toHaveTextContent("Hi?");
 });
 
+it.each([
+  ["Review the layout", "steer"],
+  ["/compact", "queue_after_active"],
+  ["/logout", "queue_after_active"],
+] as const)("[#56600] a follow-up before %s appears uses %s", async (first, expected) => {
+  const thread = threadWithHistory("early-follow-up", 1);
+  // The fake socket acknowledges commands without streaming their events.
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  const deliveries = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "message.dispatch"
+        ? [command.deliveryIntent ?? command.dispatchMode.type]
+        : [],
+    );
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard(first);
+  await userEvent.keyboard("{Escape}{Enter}");
+  await vi.waitFor(() => expect(deliveries()).toEqual(["auto"]));
+  await userEvent.keyboard("Also check mobile");
+  const name = expected === "steer" ? "Steer message" : "Queue message";
+  await expect.element(page.getByRole("button", { name, exact: true })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(deliveries()).toEqual(["auto", expected]));
+});
+
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
   using _environment = installFakeEnvironment([thread], {

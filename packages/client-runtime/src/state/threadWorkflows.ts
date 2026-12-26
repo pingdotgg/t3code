@@ -5,7 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import { copySorted } from "@t3tools/shared/Array";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isNativeMaintenanceCommand, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -197,11 +197,14 @@ export function threadCanSteer(
   ) {
     return false;
   }
+  const run = projection?.runs.find((run) => run.id === input.activeRunId);
+  const message = run && projection?.messages.findLast((item) => item.id === run.userMessageId);
+  if (message && isNativeMaintenanceCommand(message)) return false;
   return !compactionBlocksSteering({
     compactCommandIsActive: input.compactCommandIsActive,
     compactionRunning: input.compactionRunning,
     steersDuringCompaction: turns?.activeSteeringDuringCompaction === true,
-    run: projection?.runs.find((run) => run.id === input.activeRunId),
+    run,
     messages: projection?.messages,
   });
 }

@@ -1203,7 +1203,7 @@ export const Composer = memo(function Composer(props: {
   const presentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
-      running: controls?.busy === true && !draftRunsLocally,
+      running: (controls?.busy === true || controls?.sentTurnPending === true) && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
       deliveryDeferred: !draftRunsLocally && (!connected || (controls?.queuedCount ?? 0) > 0),
@@ -1225,7 +1225,10 @@ export const Composer = memo(function Composer(props: {
       !(freshSession && local.offersFreshSession),
     selection: picks.selection,
     config: picks.config,
-    idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
+    idle:
+      controls?.busy !== true &&
+      controls?.sentTurnPending !== true &&
+      (controls?.queuedCount ?? 0) === 0,
   });
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
@@ -1465,7 +1468,11 @@ export const Composer = memo(function Composer(props: {
       text: reviewComments.text,
       attachments: references,
       ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
-      ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
+      ...(approvals.some((approval) => approval.responseCapability === "live")
+        ? { followUp: "approvalRedirect" as const }
+        : followUp
+          ? { followUp }
+          : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),

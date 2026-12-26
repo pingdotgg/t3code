@@ -14,6 +14,7 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { isNativeMaintenanceCommand } from "@t3tools/shared/composerTrigger";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
@@ -1693,6 +1694,15 @@ export default function ChatView(props: ChatViewProps) {
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
   const phase = derivePhase(activeRuntime);
+  // A send can succeed before the thread stream shows its run. Keep the user's
+  // follow-up choice in that gap so the server can defer a steer until startup.
+  const pendingTurn =
+    isServerThread && (phase === "ready" || phase === "disconnected")
+      ? optimisticUserMessages.find(
+          (message) => message.inputIntent === undefined || message.compactBeforeSend,
+        )
+      : undefined;
+  const composerPhase = pendingTurn ? "connecting" : phase;
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
   const setThreadError = makeThreadErrorSetter({
@@ -1819,24 +1829,22 @@ export default function ChatView(props: ChatViewProps) {
   const isCompacting =
     (isSendBusy || phase === "connecting" || phase === "running") &&
     (compactionRunning || compactCommandIsActive);
-  const steerInput = {
-    compactCommandIsActive,
-    compactionRunning,
-    activeRunId: activeRuntime?.activeRunId,
-  };
-  // Stop is read from the rows only for a run that could otherwise be steered.
+  const activeRunId = activeRuntime?.activeRunId;
   const steerableUnlessStopped =
-    steerInput.activeRunId != null &&
-    threadCanSteer(serverProjection, { ...steerInput, stopRequested: false });
+    !(pendingTurn && (pendingTurn.compactBeforeSend || isNativeMaintenanceCommand(pendingTurn))) &&
+    threadCanSteer(serverProjection, {
+      compactCommandIsActive,
+      compactionRunning,
+      activeRunId,
+      stopRequested: false,
+    });
+  // Stop is read from the rows only for a run that could otherwise be steered.
   const stopRequestedRunIds = useThreadStructureValue(
-    steerableUnlessStopped ? routeThreadDetailRef : null,
+    steerableUnlessStopped && activeRunId != null ? routeThreadDetailRef : null,
     selectStopRequestedRunIds,
   );
-  const canSteer = threadCanSteer(serverProjection, {
-    ...steerInput,
-    stopRequested:
-      steerInput.activeRunId != null && stopRequestedRunIds.includes(steerInput.activeRunId),
-  });
+  const canSteer =
+    steerableUnlessStopped && (activeRunId == null || !stopRequestedRunIds.includes(activeRunId));
   const isWorking = deriveTimelineWorking({
     phase,
     isSendBusy,
@@ -3101,7 +3109,8 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
-  const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
+  const compactDisabled =
+    compactThreadUnavailable || isWorking || pendingTurn !== undefined || missingWorkspace !== null;
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
   const resumeCompactionDeadlineMs =
@@ -3350,7 +3359,7 @@ export default function ChatView(props: ChatViewProps) {
         activeElement?.getAttribute("data-testid") === "composer-editor" &&
         isInSideChatPane(activeElement) === embedded,
       draftThreadRoute: routeKind === "draft",
-      turnRunning: phase === "running" || phase === "connecting",
+      turnRunning: composerPhase === "running" || composerPhase === "connecting",
       composerEmpty: composerShortcutEmpty({
         editingQueuedMessage: queuedRunEdit.isEditing,
         pendingQuestion: pendingUserInputs.length > 0,
@@ -3676,7 +3685,7 @@ export default function ChatView(props: ChatViewProps) {
     isLocalDraftThread,
     isGitRepo,
     knownIsGitRepo,
-    phase,
+    phase: composerPhase,
     runtimeMode,
     sendEnvMode,
     worktreeRepositories,
@@ -4566,7 +4575,7 @@ export default function ChatView(props: ChatViewProps) {
                                 projectSelectionRequired={
                                   isLocalDraftThread && activeProject === null
                                 }
-                                phase={phase}
+                                phase={composerPhase}
                                 canSteer={canSteer}
                                 canInterrupt={canInterruptRunningThread}
                                 isSendBusy={

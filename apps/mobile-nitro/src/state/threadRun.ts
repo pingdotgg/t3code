@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
@@ -16,7 +17,6 @@ import {
   deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type EnvironmentId,
   type RunId,
@@ -84,7 +84,10 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  canSteerTurn,
   threadEnvironment,
+  pendingSentTurn,
+  unechoedSendsAtom,
 } from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -94,6 +97,8 @@ const threadKey = (ref: ThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 /** What the composer offers while a thread works or waits: Stop, Steer, Resume and the queue. */
 export interface ThreadRunControls {
   readonly busy: boolean;
+  /** A sent message the thread does not show yet; the composer treats its turn as running. */
+  readonly sentTurnPending: boolean;
   readonly interruptibleRunId: RunId | null;
   readonly canSteer: boolean;
   readonly canResume: boolean;
@@ -102,6 +107,7 @@ export interface ThreadRunControls {
 
 const IDLE: ThreadRunControls = {
   busy: false,
+  sentTurnPending: false,
   interruptibleRunId: null,
   canSteer: false,
   canResume: false,
@@ -111,6 +117,7 @@ const IDLE: ThreadRunControls = {
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
   const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
+  const sent = useAtomValue(unechoedSendsAtom(scopedThreadKey(ref)));
   const canPromoteToSteer = workflow?.canPromoteToSteer === true;
   const queueHeld = workflow?.isHeld === true;
   // Read as one held value, so a tool call's start and finish does not render the screen.
@@ -120,12 +127,16 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
       const runtime = deriveThreadStructureRuntime(projection);
       const busy = threadRuntimeIsActive(runtime);
       const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
+      const pending = busy || sent.length === 0 ? undefined : pendingSentTurn(sent, projection);
       return {
         busy,
+        sentTurnPending: pending !== undefined,
         interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
           ? (runtime?.activeRunId ?? null)
           : null,
-        canSteer: canSteerRun(projection, { canPromoteToSteer }, activeRunId),
+        canSteer: pending
+          ? canSteerTurn(projection, null, pending)
+          : canSteerRun(projection, { canPromoteToSteer }, activeRunId),
         canResume: canResumeThread(
           projection,
           deriveResumableRunId(projection, runtime),
@@ -133,18 +144,18 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
         ),
       };
     },
-    [canPromoteToSteer, queueHeld],
+    [canPromoteToSteer, queueHeld, sent],
   );
   const controls = useAtomValue(environmentThreadDetails.structureValueAtom(ref, select));
   return { ...(controls ?? IDLE), queuedCount };
 }
 
 function canSteerRun(
-  projection: Parameters<typeof runStopRequested>[0],
+  projection: ThreadStructure,
   workflow: { readonly canPromoteToSteer: boolean } | null | undefined,
   activeRunId: RunId | null,
 ) {
-  return workflow?.canPromoteToSteer === true && !runStopRequested(projection, activeRunId);
+  return workflow?.canPromoteToSteer === true && canSteerTurn(projection, activeRunId);
 }
 
 /** `useThreadRunControls().canSteer` outside React, for sends that bypass the composer. */
