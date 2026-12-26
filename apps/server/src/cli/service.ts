@@ -1,5 +1,6 @@
 import * as NodeUtil from "node:util";
 
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -7,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
@@ -22,6 +24,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { resolveEntryPath, resolveHostCliHint } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
+import { pairRouteFlags } from "./pairRouteFlags.ts";
 
 export const layer = (config: ServerConfig.ServerConfig["Service"]) =>
   Layer.unwrap(
@@ -259,14 +262,29 @@ const serviceReconcileFlags = {
   ),
 };
 
-const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pipe(
+const serviceInstallCommand = Command.make("install", {
+  ...serviceReconcileFlags,
+  ...pairRouteFlags,
+}).pipe(
   Command.withDescription(
     "Install T3 Code as a background service for this user. `t3 up` also chooses how your other devices reach it.",
   ),
+  Command.withExamples([
+    {
+      command: "t3 service install --tailscale --devices 3",
+      description: "Start the service and print one expiring QR code for three pairings.",
+    },
+  ]),
   Command.withHandler((flags) =>
     runServiceCommand(
       flags,
       Effect.gen(function* () {
+        if (Option.isSome(flags.devices) && !flags.tailscale) {
+          return yield* new CliError.UserError({
+            cause: "devices",
+            userMessage: "Use --tailscale with --devices to pair during service setup.",
+          });
+        }
         const progress = createUpdateProgress();
         const result = yield* reconcileService({
           allowDowngrade: flags.allowDowngrade,
@@ -276,10 +294,21 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
           yield* Console.log(
             `T3 Code service is already installed with t3@${packageJson.version} (${yield* resolveEntryPath}).`,
           );
-          return;
+        } else {
+          yield* Console.log(formatServiceChange(result));
         }
-        yield* Console.log(formatServiceChange(result));
-        if (!result.previouslyInstalled) {
+        if (flags.tailscale) {
+          const { printPairing } = yield* Effect.promise(() => import("./pair.ts"));
+          yield* printPairing({
+            ...flags,
+            baseDir: Option.some((yield* ServerConfig.ServerConfig).baseDir),
+            serviceOnly: true,
+            scopes: AuthStandardClientScopes,
+            ttl: Option.none(),
+            label: Option.some("t3 service install"),
+            json: false,
+          });
+        } else if (result.changed && !result.previouslyInstalled) {
           const upCommand = yield* resolveHostCliHint("up", flags.baseDir);
           yield* Console.log(`Run \`${upCommand}\` to choose how your other devices reach it.`);
         }

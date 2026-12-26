@@ -140,6 +140,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
+    it.effect("exchanges one bounded invite for independent, narrowed sessions", () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const invite = yield* auth.createPairingLink({
+          deviceLimit: 2,
+          scopes: ["orchestration:read"],
+          label: "Team tablets",
+        });
+        const exchange = (proofKeyThumbprint: string) =>
+          auth.exchangeBootstrapCredentialForAccessToken(
+            invite.credential,
+            ["orchestration:read", "terminal:operate"],
+            requestMetadata,
+            { proofKeyThumbprint },
+          );
+        const first = yield* exchange("client-a");
+        const second = yield* exchange("client-b");
+        expect(first.access_token).not.toBe(second.access_token);
+        expect(first.scope).toBe("orchestration:read");
+        expect(second.scope).toBe(first.scope);
+        expect((yield* exchange("client-c").pipe(Effect.flip))._tag).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+        expect(yield* auth.listPairingLinks()).toEqual([]);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
     it.effect("prefers a bearer token over a stale legacy cookie", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

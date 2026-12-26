@@ -1,5 +1,4 @@
 import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
-import { PortSchema } from "@t3tools/contracts/baseSchemas";
 import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -27,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
@@ -52,6 +52,7 @@ import {
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
 import { authScopesFlag } from "./authScopes.ts";
+import { pairRouteFlags } from "./pairRouteFlags.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 
@@ -271,6 +272,7 @@ const formatPairOutput = (input: {
   readonly origin: string;
   readonly pairingUrl: string;
   readonly token: string;
+  readonly devices: number;
   readonly expiresAt: DateTime.Utc;
   readonly notes: ReadonlyArray<string>;
 }): string =>
@@ -283,6 +285,9 @@ const formatPairOutput = (input: {
     `App link: ${buildPairingAppLink(input.pairingUrl)}`,
     `Token: ${input.token}`,
     `Expires: ${DateTime.formatIso(input.expiresAt)}`,
+    ...(input.devices > 1
+      ? [`Pairings allowed: ${input.devices}. Each exchange uses one slot.`]
+      : []),
     ...input.notes.flatMap((note) => ["", `Note: ${note}`]),
     "",
   ].join("\n");
@@ -326,6 +331,7 @@ interface DiscoveredPairTarget {
 
 const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
+  serviceOnly: boolean,
 ) {
   const bases: Array<string> = [];
   let inLinkedWorktree = false;
@@ -350,6 +356,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   const checkedStatePaths: Array<string> = [];
   for (const baseDir of new Set(bases)) {
     for (const variant of ["userdata", "dev"] as const) {
+      if (serviceOnly && variant === "dev") continue;
       const derivedPaths = yield* ServerConfig.deriveServerPaths(
         baseDir,
         variant === "dev" ? DEV_VARIANT_PLACEHOLDER_URL : undefined,
@@ -362,7 +369,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
         continue;
       }
       // A dead server's port may be reused; do not mint tokens in its old database for another server.
-      if (!isProcessAlive(state.value.pid)) {
+      if ((serviceOnly && state.value.devUrl !== undefined) || !isProcessAlive(state.value.pid)) {
         continue;
       }
       const probed = yield* probeEnvironmentDescriptor(state.value.origin);
@@ -546,7 +553,7 @@ const publishTailscalePairingRoute = Effect.fn("pair.publishTailscalePairingRout
         "The HTTPS endpoint has not answered yet. First use can take a moment while Tailscale provisions certificates.",
       );
     }
-    return notes;
+    return { notes, verified: probed._tag === "descriptor" };
   },
 );
 
@@ -555,12 +562,14 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly ttl: Option.Option<Duration.Duration>;
   readonly label: Option.Option<string>;
+  readonly devices: number;
 }) {
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     return yield* environmentAuth.createPairingLink({
       scopes: input.scopes,
       subject: "one-time-token",
+      deviceLimit: input.devices,
       label: Option.getOrElse(input.label, () => "t3 pair"),
       ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
@@ -578,11 +587,32 @@ interface PairRouteFlags {
   readonly baseDir: Option.Option<string>;
   readonly tailscale: boolean;
   readonly tailscaleServePort: number;
+  readonly devices: Option.Option<number>;
+  readonly ttl: Option.Option<Duration.Duration>;
+  readonly serviceOnly?: boolean;
 }
 
 const preparePairing = Effect.fn("pair.preparePairing")(function* (flags: PairRouteFlags) {
+  if (Option.getOrElse(flags.devices, () => 1) > 1 && Option.isSome(flags.ttl)) {
+    const ttlMs = Duration.toMillis(flags.ttl.value);
+    if (ttlMs <= 0 || ttlMs > Duration.toMillis(Duration.hours(1))) {
+      return yield* new CliError.UserError({
+        cause: "ttl",
+        userMessage: "For multiple devices, choose a positive --ttl of at most one hour.",
+      });
+    }
+  }
   const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
-  const target = yield* discoverPairTarget(explicitBaseDir);
+  const discover = discoverPairTarget(explicitBaseDir, flags.serviceOnly === true);
+  const target = yield* flags.serviceOnly
+    ? discover.pipe(
+        Effect.retry({
+          schedule: Schedule.spaced("500 millis"),
+          times: 20,
+          while: (error) => error._tag === "NoRunningServerError",
+        }),
+      )
+    : discover;
   // Each protocol keeps auth in its own database, so a token minted here
   // for another protocol's server would never be accepted by it. Refuse
   // before any local layer opens (and migrates) that database.
@@ -654,11 +684,12 @@ const checkPairing = Effect.fn("pair.checkPairing")(function* (
     Effect.map(({ route, notes }) => {
       const willConfigureServe = route !== null && route.localTarget !== null;
       const next = willConfigureServe
-        ? "In a private terminal, omit --check and --json to configure persistent Tailscale Serve and show a one-time QR code."
-        : "In a private terminal, omit --check and --json to show a one-time QR code.";
+        ? "In a private terminal, omit --check and --json to configure persistent Tailscale Serve and show the pairing QR code."
+        : "In a private terminal, omit --check and --json to show the pairing QR code.";
       return {
         ready: true,
         reason: "ready",
+        ...(Option.isSome(flags.devices) ? { devices: flags.devices.value } : {}),
         ...(route ? { tailscaleRunning: route.running, willConfigureServe } : {}),
         next: [route?.running ? "Tailscale is on." : null, ...notes, next]
           .filter(Boolean)
@@ -693,7 +724,7 @@ const checkPairing = Effect.fn("pair.checkPairing")(function* (
 const ttlFlag = Flag.String("ttl").pipe(
   Flag.withSchema(DurationFromString),
   Flag.withDescription(
-    "Token TTL, for example `5m`, `1h`, or `15 minutes`. Defaults to 5 minutes.",
+    "Token TTL, for example `5m`, `1h`, or `15 minutes`. Defaults to 5 minutes. Multiple devices allow at most one hour.",
   ),
   Flag.optional,
 );
@@ -703,18 +734,57 @@ const labelFlag = Flag.String("label").pipe(
   Flag.optional,
 );
 
-const tailscaleFlag = Flag.Boolean("tailscale").pipe(
-  Flag.withDescription(
-    "Publish the server over Tailscale Serve HTTPS and pair through the tailnet URL.",
-  ),
-  Flag.withDefault(false),
-);
-
-const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
-  Flag.withSchema(PortSchema),
-  Flag.withDescription("HTTPS port for Tailscale Serve when --tailscale is enabled."),
-  Flag.withDefault(DEFAULT_TAILSCALE_SERVE_PORT),
-);
+export const printPairing = Effect.fn("pair.printPairing")(function* (
+  flags: PairRouteFlags & {
+    readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+    readonly label: Option.Option<string>;
+    readonly json: boolean;
+  },
+) {
+  const devices = Option.getOrElse(flags.devices, () => 1);
+  const logLevel = Option.getOrElse(yield* GlobalFlag.LogLevel, () => "Warn" as const);
+  const { target, baseUrl, route, notes } = yield* preparePairing(flags);
+  let verified = route !== null;
+  if (route?.localTarget) {
+    const result = yield* publishTailscalePairingRoute({
+      target,
+      baseUrl,
+      servePort: flags.tailscaleServePort,
+      localTarget: route.localTarget,
+    });
+    notes.push(...result.notes);
+    verified = result.verified;
+  }
+  const config = yield* makePairServerConfig({ target, logLevel });
+  const issued = yield* mintPairingLink({
+    config,
+    scopes: flags.scopes,
+    ttl: flags.ttl,
+    label: flags.label,
+    devices,
+  });
+  const pairingUrl = buildPairingUrl(baseUrl, issued.credential);
+  yield* Console.log(
+    flags.json
+      ? encodePairingJson({
+          pairingUrl,
+          appLink: buildPairingAppLink(pairingUrl),
+          expiresAt: DateTime.formatIso(issued.expiresAt),
+          ...(devices > 1 ? { devices, id: issued.id } : {}),
+          notes,
+        })
+      : formatPairOutput({
+          serverLabel: target.descriptor.label,
+          origin: target.state.origin,
+          pairingUrl,
+          token: issued.credential,
+          expiresAt: issued.expiresAt,
+          devices,
+          notes,
+        }),
+  );
+  return { baseUrl, verified, expiresAt: issued.expiresAt, id: issued.id };
+});
 
 export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
@@ -729,8 +799,7 @@ export const pairCommand = Command.make("pair", {
     Flag.withDescription("Print JSON. Without --check the output includes a secret pairing link."),
     Flag.withDefault(false),
   ),
-  tailscale: tailscaleFlag,
-  tailscaleServePort: tailscaleServePortFlag,
+  ...pairRouteFlags,
 }).pipe(
   Command.withDescription(
     "Pair a device with a running T3 Code server by QR code, or check readiness with --check.",
@@ -740,54 +809,15 @@ export const pairCommand = Command.make("pair", {
       command: "t3 pair --tailscale --check --json",
       description: "Check this host for scripts and agents without creating a link.",
     },
-    { command: "t3 pair --tailscale", description: "Pair a device using Tailscale HTTPS." },
+    {
+      command: "t3 pair --tailscale --devices 3",
+      description: "Scan one expiring code on up to three devices.",
+    },
   ]),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       if (flags.check) return yield* checkPairing(flags);
-      const cliLogLevel = yield* GlobalFlag.LogLevel;
-      const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
-
-      const { target, baseUrl, route, notes } = yield* preparePairing(flags);
-      if (route?.localTarget) {
-        notes.push(
-          ...(yield* publishTailscalePairingRoute({
-            target,
-            baseUrl,
-            servePort: flags.tailscaleServePort,
-            localTarget: route.localTarget,
-          })),
-        );
-      }
-      const config = yield* makePairServerConfig({ target, logLevel });
-      const issued = yield* mintPairingLink({
-        config,
-        scopes: flags.scopes,
-        ttl: flags.ttl,
-        label: flags.label,
-      });
-      const pairingUrl = buildPairingUrl(baseUrl, issued.credential);
-      if (flags.json) {
-        return yield* Console.log(
-          encodePairingJson({
-            pairingUrl,
-            appLink: buildPairingAppLink(pairingUrl),
-            expiresAt: DateTime.formatIso(issued.expiresAt),
-            notes,
-          }),
-        );
-      }
-
-      yield* Console.log(
-        formatPairOutput({
-          serverLabel: target.descriptor.label,
-          origin: target.state.origin,
-          pairingUrl,
-          token: issued.credential,
-          expiresAt: issued.expiresAt,
-          notes,
-        }),
-      );
+      yield* printPairing(flags);
     }),
   ),
 );

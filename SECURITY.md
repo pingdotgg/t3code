@@ -25,7 +25,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 
 | Principal                                                                                        | How it gets in                                                           | What it may do                                                                                                                                                                                                           |
 | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Anyone who reaches the port                                                                      | Network                                                                  | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows. Nothing else.                                                                                                                   |
+| Anyone who reaches the port                                                                      | Network                                                                  | Read the environment descriptor, pair with a valid unspent credential, run OAuth flows. Nothing else.                                                                                                                    |
 | Full-scope client (desktop, paired browser or phone, `t3 auth session issue`, T3 Connect device) | Pairing, token exchange, Connect mint                                    | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
 | Narrow client                                                                                    | Pairing link with explicit scopes                                        | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                |
 | MCP client (outside agent, subject `mcp-client`)                                                 | OAuth on `/mcp`                                                          | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
@@ -42,7 +42,9 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 ## A real finding crosses one of these
 
 1. **No credential → session.** Any route or socket granting access without
-   a valid credential, or a pairing credential redeemable twice.
+   a valid credential, or a pairing credential accepted beyond its use limit.
+   The limit is one unless the host user explicitly creates a bounded client
+   invitation with `--devices`.
 2. **Scope escalation.** An RPC, HTTP route, or MCP tool running without its
    declared scope; pairing or token exchange widening a grant; an
    `mcp-client` session reaching a non-`/mcp` route; a read-only MCP grant

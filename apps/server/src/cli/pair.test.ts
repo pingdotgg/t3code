@@ -31,6 +31,7 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
 import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
+import * as BootService from "../cloud/bootService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import {
@@ -227,49 +228,118 @@ describe("t3 pair", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("emits only the one-time URLs, expiration and notes for explicit JSON pairing", () =>
-    Effect.gen(function* () {
-      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-json-"));
-      yield* persistServerRuntimeState({
-        path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-        state: yield* makePersistedServerRuntimeState({
+  it.effect.each([1, 3])(
+    "preserves scope and limit for explicit JSON pairing (%i devices)",
+    (devices) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-json-"));
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: 3773,
+          }),
+        });
+        const output = yield* captureStdout(
+          runCli([
+            "pair",
+            "--base-dir",
+            baseDir,
+            "--tailscale",
+            "--json",
+            "--scope",
+            "orchestration:read",
+            ...(devices > 1 ? ["--devices", String(devices)] : []),
+          ]).pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              tailscaleStatusSpawner(
+                { BackendState: "Running", Self: { DNSName: "host.tail.ts.net." } },
+                [],
+              ),
+            ),
+            Effect.provideService(FetchHttpClient.Fetch, async () => Response.json(testDescriptor)),
+          ),
+        );
+        const result = JSON.parse(output) as { readonly pairingUrl: string };
+        assert.match(result.pairingUrl, /^https:\/\/host\.tail\.ts\.net\/pair#token=[A-Z2-9]+$/u);
+        expect(result).toEqual({
+          pairingUrl: result.pairingUrl,
+          appLink: buildPairingAppLink(result.pairingUrl),
+          expiresAt: expect.any(String),
+          ...(devices > 1 ? { devices, id: expect.any(String) } : {}),
+          notes: [],
+        });
+        const listed = yield* captureStdout(
+          runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
+        );
+        expect(JSON.parse(listed)).toMatchObject([
+          { scopes: ["orchestration:read"], remainingUses: devices },
+        ]);
+        assert.notInclude(listed, result.pairingUrl);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "prints one bounded invitation after the service starts without enabling LAN or persisting a token in service.env",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-service-"));
+        const plan = {
+          baseDir,
+          program: ["test-t3"],
+          unitPath: "test.service",
+          logPath: "test.log",
+        };
+        const state = yield* makePersistedServerRuntimeState({
           config: { host: "127.0.0.1", devUrl: undefined },
           port: 3773,
-        }),
-      });
-      const output = yield* captureStdout(
-        runCli([
-          "pair",
-          "--base-dir",
-          baseDir,
-          "--tailscale",
-          "--json",
-          "--scope",
-          "orchestration:read",
-        ]).pipe(
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            tailscaleStatusSpawner(
-              { BackendState: "Running", Self: { DNSName: "host.tail.ts.net." } },
-              [],
+        });
+        const service = BootService.BootService.of({
+          status: Effect.succeed({ ...plan, supported: true, installed: false, current: false }),
+          install: () =>
+            persistServerRuntimeState({
+              path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+              state,
+            }).pipe(Effect.provide(NodeServices.layer), Effect.orDie, Effect.as(plan)),
+          withStopped: (operation) => operation,
+          restart: Effect.succeed("skipped"),
+          uninstall: Effect.succeed(false),
+        });
+        const output = yield* captureStdout(
+          runCli([
+            "service",
+            "install",
+            "--base-dir",
+            baseDir,
+            "--tailscale",
+            "--devices",
+            "3",
+          ]).pipe(
+            Effect.provideService(BootService.BootService, service),
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              tailscaleStatusSpawner(
+                { BackendState: "Running", Self: { DNSName: "test.tail.ts.net." } },
+                [],
+              ),
             ),
+            Effect.provideService(FetchHttpClient.Fetch, async () => Response.json(testDescriptor)),
           ),
-          Effect.provideService(FetchHttpClient.Fetch, async () => Response.json(testDescriptor)),
-        ),
-      );
-      const result = JSON.parse(output) as { readonly pairingUrl: string };
-      assert.match(result.pairingUrl, /^https:\/\/host\.tail\.ts\.net\/pair#token=[A-Z2-9]+$/u);
-      expect(result).toEqual({
-        pairingUrl: result.pairingUrl,
-        appLink: buildPairingAppLink(result.pairingUrl),
-        expiresAt: expect.any(String),
-        notes: [],
-      });
-      const listed = yield* captureStdout(
-        runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
-      );
-      expect(JSON.parse(listed)).toMatchObject([{ scopes: ["orchestration:read"] }]);
-    }).pipe(Effect.provide(NodeServices.layer)),
+        );
+        assert.include(output, "Pairing URL: https://test.tail.ts.net/pair#token=");
+        assert.include(output, "Pairings allowed: 3");
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(baseDir, "service.env"), "utf8"),
+          "T3CODE_LAN=false\n",
+        );
+        const listed = yield* captureStdout(
+          runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
+        );
+        expect(JSON.parse(listed)).toMatchObject([
+          { label: "t3 service install", remainingUses: 3 },
+        ]);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("publishes an IPv6-only server through Tailscale Serve when pairing", () =>

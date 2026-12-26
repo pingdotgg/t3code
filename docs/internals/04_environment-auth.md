@@ -18,6 +18,11 @@ model.
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
   so withholding access or relay management from the default grant would not be a real boundary.
   Narrower clients receive explicit scopes.
+- **Bounded invitations.** Only the host CLI can request multiple uses of a regular pairing code.
+  An invitation limits accepted exchanges, since clients can pair without a stable device key.
+  Each exchange spends a use in the same conditional write that checks expiry, scope and revocation.
+  A later failure to establish a session leaves that use spent. Revoking the invitation closes
+  the remaining uses. Revoke existing sessions separately.
 - **No recoverable secrets in read models.** Only the creation response returns a raw pairing
   credential; access listings expose metadata only.
 - **A device key groups, it does not prove.** Access listings name the key a session is bound to

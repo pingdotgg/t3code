@@ -87,10 +87,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
     }).pipe(Effect.provide(layerPairingGrantStore())),
   );
 
-  it.effect("atomically consumes a one-time token when multiple requests race", () =>
+  it.effect.each([1, 3])("allows exactly %i exchanges when pairing requests race", (limit) =>
     Effect.gen(function* () {
       const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
-      const token = yield* bootstrapCredentials.issueOneTimeToken();
+      const token = yield* bootstrapCredentials.issueOneTimeToken(
+        limit === 1 ? undefined : { deviceLimit: limit },
+      );
       const results = yield* Effect.all(
         Array.from({ length: 8 }, () =>
           Effect.result(
@@ -107,13 +109,60 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
       const successes = results.filter((result) => result._tag === "Success");
       const failures = results.filter((result) => result._tag === "Failure");
 
-      expect(successes).toHaveLength(1);
-      expect(failures).toHaveLength(7);
+      expect(successes).toHaveLength(limit);
+      expect(failures).toHaveLength(8 - limit);
+      expect(yield* bootstrapCredentials.listActive()).toEqual([]);
       for (const failure of failures) {
         expect(failure.failure._tag).toBe("UnknownBootstrapCredentialError");
         expect(failure.failure.message).toContain("Unknown bootstrap credential");
       }
     }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect(
+    "keeps partially spent invitations revocable and expiring, and rejects invalid limits",
+    () =>
+      Effect.gen(function* () {
+        const grants = yield* PairingGrantStore.PairingGrantStore;
+        const options = {
+          deviceLimit: 3,
+          scopes: ["orchestration:read"],
+          label: "Office",
+          ttl: Duration.minutes(2),
+        } as const;
+        for (const invalid of [
+          { deviceLimit: 0 },
+          { deviceLimit: 101 },
+          { deviceLimit: 1.5 },
+          { ttl: Duration.hours(2) },
+          { proofKeyThumbprint: "bound" },
+          { mcpApproval: "auto" },
+          { purpose: "startup" },
+        ] as const) {
+          expect(
+            (yield* grants.issueOneTimeToken({ ...options, ...invalid }).pipe(Effect.flip))._tag,
+          ).toBe("PairingCredentialIssueError");
+        }
+        const invite = yield* grants.issueOneTimeToken(options);
+        const rejected = yield* grants
+          .consume(invite.credential, { requiredScopes: ["terminal:operate"] })
+          .pipe(Effect.flip);
+        expect(rejected._tag).toBe("BootstrapCredentialScopeNotGrantedError");
+        const accepted = yield* grants.consume(invite.credential);
+        expect(accepted).toMatchObject({ scopes: options.scopes, label: options.label });
+        expect(yield* grants.listActive()).toMatchObject([{ id: invite.id, remainingUses: 2 }]);
+        expect(yield* grants.revoke(invite.id)).toBe(true);
+        expect((yield* grants.consume(invite.credential).pipe(Effect.flip))._tag).toBe(
+          "UnavailableBootstrapCredentialError",
+        );
+        const expiring = yield* grants.issueOneTimeToken(options);
+        yield* grants.consume(expiring.credential);
+        yield* TestClock.adjust("2 minutes");
+        expect((yield* grants.consume(expiring.credential).pipe(Effect.flip))._tag).toBe(
+          "ExpiredBootstrapCredentialError",
+        );
+        expect(yield* grants.listActive()).toEqual([]);
+      }).pipe(Effect.provide(Layer.merge(layerPairingGrantStore(), TestClock.layer()))),
   );
 
   it.effect("requires the bound proof key thumbprint when present", () =>
@@ -223,7 +272,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
       yield* grants.consume(approval.credential, {
         allowedSubject: `${MCP_APPROVAL_SUBJECT_PREFIX}auto`,
       });
-      for (const input of [{}, { label: "Synthetic phone" }]) {
+      for (const input of [{}, { label: "Synthetic phone", deviceLimit: 2 }]) {
         const issued = yield* grants.issueOneTimeToken(input);
         const change = yield* Queue.take(changes);
         expect(change?.type).toBe("pairingLinkUpserted");
@@ -235,6 +284,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
         expect(listed).toEqual(change.pairingLink);
         const consumed = yield* grants.consume(issued.credential);
         expect(consumed.scopes).toEqual(change.pairingLink.scopes);
+        if (input.deviceLimit === 2) {
+          const updated = yield* Queue.take(changes);
+          expect(updated).toEqual({
+            type: "pairingLinkUpserted",
+            pairingLink: { ...change.pairingLink, remainingUses: 1 },
+          });
+          yield* grants.consume(issued.credential);
+        }
         expect(yield* Queue.take(changes)).toEqual({ type: "pairingLinkRemoved", id: issued.id });
       }
     }).pipe(Effect.scoped, Effect.provide(layerPairingGrantStore())),

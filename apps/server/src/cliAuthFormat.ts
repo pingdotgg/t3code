@@ -82,6 +82,7 @@ export function formatPairingCredentialList(
     return `${JSON.stringify(
       credentials.map((credential) => ({
         id: credential.id,
+        remainingUses: credential.remainingUses ?? 1,
         ...(credential.label ? { label: credential.label } : {}),
         scopes: credential.permissions ?? credential.scopes,
         createdAt: toIsoString(credential.createdAt),
@@ -101,6 +102,7 @@ export function formatPairingCredentialList(
       .map((credential) =>
         [
           `${credential.id}${credential.label ? ` (${credential.label})` : ""}`,
+          `  pairings left: ${credential.remainingUses ?? 1}`,
           `  scopes: ${(credential.permissions ?? credential.scopes).join(" ")}`,
           `  created: ${toIsoString(credential.createdAt)}`,
           `  expires: ${toIsoString(credential.expiresAt)}`,

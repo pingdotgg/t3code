@@ -292,6 +292,7 @@ export const mcpClientScopes = (access: AuthMcpClientAccess): ReadonlyArray<Auth
 /** The random part of a one-time pairing code: this many characters from this alphabet. */
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const PAIRING_CODE_LENGTH = 12;
+export const PairingDeviceLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 
 const MCP_APPROVAL_CODE_PREFIXES = {
   "read-only": "READ",
@@ -374,6 +375,8 @@ export const AuthPairingLink = Schema.Struct({
   label: Schema.optionalKey(TrimmedNonEmptyString),
   createdAt: Schema.DateTimeUtc,
   expiresAt: Schema.DateTimeUtc,
+  /** Remaining successful exchanges on an active pairing invitation. */
+  remainingUses: Schema.optionalKey(PairingDeviceLimit),
   /** Set while a T3 Connect device waits for approval. Older servers never send it. */
   connectDeviceRequest: Schema.optionalKey(AuthConnectDeviceRequest),
 });

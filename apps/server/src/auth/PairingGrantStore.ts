@@ -4,6 +4,7 @@ import {
   mcpApprovalCode,
   PAIRING_CODE_ALPHABET,
   PAIRING_CODE_LENGTH,
+  PairingDeviceLimit,
   parseMcpApprovalCode,
   connectDeviceVerificationCode,
   type AuthClientMetadata,
@@ -248,6 +249,7 @@ export class PairingGrantStore extends Context.Service<
   PairingGrantStore,
   {
     readonly issueOneTimeToken: (input?: {
+      readonly deviceLimit?: number;
       readonly ttl?: Duration.Duration;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly subject?: string;
@@ -327,6 +329,7 @@ const DEFAULT_ONE_TIME_TOKEN_TTL_MINUTES = Duration.minutes(5);
 
 const toPairingLink = (row: AuthPairingLinks.AuthPairingLinkRecord): AuthPairingLink => ({
   id: row.id,
+  remainingUses: row.remainingUses,
   scopes: row.scopes,
   subject: row.subject,
   ...(row.label ? { label: row.label } : {}),
@@ -346,6 +349,7 @@ const DEV_STARTUP_TTL_HOURS = Duration.hours(24);
 const PAIRING_TOKEN_REJECTION_LIMIT =
   Math.floor(256 / PAIRING_CODE_ALPHABET.length) * PAIRING_CODE_ALPHABET.length;
 
+const isPairingDeviceLimit = Schema.is(PairingDeviceLimit);
 const PAIRING_TOKEN_PATTERN = new RegExp(
   `^[${PAIRING_CODE_ALPHABET}]{${PAIRING_CODE_LENGTH}}$`,
   "i",
@@ -473,8 +477,26 @@ const make = Effect.gen(function* () {
     const ttl =
       input?.ttl ??
       (isDevStartupToken ? DEV_STARTUP_TTL_HOURS : DEFAULT_ONE_TIME_TOKEN_TTL_MINUTES);
+    const deviceLimit = input?.deviceLimit ?? 1;
+    const ttlMs = Duration.toMillis(ttl);
+    if (
+      deviceLimit !== 1 &&
+      (!isPairingDeviceLimit(deviceLimit) ||
+        !(ttlMs > 0 && ttlMs <= Duration.toMillis(Duration.hours(1))) ||
+        input?.purpose !== undefined ||
+        input?.mcpApproval !== undefined ||
+        input?.proofKeyThumbprint !== undefined ||
+        input?.requiresConnectApproval ||
+        (input?.subject ?? "one-time-token") !== "one-time-token")
+    ) {
+      return yield* new PairingCredentialIssueError({
+        pairingLinkId: id,
+        subject: input?.subject ?? "one-time-token",
+        cause: "Only short-lived, unbound client invitations may allow multiple exchanges.",
+      });
+    }
     const now = yield* DateTime.now;
-    const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(ttl) });
+    const expiresAt = DateTime.add(now, { milliseconds: ttlMs });
     const issued: IssuedBootstrapCredential = {
       id,
       credential,
@@ -490,6 +512,7 @@ const make = Effect.gen(function* () {
         id,
         credential,
         method: "one-time-token",
+        deviceLimit,
         scopes: input?.scopes ?? AuthStandardClientScopes,
         subject,
         label: input?.label ?? null,
@@ -513,6 +536,7 @@ const make = Effect.gen(function* () {
     if (!subject.startsWith(AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX)) {
       yield* emitUpsert({
         id,
+        remainingUses: deviceLimit,
         scopes: input?.scopes ?? AuthStandardClientScopes,
         subject,
         ...(input?.label ? { label: input.label } : {}),
@@ -660,7 +684,11 @@ const make = Effect.gen(function* () {
 
       if (Option.isSome(consumed)) {
         if (!consumed.value.subject.startsWith(AuthPairingLinks.MCP_APPROVAL_SUBJECT_PREFIX)) {
-          yield* emitRemoved(consumed.value.id);
+          if (consumed.value.remainingUses > 0) {
+            yield* emitUpsert(toPairingLink(consumed.value));
+          } else {
+            yield* emitRemoved(consumed.value.id);
+          }
         }
         return {
           method: consumed.value.method,

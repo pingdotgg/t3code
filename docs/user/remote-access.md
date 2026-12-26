@@ -66,6 +66,14 @@ Ask a coding agent on the host to run `t3 pair --tailscale --check --json` first
 
 For a private script, `t3 pair --tailscale --json` creates a one-time link and returns its expiration time. Both `pairingUrl` and `appLink` contain a secret. Keep the output out of agent transcripts and logs.
 
+#### Pair several devices with one invitation
+
+Run `t3 service install --tailscale --devices 3` in a private terminal on the host to start the service and show one QR code. If the service is already running, use `t3 pair --tailscale --devices 3`. Scan the code on each device. Anyone who can reach the host and has the code can use it, so keep it private.
+
+The default is one pairing. Choose 1–100 with `--devices`. Each accepted exchange uses one place, even when pairing the same device again. The invitation expires after five minutes or when it runs out of uses. For a different duration, use `t3 pair --tailscale --devices 3 --ttl 10m` (up to one hour for multiple uses). Run `t3 pair` with the same options for a fresh invitation.
+
+Run `t3 auth pairing list` to see how many uses remain. To close an invitation early, run `t3 auth pairing revoke <id>`. Already paired devices stay signed in until you revoke their sessions separately in **Settings → Sharing & access**.
+
 ### Balance new threads across machines
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
