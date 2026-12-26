@@ -835,20 +835,33 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
-  it.effect("[PR #16926] refuses a steer after Stop so a stopped run is never resurrected", () => {
+  it.effect("[PR #16926] refuses explicit steers after Stop and queues a composer steer", () => {
     const t1 = Thread.ref("no-steer-after-stop");
     return story(
       Story.runningTurn(t1, "first"),
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
 
-      // Stop is already committed (interrupt in flight); steering the stopped run must be refused.
+      // Stop is already committed (interrupt in flight); explicit target-run and agent steers fail.
       Story.when(Thread.steer(t1, "too late")),
       Story.rejected("OrchestratorDispatchError", /is stopping and cannot be steered/),
+      Story.when(
+        Thread.send(t1, "agent too late", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          deliveryIntent: "steer",
+        }),
+      ),
+      Story.rejected("OrchestratorDispatchError", /is stopping and cannot be steered/),
+
+      // A user composer steer in the same window queues cleanly instead of failing.
+      Story.when(Thread.send(t1, "follow up after stop", { deliveryIntent: "steer" })),
+      Story.runs(t1, ["running", "queued"]),
 
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnInterrupted(t1)),
-      Story.runs(t1, ["interrupted"]),
+      Story.turnStarts(t1, "follow up after stop"),
+      Story.runs(t1, ["interrupted", "running"]),
     );
   });
 

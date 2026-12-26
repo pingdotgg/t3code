@@ -424,6 +424,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // fresh by each attempt and check instead of being fixed at creation.
   const currentEntry = yield* Ref.make(entry);
   const currentRoutes = Ref.get(currentEntry).pipe(Effect.map(connectionRoutes));
+  const isUsableRoute = (routeId: string) =>
+    Ref.get(currentEntry).pipe(
+      Effect.map((latest) =>
+        usableRoutes(latest).some((route) => connectionRouteId(route.target) === routeId),
+      ),
+    );
   // The route that worked last connects first, so a LAN the device has left does not hold up
   // every reconnect. A better route that answers takes over beside the live session.
   const lastRouteId = yield* Ref.make(options?.initialPreferredRouteId ?? Option.none<string>());
@@ -1167,8 +1173,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const isRelayLease = (lease: ConnectionDriver.EnvironmentConnectionLease) =>
     lease.prepared.target._tag === "RelayConnectionTarget";
-  const routeStillUsable = (entry: ConnectionCatalogEntry, routeId: string) =>
-    usableRoutes(entry).some((route) => connectionRouteId(route.target) === routeId);
 
   const connectedLeaseEnd = Effect.fnUntraced(function* (
     next: ConnectedLeaseSignal,
@@ -1181,7 +1185,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     if (next._tag === "BetterRouteAvailable") {
       if (!upgradeConnected()) return undefined;
-      if (!routeStillUsable(yield* Ref.get(currentEntry), next.routeId)) {
+      if (!(yield* isUsableRoute(next.routeId))) {
         yield* dropReplacement;
         return undefined;
       }
@@ -1393,6 +1397,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* startSilentSocketCheck;
       });
       yield* armSilentSocketCheck(next);
+      const startReplacement = Effect.gen(function* () {
+        // A better route connected meanwhile and takes over instead.
+        if (replacement !== undefined) return;
+        yield* Ref.set(replacementSynchronizedRoutes, 0);
+        replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+      });
       let replacementDue: Fiber.Fiber<void> | undefined;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;
@@ -1439,15 +1449,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ]);
         if (probeEvent._tag === "ReplacementDue") {
           replacementDue = undefined;
-          // A better route connected meanwhile and takes over instead.
-          if (replacement !== undefined) continue;
-          yield* Ref.set(replacementSynchronizedRoutes, 0);
-          replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+          yield* startReplacement;
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
-          if (!routeStillUsable(yield* Ref.get(currentEntry), probeEvent.routeId)) {
+          if (!(yield* isUsableRoute(probeEvent.routeId))) {
+            // Redial beside the live socket. It may still answer even if a new connection fails.
             yield* dropReplacement;
+            yield* startReplacement;
             continue;
           }
           yield* stopSilentSocketCheck;
@@ -1643,14 +1652,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
     const active = establishment.exit.value;
     const currentIntent = yield* Ref.get(intent);
-    const latest = yield* Ref.get(currentEntry);
-    const activeRouteId = connectionRouteId(active.lease.prepared.target);
-    // A silent socket can hand off a dial that was still pending when the probe ended.
-    if (
-      !currentIntent.desired ||
-      (currentIntent.network === "offline" && !ignoreOffline) ||
-      (adopting !== undefined && !routeStillUsable(latest, activeRouteId))
-    ) {
+    if (!currentIntent.desired || (currentIntent.network === "offline" && !ignoreOffline)) {
       return {
         _tag: "Interrupted",
         established: false,
@@ -1659,7 +1661,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       } satisfies AttemptOutcome;
     }
 
-    const routes = connectionRoutes(latest);
+    const activeRouteId = connectionRouteId(active.lease.prepared.target);
+    // The route list can change while a replacement connects. Dial again at once, keeping
+    // this attempt's decision to ignore an offline report.
+    if (adopting !== undefined && !(yield* isUsableRoute(activeRouteId))) {
+      return {
+        _tag: "Interrupted",
+        established: false,
+        stable: false,
+        resetRetry: ignoreOffline,
+      } satisfies AttemptOutcome;
+    }
+
+    const routes = yield* currentRoutes;
     const activeRoute = routes.find((route) => connectionRouteId(route.target) === activeRouteId);
     const baseLease: ConnectedLease = {
       ...active.lease,
