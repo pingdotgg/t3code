@@ -247,6 +247,7 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
+  serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
