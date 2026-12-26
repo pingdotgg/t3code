@@ -272,7 +272,7 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
 }
 
 /**
- * `full` means every task waited. The agents slice is throttled first, so it gets looser
+ * `full` means every task waited. The agents slice is capped below host RAM, so it gets looser
  * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so it counts
  * only while memory is short. An unreadable kind keeps its level.
  */

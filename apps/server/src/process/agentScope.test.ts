@@ -52,7 +52,7 @@ const withFakeSystemd = <A, E>(
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
-    readonly memory: { total: number; swapKb: number };
+    readonly memory: { total: number };
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -82,7 +82,7 @@ const withFakeSystemd = <A, E>(
     const timingOutVerbs = new Set<string>();
     let bodyDone = false;
     const oomdKills = new Set<string>();
-    const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
+    const memory = { total: 16 * GiB };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -146,9 +146,6 @@ const withFakeSystemd = <A, E>(
         // Synchronous, so TestClock.adjust runs a stop from its sleep to its next one.
         readFileString: (path) =>
           Effect.sync(() => {
-            if (path === "/proc/meminfo") {
-              return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`;
-            }
             const target = path.replace("/sys/fs/cgroup", cgroupRoot);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
@@ -481,7 +478,7 @@ describe("AgentScope service", () => {
       ),
   );
 
-  it.effect("follows a live memory or swap change at the next launch", () =>
+  it.effect("follows a live memory change at the next launch", () =>
     withFakeSystemd(({ scope, calls, failingVerbs, memory }) =>
       Effect.gen(function* () {
         const launch = scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
@@ -493,7 +490,7 @@ describe("AgentScope service", () => {
             .map((args) => args.slice(4));
         yield* launch;
         yield* launch;
-        expect(memoryLimits()).toEqual([[`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`]]);
+        expect(memoryLimits()).toEqual([["MemoryHigh=infinity", `MemoryMax=${12 * GiB}`]]);
 
         // A VM balloon or `pct set --memory` grows RAM while the server keeps running.
         memory.total = 22 * GiB;
@@ -503,18 +500,13 @@ describe("AgentScope service", () => {
         failingVerbs.delete("set-property");
         yield* launch;
         yield* launch;
-        const grown = [`MemoryHigh=${16 * GiB}`, `MemoryMax=${18 * GiB}`];
+        const grown = ["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`];
         expect(memoryLimits()).toEqual([
-          [`MemoryHigh=${10 * GiB}`, `MemoryMax=${12 * GiB}`],
+          ["MemoryHigh=infinity", `MemoryMax=${12 * GiB}`],
           grown,
           grown,
           grown,
         ]);
-
-        // Without swap, MemoryHigh only throttles; MemoryMax must OOM-kill the runaway.
-        memory.swapKb = 0;
-        yield* launch;
-        expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
       }),
     ),
   );
