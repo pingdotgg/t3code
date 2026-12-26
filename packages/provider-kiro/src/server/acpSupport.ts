@@ -116,6 +116,28 @@ export function kiroPermissionDisposition(
   return disposition === "allow" && !offersOnce ? "ask" : disposition;
 }
 
+const MCP_ARGUMENTS_LIMIT = 8_000;
+
+// Kiro 3.14 names only `<server>/<tool>` in an MCP request; the arguments are the rawInput of its
+// earlier tool_call, which the adapter merges in when the request carries none.
+function kiroMcpApprovalPrompt(
+  target: string,
+  request: EffectAcpSchema.RequestPermissionRequest,
+): string {
+  const input = request.toolCall.rawInput;
+  if (input === undefined || input === null) return `${target}\nArguments were not reported.`;
+  if (typeof input === "object" && Object.keys(input).length === 0) {
+    return `${target}\nNo arguments.`;
+  }
+  const text = JSON.stringify(input, null, 2);
+  if (text.length <= MCP_ARGUMENTS_LIMIT) return `${target}\n${text}`;
+  const end = /[\uD800-\uDBFF]/.test(text.charAt(MCP_ARGUMENTS_LIMIT - 1))
+    ? MCP_ARGUMENTS_LIMIT - 1
+    : MCP_ARGUMENTS_LIMIT;
+  const hidden = (text.length - end).toLocaleString("en-US");
+  return `${target}\n${text.slice(0, end)}\n[Arguments cut: the last ${hidden} characters are not shown]`;
+}
+
 /**
  * Surfaces Kiro's `_meta.kiro.files` on end-of-turn "Review changes" cards and falls back to
  * `_meta.kiro.consent.resource` when a consent request arrives without tracked tool paths.
@@ -149,6 +171,9 @@ export function kiroApprovalPresentation(
   const consent = unknownRecord(kiro.consent);
   const resource = consent?.resource;
   if (typeof resource !== "string" || resource.trim().length === 0) return undefined;
+  if (consent?.capability === "mcp") {
+    return { prompt: kiroMcpApprovalPrompt(resource, request) };
+  }
   const capability =
     typeof consent?.capability === "string"
       ? consent.capability
