@@ -453,6 +453,7 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
     unmatchedKind: Schema.optional(
       Schema.Literals(["finished", "never_listed", "foreground_subagent"]),
     ),
+    awaited: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -465,7 +466,10 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
       case "unavailable":
         return "This thread has no live provider session.";
       case "failed":
-        return "Failed to update the awaited background work.";
+        if (this.awaited === false) {
+          return "T3 did not record this change: the session was too busy to answer. Call `t3_background_wait` again with the same input.";
+        }
+        return "T3 did not record this change: the session was too busy to answer. Until a wait is recorded, this thread shows as done while the work still runs. Call `t3_background_wait` again with the same IDs before you end your turn, more than once if needed.";
       case "unmatched":
         if (this.unmatchedKind === "foreground_subagent") {
           return "T3 recorded this wait, but it cannot wake you: Claude Code stops these tasks as soon as the subagent that started them ends its turn. If you are that subagent, do not end your turn yet. Wait for them within this turn, read their output, then report.";
@@ -2469,6 +2473,7 @@ const make = Effect.gen(function* () {
             new ThreadManagementBackgroundWaitError({
               threadId: input.threadId,
               reason: "failed",
+              awaited: input.awaited,
               cause,
             }),
         ),

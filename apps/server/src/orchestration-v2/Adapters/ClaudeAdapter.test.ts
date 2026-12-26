@@ -79,6 +79,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -5551,25 +5552,25 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   );
 });
 
-describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
-  const MCP_APP_CAPABILITIES = [
-    "mcp_tool_ui_meta_v1",
-    "mcp_read_resource_v1",
-    "mcp_call_result_not_for_model_v1",
-  ];
-  const PROBE_SERVER_STATUS = {
-    name: "probe.server",
-    status: "connected",
-    tools: [
-      { name: "show_weather", _meta: { ui: { resourceUri: "ui://probe/weather.html" } } },
-      {
-        name: "refresh_weather",
-        annotations: { readOnly: true, destructive: false },
-        _meta: { ui: { visibility: ["app"] } },
-      },
-    ],
-  } satisfies ClaudeSdk.McpServerStatus;
+const MCP_APP_CAPABILITIES = [
+  "mcp_tool_ui_meta_v1",
+  "mcp_read_resource_v1",
+  "mcp_call_result_not_for_model_v1",
+];
+const PROBE_SERVER_STATUS = {
+  name: "probe.server",
+  status: "connected",
+  tools: [
+    { name: "show_weather", _meta: { ui: { resourceUri: "ui://probe/weather.html" } } },
+    {
+      name: "refresh_weather",
+      annotations: { readOnly: true, destructive: false },
+      _meta: { ui: { visibility: ["app"] } },
+    },
+  ],
+} satisfies ClaudeSdk.McpServerStatus;
 
+describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
   const runMcpAppTurn = Effect.fnUntraced(function* (
     overrides?: FakeClaudeQueryOptions["mcp"],
     toolName = "mcp__probe_server__show_weather",
@@ -9345,6 +9346,53 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
         assert.isFalse(yield* h.hasPendingBackgroundWork);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("marks a running task awaited while the session is stuck on another message", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: {
+          mcp: {
+            mcpServerStatus: Effect.succeed([PROBE_SERVER_STATUS]),
+            readMcpResource: () =>
+              Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never)),
+          },
+        },
+      });
+      yield* h.startTurn("Run tests and show the weather.");
+      yield* h.claude.emitAndWait(F.init({ capabilities: MCP_APP_CAPABILITIES }));
+      yield* h.claude.emitAndWait(
+        F.bgTasksChanged([
+          { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Run tests" },
+        ]),
+      );
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "app-call", name: "mcp__probe_server__show_weather", input: {} }),
+      );
+      yield* h.claude.emit(
+        F.toolResult(
+          { toolUseId: "app-call", content: "{}" },
+          { toolUseResult: { content: "{}", structuredContent: {} } },
+        ),
+      );
+      yield* Deferred.await(reading);
+
+      const waiting = yield* h.runtime.awaitBackgroundTasks!({
+        providerThread: h.providerThread,
+        taskIds: [WAKE_TASK_ID],
+        awaited: true,
+      }).pipe(Effect.timeoutOption("15 seconds"), Effect.forkScoped);
+      yield* TestClock.adjust("15 seconds");
+      assert.deepStrictEqual(yield* Fiber.join(waiting), Option.some({ matched: [WAKE_TASK_ID] }));
+
+      yield* TestClock.adjust("10 seconds");
+      yield* h.harness.awaitMatchingEvent(() =>
+        rosterEvents(h).some((event) =>
+          event.providerThread.pendingBackgroundTasks?.some((task) => task.awaited === true),
+        ),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
