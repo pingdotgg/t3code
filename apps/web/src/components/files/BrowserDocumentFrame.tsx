@@ -648,10 +648,15 @@ export function HtmlRenderDocument(props: {
             // Both physical keys can release the same modifier before the trigger key.
             const modifier = normalizeModifierKey(event.key);
             if (modifier && pending.chord[modifier]) {
-              pendingCite.current = {
-                ...pending,
-                held: { ...pending.held, [modifier]: event[modifier] },
-              };
+              const held = { ...pending.held, [modifier]: event[modifier] };
+              // macOS sends no key-up for a key released while Command is held, so Command's ends the chord.
+              if (!mac || modifier !== "metaKey" || event.metaKey) {
+                pendingCite.current = { ...pending, held };
+                return;
+              }
+              pendingCite.current = null;
+              if (matchesKeybindingShortcutModifiers(event, held, navigator.platform))
+                citeButtonRef.current?.click();
               return;
             }
             pendingCite.current = null;
