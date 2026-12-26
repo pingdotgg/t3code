@@ -2910,7 +2910,18 @@ export const layer: Layer.Layer<
                     scope: input.checkpointScope,
                     ordinalWithinScope: input.run.ordinal,
                   })
-                  .pipe(Effect.forkIn(scope)),
+                  .pipe(
+                    // A stopped run's items are closed, but an agent it started can still work.
+                    Effect.when(
+                      Effect.map(
+                        input.session.hasPendingBackgroundWorkForThread?.(input.providerThread, {
+                          includeSubagents: true,
+                        }) ?? Effect.succeed(false),
+                        (working) => !working,
+                      ),
+                    ),
+                    Effect.forkIn(scope),
+                  ),
           ),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
