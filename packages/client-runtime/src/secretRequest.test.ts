@@ -16,6 +16,8 @@ import {
   secretRequestLink,
   secretRequestPrivacyNote,
   secretRequestReasonParts,
+  secretRequestReasonLines,
+  secretRequestReasonSpans,
   configuredSecretSources,
 } from "./secretRequest.ts";
 
@@ -174,6 +176,51 @@ describe("secretRequestReasonParts", () => {
       link: null,
       after: "",
     });
+  });
+});
+
+describe("secretRequestReasonSpans", () => {
+  it("keeps the validated host inside emphasis and leaves other text inert", () => {
+    const parts = secretRequestReasonParts({
+      reason: "1. **Open [Settings](https://a.dev/keys)**\n2. Copy `API_KEY`.",
+    });
+    const spans = secretRequestReasonSpans(parts);
+    expect(spans.map((span) => span.text).join("")).toBe(
+      "1. Open Settings (a.dev)\n2. Copy API_KEY.",
+    );
+    expect(spans.filter((span) => span.link)).toMatchObject([
+      { text: "a.dev", marks: ["bold"], link: { host: "a.dev", href: "https://a.dev/keys" } },
+    ]);
+    expect(spans.find((span) => span.text === "API_KEY")).toMatchObject({
+      marks: ["code"],
+      link: null,
+    });
+  });
+
+  it("preserves literal URLs in mobile text and when there is no single destination", () => {
+    const reason = "Use https://a.dev/*key* or https://b.dev.";
+    for (const input of [reason, secretRequestReasonParts({ reason })]) {
+      expect(secretRequestReasonSpans(input)).toMatchObject([
+        { text: reason, marks: [], link: null },
+      ]);
+    }
+  });
+});
+
+describe("secretRequestReasonLines", () => {
+  it("keeps every character and each style across words and lines", () => {
+    const lines = secretRequestReasonLines("Open **the\nSettings**.\n\n请复制 `KEY`。");
+    if (typeof lines === "string") throw new Error("expected styled lines");
+    expect(
+      lines.map(({ words }) => words.map((word) => word.map((span) => span.text).join(""))),
+    ).toEqual([["Open ", "the"], ["Settings."], [""], ["请", "复", "制 ", "KEY。"]]);
+    expect(lines[1]!.words[0]!.map((span) => span.marks)).toEqual([["bold"], []]);
+  });
+
+  it("keeps right-to-left text whole, so its words stay in reading order", () => {
+    expect(secretRequestReasonLines("פתח את **ההגדרות** והעתק את `API_KEY`")).toBe(
+      "פתח את ההגדרות והעתק את API_KEY",
+    );
   });
 });
 
