@@ -94,15 +94,17 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
     Effect.gen(function* () {
       const backend = yield* DirectoryWatchBackend;
       // Windows reports changes to the folder for writes inside it. Collapse bursts while
-      // a slow stat is in flight, but never lose a notification with no filename.
+      // a slow stat is in flight, but always report an event with no filename, or one that
+      // arrives before the first identity: that stat may already describe the replacement.
       const changes = yield* Queue.sliding<void, PlatformError.PlatformError | Cause.Done>(1);
-      let unnamed = false;
+      let force = false;
+      let watched: string | null | undefined;
       yield* Effect.acquireRelease(
         Effect.try({
           try: () => {
             const watcher = backend.watch(directory, (_, filename) => {
               if (filename !== null && filename !== name) return;
-              if (filename === null) unnamed = true;
+              if (filename === null || watched === undefined) force = true;
               Queue.offerUnsafe(changes, undefined);
             });
             watcher.on("error", (error) =>
@@ -115,17 +117,17 @@ export const watchDirectoryEntry = (path: string, ready: Deferred.Deferred<void>
         }),
         (watcher) => Effect.sync(() => watcher.close()),
       );
-      let watched = yield* backend.statIdentity(path);
+      watched = yield* backend.statIdentity(path);
       yield* Deferred.succeed(ready, undefined);
       return Stream.fromQueue(changes).pipe(
         Stream.filterEffect(() =>
           Effect.gen(function* () {
-            const force = unnamed;
-            unnamed = false;
+            const forced = force;
+            force = false;
             const current = yield* backend.statIdentity(path);
             const replaced = current !== watched;
             watched = current;
-            return force || replaced;
+            return forced || replaced;
           }),
         ),
       );

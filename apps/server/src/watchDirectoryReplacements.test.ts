@@ -188,7 +188,10 @@ it.effect.each([
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("rechecks once after a burst and preserves an unnamed event during a slow lookup", () =>
+it.effect.each([
+  { name: "a named event during the first lookup", slowCheck: 1, filename: "codex-home" },
+  { name: "an unnamed event during a later lookup", slowCheck: 2, filename: null },
+])("reports $name and rechecks once after the burst", ({ slowCheck, filename }) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const root = path.resolve("/watch-burst");
@@ -202,7 +205,7 @@ it.effect("rechecks once after a burst and preserves an unnamed event during a s
         ...backend,
         statIdentity: () =>
           Effect.gen(function* () {
-            if (++checks === 2) {
+            if (++checks === slowCheck) {
               yield* Deferred.succeed(started, undefined);
               yield* Deferred.await(release);
             }
@@ -212,15 +215,17 @@ it.effect("rechecks once after a burst and preserves an unnamed event during a s
       Stream.runHead,
       Effect.forkScoped,
     );
-    yield* Deferred.await(ready);
+    if (slowCheck > 1) {
+      yield* Deferred.await(ready);
+      listeners.get(root)?.("change", "codex-home");
+    }
+    yield* Deferred.await(started);
     const notify = listeners.get(root);
     assert.isDefined(notify);
-    notify("change", "codex-home");
-    yield* Deferred.await(started);
-    notify("change", null);
+    notify("change", filename);
     for (let i = 0; i < 20; i++) notify("change", "codex-home");
     yield* Deferred.succeed(release, undefined);
     assert.isTrue(Option.isSome(yield* Fiber.join(next)));
-    assert.equal(checks, 3);
+    assert.equal(checks, slowCheck + 1);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
