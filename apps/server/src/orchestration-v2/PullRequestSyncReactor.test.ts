@@ -1078,6 +1078,36 @@ describe("PullRequestSyncReactor", () => {
       linked: [3],
     },
     {
+      name: "a Forgejo pull request",
+      input: "gt pr create --title x --base main",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [7],
+    },
+    {
+      name: "a Forgejo pull request created with the new alias",
+      input: "gt pr new",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [7],
+    },
+    {
+      name: "a Forgejo pull request view",
+      input: "gt pr view 7",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [],
+    },
+    {
+      name: "an unrelated fj command",
+      input: "fj pr create",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [],
+    },
+    {
+      name: "a Forgejo create alongside a list of existing pull requests",
+      input: "gt pr create --title x; gt pr list",
+      output: "https://gitea.example.com/owner/repository/pulls/7",
+      linked: [],
+    },
+    {
       name: "a create whose quoted heredoc body has a lone quote and mentions a listing command",
       input:
         'gh pr create --title "x" --body "$(cat <<\'EOF\'\nA 5" margin; see gh pr status\nuses gh api\nEOF\n)"',
