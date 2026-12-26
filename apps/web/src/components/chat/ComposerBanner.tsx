@@ -253,11 +253,13 @@ function Scroll({ className, children, ...props }: ComponentProps<typeof ScrollA
     <ScrollArea
       radius="none"
       scrollFade
+      overflowEdgeThreshold={1}
       className={cn("h-auto max-h-[min(24rem,40dvh)]", className)}
       {...props}
     >
-      {}
-      <div className="[[data-has-overflow-y]>&]:pe-2">{children}</div>
+      {/* WebKit can round a fitting card's scrollHeight 1px up. Padding for that rewraps text, which
+          clears the overflow and the padding again, forever. */}
+      <div className="[:is([data-overflow-y-start],[data-overflow-y-end])>&]:pe-2">{children}</div>
     </ScrollArea>
   );
 }
