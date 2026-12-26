@@ -113,6 +113,9 @@ export function MessageAudio(props: {
     playRequested.current = true;
     setLoading(true);
     setUnavailable(false);
+    // A player still loading from an earlier tap would otherwise answer this request.
+    release(playerRef);
+    setStatus(null);
     const { source } = props;
     const url =
       "uri" in source
@@ -128,7 +131,6 @@ export function MessageAudio(props: {
       setUnavailable(true);
       return;
     }
-    release(playerRef);
     const player = createAudioPlayer();
     playerRef.current = player;
     player.setOnStatus((next) => {
