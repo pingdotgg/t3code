@@ -4830,6 +4830,52 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps the snapshot's reset when the error text rounds it into the future", () =>
+    Effect.gen(function* () {
+      const at = (second: number) =>
+        DateTime.makeZonedUnsafe(
+          { year: 2026, month: 12, day: 22, hour: 0, minute: 17, second },
+          { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+        );
+      const resetAt = at(46);
+      yield* TestClock.setTime(DateTime.toEpochMillis(at(57)));
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "expired-same-minute-snapshot",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            controller.emitNotification("turn/completed", {
+              threadId,
+              turn: {
+                id: turnId,
+                items: [],
+                itemsView: "notLoaded",
+                status: "failed",
+                error: {
+                  message: "You’ve hit your usage limit. Try again at 12:17 AM.",
+                  codexErrorInfo: "usageLimitExceeded",
+                },
+                completedAt: DateTime.toEpochMillis(at(57)) / 1000,
+              },
+            }),
+        },
+      });
+      yield* controller.emitNotification("account/rateLimits/updated", {
+        rateLimits: {
+          limitId: "codex",
+          primary: {
+            usedPercent: 100,
+            resetsAt: DateTime.toEpochMillis(resetAt) / 1000,
+            windowDurationMins: 300,
+          },
+        },
+      });
+      const { terminal } = yield* thread.turn("Continue.");
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.resetAt, DateTime.formatIso(resetAt));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #28032 an unlisted codexErrorInfo dropped the failed turn/completed
   it.effect("decodes and fails a turn when Codex reports an unlisted codexErrorInfo", () =>
     Effect.gen(function* () {
