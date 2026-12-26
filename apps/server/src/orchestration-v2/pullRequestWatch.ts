@@ -350,7 +350,9 @@ export function evaluatePullRequestWatch(
     checksPending = true;
   }
 
-  const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
+  const author = detail.author?.login.toLowerCase();
+  // The author stands in for an unknown viewer, except `ghost`, which all deleted accounts share.
+  const own = detail.viewer?.toLowerCase() ?? (author === "ghost" ? undefined : author);
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
@@ -358,7 +360,7 @@ export function evaluatePullRequestWatch(
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
+      (own === undefined || remark.author?.login.toLowerCase() !== own)
     );
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
