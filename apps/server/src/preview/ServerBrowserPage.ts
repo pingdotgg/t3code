@@ -974,8 +974,12 @@ const capture = async (
   }
   const [page, { full, data }] = await pageAndScreenshot;
   // The page state and screenshot can finish after the second read, on a document it didn't see.
-  if ((state.changedAt.get(input.page.mainFrame()) ?? 0) > checkedAt)
-    await track("frames", () => readers[0]!.read()).catch(() => Promise.reject(pageChanged()));
+  if ((state.changedAt.get(input.page.mainFrame()) ?? 0) > checkedAt) {
+    const late = await track("frames", () => readers[0]!.read()).catch(() =>
+      Promise.reject(pageChanged()),
+    );
+    for (const value of late) observed.add(value);
+  }
   if (state.generation !== generation) throw pageChanged();
   state.issuedAt = issuedAt;
   const dotted = dottedPattern([...observed]);
