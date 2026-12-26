@@ -603,7 +603,7 @@ export const CiteSelectionToolbar = Html.component({
   }),
   message: CiteSelectionMessage,
   events: CiteSelectionEvents,
-  reads: { i18n: I18n, serverOrigin: { owner: MarkdownServerOrigin, optional: true } },
+  reads: { i18n: I18n, serverOrigin: { provider: MarkdownServerOrigin, optional: true } },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}) },
     config: {

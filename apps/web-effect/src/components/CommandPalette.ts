@@ -1188,30 +1188,15 @@ interface PaletteResults {
   readonly configs: Component.KeyedResults<typeof LiveServerConfig>;
   readonly favicons: Component.KeyedResults<typeof LiveProjectFavicon>;
   readonly draft: AsyncResult.AsyncResult<StoredDraft | null, never>;
-  readonly subagents: AsyncResult.AsyncResult<
-    Query.Query.Success<typeof LiveSubagentsSummary>,
-    Query.Query.Error<typeof LiveSubagentsSummary>
-  >;
-  readonly highlighted: AsyncResult.AsyncResult<
-    Query.Query.Success<typeof HighlightSearchLines>,
-    never
-  >;
+  readonly subagents: Query.Result<typeof LiveSubagentsSummary>;
+  readonly highlighted: AsyncResult.AsyncResult<Query.Success<typeof HighlightSearchLines>, never>;
   readonly browse: AsyncResult.AsyncResult<
     FilesystemBrowseResult,
-    Query.Query.Error<typeof BrowseFilesystem>
+    Query.Error<typeof BrowseFilesystem>
   >;
-  readonly discovery: AsyncResult.AsyncResult<
-    Query.Query.Success<typeof GetSourceControlDiscovery>,
-    Query.Query.Error<typeof GetSourceControlDiscovery>
-  >;
-  readonly servers: AsyncResult.AsyncResult<
-    Query.Query.Success<typeof LivePreviewServers>,
-    Query.Query.Error<typeof LivePreviewServers>
-  >;
-  readonly previewUrl: AsyncResult.AsyncResult<
-    Query.Query.Success<typeof LivePreviewTabUrl>,
-    Query.Query.Error<typeof LivePreviewTabUrl>
-  >;
+  readonly discovery: Query.Result<typeof GetSourceControlDiscovery>;
+  readonly servers: Query.Result<typeof LivePreviewServers>;
+  readonly previewUrl: Query.Result<typeof LivePreviewTabUrl>;
 }
 
 /**

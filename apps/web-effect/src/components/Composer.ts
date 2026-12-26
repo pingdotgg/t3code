@@ -4988,43 +4988,43 @@ const ComposerDef = Html.component({
     noticeUpdatesRunning: NoticeUpdatesRunning,
     // A draft without a thread has no feedback; "" is that empty member.
     feedback: {
-      owner: CodexFeedbackSubmissions,
+      provider: CodexFeedbackSubmissions,
       select: (_model, props) => threadKeyOf(props),
     },
     // Sends that waited on uploads and failed, which come back into this draft.
     heldFailures: {
-      owner: HeldSendFailures,
+      provider: HeldSendFailures,
       select: (_model, props) => uploadOwner(props),
       onChange: (failures) =>
         failures.length > 0 ? ComposerMessage.ReceivedHeldSendFailures() : undefined,
     },
     // apps/web's pending file drops: files dropped on this thread's sidebar row.
     pendingDrops: {
-      owner: PendingFileDrops,
+      provider: PendingFileDrops,
       select: (_model, props) => storageKeyOf(props) ?? "",
       onChange: (files) =>
         files.length > 0 ? ComposerMessage.ReceivedPendingFileDrops() : undefined,
     },
     // apps/web's unsent answers: questions on this thread that closed without being answered.
     returnedQuestions: {
-      owner: ReturnedQuestionAnswers,
+      provider: ReturnedQuestionAnswers,
       select: (_model, props) => storageKeyOf(props) ?? "",
       onChange: (returned) =>
         returned.length > 0 ? ComposerMessage.ReceivedReturnedQuestions() : undefined,
     },
     // The draft's uploads, which the page's queue runs; "" holds a keyless draft's.
     uploads: {
-      owner: AttachmentUploads.DraftUploads,
+      provider: AttachmentUploads.DraftUploads,
       select: (_model, props) => uploadOwner(props),
     },
     // apps/web's pending keys, which outlive a remount but are never saved with the draft.
     pendingKeys: {
-      owner: DraftPendingKeys,
+      provider: DraftPendingKeys,
       select: (_model, props) => pendingKeysOwner(props),
     },
     // A draft without a storage key holds no comments; "" is that empty member.
     reviewComments: {
-      owner: DraftReviewComments,
+      provider: DraftReviewComments,
       select: (_model, props) => storageKeyOf(props) ?? "",
     },
   },

@@ -2220,15 +2220,15 @@ const ThreadViewBase = Html.component({
     dismissedBranchMismatches: DismissedBranchMismatches,
     dismissedThreadHandoffs: DismissedThreadHandoffs,
     pendingQueued: {
-      owner: PendingQueuedSends,
+      provider: PendingQueuedSends,
       select: (_model, props) => pendingQueuedKey(props.environmentId, props.threadId),
     },
     directSends: {
-      owner: DirectSendsInFlight,
+      provider: DirectSendsInFlight,
       select: (_model, props) => pendingQueuedKey(props.environmentId, props.threadId),
     },
     feedbackSubmissions: {
-      owner: CodexFeedbackSubmissions,
+      provider: CodexFeedbackSubmissions,
       select: (_model, props) => pendingQueuedKey(props.environmentId, props.threadId),
     },
   },

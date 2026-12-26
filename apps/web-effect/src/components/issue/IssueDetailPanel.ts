@@ -619,7 +619,7 @@ export const IssueDetailPanel = Html.component({
   model: IssueDetailPanelModel,
   message: IssueDetailPanelMessage,
   events: IssueDetailPanelEvents,
-  reads: { now: AppClock, i18n: I18n, tagFilter: { owner: ThreadTagFilter, optional: true } },
+  reads: { now: AppClock, i18n: I18n, tagFilter: { provider: ThreadTagFilter, optional: true } },
   queries: {
     issue: {
       query: GetIssue,

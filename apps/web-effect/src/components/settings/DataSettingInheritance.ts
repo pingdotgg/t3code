@@ -559,7 +559,7 @@ export const SettingInheritance = Html.component({
   events: SettingInheritanceEvents,
   // Optional: settings rows take this badge in a slot typed without requirements, and a required
   // owner read is one. Rendered only under SettingsView, whose tree has the owner.
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: { provider: I18n, optional: true } },
   restore: () => ({ open: false, openGroups: [] }),
 }).make({
   init: () => ({ open: false, openGroups: [] }),

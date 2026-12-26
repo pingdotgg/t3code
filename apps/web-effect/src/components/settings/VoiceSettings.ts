@@ -712,7 +712,7 @@ const CleanupModelControl = Html.component({
   message: CleanupModelMessage,
   events: CleanupModelEvents,
   // Optional: it is a settings row's control, a slot typed without requirements.
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: { provider: I18n, optional: true } },
 })
   .make({
     init: ($) => $.set({ models: null }).run(LoadCleanupModels.make({})),

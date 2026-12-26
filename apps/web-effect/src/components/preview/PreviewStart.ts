@@ -111,7 +111,7 @@ export const PreviewStartNoDeps = Html.component({
     i18n: I18n,
     favicons: BrowserFavicons,
     history: {
-      owner: StoredBrowserHistory,
+      provider: StoredBrowserHistory,
       select: (_model, props) =>
         browserHistoryKey(props.historyThreadKey ?? null, props.historyProjectKey),
     },

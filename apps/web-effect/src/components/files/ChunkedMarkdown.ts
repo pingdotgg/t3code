@@ -398,7 +398,7 @@ export const ChunkedMarkdown = Html.component({
   message: ChunkedMarkdownMessage,
   reads: {
     i18n: I18n,
-    hostPaths: { owner: MarkdownHostPaths, optional: true },
+    hostPaths: { provider: MarkdownHostPaths, optional: true },
   },
   restore: false,
 }).make({

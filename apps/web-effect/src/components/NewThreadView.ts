@@ -2242,7 +2242,7 @@ export const NewThreadViewNoDeps = Html.component({
     rightPanelStore: RightPanelStore,
     terminalStore: TerminalStore,
     // apps/web's useProjectFileCopy: a copy into the draft's project holds sends until it lands.
-    fileCopy: { owner: ProjectFileCopies, select: (model) => draftProjectKey(model) },
+    fileCopy: { provider: ProjectFileCopies, select: (model) => draftProjectKey(model) },
   },
   // The selected environment's; another environment's values never stand in while it loads.
   queries: {

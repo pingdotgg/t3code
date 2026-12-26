@@ -171,7 +171,7 @@ export const ColorPicker = Html.component({
   model: Model,
   message: ColorPickerMessage,
   events: ColorPickerEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: { provider: I18n, optional: true } },
   restore: false,
 }).make({
   init: () => ({ hsv: null, drag: null }),

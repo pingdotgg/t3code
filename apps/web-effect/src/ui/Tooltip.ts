@@ -147,7 +147,7 @@ const SelfProps = Schema.Struct({
 });
 
 const RootMessage = UiSchema.TaggedEnum({
-  RequestedOpenTooltip: { id: Schema.String },
+  RequestedOpenTooltip: { id: Schema.String, triggerId: Schema.NullOr(Schema.String) },
   RequestedCloseTooltip: {},
   Claimed: { opened: Schema.Boolean },
   ChangedHover: { replaced: Schema.Boolean, held: Schema.Boolean, queued: Schema.Boolean },
@@ -184,6 +184,8 @@ export const Root = Html.component({
   props: TooltipProps,
   model: Schema.Struct({
     self: Schema.NullOr(Schema.String),
+    // The kit trigger the pending open is for, re-emitted once the HoverGroup grants it.
+    triggerId: Schema.NullOr(Schema.String),
     traveling: Schema.Boolean,
     hovered: Schema.Boolean,
     waiting: Schema.Boolean,
@@ -196,6 +198,7 @@ export const Root = Html.component({
 }).make({
   init: () => ({
     self: null,
+    triggerId: null,
     traveling: false,
     hovered: false,
     waiting: false,
@@ -203,16 +206,20 @@ export const Root = Html.component({
     queued: false,
   }),
   update: {
-    RequestedOpenTooltip: ($, { id }) =>
+    RequestedOpenTooltip: ($, { id, triggerId }) =>
       $.props.open || $.props.disabled === true
         ? $.model
-        : $.evolve({ self: id }).run(claim(id, $.model.hovered ? ($.props.delay ?? 600) : 0)),
+        : $.evolve({ self: id, triggerId }).run(
+            claim(id, $.model.hovered ? ($.props.delay ?? 600) : 0),
+          ),
     Claimed: ($, { opened }) =>
       !opened
         ? $.evolve({ waiting: true })
         : $.props.disabled === true
           ? $.model
-          : $.evolve({ waiting: false, replaced: false }).emit(TooltipEvents.RequestedOpen()),
+          : $.evolve({ waiting: false, replaced: false }).emit(
+              TooltipEvents.RequestedOpen({ triggerId: $.model.triggerId }),
+            ),
     RequestedCloseTooltip: ($) =>
       $.props.open && $.model.traveling
         ? $.model
@@ -311,7 +318,8 @@ export const Root = Html.component({
       // The HoverGroup times the opening, so the kit asks at once.
       props: { ...p.props, delay: 0 },
       onEmit: {
-        RequestedOpen: () => RootMessage.RequestedOpenTooltip({ id: tripId }),
+        RequestedOpen: ({ triggerId }) =>
+          RootMessage.RequestedOpenTooltip({ id: tripId, triggerId }),
         RequestedClose: () => RootMessage.RequestedCloseTooltip(),
       },
       parts: (tooltip) => ({

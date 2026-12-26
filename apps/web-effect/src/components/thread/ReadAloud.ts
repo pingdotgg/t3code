@@ -112,8 +112,8 @@ export const ReadAloudButton = Html.component({
   // The thread's host, whose `windowsDrivePaths` decides which prose paths read as file chips.
   reads: {
     i18n: I18n,
-    hostPaths: { owner: MarkdownHostPaths, optional: true },
-    serverOrigin: { owner: MarkdownServerOrigin, optional: true },
+    hostPaths: { provider: MarkdownHostPaths, optional: true },
+    serverOrigin: { provider: MarkdownServerOrigin, optional: true },
   },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}) },

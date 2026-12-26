@@ -837,15 +837,15 @@ export const ThreadDetailsCard = Html.component({
     i18n: I18n,
     lastInvokedScripts: StoredLastInvokedScripts,
     pullRequestsExpanded: {
-      owner: ThreadDetailsPullRequestsExpanded,
+      provider: ThreadDetailsPullRequestsExpanded,
       select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "pullRequests"),
     },
     issuesExpanded: {
-      owner: ThreadDetailsIssuesExpanded,
+      provider: ThreadDetailsIssuesExpanded,
       select: (_model, props) => threadDetailsExpandedKey(threadRefOfProps(props), "issues"),
     },
     failedCommit: {
-      owner: FailedCommits,
+      provider: FailedCommits,
       select: (_model, props) => failedCommitKey(props.environmentId, props.cwd),
     },
   },

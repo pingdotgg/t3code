@@ -82,7 +82,7 @@ export const CopyButtonComponent = Html.component({
   message: CopyButtonMessage,
   events: CopyButtonEvents,
   // Optional: wrapper slots (a settings row's title) are typed without requirements, and a required owner read is one.
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: { provider: I18n, optional: true } },
   restore: false,
 }).make({
   init: () => ({ copied: false }),

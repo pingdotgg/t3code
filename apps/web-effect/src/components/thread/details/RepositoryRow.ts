@@ -172,7 +172,7 @@ export const RepositoryRow = Html.component({
   reads: {
     i18n: I18n,
     failedCommit: {
-      owner: FailedCommits,
+      provider: FailedCommits,
       select: (_model, props) => failedCommitKey(props.environmentId, props.cwd),
     },
   },

@@ -1336,7 +1336,10 @@ export const DiffPanelNoDeps = Html.component({
     whitespace: DiffWhitespaceOverride,
     diffView: DiffViewSession,
     // The thread composer's draft comments, drawn under their lines.
-    reviewComments: { owner: DraftReviewComments, select: (_model, props) => reviewKeyOf(props) },
+    reviewComments: {
+      provider: DraftReviewComments,
+      select: (_model, props) => reviewKeyOf(props),
+    },
   },
   queries: {
     // The thread's project and the repositories it changed, from the client's synced state.

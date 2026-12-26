@@ -346,7 +346,7 @@ export const PullRequestDetailPanel = Html.component({
   model: PullRequestDetailPanelModel,
   message: PullRequestDetailPanelMessage,
   events: PullRequestDetailPanelEvents,
-  reads: { now: AppClock, i18n: I18n, tagFilter: { owner: ThreadTagFilter, optional: true } },
+  reads: { now: AppClock, i18n: I18n, tagFilter: { provider: ThreadTagFilter, optional: true } },
   queries: {
     detail: {
       query: GetPullRequestDetail,

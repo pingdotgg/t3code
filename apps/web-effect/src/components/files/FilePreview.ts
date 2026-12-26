@@ -941,7 +941,10 @@ export const FilePreviewNoDeps = Html.component({
   reads: {
     i18n: I18n,
     // The thread composer's draft comments; this file's sit under their lines.
-    reviewComments: { owner: DraftReviewComments, select: (_model, props) => reviewKeyOf(props) },
+    reviewComments: {
+      provider: DraftReviewComments,
+      select: (_model, props) => reviewKeyOf(props),
+    },
   },
   queries: {
     file: {

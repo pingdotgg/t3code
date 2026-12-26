@@ -2270,9 +2270,9 @@ export const WordsMarkdown = Html.component({
   message: Schema.Never,
   reads: {
     i18n: I18n,
-    mentions: { owner: MarkdownMentionCatalog, optional: true },
-    serverOrigin: { owner: MarkdownServerOrigin, optional: true },
-    hostPaths: { owner: MarkdownHostPaths, optional: true },
+    mentions: { provider: MarkdownMentionCatalog, optional: true },
+    serverOrigin: { provider: MarkdownServerOrigin, optional: true },
+    hostPaths: { provider: MarkdownHostPaths, optional: true },
   },
   restore: false,
 }).make({
@@ -3262,10 +3262,10 @@ export const ChatMarkdown = Html.component({
   events: ChatMarkdownEvents,
   reads: {
     i18n: I18n,
-    workspace: { owner: WorkspaceRevision, optional: true },
-    mentions: { owner: MarkdownMentionCatalog, optional: true },
-    serverOrigin: { owner: MarkdownServerOrigin, optional: true },
-    hostPaths: { owner: MarkdownHostPaths, optional: true },
+    workspace: { provider: WorkspaceRevision, optional: true },
+    mentions: { provider: MarkdownMentionCatalog, optional: true },
+    serverOrigin: { provider: MarkdownServerOrigin, optional: true },
+    hostPaths: { provider: MarkdownHostPaths, optional: true },
     canCopyFiles: DesktopCopyFile,
   },
 })

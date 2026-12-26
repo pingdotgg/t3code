@@ -892,7 +892,7 @@ export const UsageSection = Html.component({
   reads: {
     i18n: I18n,
     collapsedLimits: {
-      owner: CollapsedLimits,
+      provider: CollapsedLimits,
       select: (_model, props) => collapsedLimitsKey(props.environmentId, props.providerInstanceId),
     },
   },
