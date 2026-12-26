@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import { makePlayApp } from "../../../testkit/PlayApp.ts";
+import { FilesApi, FilesRequestError } from "../../services/FilesApi.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
 import { finishClone, withDecodedBom } from "./AddProjectToMachineDialog.ts";
 
@@ -71,5 +72,66 @@ it.effect("retrying a failed clone waits for the new clone, as apps/web (#51655)
     });
     // A copy that leaves with its page waits past a failure, which the composer offers to retry.
     assert.deepStrictEqual(yield* finish(undefined, false), { _tag: "Copied", failures: [] });
+  }),
+);
+
+it.effect("a nested project's copied files land in its own folder, as apps/web (#65781)", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project-nested");
+    const client = {
+      [WS_METHODS.subscribeProjectClones]: () =>
+        Stream.make([
+          {
+            projectId,
+            remoteUrl: "https://github.com/acme/repo.git",
+            destinationPath: "/work/repo",
+            repository: null,
+            phase: "done",
+            stage: "connecting",
+            percent: null,
+            detail: null,
+            error: null,
+            startedAt: "2026-12-09T10:00:00.000Z",
+            endedAt: null,
+            sequence: 1,
+          } satisfies ProjectCloneSnapshot,
+        ]),
+    } as unknown as WsRpcProtocolClient;
+    const written: Array<string> = [];
+    const services = Layer.mergeAll(
+      Layer.effect(
+        T3Rpc.T3Rpc,
+        Effect.map(T3Rpc.T3Rpc, (service) => ({ ...service, follow: (run) => run(client) })),
+      ),
+      Layer.effect(
+        FilesApi,
+        Effect.map(FilesApi, (service) => ({
+          ...service,
+          // The server only writes below a registered project's folder.
+          writeFile: ({ cwd, relativePath }) =>
+            cwd === "/work/repo/apps/web" || cwd.startsWith("/work/repo/apps/web/")
+              ? Effect.sync(() => void written.push(`${cwd}/${relativePath}`))
+              : Effect.fail(
+                  new FilesRequestError({
+                    operation: "writeFile",
+                    target: relativePath,
+                    cause: `'${cwd}' is not a registered project`,
+                  }),
+                ),
+        })),
+      ),
+    ).pipe(Layer.provideMerge(makePlayApp()));
+
+    const finished = yield* finishClone({
+      projectId,
+      cwd: "/work/repo",
+      subdirectory: "apps/web",
+      reads: [{ relativePath: ".env", contents: "KEY=value\n", error: null }],
+      earlierStart: undefined,
+      stopOnFailure: true,
+    }).pipe(Effect.provide(services));
+
+    assert.deepStrictEqual(finished, { _tag: "Copied", failures: [] });
+    assert.deepStrictEqual(written, ["/work/repo/apps/web/.env"]);
   }),
 );

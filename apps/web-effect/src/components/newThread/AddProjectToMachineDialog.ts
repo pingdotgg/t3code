@@ -387,30 +387,36 @@ export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function
     };
   }
   const files = yield* FilesApi;
-  const failed = yield* Effect.forEach(input.reads, (read) =>
-    read.contents === null
-      ? Effect.succeed([`${read.relativePath}: ${read.error ?? ""}`])
-      : files
-          .writeFile({
-            cwd: input.cwd,
-            relativePath: input.subdirectory
-              ? `${input.subdirectory}/${read.relativePath}`
-              : read.relativePath,
-            contents: read.contents,
-          })
-          .pipe(
-            Effect.as([]),
+  const failed = yield* Effect.forEach(input.reads, (read) => {
+    const { contents } = read;
+    if (contents === null) return Effect.succeed([`${read.relativePath}: ${read.error ?? ""}`]);
+    const write = (cwd: string, relativePath: string) =>
+      files.writeFile({ cwd, relativePath, contents });
+    // The server writes only below a registered project's folder, which a nested project's is.
+    return (
+      input.subdirectory
+        ? write(`${input.cwd}/${input.subdirectory}`, read.relativePath).pipe(
+            // The project stays at the repository root when the clone lacks the subdirectory.
             Effect.catch((error) =>
-              Effect.succeed([`${read.relativePath}: ${failureReason(error.cause)}`]),
+              write(input.cwd, `${input.subdirectory}/${read.relativePath}`).pipe(
+                Effect.mapError(() => error),
+              ),
             ),
-          ),
-  );
+          )
+        : write(input.cwd, read.relativePath)
+    ).pipe(
+      Effect.as([]),
+      Effect.catch((error) =>
+        Effect.succeed([`${read.relativePath}: ${failureReason(error.cause)}`]),
+      ),
+    );
+  });
   return { _tag: "Copied" as const, failures: failed.flat() };
 });
 
 /**
- * A project can be rooted below its repository's top folder. The clone lands at the top, so
- * copied files keep the same path below it.
+ * A project can be rooted below its repository's top folder. The clone lands at the top, and the
+ * copied files land in the project's own folder below it.
  */
 const projectSubdirectory = (repositoryRoot: string | undefined, workspaceRoot: string) => {
   if (!repositoryRoot) return "";
