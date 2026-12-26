@@ -37,7 +37,7 @@ import {
   TextGeneratorModelsScreen,
   TextGeneratorScreen,
 } from "./TextGeneratorScreens.tsx";
-import { AddUsageSourceScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
+import { UsageSourceFormScreen, UsageSourceScreen } from "./UsageSourceScreens.tsx";
 import { McpServerScreen, McpServerVariableScreen } from "./McpServerScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
@@ -325,8 +325,8 @@ export function SettingsTab() {
         options={{ title: m(msg("Usage source")) }}
       />
       <SettingsStack.Screen
-        name="AddUsageSource"
-        component={AddUsageSourceScreen}
+        name="UsageSourceForm"
+        component={UsageSourceFormScreen}
         options={{ title: m(msg("Add usage source")) }}
       />
       <SettingsStack.Screen

@@ -67,6 +67,8 @@ function edit(contents: string, shown: string) {
   changeFileSaveSession(target, contents);
 }
 const draft = () => getUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath);
+const asksBeforeLeaving = () =>
+  !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
 
 // The editor and rendered-markdown surfaces are different component types, so
 // switching between them unmounts one session holder and mounts another.
@@ -148,6 +150,44 @@ describe("file save sessions in React", () => {
       "- jam",
     ]);
     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
+  });
+
+  it("saves and asks before the page closes only while typed text is not on disk", async () => {
+    runAtomCommand
+      .mockReset()
+      .mockResolvedValue(AsyncResult.failure(Cause.fail("permission denied")));
+    await using _screen = await render(<EditorSurface />, { router: false });
+    using _timers = fakeTimers();
+    expect(asksBeforeLeaving()).toBe(false);
+
+    edit("read, mine", "read");
+    expect(asksBeforeLeaving()).toBe(true);
+    expect(runAtomCommand).toHaveBeenCalledOnce();
+    await vi.runAllTimersAsync();
+    expect(asksBeforeLeaving()).toBe(true);
+    await vi.runAllTimersAsync();
+
+    // Taken back to the text on disk.
+    edit("read", "read, mine");
+    expect(asksBeforeLeaving()).toBe(false);
+    await vi.runAllTimersAsync();
+
+    // Taken back while the save of the edit runs, which can still reach the file.
+    const save = Promise.withResolvers<unknown>();
+    runAtomCommand.mockReturnValueOnce(save.promise);
+    edit("read, mine", "read");
+    expect(asksBeforeLeaving()).toBe(true);
+    edit("read", "read, mine");
+    expect(asksBeforeLeaving()).toBe(true);
+    save.resolve(AsyncResult.failure(Cause.fail("permission denied")));
+    await vi.runAllTimersAsync();
+    expect(asksBeforeLeaving()).toBe(false);
+    await vi.runAllTimersAsync();
+
+    runAtomCommand.mockResolvedValue(AsyncResult.success(undefined));
+    edit("read, mine again", "read");
+    await vi.runAllTimersAsync();
+    expect(asksBeforeLeaving()).toBe(false);
   });
 
   it("never writes over a change from outside until the person chooses", async () => {

@@ -177,13 +177,19 @@ export function providerRuntimeState(
   const installed = provider.installed || (!customBinary && installation?.installedVersion != null);
   const checking = !installed && isProviderCheckPending(provider);
   const active = isProviderInstallActive(installation);
+  const isUpdate =
+    installation?.installedVersion != null &&
+    installation.version !== null &&
+    installation.version !== installation.installedVersion;
   const status =
     installation === null || (progress === null && checking)
       ? msg`Checking ${{ name }}.`
       : progress !== null
         ? progress
         : installed
-          ? msg("Installed.")
+          ? isUpdate
+            ? msg("Update available")
+            : msg("Installed.")
           : customBinary
             ? enabled
               ? msg`The configured ${{ name }} binary is unavailable.`
@@ -191,10 +197,6 @@ export function providerRuntimeState(
             : installation.totalBytes
               ? msg`${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download.`
               : msg("Not installed.");
-  const isUpdate =
-    installation?.installedVersion != null &&
-    installation.version !== null &&
-    installation.version !== installation.installedVersion;
   // The vendor scripts (Claude Code, and Codex outside ChatGPT account mode) stop at an installed
   // CLI, so they cannot reinstall it.
   const canReplace =
@@ -285,7 +287,8 @@ export const hasManagedProgram = (
 
 export interface ProviderProgram {
   readonly name: string;
-  readonly status: string;
+  /** Null once it is installed and there is nothing to do about it. */
+  readonly status: string | null;
   readonly running: ProviderRuntimeState["running"];
   readonly problem: string | null;
   readonly notes: ReadonlyArray<string>;
@@ -352,11 +355,14 @@ export function providerProgram(
   if (signInInstalls && !runtime.canRemove) return null;
   return {
     name,
-    status: runtime.status,
+    status:
+      runtime.installed && runtime.running === null && !runtime.install?.isUpdate
+        ? null
+        : runtime.status,
     running: signInInstalls ? null : runtime.running,
     problem: runtime.failed && !signInInstalls ? runtime.message : null,
     notes: customBinary
-      ? [resolve(msg("Uses the custom binary path below."))]
+      ? [resolve(msg("Uses the custom command below."))]
       : installerNote !== null && !signInInstalls
         ? [resolve(installerNote)]
         : !runtime.installed && provider.setup?.canInstall !== true

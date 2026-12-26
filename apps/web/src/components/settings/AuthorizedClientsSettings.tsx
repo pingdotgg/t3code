@@ -134,6 +134,8 @@ function endpointRowClassName(isAvailable: boolean) {
 type PairingLinkListRowProps = {
   environmentId: EnvironmentId | null;
   pairingLink: AccessPairingLink;
+  /** The environment isn't answering, so the link may have ended since it was listed. */
+  mayBeUsed?: boolean;
   credential: string | undefined;
   defaultShareOpen: boolean;
   /** Whether this page is served by the environment the link pairs with. */
@@ -149,6 +151,7 @@ type PairingLinkListRowProps = {
 export const PairingLinkListRow = memo(function PairingLinkListRow({
   environmentId,
   pairingLink,
+  mayBeUsed = false,
   credential,
   defaultShareOpen,
   servedByEnvironment,
@@ -286,6 +289,11 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
             <span aria-hidden> · </span>
             <AccessScopeSummary scopes={pairingLink.scopes} label={gt`Pairing link scopes`} />
           </p>
+          {mayBeUsed ? (
+            <p className="text-xs text-muted-foreground">
+              {gt`It may have been used already. This connection can't tell.`}
+            </p>
+          ) : null}
           {!credential ? (
             <p className="text-2xs text-muted-foreground/70">
               <T>Create a new link to share from this client.</T>

@@ -1352,6 +1352,45 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("closes DevTools when the close arrives before they finish opening", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(50);
+        const events = new NodeEvents.EventEmitter();
+        let state = "closed" as "closed" | "opening" | "open";
+        // Electron reports DevTools closed until "devtools-opened", but a close cancels the opening.
+        Object.assign(guest.wc, {
+          on: events.on.bind(events),
+          once: events.once.bind(events),
+          off: events.off.bind(events),
+          isDevToolsOpened: () => state === "open",
+          devToolsWebContents: { executeJavaScript: async () => undefined },
+          openDevTools: () => {
+            state = "opening";
+          },
+          closeDevTools: () => {
+            if (state === "closed") return;
+            state = "closed";
+            events.emit("devtools-closed");
+          },
+        });
+        fromId.mockReturnValue(guest.wc);
+        yield* manager.createTab("tab_devtools_opening");
+        yield* manager.registerWebview("tab_devtools_opening", 50);
+
+        yield* manager.openDevTools("tab_devtools_opening");
+        yield* manager.closeDevTools("tab_devtools_opening");
+        if (state === "opening") {
+          state = "open";
+          events.emit("devtools-opened");
+        }
+        yield* Effect.yieldNow;
+
+        expect(state, "DevTools should not stay open after a close").toBe("closed");
+      }),
+    ),
+  );
+
   effectIt.effect(
     "releases a Chromium-detached debugger session without reattaching before destroy",
     () =>

@@ -9,10 +9,14 @@ import {
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
   deletePendingAttachmentUpload,
+  endAttachmentAddition,
   fileAttachmentTooLargeMessage,
+  insertInAddedOrder,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
@@ -117,26 +121,37 @@ function trackImport<
   Result,
 >(
   kind: PendingImport["kind"],
-  run: (input: Input, readTarget: () => ImportTarget<Input> | null) => Promise<Result>,
+  run: (
+    input: Input,
+    readTarget: () => ImportTarget<Input> | null,
+    addition: AttachmentAddition,
+  ) => Promise<Result>,
 ) {
   return async (input: Input) => {
     const id = Symbol();
+    // What joins a draft while this import runs was added after it, so it goes behind it.
+    const addition = beginAttachmentAddition();
     appAtomRegistry.update(pendingImportsAtom, (imports) => [
       ...imports,
       { id, key: input.key, kind },
     ]);
     try {
-      return await run(input, () => {
-        const pending = appAtomRegistry.get(pendingImportsAtom).find((other) => other.id === id);
-        return pending === undefined
-          ? null
-          : {
-              key: pending.key,
-              environmentId: pending.movedTo ?? input.environmentId,
-              moved: pending.movedTo !== undefined,
-            };
-      });
+      return await run(
+        input,
+        () => {
+          const pending = appAtomRegistry.get(pendingImportsAtom).find((other) => other.id === id);
+          return pending === undefined
+            ? null
+            : {
+                key: pending.key,
+                environmentId: pending.movedTo ?? input.environmentId,
+                moved: pending.movedTo !== undefined,
+              };
+        },
+        addition,
+      );
     } finally {
+      endAttachmentAddition(addition);
       appAtomRegistry.update(pendingImportsAtom, (imports) =>
         imports.filter((other) => other.id !== id),
       );
@@ -651,6 +666,19 @@ export async function addVoiceRecording(input: {
   readonly existingCount: number;
 }): Promise<void> {
   if (input.signal.aborted) return;
+  // The recording has ended: what joins the draft while it is saved goes behind it.
+  const addition = beginAttachmentAddition();
+  try {
+    await saveVoiceRecording(input, addition);
+  } finally {
+    endAttachmentAddition(addition);
+  }
+}
+
+async function saveVoiceRecording(
+  input: Parameters<typeof addVoiceRecording>[0],
+  addition: AttachmentAddition,
+): Promise<void> {
   const limit = clampFileAttachmentUploadBytes(input.maxBytes);
   const name = m4aRecordingName(
     input.path,
@@ -675,7 +703,7 @@ export async function addVoiceRecording(input: {
       message: mNow(ATTACHMENT_LIMIT_MESSAGE),
     });
   }
-  setDraft(input.key, input.environmentId, [...existing, attachment]);
+  setDraft(input.key, input.environmentId, insertInAddedOrder(existing, [attachment], addition));
 }
 
 async function copyM4aRecording(
@@ -758,6 +786,7 @@ async function importPastedImages(
     readonly onFailure: () => void;
   },
   readTarget: () => ImportTarget<typeof input> | null,
+  addition: AttachmentAddition,
 ): Promise<void> {
   const pastesFiles = input.fileURLs.some(
     (url) => pastedFileName(url.slice(url.lastIndexOf("/") + 1)) !== null,
@@ -832,7 +861,7 @@ async function importPastedImages(
   }
   discardAttachmentFiles(rejected);
   if (kept.length > 0) {
-    setDraft(target.key, target.environmentId, [...current, ...kept]);
+    setDraft(target.key, target.environmentId, insertInAddedOrder(current, kept, addition));
   }
   if (problems.length > 0) fail(problems.join("\n\n"));
 }
@@ -852,6 +881,7 @@ async function importPastedText(
     readonly existingAttachmentNames?: ReadonlyArray<string>;
   },
   readTarget: () => ImportTarget<typeof input> | null,
+  addition: AttachmentAddition,
 ): Promise<boolean> {
   const title = mNow(msg("Could not attach pasted text"));
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
@@ -894,21 +924,19 @@ async function importPastedText(
     if (target) void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
-  setDraft(target.key, target.environmentId, [
-    ...current,
-    {
-      id,
-      kind: "file",
-      path,
-      name,
-      mimeType: "text/plain;charset=utf-8",
-      sizeBytes,
-      width: 0,
-      height: 0,
-      thumbnailPath: "",
-      source: { _tag: "pasted-text" },
-    },
-  ]);
+  const pasted: DraftAttachment = {
+    id,
+    kind: "file",
+    path,
+    name,
+    mimeType: "text/plain;charset=utf-8",
+    sizeBytes,
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+    source: { _tag: "pasted-text" },
+  };
+  setDraft(target.key, target.environmentId, insertInAddedOrder(current, [pasted], addition));
   return true;
 }
 
@@ -976,6 +1004,7 @@ async function importPickedAttachments(
     readonly readExistingCount: () => number;
   },
   readTarget: () => ImportTarget<typeof input> | null,
+  addition: AttachmentAddition,
 ): Promise<void> {
   const { key, environmentId, source } = input;
   const title =
@@ -1054,7 +1083,7 @@ async function importPickedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(target.key, target.environmentId, [...current, ...accepted]);
+    setDraft(target.key, target.environmentId, insertInAddedOrder(current, accepted, addition));
   }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
@@ -1072,6 +1101,7 @@ async function importSharedAttachments(
     readonly fileURLs: ReadonlyArray<string>;
   },
   readTarget: () => ImportTarget<typeof input> | null,
+  addition: AttachmentAddition,
 ): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
   if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
   const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
@@ -1136,7 +1166,11 @@ async function importSharedAttachments(
   }
   discardAttachmentFiles(rejected);
   if (accepted.length > 0) {
-    setDraft(target.key, target.environmentId, [...readDraftAttachments(target.key), ...accepted]);
+    setDraft(
+      target.key,
+      target.environmentId,
+      insertInAddedOrder(readDraftAttachments(target.key), accepted, addition),
+    );
   }
   return { addedCount: accepted.length, warnings };
 }

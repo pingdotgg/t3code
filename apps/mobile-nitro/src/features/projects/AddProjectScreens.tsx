@@ -62,9 +62,14 @@ import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { environmentProjects } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -287,6 +292,11 @@ export function AddProjectRepositoryScreen() {
   const params = useRoute().params as AddProjectRoutes["AddProjectRepository"];
   const environment = useEnvironmentFromParam(params.environmentId);
   const source = parseAddProjectRemoteSource(params.source);
+  const discovery = useAtomValue(
+    environment === null || source !== "url"
+      ? NO_RESULT
+      : sourceControlEnvironment.discovery({ environmentId: environment.environmentId, input: {} }),
+  );
   const [input, setInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -303,7 +313,12 @@ export function AddProjectRepositoryScreen() {
     setError(null);
     const provider = addProjectRemoteSourceProvider(source);
     if (!provider) {
-      const remoteUrl = normalizePastedCloneUrl(input);
+      const remoteUrl = normalizePastedCloneUrl(input, {
+        discovery: AsyncResult.getOrElse(discovery, () => null),
+        settings: appAtomRegistry.get(serverEnvironment.configValueAtom(environment.environmentId))
+          ?.settings,
+        projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+      });
       navigation.push("AddProjectDestination", {
         environmentId: environment.environmentId,
         remoteUrl,

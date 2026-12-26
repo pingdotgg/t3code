@@ -1032,6 +1032,13 @@ function startsRepeatedCursorAnswer(context: ActiveCursorTurn, update: Interacti
     case "step-completed":
       if (context.stepAnswered || context.answerPasses > 0) context.answerPasses += 1;
       return false;
+    // The only sign of web searches and fetches that Cursor runs on its own servers.
+    case "tool-requests-listed":
+      if (update.callCount > 0) {
+        context.stepAnswered = false;
+        context.answerPasses = 0;
+      }
+      return false;
     case "turn-ended":
     case "user-message-appended":
     case "partial-tool-call":
