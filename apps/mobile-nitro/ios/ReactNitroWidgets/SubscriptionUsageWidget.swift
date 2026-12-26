@@ -111,7 +111,7 @@ struct SubscriptionUsageWidget: Widget {
       SubscriptionUsageWidgetView(entry: entry)
     }
     .configurationDisplayName("Subscription Usage")
-    .description("Track remaining Codex and Claude subscription limits.")
+    .description("Track Codex and Claude subscription usage.")
     .supportedFamilies([
       .systemSmall,
       .systemMedium,
@@ -154,12 +154,17 @@ private struct SubscriptionUsageWidgetView: View {
     let dangerColor: Color = palette.map { Color(hex: $0.danger) }
       ?? Color(hex: appearance == .light ? "#dc2626" : "#fca5a5")
 
+    let showUsed = props?.showUsed == true
     let text = props?.text
     let refreshText = text?.refresh ?? "Open T3 to refresh"
     let noSessionText = text?.noSessionLimit ?? "No session limit reported"
     let noWeeklyText = text?.noWeeklyLimit ?? "No weekly limit reported"
     let subscriptionRemainingText = text?.subscriptionRemaining ?? "Subscription remaining"
-    let percentLeftTemplate = text?.percentLeft ?? "{remaining}% left"
+    let subscriptionUsedText = text?.subscriptionUsed ?? "Subscription used"
+    let percentTemplate = showUsed
+      ? (text?.percentUsed ?? "{used}% used")
+      : (text?.percentLeft ?? "{remaining}% left")
+    let percentToken = showUsed ? "{used}" : "{remaining}"
     let notApplicableText = text?.notApplicable ?? "N/A"
     let openAppText = text?.openApp ?? "Open T3"
     let noLimitsText = text?.noLimits ?? "No subscription limits available."
@@ -210,7 +215,10 @@ private struct SubscriptionUsageWidgetView: View {
               noSessionText: noSessionText,
               noWeeklyText: noWeeklyText,
               subscriptionRemainingText: subscriptionRemainingText,
-              percentLeftTemplate: percentLeftTemplate,
+              subscriptionUsedText: subscriptionUsedText,
+              showUsed: showUsed,
+              percentTemplate: percentTemplate,
+              percentToken: percentToken,
               notApplicableText: notApplicableText,
               openAppText: openAppText,
               moreInApp: moreInApp
@@ -235,7 +243,10 @@ private struct SubscriptionUsageWidgetView: View {
               noSessionText: noSessionText,
               noWeeklyText: noWeeklyText,
               subscriptionRemainingText: subscriptionRemainingText,
-              percentLeftTemplate: percentLeftTemplate,
+              subscriptionUsedText: subscriptionUsedText,
+              showUsed: showUsed,
+              percentTemplate: percentTemplate,
+              percentToken: percentToken,
               notApplicableText: notApplicableText,
               openAppText: openAppText,
               moreInApp: moreInApp
@@ -273,6 +284,11 @@ private struct SubscriptionUsageWidgetView: View {
     return asOfTemplate.replacingOccurrences(of: "{time}", with: formatted)
   }
 
+  private func displayPercent(_ remaining: Int, showUsed: Bool) -> Int {
+    let value = showUsed ? 100 - remaining : remaining
+    return max(0, min(100, value))
+  }
+
   @ViewBuilder
   private func providerColumn(
     provider: SubscriptionUsageProvider,
@@ -289,7 +305,10 @@ private struct SubscriptionUsageWidgetView: View {
     noSessionText: String,
     noWeeklyText: String,
     subscriptionRemainingText: String,
-    percentLeftTemplate: String,
+    subscriptionUsedText: String,
+    showUsed: Bool,
+    percentTemplate: String,
+    percentToken: String,
     notApplicableText: String,
     openAppText: String,
     moreInApp: [String: String]
@@ -336,15 +355,18 @@ private struct SubscriptionUsageWidgetView: View {
     if accessory {
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 4) {
-          Text(tightest != nil ? "\(provider.name) · \(tightest!.label)" : provider.name)
+          Text(tightest.map { "\(provider.name) · \($0.label)" } ?? provider.name)
             .font(.caption.weight(.semibold))
             .lineLimit(1)
             .foregroundStyle(primaryColor)
           Spacer(minLength: 2)
           Text(
-            tightest != nil
-              ? percentLeftTemplate.replacingOccurrences(of: "{remaining}", with: "\(tightest!.remaining)")
-              : (period != .auto && !stale && !provider.windows.isEmpty ? notApplicableText : openAppText)
+            tightest.map {
+              percentTemplate.replacingOccurrences(
+                of: percentToken,
+                with: "\(displayPercent($0.remaining, showUsed: showUsed))"
+              )
+            } ?? (period != .auto && !stale && !provider.windows.isEmpty ? notApplicableText : openAppText)
           )
           .font(.caption.weight(.semibold))
           .lineLimit(1)
@@ -352,7 +374,7 @@ private struct SubscriptionUsageWidgetView: View {
           .foregroundStyle(primaryColor)
         }
         if let tightest {
-          ProgressView(value: Double(max(0, min(100, tightest.remaining))) / 100.0)
+          ProgressView(value: Double(displayPercent(tightest.remaining, showUsed: showUsed)) / 100.0)
             .progressViewStyle(.linear)
             .frame(height: 4)
         }
@@ -365,13 +387,14 @@ private struct SubscriptionUsageWidgetView: View {
           .foregroundStyle(primaryColor)
 
         if !compact || shown.isEmpty {
-          Text(detail == subscriptionRemainingText ? " " : detail)
+          Text(detail == subscriptionRemainingText || detail == subscriptionUsedText ? " " : detail)
             .font(.caption2)
             .foregroundStyle(secondaryColor)
             .lineLimit(1)
         }
 
         ForEach(shown) { window in
+          let displayed = displayPercent(window.remaining, showUsed: showUsed)
           VStack(alignment: .leading, spacing: dense ? 1 : 2) {
             HStack(spacing: 4) {
               Text(window.label)
@@ -380,9 +403,9 @@ private struct SubscriptionUsageWidgetView: View {
                 .lineLimit(1)
               Spacer(minLength: 2)
               Text(
-                percentLeftTemplate.replacingOccurrences(
-                  of: "{remaining}",
-                  with: "\(window.remaining)"
+                percentTemplate.replacingOccurrences(
+                  of: percentToken,
+                  with: "\(displayed)"
                 )
               )
               .font((compact || dense ? Font.caption2 : Font.caption).weight(.semibold))
@@ -391,11 +414,11 @@ private struct SubscriptionUsageWidgetView: View {
               .foregroundStyle(window.remaining <= 10 && !monochrome ? dangerColor : primaryColor)
             }
             if monochrome {
-              ProgressView(value: Double(max(0, min(100, window.remaining))) / 100.0)
+              ProgressView(value: Double(displayed) / 100.0)
                 .progressViewStyle(.linear)
                 .frame(height: 4)
             } else {
-              ProgressView(value: Double(max(0, min(100, window.remaining))) / 100.0)
+              ProgressView(value: Double(displayed) / 100.0)
                 .progressViewStyle(.linear)
                 .frame(height: 4)
                 .tint(barTint)

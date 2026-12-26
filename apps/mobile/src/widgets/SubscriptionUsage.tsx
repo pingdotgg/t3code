@@ -55,13 +55,18 @@ function SubscriptionUsage(
       : undefined;
   const primary = palette?.foreground ?? "primary";
   const secondary = palette?.secondary ?? "secondary";
+  const showUsed = props.showUsed === true;
+  const displayPercent = (remaining: number) =>
+    Math.max(0, Math.min(100, showUsed ? 100 - remaining : remaining));
   // English until the app publishes its first snapshot in the UI language.
   const text = props.text ?? {
     refresh: "Open T3 to refresh",
     noSessionLimit: "No session limit reported",
     noWeeklyLimit: "No weekly limit reported",
     subscriptionRemaining: "Subscription remaining",
+    subscriptionUsed: "Subscription used",
     percentLeft: "{remaining}% left",
+    percentUsed: "{used}% used",
     windowPercentLeft: "{window} · {remaining}% left",
     notApplicable: "N/A",
     openApp: "Open T3",
@@ -70,8 +75,16 @@ function SubscriptionUsage(
     tapToConnect: "Tap to connect in T3",
     providerAccessibility: "{provider}. {detail}.",
     windowAccessibility: "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
+    windowAccessibilityUsed: "{provider}, {window}, {used} percent used. {reset}. {detail}.",
     moreInApp: {} as Record<string, string>,
   };
+  const subscriptionUsed = text.subscriptionUsed ?? "Subscription used";
+  const percentTemplate = showUsed ? (text.percentUsed ?? "{used}% used") : text.percentLeft;
+  const percentToken = showUsed ? "{used}" : "{remaining}";
+  const windowAccessibilityTemplate = showUsed
+    ? (text.windowAccessibilityUsed ??
+      "{provider}, {window}, {used} percent used. {reset}. {detail}.")
+    : text.windowAccessibility;
   const providers = props.providers ?? [
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
@@ -123,6 +136,7 @@ function SubscriptionUsage(
       ...(monochrome ? [] : [tint(provider.name === "Claude" ? "#d97757" : "#8e8e93")]),
     ];
     if (accessory) {
+      const tightestDisplayed = tightest ? displayPercent(tightest.remaining) : 0;
       return (
         <VStack
           key={provider.name}
@@ -132,10 +146,10 @@ function SubscriptionUsage(
             accessibilityElement("ignore"),
             accessibilityLabel(
               tightest
-                ? text.windowAccessibility
+                ? windowAccessibilityTemplate
                     .replace("{provider}", provider.name)
                     .replace("{window}", tightest.label)
-                    .replace("{remaining}", String(tightest.remaining))
+                    .replace(percentToken, String(tightestDisplayed))
                     .replace("{reset}", tightest.reset)
                     .replace("{detail}", provider.detail)
                 : text.providerAccessibility
@@ -165,14 +179,14 @@ function SubscriptionUsage(
               ]}
             >
               {tightest
-                ? text.percentLeft.replace("{remaining}", String(tightest.remaining))
+                ? percentTemplate.replace(percentToken, String(tightestDisplayed))
                 : period !== "auto" && !stale && provider.windows.length > 0
                   ? text.notApplicable
                   : text.openApp}
             </Text>
           </HStack>
           {tightest ? (
-            <ProgressView value={tightest.remaining / 100} modifiers={barModifiers} />
+            <ProgressView value={tightestDisplayed / 100} modifiers={barModifiers} />
           ) : null}
         </VStack>
       );
@@ -200,64 +214,67 @@ function SubscriptionUsage(
           <Text
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
           >
-            {detail === text.subscriptionRemaining ? " " : detail}
+            {detail === text.subscriptionRemaining || detail === subscriptionUsed ? " " : detail}
           </Text>
         ) : null}
-        {shown.map((window) => (
-          <VStack
-            key={window.label}
-            alignment="leading"
-            spacing={dense ? 1 : 2}
-            modifiers={[
-              accessibilityElement("ignore"),
-              accessibilityLabel(
-                text.windowAccessibility
-                  .replace("{provider}", provider.name)
-                  .replace("{window}", window.label)
-                  .replace("{remaining}", String(window.remaining))
-                  .replace("{reset}", window.reset)
-                  .replace("{detail}", provider.detail),
-              ),
-            ]}
-          >
-            <HStack spacing={4}>
-              <Text
-                modifiers={[
-                  font({ textStyle: compact || dense ? "caption2" : "caption" }),
-                  foregroundStyle(secondary),
-                  lineLimit(1),
-                ]}
-              >
-                {window.label}
-              </Text>
-              <Spacer />
-              <Text
-                modifiers={[
-                  font({
-                    textStyle: compact || dense ? "caption2" : "caption",
-                    weight: "semibold",
-                  }),
-                  lineLimit(1),
-                  layoutPriority(1),
-                  foregroundStyle(
-                    window.remaining <= 10 && !monochrome
-                      ? (palette?.danger ??
-                          (widgetEnvironment.colorScheme === "light" ? "#dc2626" : "#fca5a5"))
-                      : primary,
-                  ),
-                ]}
-              >
-                {text.percentLeft.replace("{remaining}", String(window.remaining))}
-              </Text>
-            </HStack>
-            <ProgressView value={window.remaining / 100} modifiers={barModifiers} />
-            {!compact ? (
-              <Text modifiers={[font({ size: 10 }), foregroundStyle(secondary), lineLimit(1)]}>
-                {window.reset}
-              </Text>
-            ) : null}
-          </VStack>
-        ))}
+        {shown.map((window) => {
+          const displayed = displayPercent(window.remaining);
+          return (
+            <VStack
+              key={window.label}
+              alignment="leading"
+              spacing={dense ? 1 : 2}
+              modifiers={[
+                accessibilityElement("ignore"),
+                accessibilityLabel(
+                  windowAccessibilityTemplate
+                    .replace("{provider}", provider.name)
+                    .replace("{window}", window.label)
+                    .replace(percentToken, String(displayed))
+                    .replace("{reset}", window.reset)
+                    .replace("{detail}", provider.detail),
+                ),
+              ]}
+            >
+              <HStack spacing={4}>
+                <Text
+                  modifiers={[
+                    font({ textStyle: compact || dense ? "caption2" : "caption" }),
+                    foregroundStyle(secondary),
+                    lineLimit(1),
+                  ]}
+                >
+                  {window.label}
+                </Text>
+                <Spacer />
+                <Text
+                  modifiers={[
+                    font({
+                      textStyle: compact || dense ? "caption2" : "caption",
+                      weight: "semibold",
+                    }),
+                    lineLimit(1),
+                    layoutPriority(1),
+                    foregroundStyle(
+                      window.remaining <= 10 && !monochrome
+                        ? (palette?.danger ??
+                            (widgetEnvironment.colorScheme === "light" ? "#dc2626" : "#fca5a5"))
+                        : primary,
+                    ),
+                  ]}
+                >
+                  {percentTemplate.replace(percentToken, String(displayed))}
+                </Text>
+              </HStack>
+              <ProgressView value={displayed / 100} modifiers={barModifiers} />
+              {!compact ? (
+                <Text modifiers={[font({ size: 10 }), foregroundStyle(secondary), lineLimit(1)]}>
+                  {window.reset}
+                </Text>
+              ) : null}
+            </VStack>
+          );
+        })}
         {!compact && !stale && hiddenCount > 0 ? (
           <Text
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}

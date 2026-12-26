@@ -45,6 +45,12 @@ const settledPresentationsAtom = environmentPresentations.presentationsWithProvi
   Atom.debounce(`${WIDGET_PUBLISH_DEBOUNCE_MS} millis`),
 );
 
+/** Only this setting, so unrelated preference changes never rebuild the widget snapshot. */
+const usageLimitsShowUsedAtom = Atom.map(
+  preferencesAtom,
+  (preferences) => preferences.usageLimitsShowUsed,
+);
+
 const snapshotAtoms = new Map<string, ReturnType<typeof makeSnapshotAtom>>();
 
 function makeSnapshotAtom(resolve: MessageResolver) {
@@ -54,6 +60,7 @@ function makeSnapshotAtom(resolve: MessageResolver) {
       "t3nitro://settings/usage?tab=limits",
       Platform.OS === "android" ? Infinity : 6,
       resolve,
+      get(usageLimitsShowUsedAtom),
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
