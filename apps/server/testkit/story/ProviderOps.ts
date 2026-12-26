@@ -120,8 +120,7 @@ export interface UnloadThreadCallView extends CallViewBase {
 export interface ProviderOpSpec {
   readonly openSession: { readonly view: OpenSessionCallView; readonly reply: never };
   readonly ensureThread: { readonly view: EnsureThreadCallView; readonly reply: never };
-  /** Unset resumes the native session asked for; a reply names the one the provider loaded instead. */
-  readonly resumeThread: { readonly view: ResumeThreadCallView; readonly reply: string };
+  readonly resumeThread: { readonly view: ResumeThreadCallView; readonly reply: never };
   readonly resumeTurn: { readonly view: ResumeTurnCallView; readonly reply: never };
   readonly startTurn: { readonly view: StartTurnCallView; readonly reply: never };
   readonly compactThread: { readonly view: CompactThreadCallView; readonly reply: never };

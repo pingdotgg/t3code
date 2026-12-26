@@ -220,17 +220,13 @@ export const make = (input: {
             : thread;
         }),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
-          if (!input.config.scriptResumeThread) return providerThread;
-          const loadedNativeId = yield* calls.suspend("resumeThread", {
-            ...threadOf(providerThread),
-            nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? undefined,
-          });
-          return loadedNativeId === undefined || providerThread.nativeThreadRef === null
-            ? providerThread
-            : {
-                ...providerThread,
-                nativeThreadRef: { ...providerThread.nativeThreadRef, nativeId: loadedNativeId },
-              };
+          if (input.config.scriptResumeThread) {
+            yield* calls.suspend("resumeThread", {
+              ...threadOf(providerThread),
+              nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? undefined,
+            });
+          }
+          return providerThread;
         }),
         ...(input.config.supportsResumeTurn
           ? {
