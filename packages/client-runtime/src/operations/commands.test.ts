@@ -11,6 +11,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  ScheduledTaskId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -771,6 +772,35 @@ describe("V2 environment commands", () => {
           Effect.forkChild({ startImmediately: true }),
         );
 
+      // Nobody wrote here since: a scheduled task and an agent sent the only prompts.
+      const unwritten = {
+        creationSource: "server",
+        threadId: v2ThreadId,
+        runId: null,
+        nodeId: null,
+        role: "user",
+        text: "Check the build",
+        attachments: [],
+        streaming: false,
+        createdAt: v2Now,
+        updatedAt: v2Now,
+      } as const;
+      const prompts = [
+        {
+          ...unwritten,
+          id: MessageId.make("scheduled"),
+          createdBy: "user",
+          scheduledTaskId: ScheduledTaskId.make("task"),
+        },
+        { ...unwritten, id: MessageId.make("from-agent"), createdBy: "agent" },
+      ] as const;
+      host.projection = {
+        ...v2Projection,
+        messages: prompts,
+        runs: prompts.map(({ id }) => ({
+          userMessageId: id,
+        })) as unknown as typeof v2Projection.runs,
+      };
       yield* SubscriptionRef.set(supervisor.session, Option.none());
       const held = yield* send("held");
       yield* TestClock.adjust("10 seconds");

@@ -102,10 +102,12 @@ export function threadMovedOn(
   queued: QueuedMessagePosition,
   { messages, runs }: Pick<OrchestrationV2ThreadProjection, "messages" | "runs">,
 ): "movedOn" | "delivered" | "current" {
-  const has = (messageId: MessageId | undefined) =>
-    messages.some((message) => message.id === messageId) ||
-    runs.some((run) => run.userMessageId === messageId);
-  if (has(queued.messageId)) return "delivered";
+  if (
+    messages.some((message) => message.id === queued.messageId) ||
+    runs.some((run) => run.userMessageId === queued.messageId)
+  ) {
+    return "delivered";
+  }
   const written = messages.filter(
     (message) =>
       message.role === "user" &&
@@ -113,9 +115,6 @@ export function threadMovedOn(
       message.scheduledTaskId === undefined &&
       idleCompactionOf(message) === undefined,
   );
-  // A long turn can push its own prompt out of the messages the server returns.
-  if (written.length === 0 && runs.length > 0)
-    return has(queued.queuedAfter) ? "current" : "movedOn";
   // The message ahead went out only after its own check, so only later ones count.
   const ahead = written.find((message) => message.id === queued.queuedAfter);
   const aheadAt = ahead === undefined ? -Infinity : DateTime.toEpochMillis(ahead.createdAt);
