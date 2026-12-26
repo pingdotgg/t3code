@@ -4783,18 +4783,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
                 (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
             ),
           ),
-        getShellSnapshot: (options) => {
+        readShellSnapshot: (options) => {
           const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
           shellRequests.push(threadIds);
           const requested = shells.filter((thread) => threadIds.includes(thread.id));
           // As the store does, archived shells come back in `archivedThreads`.
-          return Effect.succeed({
-            ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
-            archivedThreads:
-              options?.location === "active"
-                ? []
-                : requested.filter((thread) => thread.archivedAt !== null),
-          });
+          return Effect.succeed(
+            Effect.succeed({
+              ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
+              archivedThreads:
+                options?.location === "active"
+                  ? []
+                  : requested.filter((thread) => thread.archivedAt !== null),
+            }),
+          );
         },
       }),
     wrapProjects: (real) =>
@@ -4926,10 +4928,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         ThreadManagementService.ThreadManagementService.of({
           ...real,
           listProjectThreads: () => Effect.succeed(threads),
-          getShellSnapshot: (options) =>
+          readShellSnapshot: (options) =>
             Effect.succeed(
-              makeShellSnapshot(
-                threads.filter((thread) => options?.threadIds?.includes(thread.id) ?? true),
+              Effect.succeed(
+                makeShellSnapshot(
+                  threads.filter((thread) => options?.threadIds?.includes(thread.id) ?? true),
+                ),
               ),
             ),
         }),
@@ -4989,9 +4993,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       wrapThreads: (real) =>
         ThreadManagementService.ThreadManagementService.of({
           ...real,
-          getShellSnapshot: (options) => {
+          readShellSnapshot: (options) => {
             requestSizes.push(options?.threadIds?.length ?? Number.POSITIVE_INFINITY);
-            return real.getShellSnapshot(options);
+            return real.readShellSnapshot(options);
           },
         }),
     });
@@ -5098,10 +5102,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         ThreadManagementService.ThreadManagementService.of({
           ...real,
           listActiveThreadPage: activePage(threads),
-          getShellSnapshot: (options) => {
+          readShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? [];
             return Effect.succeed(
-              makeShellSnapshot(withShells.filter((thread) => threadIds.includes(thread.id))),
+              Effect.succeed(
+                makeShellSnapshot(withShells.filter((thread) => threadIds.includes(thread.id))),
+              ),
             );
           },
         }),
@@ -5148,10 +5154,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
           ThreadManagementService.ThreadManagementService.of({
             ...real,
             listActiveThreadPage: activePage(threads),
-            getShellSnapshot: (options) => {
+            readShellSnapshot: (options) => {
               const threadIds = options?.threadIds ?? [];
               return Effect.succeed(
-                makeShellSnapshot(threads.filter((thread) => threadIds.includes(thread.id))),
+                Effect.succeed(
+                  makeShellSnapshot(threads.filter((thread) => threadIds.includes(thread.id))),
+                ),
               );
             },
           }),
