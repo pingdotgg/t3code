@@ -134,8 +134,9 @@ export function resolvePullRequestPrimaryControl(input: {
 }): PullRequestPrimaryControl {
   if (input.state === "merged") return "merged";
   if (input.state === "closed") return "closed";
-  if (input.mergeability === "conflicting") return input.canResolveConflicts ? "resolve" : null;
+  if (input.canResolveConflicts) return "resolve";
   if (input.isDraft) return input.canMarkReady ? "ready" : null;
+  if (input.mergeability === "conflicting") return null;
   if (input.autoMergeEnabled) return "auto-merge-armed";
   if (!input.hasMergeMethod) return null;
   if (
@@ -379,11 +380,11 @@ export function resolveThreadPanelPullRequestAction(
   detail: (PullRequestActionSubject & Pick<PullRequestDetail, "checks">) | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
-  if (isPullRequestConflicting(detail))
-    return canResolvePullRequestConflicts(detail) ? "resolve" : null;
+  if (canResolvePullRequestConflicts(detail)) return "resolve";
   if (detail.isDraft) {
     return canPerformPullRequestAction(detail, "ready") ? "ready" : null;
   }
+  if (isPullRequestConflicting(detail)) return null;
   const checks = classifyPullRequestChecks(detail.checks);
   if (checks === "failing") return "fix";
   if (checks === "pending") return null;
