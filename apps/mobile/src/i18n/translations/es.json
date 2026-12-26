@@ -3292,6 +3292,8 @@
   "be8d454af1a073e6": "La clave se quitó de tu borrador. Pégala de nuevo para reintentarlo.",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
+  "799e9b9abc5c0cfe": "Se eliminó el código de YubiKey. No se envió nada.",
+  "c2f7cd839f50fb99": "Volver a añadir",
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],

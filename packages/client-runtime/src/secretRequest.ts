@@ -473,6 +473,65 @@ export function secretRequestFailureMessage(failure: unknown, resolve: M = mSour
   return resolve(msg("Could not answer the request. Try again."));
 }
 
+export const YUBIKEY_OTP_REMOVED = msg("YubiKey code removed. Nothing was sent.");
+export const ADD_BACK_OTP = msg({ context: "Restore a removed code to the draft" })`Add back`;
+
+// The exception belongs to one unchanged draft. A bare Enter can pass through both
+// the editor's key handler and the form's submit handler before it sends.
+export function createYubiKeyOtpGuard() {
+  let restored: { key: string; text: string } | null = null;
+  const reset = () => {
+    restored = null;
+  };
+  const sync = (key: string, text: string) => {
+    if (restored?.key !== key || restored.text !== text) reset();
+  };
+  const check = (
+    key: string,
+    text: string,
+    readCursor: () => number,
+    phase: "enter" | "submit" = "submit",
+  ) => {
+    sync(key, text);
+    if (restored) {
+      if (phase === "submit") reset();
+      return null;
+    }
+    const cleaned = removeYubiKeyOtp(text, readCursor);
+    if (!cleaned) return null;
+    return {
+      ...cleaned,
+      addBack() {
+        restored = { key, text };
+        return { text, cursor: cleaned.originalCursor };
+      },
+    };
+  };
+  return { check, sync, reset };
+}
+
+// A standard Yubico OTP is a 12-character public ID and 32 encrypted characters in modhex.
+// A key types directly against existing words, so prefer the caret over word boundaries.
+export function removeYubiKeyOtp(text: string, readCursor: () => number = () => text.length) {
+  if (text.length < 44 || !/[cbdefghijklnrtuv]{44}/i.test(text)) return null;
+  const cursor = readCursor();
+  const removeAt = (start: number) => ({
+    text: text.slice(0, start) + text.slice(start + 44),
+    cursor: start,
+    originalCursor: cursor,
+  });
+  const before = text.slice(Math.max(0, cursor - 44), cursor);
+  // Don't delete held keys or hex-only test data (only b through f overlap with modhex).
+  const plausible = (code: string) => new Set(code.toLowerCase()).size >= 6;
+  if (/^[cbdefghijklnrtuv]{44}$/i.test(before) && plausible(before)) {
+    return removeAt(cursor - 44);
+  }
+  for (const match of text.matchAll(/\b[cbdefghijklnrtuv]{44}\b/gi)) {
+    if (plausible(match[0])) return removeAt(match.index);
+  }
+  return null;
+}
+
 interface PastedKeyShape {
   readonly name: string;
   /** Group 1 is the documented prefix; group 2, if any, is the random part. */

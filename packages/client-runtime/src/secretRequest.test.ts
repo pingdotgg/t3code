@@ -5,8 +5,10 @@ import { SecretProviderKind } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createYubiKeyOtpGuard,
   detectPastedSecret,
   detectPastedSecrets,
+  removeYubiKeyOtp,
   pastedSecretsInEdit,
   secretForUrl,
   secretForUrlOrSaved,
@@ -233,6 +235,51 @@ describe("configuredSecretSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+});
+
+describe("removeYubiKeyOtp", () => {
+  const otp = "ccccbcdefghi" + "cbdefghijklnrtuv".repeat(2);
+
+  it("allows one submission after Add back and never carries it across edits or drafts", () => {
+    const guard = createYubiKeyOtpGuard();
+    const text = `before${otp}after`;
+    const cursor = () => 6 + otp.length;
+    const restore = () => guard.check("a", text, cursor)?.addBack();
+    expect(restore()).toEqual({ text, cursor: cursor() });
+    expect(guard.check("a", text, cursor, "enter")).toBeNull();
+    expect(guard.check("a", text, cursor)).toBeNull();
+    expect(restore()).toBeDefined();
+    guard.sync("a", "new draft");
+    expect(restore()).toBeDefined();
+    guard.reset();
+    expect(restore()).toBeDefined();
+    expect(guard.check("b", text, cursor)?.text).toBe("beforeafter");
+  });
+
+  it("removes the 44 modhex characters before the caret even between two modhex letters", () => {
+    const before = "Review the build";
+    const after = "file changes";
+    expect(removeYubiKeyOtp(before + otp + after, () => before.length + otp.length)).toEqual({
+      text: before + after,
+      cursor: before.length,
+      originalCursor: before.length + otp.length,
+    });
+    expect(removeYubiKeyOtp(otp.toUpperCase())).toEqual({
+      text: "",
+      cursor: 0,
+      originalCursor: otp.length,
+    });
+  });
+
+  it("still catches a standalone code after the caret moves, without eating ordinary text", () => {
+    const text = `Check ${otp} later`;
+    const cleaned = createYubiKeyOtpGuard().check("a", text, () => 0);
+    expect(cleaned).toMatchObject({ text: "Check  later", cursor: 6 });
+    expect(cleaned?.addBack()).toEqual({ text, cursor: 0 });
+    expect(removeYubiKeyOtp(otp.slice(1))).toBeNull();
+    expect(removeYubiKeyOtp(otp.slice(1) + "0")).toBeNull();
+    expect(removeYubiKeyOtp("b".repeat(50))).toBeNull();
   });
 });
 

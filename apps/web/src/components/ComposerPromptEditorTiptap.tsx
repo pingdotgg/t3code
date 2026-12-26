@@ -204,6 +204,7 @@ export interface ComposerPromptEditorHandle {
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
+  readLiveExpandedCursor: () => number | undefined;
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
@@ -2652,6 +2653,21 @@ function ComposerPromptEditorTiptapInner(
       readSelectionRange: () => {
         readSnapshot();
         return selectionRangeRef.current;
+      },
+      readLiveExpandedCursor: () => {
+        // Enter can arrive before ProseMirror has processed the browser's selectionchange.
+        if (!editor?.view.hasFocus()) return;
+        const { view } = editor;
+        const selection = view.dom.ownerDocument.getSelection();
+        if (
+          !selection?.isCollapsed ||
+          !selection.anchorNode ||
+          !view.dom.contains(selection.anchorNode)
+        )
+          return;
+        const pos = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
+        const map = serializeEditorDoc(view.state.doc);
+        return flatToMarkdown(map, pmToFlat(map, pos));
       },
       captureAttachmentInsertion: () =>
         editor
