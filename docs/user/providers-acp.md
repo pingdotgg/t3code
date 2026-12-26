@@ -44,7 +44,9 @@ File reads and searches never wait for approval. Devin runs commands in T3 Code 
 
 See each agent's tokens and costs in [Usage](./usage.md) after you turn on **Show in Usage** for it.
 
-T3 Code records per-turn token usage from any ACP agent that returns standard `PromptResponse.usage` counters (leaving turns as unavailable when an agent omits `usage`). Agents that report running session totals instead of per-turn counters inflate the recorded tokens and estimated costs, more so in longer sessions. GitHub Copilot is one of them; [github/copilot-cli#5791](https://github.com/github/copilot-cli/issues/5791) asks for counters that would fix this. If you also turn on **Show in Usage** for the [GitHub Copilot](./providers-copilot.md) provider, Usage counts those sessions from Copilot's own history instead, which is not inflated.
+T3 Code records per-turn token usage from any ACP agent that returns standard `PromptResponse.usage` counters (leaving turns as unavailable when an agent omits `usage`). Agents that report running session totals instead of per-turn counters inflate the recorded tokens and estimated costs, more so in longer sessions.
+
+For GitHub Copilot, use the dedicated [GitHub Copilot](./providers-copilot.md) provider. A Copilot agent you added from the ACP Registry reports running totals ([github/copilot-cli#5791](https://github.com/github/copilot-cli/issues/5791)). To count its sessions correctly, enable the GitHub Copilot provider and turn on **Show in Usage** for it. Usage then reads Copilot's own history instead.
 
 ## Checkpoints
 
