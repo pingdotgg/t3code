@@ -595,9 +595,11 @@ const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
 // Together these outlast the 30 minutes a gateway commonly cools an account down for.
 const DELEGATED_DELIVERY_POOL_RETRY_DELAYS_MS = [60_000, 120_000, 300_000, 600_000, 900_000];
 
-export const isPoolUnavailableFailure = (
+/** Once a model answered the wake, sending it again could repeat what it already did. */
+export const isUnansweredPoolRefusal = (
   failure: ReturnType<typeof latestRootProviderFailure>,
-): boolean => failure?.code === ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE;
+): boolean =>
+  failure?.code === ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE && failure.retryable === true;
 
 export interface DelegatedDeliveryStartRetryPlan {
   readonly retryTaskIds: ReadonlySet<NodeId>;
@@ -624,7 +626,7 @@ export function delegatedDeliveryFailedBeforePrompt(
 
 /**
  * Backoff and remaining retryable tasks for a delegated completion wake that failed before its
- * prompt landed, or that an unavailable account pool refused.
+ * prompt landed, or that an unavailable account pool refused before any model answered.
  */
 export function delegatedDeliveryStartRetry(
   deliveryRun: OrchestrationV2Run,
@@ -642,7 +644,7 @@ export function delegatedDeliveryStartRetry(
   },
 ): DelegatedDeliveryStartRetryPlan | undefined {
   const refusedByPool = (run: OrchestrationV2Run) =>
-    isPoolUnavailableFailure(latestRootProviderFailure(run, projection.turnItems));
+    isUnansweredPoolRefusal(latestRootProviderFailure(run, projection.turnItems));
   const poolUnavailable = refusedByPool(deliveryRun);
   const failedToDeliver = poolUnavailable
     ? refusedByPool

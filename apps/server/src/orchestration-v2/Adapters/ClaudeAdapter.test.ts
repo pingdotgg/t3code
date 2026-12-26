@@ -9721,6 +9721,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
               F.taskStarted({ ...subagent, taskType: "local_agent", isBackgrounded: true }),
             );
           }
+          const answered = ordinal === 2;
+          if (answered) yield* h.claude.emit(F.assistantText("Working on it."));
           yield* h.claude.emit(F.assistantError(error, { text, apiErrorStatus: 503 }));
           yield* h.claude.emit(
             F.result({
@@ -9731,10 +9733,10 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             }),
           );
           const terminal = yield* h.awaitTerminal(ordinal);
-          assert.equal(
-            terminal.status === "failed" ? terminal.failure.code : null,
-            ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
-          );
+          assert.deepInclude(terminal.status === "failed" ? terminal.failure : {}, {
+            code: ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
+            retryable: !answered,
+          });
         });
 
         yield* failTurn(1);

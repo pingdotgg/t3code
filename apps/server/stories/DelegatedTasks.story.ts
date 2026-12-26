@@ -741,6 +741,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       const refuse = Provider.turnFailed(parent, {
         message: "no auth available",
         code: ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
+        retryable: true,
       });
       return poolStory(
         Story.runningTurn(parent, "Delegate work"),
@@ -778,12 +779,20 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect(
-    "does not retry a delegated completion wake that failed after the provider accepted its prompt",
-    () => {
+  it.effect.each([
+    { failure: "a provider error", code: undefined },
+    {
+      failure: "[#66166] an unavailable account pool after a tool call",
+      code: ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
+    },
+  ])(
+    "does not retry a delegated completion wake that the provider accepted before $failure",
+    ({ code }) => {
       const parent = Thread.ref("wake-delivered-fail-parent");
       const child = Thread.ref("wake-delivered-fail-child");
-      const deliveredFailStory = Story.make({ name: "delegated-wake-delivered-fail" });
+      const deliveredFailStory = Story.make({
+        name: `delegated-wake-delivered-fail-${code ?? "error"}`,
+      });
       return deliveredFailStory(
         Story.runningTurn(parent, "Delegate work"),
         Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
@@ -794,7 +803,23 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.turnCompleted(child)),
 
         Story.turnStarts(parent, /CHECKS_PASSED/),
-        Story.emit(Provider.turnFailed(parent, { message: "mid-turn provider failure" })),
+        ...(code === undefined
+          ? []
+          : [
+              Story.emit(
+                Provider.commandItem(parent, {
+                  id: "item:post-result",
+                  command: "post-result",
+                  status: "completed",
+                }),
+              ),
+            ]),
+        Story.emit(
+          Provider.turnFailed(parent, {
+            message: "mid-turn provider failure",
+            ...(code === undefined ? {} : { code }),
+          }),
+        ),
         Story.advance("1 minute"),
 
         Story.runs(parent, ["completed", "failed"]),

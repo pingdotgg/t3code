@@ -15555,7 +15555,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
                 : resultFailure !== null && context.poolUnavailable
-                  ? { ...resultFailure, code: ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE }
+                  ? {
+                      ...resultFailure,
+                      code: ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
+                      // A turn a model already answered may have acted on its prompt.
+                      retryable: context.rootModels.size === 0,
+                    }
                   : resultFailure;
             const status = interrupted
               ? "interrupted"

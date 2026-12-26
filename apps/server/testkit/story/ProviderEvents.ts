@@ -589,6 +589,7 @@ export const ProviderEvents = {
       readonly message: string;
       readonly class?: OrchestrationV2ProviderFailure["class"];
       readonly code?: string;
+      readonly retryable?: boolean;
       readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
       readonly promptDropped?: true;
@@ -615,7 +616,7 @@ export const ProviderEvents = {
                 class: input.class ?? "provider_error",
                 message: input.message,
                 code: input.code ?? null,
-                retryable: false,
+                retryable: input.retryable ?? false,
                 ...(input.resetInMs === undefined
                   ? {}
                   : {

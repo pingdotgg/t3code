@@ -158,7 +158,8 @@ export const ClaudeSdkFrames = {
     return asFrame({
       type: "assistant",
       message: {
-        model: DEFAULT_MODEL,
+        // Claude Code writes a refused request's message itself.
+        model: o.apiErrorStatus === undefined ? DEFAULT_MODEL : "<synthetic>",
         id: `msg_${uuid}`,
         type: "message",
         role: "assistant",
