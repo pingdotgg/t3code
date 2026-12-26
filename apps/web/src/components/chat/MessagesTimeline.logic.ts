@@ -1083,6 +1083,12 @@ function timelineEntryEnd(entry: TimelineEntry): string {
   return maxIsoTimestamp(entry.createdAt, DateTime.formatIso(item.completedAt)) ?? entry.createdAt;
 }
 
+function timelineEntryIsPendingSecret(entry: TimelineEntry): boolean {
+  if (entry.kind !== "event" || entry.projectedItem.visibility !== "local") return false;
+  const { item } = entry.projectedItem;
+  return item.type === "secret_request" && item.secretStatus === "pending";
+}
+
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
   return entry.kind === "work" && entry.entry.sourceActivityKind === "context-compaction";
 }
@@ -1958,6 +1964,42 @@ function deriveTimelineTurnFolds(
   });
 }
 
+const toolGroupSummaries = new WeakMap<
+  WorkLogEntry,
+  { entries: WorkLogEntry[]; resolve: MessageResolver; locale: string | undefined; summary: string }
+>();
+
+function toolGroupSummary(
+  entries: WorkLogEntry[],
+  resolve: MessageResolver,
+  locale: string | undefined,
+): string {
+  const cached = toolGroupSummaries.get(entries[0]!);
+  if (
+    cached?.resolve === resolve &&
+    cached.locale === locale &&
+    cached.entries.length === entries.length &&
+    cached.entries.every((entry, index) => entry === entries[index])
+  ) {
+    return cached.summary;
+  }
+  const { summary } = summarizeToolGroup(entries, resolve, locale);
+  toolGroupSummaries.set(entries[0]!, { entries, resolve, locale, summary });
+  return summary;
+}
+
+function timelineRevertTurnCounts(input: MessagesTimelineRowsInput): Map<MessageId, number> {
+  if (!input.supportsConversationRollback) return new Map();
+  return deriveRevertTurnCountByUserMessageId({
+    timelineEntries: input.timelineEntries,
+    checkpoints: input.turnDiffSummaries,
+    historyGaps: input.historyGaps,
+    threadStartCheckpointAvailable: input.threadStartCheckpointAvailable === true,
+    unsettledRunId: deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null),
+    availableRevertTurnCounts: input.availableRevertTurnCounts,
+  });
+}
+
 export function deriveMessagesTimelineRows(
   input: {
     locale?: string;
@@ -1984,6 +2026,7 @@ export function deriveMessagesTimelineRows(
     revealedMessageId?: MessageId | null;
   },
   resolve: MessageResolver = mSource,
+  revertTurnCountByUserMessageId = timelineRevertTurnCounts(input),
 ): MessagesTimelineRow[] {
   // A pending steer hasn't started a reply yet. Keep the current tools and live
   // thinking row together until the provider places the steer in the transcript.
@@ -2016,16 +2059,6 @@ export function deriveMessagesTimelineRows(
       input.pendingApprovalRequestIds?.has(item.requestId) === true
     );
   };
-  const revertTurnCountByUserMessageId = input.supportsConversationRollback
-    ? deriveRevertTurnCountByUserMessageId({
-        timelineEntries: input.timelineEntries,
-        checkpoints: input.turnDiffSummaries,
-        historyGaps: input.historyGaps,
-        threadStartCheckpointAvailable: input.threadStartCheckpointAvailable === true,
-        unsettledRunId,
-        availableRevertTurnCounts: input.availableRevertTurnCounts,
-      })
-    : new Map<MessageId, number>();
   const nextRows: MessagesTimelineRow[] = [];
   const pendingSecrets: MessagesTimelineRow[] = [];
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
@@ -2663,7 +2696,7 @@ export function deriveMessagesTimelineRows(
           const singleEntry = visibleGroupedEntries[0]!;
           const displayLabel =
             toolGroupAction(singleEntry) === "edit" && !workEntryFileAction(singleEntry)
-              ? summarizeToolGroup(visibleGroupedEntries, resolve, input.locale).summary
+              ? toolGroupSummary(visibleGroupedEntries, resolve, input.locale)
               : singleToolCallLabel(singleEntry, resolve);
           nextRows.push({
             kind: "work",
@@ -2708,7 +2741,7 @@ export function deriveMessagesTimelineRows(
             summary:
               singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
                 ? singleEntry.label
-                : summarizeToolGroup(visibleGroupedEntries, resolve, input.locale).summary,
+                : toolGroupSummary(visibleGroupedEntries, resolve, input.locale),
             summaryKind,
             ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
             ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
@@ -2813,11 +2846,8 @@ export function deriveMessagesTimelineRows(
         };
         continue;
       }
-      const { item, visibility } = timelineEntry.projectedItem;
-      const rows =
-        visibility === "local" && item.type === "secret_request" && item.secretStatus === "pending"
-          ? pendingSecrets
-          : nextRows;
+      const { item } = timelineEntry.projectedItem;
+      const rows = timelineEntryIsPendingSecret(timelineEntry) ? pendingSecrets : nextRows;
       rows.push({
         kind: "event",
         id: timelineEntry.id,
@@ -3330,6 +3360,107 @@ function isStreamingThoughtUpdate(previous: WorkLogEntry, next: WorkLogEntry): b
   return shallow(rest, nextRest);
 }
 
+function timelineEntryOwnRunId(entry: TimelineEntry): RunId | null {
+  if (entry.kind === "message") return entry.message.runId ?? null;
+  if (entry.kind === "event") return entry.projectedItem.item.runId;
+  return timelineEntryRunId(entry);
+}
+
+function settledPrefixEnd(
+  input: MessagesTimelineRowsInput,
+  previous: MessagesTimelineRowsInput,
+): number {
+  const entries = input.timelineEntries;
+  if (entries[0] !== previous.timelineEntries[0]) return 0;
+  const firstIndexByRunId = new Map<RunId, number>();
+  let shared = 0;
+  let sharing = true;
+  let start = entries.length;
+  let lastRunId: RunId | null = null;
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    if (sharing && entry === previous.timelineEntries[index]) shared += 1;
+    else sharing = false;
+    if (timelineEntryIsPendingSecret(entry)) start = Math.min(start, index);
+    const runId = timelineEntryOwnRunId(entry);
+    if (runId === null || runId === lastRunId) continue;
+    lastRunId = runId;
+    if (!firstIndexByRunId.has(runId)) firstIndexByRunId.set(runId, index);
+  }
+  start = Math.min(start, shared - 1);
+  for (const runId of [
+    input.latestRun?.runId,
+    input.runningRunId,
+    previous.latestRun?.runId,
+    previous.runningRunId,
+  ]) {
+    if (runId != null) start = Math.min(start, firstIndexByRunId.get(runId) ?? start);
+  }
+  if (start <= 0) return 0;
+  for (let index = shared; index < previous.timelineEntries.length; index += 1) {
+    const runId = timelineEntryOwnRunId(previous.timelineEntries[index]!);
+    if (runId !== null) start = Math.min(start, firstIndexByRunId.get(runId) ?? start);
+  }
+  for (let index = entries.length - 1; index > 0; index -= 1) {
+    const entry = entries[index]!;
+    const runId = timelineEntryOwnRunId(entry);
+    if (runId !== null) start = Math.min(start, firstIndexByRunId.get(runId)!);
+    if (entry.kind !== "message") continue;
+    if (entry.optimistic) start = Math.min(start, index);
+    if (
+      index <= start &&
+      timelineEntryStartsResponse(entry) &&
+      !isCompactionCommandMessage(entry.message)
+    ) {
+      return index;
+    }
+  }
+  return 0;
+}
+
+function reuseSettledRows(
+  input: MessagesTimelineRowsInput,
+  previous: MessagesTimelineRowsProjection,
+  resolve: MessageResolver,
+): MessagesTimelineRow[] | null {
+  const before = previous.input;
+  if (
+    input.worktreeSetup ||
+    before.worktreeSetup ||
+    (input.isWorking && input.runlessWorkActive) ||
+    (before.isWorking && before.runlessWorkActive) ||
+    !input.latestRun !== !before.latestRun ||
+    input.locale !== before.locale ||
+    input.toolCallVisibility !== before.toolCallVisibility ||
+    input.revealedMessageId !== before.revealedMessageId ||
+    !shallow(input.subagentRequests, before.subagentRequests) ||
+    !shallow(input.expandedRunIds, before.expandedRunIds) ||
+    !shallow(input.expandedAttemptIds, before.expandedAttemptIds) ||
+    !shallow(input.expandedWorkGroupIds, before.expandedWorkGroupIds) ||
+    !shallow(input.pendingApprovalRequestIds, before.pendingApprovalRequestIds)
+  ) {
+    return null;
+  }
+  const end = settledPrefixEnd(input, before);
+  if (end === 0) return null;
+  const promptId = input.timelineEntries[end]!.id;
+  const rowEnd = previous.rows.findLastIndex((row) => row.id === promptId);
+  if (rowEnd < 0 || timelineRowIsOwnUserMessage(previous.rows[rowEnd - 1])) return null;
+  const revertTurnCounts = timelineRevertTurnCounts(input);
+  const settled = previous.rows.slice(0, rowEnd).map((row) => {
+    if (row.kind !== "message" || row.message.role !== "user") return row;
+    const revertTurnCount = revertTurnCounts.get(row.message.id);
+    return row.revertTurnCount === revertTurnCount ? row : { ...row, revertTurnCount };
+  });
+  return settled.concat(
+    deriveMessagesTimelineRows(
+      { ...input, timelineEntries: input.timelineEntries.slice(end) },
+      resolve,
+      revertTurnCounts,
+    ),
+  );
+}
+
 export function deriveMessagesTimelineRowsWithState(
   input: MessagesTimelineRowsInput,
   previous: MessagesTimelineRowsProjection | null = null,
@@ -3338,7 +3469,10 @@ export function deriveMessagesTimelineRowsWithState(
   return {
     input,
     rows:
-      (previous === null ? null : replaceStreamingMessageRows(input, previous)) ??
+      (previous === null
+        ? null
+        : (replaceStreamingMessageRows(input, previous) ??
+          reuseSettledRows(input, previous, resolve))) ??
       deriveMessagesTimelineRows(input, resolve),
   };
 }

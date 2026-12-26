@@ -13,6 +13,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
+  OrchestrationV2ExecutionNode,
   OrchestrationV2RunAttempt,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
@@ -938,6 +939,68 @@ describe("buildThreadFeed", () => {
     const feed = buildThreadFeed(rows, { cache });
     expect(buildThreadFeed(rows, { cache })).toBe(feed);
     expect(buildThreadFeed([...rows], { cache })).not.toBe(feed);
+  });
+
+  it("keeps finished turns while tools start and finish, until a late node moves a row", () => {
+    const rootNodeId = NodeId.make("root");
+    const node = (id: string, status: "running" | "completed") =>
+      ({
+        id: NodeId.make(id),
+        runId,
+        parentNodeId: rootNodeId,
+        rootNodeId,
+        status,
+      }) as OrchestrationV2ExecutionNode;
+    const attempts = [
+      { id: RunAttemptId.make("attempt"), runId, rootNodeId, status: "completed" },
+    ] as unknown as ReadonlyArray<OrchestrationV2RunAttempt>;
+    const tool = (id: string, ordinal: number, status: "running" | "completed" = "completed") => ({
+      ...command(),
+      id: TurnItemId.make(id),
+      nodeId: NodeId.make(id),
+      ordinal,
+      status,
+    });
+    let lookups = 0;
+    const counted = Object.defineProperty(tool("old-tool", 1), "runId", {
+      enumerable: true,
+      get: () => {
+        lookups += 1;
+        return runId;
+      },
+    });
+    const followUp = {
+      ...userMessage(),
+      id: TurnItemId.make("follow-up"),
+      messageId: MessageId.make("follow-up"),
+      ordinal: 3,
+    };
+    const history = [
+      projected(userMessage(), 0),
+      projected(counted, 1),
+      projected(tool("late", 2), 2),
+      projected(followUp, 3),
+    ];
+    const lateAttemptId = (feed: ReadonlyArray<ThreadFeedEntry>) =>
+      feed
+        .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+        .find((activity) => activity.projectedItem.item.id === "late")?.attemptId;
+    const cache = createThreadFeedCache();
+    const oldNode = node("old-tool", "completed");
+    const opened = buildThreadFeed(history, { cache, attempts, nodes: [oldNode] });
+    expect(lookups).toBeGreaterThan(0);
+    expect(lateAttemptId(opened)).toBeNull();
+    for (const status of ["running", "completed"] as const) {
+      const nodes = [oldNode, node("new-tool", status)];
+      const rows = [...history, projected(tool("new-tool", 4, status), 4)];
+      lookups = 0;
+      const feed = buildThreadFeed(rows, { cache, attempts, nodes });
+      expect(lookups, status).toBe(0);
+      expect(JSON.stringify(feed)).toBe(JSON.stringify(buildThreadFeed(rows, { attempts, nodes })));
+    }
+    const nodes = [oldNode, node("new-tool", "completed"), node("late", "completed")];
+    const moved = buildThreadFeed([...history], { cache, attempts, nodes });
+    expect(lateAttemptId(moved)).toBe("attempt");
   });
 
   it.each([false, true])(

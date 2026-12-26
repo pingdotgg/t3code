@@ -8,6 +8,7 @@ import {
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
 import {
+  sameAttemptNodes,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
@@ -3469,15 +3470,13 @@ export function buildThreadFeed(
   const locale = options?.locale;
   const cache = options?.cache;
   const previous = cache?.feedBuild ?? null;
-  if (
+  const reusable =
     previous !== null &&
-    previous.rows === visibleTurnItems &&
     anchoredMessages.length === 0 &&
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
-    previous.nodes === options?.nodes &&
-    previous.restarts.length > 0
-  ) {
+    sameAttemptNodes(options?.nodes, previous.nodes, previous.rows);
+  if (reusable && previous.rows === visibleTurnItems && previous.restarts.length > 0) {
     return previous.feed;
   }
   const hasAttempts = (options?.attempts?.length ?? 0) > 0;
@@ -3549,11 +3548,7 @@ export function buildThreadFeed(
 
   let restartIndex = -1;
   if (
-    previous !== null &&
-    anchoredMessages.length === 0 &&
-    previous.locale === locale &&
-    previous.attempts === options?.attempts &&
-    previous.nodes === options?.nodes &&
+    reusable &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {

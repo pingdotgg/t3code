@@ -150,7 +150,6 @@ import {
   isThreadHistoryHumanUserMessage,
   isThreadHistoryUserTurn,
   isConversationHistoryItem,
-  OLDER_THREAD_HISTORY_PAGE_POLICY,
   normalizeDeferredWorkMode,
   planDeferredWorkGroups,
   type DeferredWorkGroup,
@@ -162,6 +161,7 @@ import {
   THREAD_HISTORY_MAX_RAW_TURNS,
   missingInterruptRequests,
   DEFERRED_WORK_ITEM_TYPES,
+  DEFERRED_WORK_PAGE_POLICY,
   STEP_NODE_ITEM_TYPES,
   isStepNodeItem,
   decodeThreadHistoryCursor,
@@ -11738,7 +11738,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }
           // Page backward from the cursor so expanding a long work group reads near one page per
           // request instead of re-reading every metadata row back to the first item each time.
-          let chunkSize = OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems + 2;
+          let chunkSize = DEFERRED_WORK_PAGE_POLICY.maxItems + 2;
           let items: Array<TimelineIndexItem> = [];
           let reachedLower = false;
           let anchorRow: TimelineIndexRow | undefined;
@@ -12102,7 +12102,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   : undefined;
               const policy =
                 workMode === "work"
-                  ? OLDER_THREAD_HISTORY_PAGE_POLICY
+                  ? DEFERRED_WORK_PAGE_POLICY
                   : yield* Effect.try({
                       try: () =>
                         pagePolicy ??
@@ -12237,8 +12237,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               interruptRequests,
             } = window ?? (yield* whole);
             const { page } = selection;
-            const policy =
-              workMode === "work" ? OLDER_THREAD_HISTORY_PAGE_POLICY : selection.policy;
+            const policy = workMode === "work" ? DEFERRED_WORK_PAGE_POLICY : selection.policy;
             const end = (page.items.at(-1)?.canonicalPosition ?? -1) + 1;
             const hasUserTurns =
               conversationOnly === true &&

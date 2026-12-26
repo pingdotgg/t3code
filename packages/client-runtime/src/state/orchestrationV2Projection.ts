@@ -66,6 +66,7 @@ export function replaceProjectionArrayItem<T>(
 }
 
 type Identified = { readonly id: unknown };
+type VisibleRow = OrchestrationV2ThreadProjection["visibleTurnItems"][number];
 // Ids of an array prefix mapped to their first or last index. Arrays derived by
 // append or same-id replacement share their source's prefix, so a long thread
 // finds a new id without rereading its history. Shared maps are never mutated.
@@ -76,18 +77,23 @@ const MAX_UNINDEXED_SUFFIX = 128;
 const STREAMED_TAIL = 16;
 const firstIdPrefixes = new WeakMap<ReadonlyArray<Identified>, IdPrefix>();
 const lastIdPrefixes = new WeakMap<ReadonlyArray<Identified>, IdPrefix>();
+const lastSourceIdPrefixes = new WeakMap<ReadonlyArray<VisibleRow>, IdPrefix>();
+const timelineEnds = new WeakMap<ReadonlyArray<VisibleRow>, number>();
+const idOf = (item: Identified) => item.id;
+const sourceItemIdOf = (row: VisibleRow) => row.sourceItemId;
 
-function idPrefix(
-  prefixes: WeakMap<ReadonlyArray<Identified>, IdPrefix>,
-  items: ReadonlyArray<Identified>,
+function idPrefix<T>(
+  prefixes: WeakMap<ReadonlyArray<T>, IdPrefix>,
+  items: ReadonlyArray<T>,
   keepLast: boolean,
+  keyOf: (item: T) => unknown,
 ): IdPrefix | undefined {
   if (items.length < MIN_INDEXED_LENGTH) return undefined;
   const cached = prefixes.get(items);
   if (cached !== undefined && items.length - cached.length <= MAX_UNINDEXED_SUFFIX) return cached;
   const indexes = new Map<unknown, number>();
   for (let index = 0; index < items.length; index += 1) {
-    const id = items[index]!.id;
+    const id = keyOf(items[index]!);
     if (keepLast || !indexes.has(id)) indexes.set(id, index);
   }
   const prefix = { indexes, length: items.length };
@@ -96,7 +102,7 @@ function idPrefix(
 }
 
 function findEntityIndex(items: ReadonlyArray<Identified>, id: unknown): number {
-  const prefix = idPrefix(firstIdPrefixes, items, false);
+  const prefix = idPrefix(firstIdPrefixes, items, false, idOf);
   if (prefix === undefined) return items.findIndex((candidate) => candidate.id === id);
   const index = prefix.indexes.get(id);
   if (index !== undefined) return index;
@@ -106,17 +112,22 @@ function findEntityIndex(items: ReadonlyArray<Identified>, id: unknown): number 
   return -1;
 }
 
-function findLastIdIndex(items: ReadonlyArray<Identified>, id: unknown): number {
+function findLastIdIndex<T>(
+  items: ReadonlyArray<T>,
+  id: unknown,
+  prefixes: WeakMap<ReadonlyArray<T>, IdPrefix>,
+  keyOf: (item: T) => unknown,
+): number {
   // Streamed updates land on the newest items, so check those before any index.
   let index = items.length - 1;
   const tailEnd = Math.max(0, items.length - STREAMED_TAIL);
   for (; index >= tailEnd; index -= 1) {
-    if (items[index]!.id === id) return index;
+    if (keyOf(items[index]!) === id) return index;
   }
-  const prefix = idPrefix(lastIdPrefixes, items, true);
+  const prefix = idPrefix(prefixes, items, true, keyOf);
   const end = prefix?.length ?? 0;
   for (; index >= end; index -= 1) {
-    if (items[index]!.id === id) return index;
+    if (keyOf(items[index]!) === id) return index;
   }
   return prefix?.indexes.get(id) ?? -1;
 }
@@ -127,6 +138,43 @@ function shareIdPrefixes(items: ReadonlyArray<Identified>, next: ReadonlyArray<I
   if (first !== undefined) firstIdPrefixes.set(next, first);
   const last = lastIdPrefixes.get(items);
   if (last !== undefined) lastIdPrefixes.set(next, last);
+}
+
+function timelineEnd(rows: ReadonlyArray<VisibleRow>): number {
+  let end = timelineEnds.get(rows);
+  if (end === undefined) {
+    end = -Infinity;
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index]!;
+      if (row.position !== index) {
+        end = Infinity;
+        break;
+      }
+      if (row.visibility === "local" && row.item.ordinal > end) end = row.item.ordinal;
+    }
+    timelineEnds.set(rows, end);
+  }
+  return end;
+}
+
+function shareTimelineFacts(
+  rows: ReadonlyArray<VisibleRow>,
+  next: ReadonlyArray<VisibleRow>,
+  end: number | undefined,
+): void {
+  const prefix = lastSourceIdPrefixes.get(rows);
+  if (prefix !== undefined) lastSourceIdPrefixes.set(next, prefix);
+  if (end !== undefined) timelineEnds.set(next, end);
+}
+
+function replaceTimelineRow(
+  rows: ReadonlyArray<VisibleRow>,
+  index: number,
+  row: VisibleRow,
+): ReadonlyArray<VisibleRow> {
+  const next = replaceProjectionArrayItem(rows, index, row);
+  shareTimelineFacts(rows, next, timelineEnds.get(rows));
+  return next;
 }
 
 function appendById<T extends Identified>(items: ReadonlyArray<T>, item: T): ReadonlyArray<T> {
@@ -340,23 +388,7 @@ function upsertVisibleTurnItem(
   latestLocalTurnOrdinal: number | null | undefined,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
-  // Streamed updates land on the newest rows. Item ids are unique, so the
-  // search can start there.
-  let index = rows.length - 1;
-  // The same scan checks whether a new item can append without the ordering
-  // pass: it is later than every local row and no position needs renumbering.
-  let canAppend = true;
-  while (index >= 0) {
-    const row = rows[index]!;
-    if (row.sourceItemId === item.id) break;
-    if (
-      row.position !== index ||
-      (row.visibility === "local" && row.item.ordinal >= item.ordinal)
-    ) {
-      canAppend = false;
-    }
-    index -= 1;
-  }
+  const index = findLastIdIndex(rows, item.id, lastSourceIdPrefixes, sourceItemIdOf);
   const next = {
     position: 0,
     visibility: "local" as const,
@@ -372,7 +404,7 @@ function upsertVisibleTurnItem(
   ) {
     if (previous.item === item) return rows;
     if (previous.item.ordinal === item.ordinal) {
-      return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
+      return replaceTimelineRow(rows, index, { ...next, position: previous.position });
     }
   }
   if (
@@ -382,7 +414,11 @@ function upsertVisibleTurnItem(
   ) {
     return rows;
   }
-  if (index === -1 && canAppend) return [...rows, { ...next, position: rows.length }];
+  if (index === -1 && timelineEnd(rows) < item.ordinal) {
+    const appended = [...rows, { ...next, position: rows.length }];
+    shareTimelineFacts(rows, appended, item.ordinal);
+    return appended;
+  }
   // The item goes before the first later local row, as if its old row were
   // removed first. Inserts, reorders, and inherited-to-local changes need
   // this ordering pass; replacements above preserve every other row.
@@ -565,7 +601,7 @@ export function applyOrchestrationV2ProjectionEvent(
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {
       let payload = restoreTurnItemBodies(event.payload, latestBodies(projection));
-      const itemIndex = findLastIdIndex(projection.turnItems, payload.id);
+      const itemIndex = findLastIdIndex(projection.turnItems, payload.id, lastIdPrefixes, idOf);
       const previous = itemIndex === -1 ? undefined : projection.turnItems[itemIndex];
       const deferredWork = previous?.deferredWork;
       if (deferredWork !== undefined) payload = { ...payload, deferredWork };
@@ -706,10 +742,7 @@ function applyTurnItemTextDelta(
       ) {
         return {
           ...next,
-          visibleTurnItems: replaceProjectionArrayItem(rows, visibleIndex, {
-            ...row,
-            item: nextItem,
-          }),
+          visibleTurnItems: replaceTimelineRow(rows, visibleIndex, { ...row, item: nextItem }),
         };
       }
       break;

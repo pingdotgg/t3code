@@ -2441,6 +2441,52 @@ describe("streaming v2 row projection", () => {
       );
       expect(previous.rows).toEqual(deriveMessagesTimelineRows(previous.input));
     };
+    const settledReply = initial.visibleTurnItems[2]!;
+    if (settledReply.item.type !== "assistant_message") throw new Error("Expected reply fixture");
+    const lateReply = {
+      ...settledReply,
+      position: 6,
+      sourceItemId: TurnItemId.make("late-reply-item"),
+      item: {
+        ...settledReply.item,
+        id: TurnItemId.make("late-reply-item"),
+        messageId: MessageId.make("late-reply"),
+      },
+    };
+    const withLateReply = (item: typeof lateReply.item) => {
+      timelineInput = {
+        ...initial.timelineInput,
+        visibleTurnItems: [...initial.visibleTurnItems, { ...lateReply, item }],
+      };
+      check();
+    };
+    withLateReply(lateReply.item);
+    withLateReply({ ...lateReply.item, status: "cancelled", text: "" });
+    const secret = {
+      ...lateReply,
+      sourceItemId: TurnItemId.make("secret-item"),
+      item: {
+        ...initial.base("secret-item", initial.historyRunId, 4),
+        type: "secret_request" as const,
+        status: "waiting" as const,
+        completedAt: null,
+        label: "API key",
+        reason: "Needed to deploy",
+        secretStatus: "pending" as const,
+      },
+    };
+    timelineInput = {
+      ...initial.timelineInput,
+      visibleTurnItems: initial.visibleTurnItems.slice(0, -1).toSpliced(3, 0, secret),
+    };
+    check();
+    timelineInput = {
+      ...timelineInput,
+      visibleTurnItems: [...timelineInput.visibleTurnItems, initial.visibleTurnItems.at(-1)!],
+    };
+    check();
+    expect(projection.rows.some((row) => row.id === "secret-item")).toBe(true);
+    timelineInput = initial.timelineInput;
     timelineInput = {
       ...timelineInput,
       visibleTurnItems: timelineInput.visibleTurnItems.map((row) =>
@@ -2482,7 +2528,13 @@ describe("streaming v2 row projection", () => {
         },
       ],
     };
+    const settled = projection.rows.slice(
+      0,
+      projection.rows.findIndex((row) => row.id === "live-user"),
+    );
+    expect(settled.length).toBeGreaterThan(0);
     check();
+    for (const [index, row] of settled.entries()) expect(projection.rows[index]).toBe(row);
     timelineInput = {
       ...timelineInput,
       visibleTurnItems: timelineInput.visibleTurnItems.map((row) =>

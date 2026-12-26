@@ -45,6 +45,7 @@ import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
+  sameAttemptNodes,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
 
 import {
@@ -996,18 +997,41 @@ function samePlanStatuses(
   });
 }
 
+function replacedAttempts(
+  next: TimelineEntriesInput["attempts"] = [],
+  previous: TimelineEntriesInput["attempts"] = [],
+): ReadonlyMap<TimelineAttempt, TimelineAttempt> | null {
+  const replaced = new Map<TimelineAttempt, TimelineAttempt>();
+  if (next === previous) return replaced;
+  if (next.length !== previous.length) return null;
+  for (const [index, before] of previous.entries()) {
+    const attempt = next[index]!;
+    if (attempt === before) continue;
+    if (
+      attempt.id !== before.id ||
+      attempt.runId !== before.runId ||
+      attempt.rootNodeId !== before.rootNodeId
+    ) {
+      return null;
+    }
+    replaced.set(before, attempt);
+  }
+  return replaced;
+}
+
 function reuseTimelineEntries(
   input: TimelineEntriesInput,
   previous: TimelineEntriesProjection,
 ): TimelineEntry[] | null {
   const before = previous.input;
+  const attempts = replacedAttempts(input.attempts, before.attempts);
   if (
+    attempts === null ||
     input.visibleTurnItems.length < before.visibleTurnItems.length ||
     !shallow(input.optimisticMessages, before.optimisticMessages) ||
     !shallow(input.anchoredMessages, before.anchoredMessages) ||
     !shallow(input.attachmentUrlById, before.attachmentUrlById) ||
-    !shallow(input.attempts, before.attempts) ||
-    !shallow(input.nodes, before.nodes) ||
+    !sameAttemptNodes(input.nodes, before.nodes, before.visibleTurnItems) ||
     !samePlanStatuses(input.plans, before.plans) ||
     input.resolve !== before.resolve
   ) {
@@ -1070,16 +1094,18 @@ function reuseTimelineEntries(
     return null;
   }
   const rederivedEntries = new Map(rederived.map((entry) => [entry.id, entry]));
-  if (replacements.size === 0 && rederivedEntries.size === 0 && !appended) {
+  if (replacements.size === 0 && rederivedEntries.size === 0 && attempts.size === 0 && !appended) {
     return previous.entries;
   }
   let rederivedCount = 0;
-  const entries = previous.entries.map((entry): TimelineEntry => {
-    const rederivedEntry = rederivedEntries.get(entry.id);
+  const entries = previous.entries.map((previousEntry): TimelineEntry => {
+    const rederivedEntry = rederivedEntries.get(previousEntry.id);
     if (rederivedEntry !== undefined) {
       rederivedCount += 1;
       return rederivedEntry;
     }
+    const attempt = previousEntry.attempt && attempts.get(previousEntry.attempt);
+    const entry = attempt === undefined ? previousEntry : { ...previousEntry, attempt };
     const row =
       entry.kind === "message" && entry.projectedItem !== undefined
         ? replacements.get(entry.projectedItem)
@@ -1137,17 +1163,21 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   if (previous === null || !shallow(input.attachmentUrlById, previous.input.attachmentUrlById)) {
     return { input, entries };
   }
-  const previousMessages = new Map(
-    previous.entries.flatMap((entry) =>
-      entry.kind === "message" ? [[entry.id, entry] as const] : [],
-    ),
-  );
+  const previousEntries = new Map(previous.entries.map((entry) => [entry.id, entry]));
   return {
     input,
     entries: entries.map((entry) => {
+      const before = previousEntries.get(entry.id);
+      if (entry.kind === "work" && before?.kind === "work") {
+        return before.entry === entry.entry && before.attempt === entry.attempt ? before : entry;
+      }
+      if (entry.kind === "event" && before?.kind === "event") {
+        return before.projectedItem === entry.projectedItem && before.attempt === entry.attempt
+          ? before
+          : entry;
+      }
       if (entry.kind !== "message" || entry.projectedItem === undefined) return entry;
-      const before = previousMessages.get(entry.id);
-      if (before?.projectedItem !== entry.projectedItem) return entry;
+      if (before?.kind !== "message" || before.projectedItem !== entry.projectedItem) return entry;
       return before.attempt === entry.attempt ? before : { ...entry, message: before.message };
     }),
   };

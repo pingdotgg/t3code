@@ -10,7 +10,8 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
-import type { ThreadOutline, ThreadStructure } from "./models.ts";
+import type { ThreadOutline, ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
+import { makeRowIndexes } from "./rowIndexes.ts";
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
@@ -148,16 +149,24 @@ function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): 
   );
 }
 
+export const interruptItemIndexes = makeRowIndexes<ThreadStructureTurnItem>(
+  (item) => item.type === "run_interrupt_request" || item.type === "run_interrupt_result",
+);
+
 /** The server rejects a steer into a run that Stop has reached, though the run still reads as running. */
 /** Every run Stop has reached, for a reader that holds the result instead of the rows. */
 export function stopRequestedRunIds(
   projection: Pick<Projection, "turnItems"> | null | undefined,
 ): ReadonlyArray<Run["id"]> {
-  return (projection?.turnItems ?? []).flatMap((item) =>
-    item.runId !== null && item.type === "run_interrupt_request" && item.status !== "cancelled"
+  const items = projection?.turnItems ?? [];
+  return interruptItemIndexes(items).flatMap((index) => {
+    const item = items[index]!;
+    return item.runId !== null &&
+      item.type === "run_interrupt_request" &&
+      item.status !== "cancelled"
       ? [item.runId]
-      : [],
-  );
+      : [];
+  });
 }
 
 export function runStopRequested(
@@ -165,10 +174,12 @@ export function runStopRequested(
   runId: Run["id"] | null | undefined,
 ): boolean {
   if (projection == null || runId == null) return false;
-  return projection.turnItems.some(
-    (item) =>
-      item.runId === runId && item.type === "run_interrupt_request" && item.status !== "cancelled",
-  );
+  return interruptItemIndexes(projection.turnItems).some((index) => {
+    const item = projection.turnItems[index]!;
+    return (
+      item.runId === runId && item.type === "run_interrupt_request" && item.status !== "cancelled"
+    );
+  });
 }
 
 interface ThreadSteerInput {
@@ -257,7 +268,7 @@ export function deriveThreadQueueWorkflowState(
   const activeMessage =
     activeRun === null
       ? undefined
-      : projection.messages.find((message) => message.id === activeRun.userMessageId);
+      : projection.messages.findLast((message) => message.id === activeRun.userMessageId);
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
   const hasSteerableProviderTurn =
@@ -273,7 +284,7 @@ export function deriveThreadQueueWorkflowState(
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
   ).map((run) => {
-    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const message = projection.messages.findLast((candidate) => candidate.id === run.userMessageId);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.

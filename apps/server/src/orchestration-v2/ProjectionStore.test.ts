@@ -59,6 +59,7 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
   buildBoundedThreadProjection,
   decodeThreadHistoryCursor,
+  DEFERRED_WORK_PAGE_POLICY,
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
   projectedRowEncodedBytes,
@@ -6014,7 +6015,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           false,
           "work",
         );
-        assert.isAtMost(page.items.length, OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems);
+        assert.isAtMost(page.items.length, DEFERRED_WORK_PAGE_POLICY.maxItems);
         assert.strictEqual(page.hasMoreHistory, page.nextCursor !== null);
         workIds.unshift(...page.items.map((row) => String(row.sourceItemId)));
         if (page.nextCursor !== null) {
@@ -6022,7 +6023,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
         workCursor = page.nextCursor;
       }
-      assert.isAtLeast(workPages, 3);
+      assert.strictEqual(workPages, Math.ceil(999 / DEFERRED_WORK_PAGE_POLICY.maxItems));
       assert.deepEqual(workIds, [
         ...Array.from({ length: 997 }, (_, index) => `turn-item:bounded-sql-history:${index + 2}`),
         "turn-item:bounded-sql-history:1000",
@@ -13464,7 +13465,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           const workflowSubagentItem = yield* emitSubagent(workflowSubagentId, "completed", {
             workflow: true,
           });
-          yield* emitWork(80);
+          yield* emitWork(480);
           const preSteerItem = yield* emitMessage(
             preSteerMsgId,
             "assistant",

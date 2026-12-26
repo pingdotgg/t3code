@@ -55,6 +55,11 @@ export const OLDER_THREAD_HISTORY_PAGE_POLICY = {
   maxEncodedBytes: 2 * 1_048_576,
 } as const;
 
+export const DEFERRED_WORK_PAGE_POLICY = {
+  ...OLDER_THREAD_HISTORY_PAGE_POLICY,
+  maxItems: 500,
+} as const;
+
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
   return !["command_execution", "reasoning", "file_change", "dynamic_tool"].includes(item.type);
 }
@@ -891,7 +896,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
     exclusiveEndIndex: items.length,
     snapshotSequence: input.snapshotSequence,
     rowEncodedBytes: input.rowEncodedBytes,
-    policy: OLDER_THREAD_HISTORY_PAGE_POLICY,
+    policy: DEFERRED_WORK_PAGE_POLICY,
     ...(cursor.dt === true ? { deferredTurn: true, deferredSubagents } : {}),
   });
 }

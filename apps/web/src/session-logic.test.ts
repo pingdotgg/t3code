@@ -1021,6 +1021,36 @@ describe("V2 session presentation", () => {
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
     expect(next.entries.at(-1)?.attempt?.status).toBe("superseded");
     expect(previous.entries.at(-1)?.attempt?.status).toBe("running");
+    expect(next.entries[0]).toBe(previous.entries[0]);
+
+    const toolNodeId = NodeId.make("node-attempt-2-tool");
+    const toolItem = assistantItem("item-tool", "message-tool", toolNodeId, "Later", 2);
+    const toolRow = {
+      ...visibleTurnItems[0]!,
+      position: 2,
+      sourceItemId: toolItem.id,
+      item: toolItem,
+    };
+    const toolNode = node(toolNodeId, activeRootNodeId, activeRootNodeId);
+    const expectEntries = (changes: Partial<typeof input>, before = previous) => {
+      const changed = { ...input, ...changes };
+      const projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(changed, before);
+      expect(projection.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(changed));
+      return projection;
+    };
+    const settledNodes = nodes.map((entry) => ({ ...entry, status: "completed" as const }));
+    expect(expectEntries({ nodes: settledNodes }).entries).toBe(previous.entries);
+    expectEntries({
+      nodes: [...settledNodes, toolNode],
+      visibleTurnItems: [...visibleTurnItems, toolRow],
+    });
+    const withoutNode = expectEntries({ visibleTurnItems: [...visibleTurnItems, toolRow] });
+    expect(withoutNode.entries.at(-1)?.attempt).toBeUndefined();
+    const lateNode = expectEntries(
+      { nodes: [...nodes, toolNode], visibleTurnItems: withoutNode.input.visibleTurnItems },
+      withoutNode,
+    );
+    expect(lateNode.entries.at(-1)?.attempt?.id).toBe(activeAttemptId);
   });
 });
 
