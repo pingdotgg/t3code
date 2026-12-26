@@ -16,7 +16,7 @@ process.env.T3CODE_CUSTOM_FRONTEND_STATE = state;
 process.env.T3CODE_CUSTOM_FRONTEND_SIGNING_KEY = NodePath.join(root, "key/signing-key.pem");
 
 const { keygen, pack, readChanges } = await import("./frontendPublish.ts");
-const { releaseTag } = await import("./frontendRelease.ts");
+const { compareVersions, releaseTag } = await import("./frontendRelease.ts");
 const frontend = await import("./frontendSwitch.ts");
 const { installNow, setAutoUpdate, update, updateStatus } = await import("./frontendDownload.ts");
 
@@ -85,7 +85,12 @@ function publish(version: string, name: string, changes: ReadonlyArray<string> =
   write(NodePath.join(build, "github-contributions.json"), "private");
   frontend.refreshStandard();
   const out = NodePath.join(published, releaseTag(version));
-  return { out, release: pack(build, out, version, name.padEnd(40, "0"), changes) };
+  const release = pack(build, out, version, name.padEnd(40, "0"), changes);
+  write(
+    NodePath.join(published, "latest/download/latest.json"),
+    NodeFS.readFileSync(NodePath.join(out, "latest.json")),
+  );
+  return { out, release };
 }
 
 const shown = () => NodeFS.readFileSync(NodePath.join(state, "frontend/index.html"), "utf8");
@@ -144,6 +149,43 @@ NodeTest.test(
     NodeAssert.equal(frontend.readMode(), "custom");
   },
 );
+
+NodeTest.test("a new install without a build for its version gets the previous one", async () => {
+  const { release } = publish(version, "one");
+  const earlier = version;
+  installApp(nextVersion());
+  NodeAssert.match(await update({ force: true }), new RegExp(`Installed .* ${earlier}`));
+  NodeAssert.match(shown(), /custom one/);
+  const shared = NodePath.join(state, "frontend/shared.js");
+  NodeAssert.equal(NodeFS.readFileSync(shared, "utf8"), `shared ${earlier}`);
+  NodeAssert.ok(requests.some((url) => url.endsWith(release.complete?.name ?? "missing")));
+  // The exact build still follows.
+  publish(version, "two");
+  await update({ force: true });
+  NodeAssert.match(shown(), /custom two/);
+});
+
+NodeTest.test("an app older than every build is told to update", async () => {
+  const older = version;
+  installApp(nextVersion());
+  publish(version, "one");
+  installApp(older);
+  NodeAssert.match(await update({ force: true }), /Update T3 Code first/);
+  NodeAssert.match(shown(), /standard/);
+});
+
+NodeTest.test("orders T3 Code versions", () => {
+  const sorted = [
+    "0.1.18-nightly.20261226.6805",
+    "0.1.18",
+    "0.1.19-nightly.20261226.999",
+    "0.1.19-nightly.20261226.6833",
+    "0.1.19-nightly.20261227.1",
+    "0.1.19",
+    "0.1.100",
+  ];
+  NodeAssert.deepEqual([...sorted].reverse().sort(compareVersions), sorted);
+});
 
 NodeTest.test("someone who chose the standard frontend keeps it", async () => {
   publish(version, "one");

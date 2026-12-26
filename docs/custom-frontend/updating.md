@@ -57,6 +57,8 @@ Off by default. `T3CODE_PUBLISH=fork scripts/custom-frontend/install.sh` turns i
 
 - Each T3 Code version has one GitHub release, `better-t3-<version>`. Its `latest.json` names the
   current build. To withdraw a build, publish a newer one: installed copies never go back.
+- A release also holds a complete build of about 65 MB. The release marked **Latest** on GitHub gives
+  it to new installs whose T3 Code is newer than any build. Don't mark another one by hand.
 - The update popup in the sidebar lists the lines of [changes.md](./changes.md) that a person doesn't
   have yet. Without a new line it only says that an update is ready.
 - Builds are signed with `~/Library/Application Support/Better T3 Publisher/signing-key.pem`. **Back it

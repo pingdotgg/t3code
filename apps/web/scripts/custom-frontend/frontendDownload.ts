@@ -10,7 +10,9 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import {
+  type Archive,
   changesSince,
+  compareVersions,
   DESCRIPTOR,
   type Manifest,
   openRelease,
@@ -111,10 +113,11 @@ function acquireLock(): boolean {
   }
 }
 
-async function download(appVersion: string, name: string, timeoutMs: number) {
+/** `folder` is a release's tag, or `../latest/download` for the newest one. */
+async function download(folder: string, name: string, timeoutMs: number) {
   const base = readConfig("RELEASES");
   if (!base) throw new Error("No RELEASES address in the config");
-  const response = await fetch(`${base}/${releaseTag(appVersion)}/${name}`, {
+  const response = await fetch(new URL(`${folder}/${name}`, `${base}/`), {
     signal: AbortSignal.timeout(timeoutMs),
     cache: "no-store",
   });
@@ -124,7 +127,7 @@ async function download(appVersion: string, name: string, timeoutMs: number) {
 }
 
 async function findRelease(appVersion: string): Promise<Release | null> {
-  const response = await download(appVersion, DESCRIPTOR, 20_000);
+  const response = await download(releaseTag(appVersion), DESCRIPTOR, 20_000);
   if (!response) return null;
   return openRelease(
     await response.text(),
@@ -133,20 +136,34 @@ async function findRelease(appVersion: string): Promise<Release | null> {
   );
 }
 
+/** The newest build made for an earlier T3 Code. One made for a later app could need what it lacks. */
+async function findEarlierRelease(appVersion: string): Promise<Release | null> {
+  const response = await download("../latest/download", DESCRIPTOR, 20_000);
+  if (!response) return null;
+  const key = NodeFS.readFileSync(PUBLIC_KEY_FILE, "utf8");
+  const release = openRelease(await response.text(), key);
+  if (compareVersions(release.appVersion, appVersion) > 0) {
+    throw new Error(
+      `Better T3 needs T3 Code ${release.appVersion} or newer, and this Mac has ${appVersion}. Update T3 Code first.`,
+    );
+  }
+  return release.complete ? release : null;
+}
+
 function inside(directory: string, relative: string): string {
   const resolved = NodePath.resolve(directory, relative);
   if (!resolved.startsWith(directory + NodePath.sep)) throw new Error(`Unsafe path ${relative}`);
   return resolved;
 }
 
-async function installRelease(release: Release) {
-  const { name, sha256: expected, size } = release.archive;
+async function installRelease(release: Release, archived: Archive, appVersion: string) {
+  const { name, sha256: expected, size } = archived;
   if (size > MAX_ARCHIVE_BYTES || name !== NodePath.basename(name)) {
     throw new Error("The build's archive is not acceptable");
   }
   const work = NodeFS.mkdtempSync(NodePath.join(STATE_DIR, "download."));
   try {
-    const response = await download(release.appVersion, name, 10 * 60_000);
+    const response = await download(releaseTag(release.appVersion), name, 10 * 60_000);
     if (!response) throw new Error("The build's archive is missing");
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.length !== size || sha256(bytes) !== expected) {
@@ -173,7 +190,7 @@ async function installRelease(release: Release) {
         throw new Error(`${path} doesn't match the published build`);
       }
     }
-    if (installedVersion() !== release.appVersion) throw new Error("T3 Code changed meanwhile");
+    if (installedVersion() !== appVersion) throw new Error("T3 Code changed meanwhile");
     installCustom(build, true);
     NodeFS.writeFileSync(INSTALLED_FILE, `${JSON.stringify(release)}\n`);
     log(`Installed ${release.commit.slice(0, 10)} for ${release.appVersion}`);
@@ -246,11 +263,16 @@ export async function update({
       try {
         if (due) lastCheck = { appVersion, at: Date.now() };
         // `waiting` changes only once the answer is known, so the sidebar's button never flickers.
-        const release = due ? await findRelease(appVersion) : (waiting ?? null);
-        const newer =
-          release !== null && (!matches() || release.sequence > (readInstalled()?.sequence ?? 0));
+        let release = due ? await findRelease(appVersion) : (waiting ?? null);
+        let archive = release?.archive;
+        // Someone without any build gets the previous one rather than the standard frontend.
+        if (release === null && !hasBuild()) {
+          release = await findEarlierRelease(appVersion);
+          archive = release?.complete;
+        }
+        const newer = !matches() || (release?.sequence ?? 0) > (readInstalled()?.sequence ?? 0);
         if (release === null) outcome = `No Better T3 build for T3 Code ${appVersion} yet.`;
-        if (!newer) waiting = undefined;
+        if (!release || !archive || !newer) waiting = undefined;
         else {
           const reloads = hasBuild() && readMode() === "custom" && (matches() || !appChanged);
           if (reloads && !force && !(await isAway())) {
@@ -259,9 +281,12 @@ export async function update({
           }
           // After a failure the person can press the button again. By itself it retries later.
           if (!force) waiting = undefined;
-          await installRelease(release);
+          await installRelease(release, archive, appVersion);
           waiting = undefined;
-          outcome = INSTALLED;
+          outcome =
+            release.appVersion === appVersion
+              ? INSTALLED
+              : `Installed Better T3 for T3 Code ${release.appVersion}. The one for ${appVersion} follows by itself.`;
           if (NodeFS.existsSync(RESUME_FILE)) {
             notify("Better T3 is ready. Press ⇧⌘F, or it returns when you step away.");
           }
@@ -272,9 +297,9 @@ export async function update({
       }
     }
 
-    if (matches()) {
+    if (hasBuild()) {
       if (NodeFS.existsSync(RESUME_FILE) && (force || (await isAway()))) use("custom");
-    } else if (readMode() === "custom" && !hasBuild()) {
+    } else if (readMode() === "custom") {
       use("standard");
       NodeFS.writeFileSync(RESUME_FILE, "");
       log(`The standard frontend stands in for ${appVersion}`);
@@ -351,7 +376,7 @@ export async function installNow() {
     await new Promise((resolve) => setTimeout(resolve, 500));
     outcome = await update({ force: true });
   }
-  if (outcome !== INSTALLED && outcome !== UP_TO_DATE) throw new Error(outcome);
+  if (!outcome.startsWith("Installed") && outcome !== UP_TO_DATE) throw new Error(outcome);
 }
 
 /** Reads one small file every 10 s and asks GitHub every 10 minutes, or when the app changes. */

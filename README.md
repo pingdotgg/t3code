@@ -25,6 +25,41 @@
 
 Better T3 changes how the app looks and reads. The app itself, its server, your chats, and your agents stay exactly as they are, and **⇧⌘F** takes you back to the standard interface.
 
+## Install
+
+You need a Mac with [T3 Code (Nightly)](https://t3.codes/download), updated to the latest version. A custom frontend runs with your desktop permissions, so install it only if you trust this code.
+
+Paste this into Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/my-frontend/scripts/custom-frontend/get.sh | bash
+```
+
+It takes a few seconds and copies a folder for you. In T3 Code, choose **View → Use Custom Frontend…**, press **⌘V**, and choose **Trust and Use**.
+
+Or ask an agent. Paste this into a chat:
+
+```text
+Install Better T3 by following
+https://github.com/paolo-auletta/better-t3/blob/my-frontend/docs/custom-frontend/agent-install.md
+```
+
+The [install guide](./docs/custom-frontend/agent-install.md) explains what it installs and how to fix common problems.
+
+| To                           | Do this                                                                |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| Switch between the two looks | Press **⇧⌘F**                                                          |
+| Go back to the standard one  | **View → Restore Bundled Frontend**                                    |
+| Update right now             | `~/.local/bin/t3-frontend update`                                      |
+| Stop automatic updates       | `~/.local/bin/t3-frontend auto-update off`                             |
+| Remove Better T3             | Go back to the standard one, then `~/.local/bin/t3-frontend uninstall` |
+
+### Updates
+
+Better T3 updates itself. After a T3 Code update it downloads the build made for that version, usually less than 10 MB. If that build isn't out yet, you keep the Better T3 you have until it is, and a new install starts with the previous one. New builds arrive while you are away from the Mac, so nothing reloads while you work. If you don't want to wait, press the Better T3 icon at the bottom right of the sidebar: hover it to see what changed. If something looks broken right after a T3 Code update, press **⇧⌘F** for the standard interface.
+
+Every build is signed, and one that isn't from this repo's maintainer is refused. Still, automatic updates mean that you trust future versions of this code too. Turn them off if you would rather decide each time.
+
 ## What's different
 
 ### A sidebar sorted by what matters
@@ -164,42 +199,7 @@ A few more:
 
 Everything else comes from T3 Code: Claude Code, Codex, and other agents in one place, on your own subscriptions, with Git built in. The [docs](./docs/README.md) cover it.
 
-## Install
-
-You need a Mac with [T3 Code (Nightly)](https://t3.codes/download), updated to the latest version. A custom frontend runs with your desktop permissions, so install it only if you trust this code.
-
-Paste this into Terminal:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/my-frontend/scripts/custom-frontend/get.sh | bash
-```
-
-Then choose **View → Use Custom Frontend…** in T3 Code, paste the folder it prints, and choose **Trust and Use**.
-
-Or ask an agent. Paste this into a chat:
-
-```text
-Install Better T3 by following
-https://github.com/paolo-auletta/better-t3/blob/my-frontend/docs/custom-frontend/agent-install.md
-```
-
-The [install guide](./docs/custom-frontend/agent-install.md) explains what it installs and how to fix common problems.
-
-| To                           | Do this                                                                |
-| ---------------------------- | ---------------------------------------------------------------------- |
-| Switch between the two looks | Press **⇧⌘F**                                                          |
-| Go back to the standard one  | **View → Restore Bundled Frontend**                                    |
-| Update right now             | `~/.local/bin/t3-frontend update`                                      |
-| Stop automatic updates       | `~/.local/bin/t3-frontend auto-update off`                             |
-| Remove Better T3             | Go back to the standard one, then `~/.local/bin/t3-frontend uninstall` |
-
-### Updates
-
-Better T3 updates itself. After a T3 Code update it downloads the build made for that version, usually less than 10 MB. If that build isn't out yet, you keep the Better T3 you have until it is. New builds arrive while you are away from the Mac, so nothing reloads while you work. If you don't want to wait, press the Better T3 icon at the bottom right of the sidebar: hover it to see what changed. If something looks broken right after a T3 Code update, press **⇧⌘F** for the standard interface.
-
-Every build is signed, and one that isn't from this repo's maintainer is refused. Still, automatic updates mean that you trust future versions of this code too. Turn them off if you would rather decide each time.
-
-### Change the code
+## Change the code
 
 To build Better T3 from your own checkout, with your own changes, use [the source setup](./docs/custom-frontend/agent-install.md#build-from-source-instead) instead.
 

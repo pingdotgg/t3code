@@ -19,7 +19,15 @@ export interface Release {
   readonly sequence: number;
   /** What changed for the person, newest first, from docs/custom-frontend/changes.md. */
   readonly changes: ReadonlyArray<string>;
-  readonly archive: { readonly name: string; readonly sha256: string; readonly size: number };
+  readonly archive: Archive;
+  /** The whole build, for someone whose T3 Code is newer than any build. Older releases lack it. */
+  readonly complete?: Archive;
+}
+
+export interface Archive {
+  readonly name: string;
+  readonly sha256: string;
+  readonly size: number;
 }
 
 /** `manifest.json` in the archive: every file of the build. `shared` ones come from the app. */
@@ -45,8 +53,36 @@ export function signRelease(release: Release, privateKey: string): string {
   return JSON.stringify({ payload, signature });
 }
 
-/** Returns the release only if `publicKey` signed it and it is for `appVersion`. */
-export function openRelease(text: string, publicKey: string, appVersion: string): Release {
+/** Orders T3 Code versions the way semver does: 0.1.19-nightly.2 < 0.1.19-nightly.10 < 0.1.19. */
+export function compareVersions(a: string, b: string): number {
+  const left = versionParts(a);
+  const right = versionParts(b);
+  const core = compareParts(left.core, right.core);
+  if (core !== 0) return core;
+  if (left.rest.length === 0 || right.rest.length === 0) {
+    return Math.sign(right.rest.length - left.rest.length);
+  }
+  return compareParts(left.rest, right.rest);
+}
+
+function versionParts(version: string) {
+  const [core = "", ...rest] = version.split("-");
+  return { core: core.split("."), rest: rest.join("-").split(".").filter(Boolean) };
+}
+
+function compareParts(a: ReadonlyArray<string>, b: ReadonlyArray<string>): number {
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    const order = (a[index] ?? "").localeCompare(b[index] ?? "", "en", { numeric: true });
+    if (order !== 0) return Math.sign(order);
+  }
+  return 0;
+}
+
+/**
+ * Returns the release only if `publicKey` signed it. With an `appVersion` it must be for exactly
+ * that one.
+ */
+export function openRelease(text: string, publicKey: string, appVersion?: string): Release {
   const { payload, signature } = JSON.parse(text) as { payload: string; signature: string };
   if (!NodeCrypto.verify(null, Buffer.from(payload), publicKey, Buffer.from(signature, "base64"))) {
     throw new Error("The build's signature is not valid");
@@ -55,7 +91,7 @@ export function openRelease(text: string, publicKey: string, appVersion: string)
   if (release.format !== RELEASE_FORMAT) {
     throw new Error(`The build needs a newer Better T3 helper (format ${release.format})`);
   }
-  if (release.appVersion !== appVersion) {
+  if (appVersion !== undefined && release.appVersion !== appVersion) {
     throw new Error(`The build is for ${release.appVersion}, not ${appVersion}`);
   }
   return release;

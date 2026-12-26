@@ -17,18 +17,18 @@ Don't use `sudo`, and never edit `~/.t3/userdata`, the app's live database and s
    curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/my-frontend/scripts/custom-frontend/get.sh | bash
    ```
 
-   It installs one folder, `~/Library/Application Support/T3 Code Custom Frontend`, with its own copy
-   of Node, plus a small background helper and the `~/.local/bin/t3-frontend` command. If a step
-   fails, stop and report the error with the fix it printed.
+   It installs one folder, `~/Library/Application Support/T3 Code Custom Frontend`, plus a small
+   background helper, run by T3 Code's own runtime, and the `~/.local/bin/t3-frontend` command. If a
+   step fails, stop and report the error with the fix it printed. If it says that T3 Code already
+   uses Better T3, you are done.
 
-2. If it says there is no Better T3 build for this version yet, that is fine. The folder holds the
-   standard frontend until the build is out, so continue.
+2. If it says it installed Better T3 for an earlier T3 Code, that is fine: the build for this version
+   isn't out yet, and it follows by itself. Continue.
 
-3. Send the person exactly this:
+3. The folder is on the person's clipboard. Send them exactly this:
 
-   > In T3 Code, choose **View → Use Custom Frontend…**, paste
-   > `~/Library/Application Support/T3 Code Custom Frontend/frontend` (or use **Browse…** to pick that
-   > folder) and choose **Trust and Use**. The window reloads into Better T3. From then on it updates
+   > In T3 Code, choose **View → Use Custom Frontend…**, press **⌘V** to paste
+   > `~/Library/Application Support/T3 Code Custom Frontend/frontend` and choose **Trust and Use**. The window reloads into Better T3. From then on it updates
    > itself, which means trusting future versions too. `~/.local/bin/t3-frontend auto-update off`
    > turns that off.
 
@@ -42,7 +42,7 @@ are the same in T3 Code are copied from the app, so downloads stay small.
 
 - **T3 Code updated, and the build is already out:** it installs within seconds.
 - **No build for this version yet:** the Better T3 in place stays on, even though it was made for the
-  version before. If it misbehaves, ⇧⌘F shows the standard frontend, which always matches the app.
+  version before. A new install starts with that one too. If it misbehaves, ⇧⌘F shows the standard frontend, which always matches the app.
 - **A build that comes out later** waits until the person is away, since it reloads the window.
   Meanwhile a button at the bottom right of the sidebar shows what changed and installs it at once.
   So does `~/.local/bin/t3-frontend update`.
@@ -51,6 +51,7 @@ are the same in T3 Code are copied from the app, so downloads stay small.
 | Symptom                                | Fix                                                                                               |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Still the standard frontend            | Run `~/.local/bin/t3-frontend update` to see why. Often the build for this version isn't out yet. |
+| `Better T3 needs T3 Code … or newer`   | Update T3 Code (Nightly), then run the install command again.                                     |
 | ⇧⌘F says the service isn't running     | Run the install command again.                                                                    |
 | Blank or broken window                 | **View → Restore Bundled Frontend** always works, even when the page is stuck.                    |
 | The calendar in the sidebar is missing | It needs the GitHub CLI: `brew install gh && gh auth login`.                                      |

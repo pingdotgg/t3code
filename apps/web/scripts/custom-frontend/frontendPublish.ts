@@ -10,6 +10,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
+  type Archive,
   DESCRIPTOR,
   type Manifest,
   type Release,
@@ -84,6 +85,7 @@ export function pack(
   const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "better-t3-pack-"));
   try {
     const files: Record<string, Manifest["files"][string]> = {};
+    const complete: Record<string, Manifest["files"][string]> = {};
     for (const entry of NodeFS.readdirSync(build, { recursive: true, withFileTypes: true })) {
       if (!entry.isFile()) continue;
       const source = NodePath.join(entry.parentPath, entry.name);
@@ -93,41 +95,51 @@ export function pack(
       const inApp = NodePath.join(standard, path);
       const shared = NodeFS.existsSync(inApp) && NodeFS.readFileSync(inApp).equals(bytes);
       files[path] = { sha256: sha256(bytes), shared };
-      if (shared) continue;
-      assertNothingPersonal(path, bytes);
-      const target = NodePath.join(work, "files", path);
+      complete[path] = { sha256: sha256(bytes), shared: false };
+      if (!shared) assertNothingPersonal(path, bytes);
+      const target = NodePath.join(work, shared ? "shared" : "files", path);
       NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
       NodeFS.writeFileSync(target, bytes);
     }
     if (!files["index.html"]) throw new Error(`No index.html in ${build}`);
-    NodeFS.writeFileSync(NodePath.join(work, "manifest.json"), JSON.stringify({ files }));
     for (const path of HELPER) {
       NodeFS.cpSync(NodePath.join(REPO, path), NodePath.join(work, "helper", path));
     }
 
     NodeFS.mkdirSync(out, { recursive: true });
-    const name = `better-t3-${commit.slice(0, 12)}.tar.xz`;
-    const archive = NodePath.join(out, name);
-    NodeChildProcess.execFileSync(
-      "/usr/bin/tar",
-      ["--no-xattrs", "--uid", "0", "--gid", "0", "--uname", "", "--gname", ""].concat([
-        "-cJf",
-        archive,
-        "-C",
-        work,
-        "manifest.json",
-        "files",
-        "helper",
-      ]),
-    );
-    const bytes = NodeFS.readFileSync(archive);
+    const archiveOf = (suffix: string, manifest: Manifest): Archive => {
+      NodeFS.writeFileSync(NodePath.join(work, "manifest.json"), JSON.stringify(manifest));
+      const name = `better-t3-${commit.slice(0, 12)}${suffix}.tar.xz`;
+      const file = NodePath.join(out, name);
+      NodeChildProcess.execFileSync(
+        "/usr/bin/tar",
+        ["--no-xattrs", "--uid", "0", "--gid", "0", "--uname", "", "--gname", ""].concat([
+          "-cJf",
+          file,
+          "-C",
+          work,
+          "manifest.json",
+          "files",
+          "helper",
+        ]),
+      );
+      const bytes = NodeFS.readFileSync(file);
+      return { name, sha256: sha256(bytes), size: bytes.length };
+    };
+    const archive = archiveOf("", { files });
+    // The complete one carries what the app would have supplied as well.
+    const shared = NodePath.join(work, "shared");
+    if (NodeFS.existsSync(shared)) {
+      NodeFS.cpSync(shared, NodePath.join(work, "files"), { recursive: true });
+    }
     const release: Release = {
       format: RELEASE_FORMAT,
       appVersion,
       commit,
       sequence: Date.now(),
       changes,
-      archive: { name, sha256: sha256(bytes), size: bytes.length },
+      archive,
+      complete: archiveOf("-complete", { files: complete }),
     };
     // Written last: update.sh treats it as "ready to upload".
     const key = NodeFS.readFileSync(PRIVATE_KEY_FILE, "utf8");
@@ -165,8 +177,12 @@ function upload(out: string, repository: string) {
     gh("release", "create", tag, ...target, "--title", title, "--notes", notes);
   }
   // The description goes last, so it never names an archive that isn't there yet.
-  gh("release", "upload", tag, NodePath.join(out, release.archive.name), "--clobber");
+  for (const archive of [release.archive, release.complete]) {
+    if (archive) gh("release", "upload", tag, NodePath.join(out, archive.name), "--clobber");
+  }
   gh("release", "upload", tag, descriptor, "--clobber");
+  // New installs without a build for their version read /releases/latest/download.
+  gh("release", "edit", tag, "--latest");
 }
 
 if (import.meta.main) {

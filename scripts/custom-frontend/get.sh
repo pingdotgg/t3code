@@ -19,11 +19,15 @@ main() {
   local releases=${T3CODE_RELEASES:-https://github.com/paolo-auletta/better-t3/releases/download}
   local raw=https://raw.githubusercontent.com/paolo-auletta/better-t3/my-frontend
   local label=local.t3code.custom-frontend.service
-  local node_version=26.15.1
   local agents="$HOME/Library/LaunchAgents" logs="$HOME/Library/Logs"
 
   [ "$(uname -s)" = Darwin ] || die "Better T3 is for macOS only."
-  [ -d "$app" ] || die "No T3 Code app at $app." "Install T3 Code (Nightly) from https://t3.codes/download"
+  if [ ! -d "$app" ]; then
+    [ ! -d "/Applications/T3 Code.app" ] ||
+      die "You have the stable T3 Code. Better T3 is made for T3 Code (Nightly)." \
+        "Install T3 Code (Nightly) from https://t3.codes/download, open it once, then run this again."
+    die "No T3 Code app at $app." "Install T3 Code (Nightly) from https://t3.codes/download, then run this again."
+  fi
   if [ -f "$state/config" ] && ! grep -qx SOURCE=download "$state/config"; then
     die "This Mac builds its custom frontend from a checkout ($(sed -n 's/^REPO=//p' "$state/config"))." \
       "Keep using it, or run its scripts/custom-frontend/uninstall.sh first."
@@ -33,30 +37,22 @@ main() {
   mkdir -p "$state"
   work=$(mktemp -d "$state/install.XXXXXX")
   trap 'rm -rf "${work:?}"' EXIT
-  local file
-  for file in apps/web/scripts/custom-frontend/{frontendDownload,frontendRelease,frontendSwitch,service}.ts \
-    apps/web/vite/githubContributionsData.ts; do
-    fetch "$raw" "$file" "$work/service/$file"
-  done
-  fetch "$raw" scripts/custom-frontend/release-key.pub "$work/release-key.pub"
-  fetch "$raw" scripts/custom-frontend/uninstall.sh "$work/uninstall.sh"
+  fetch "$raw" "$work/service" \
+    apps/web/scripts/custom-frontend/{frontendDownload,frontendRelease,frontendSwitch,service}.ts \
+    apps/web/vite/githubContributionsData.ts scripts/custom-frontend/{release-key.pub,uninstall.sh}
+  mv "$work/service/scripts/custom-frontend/"{release-key.pub,uninstall.sh} "$work/"
+  rm -r "$work/service/scripts"
 
-  # Its own Node, so nothing else on this Mac has to be installed or can break it.
-  local node="$state/node-v$node_version/bin/node"
-  if [ ! -x "$node" ]; then
-    local arch sum
-    case "$(uname -m)" in
-    arm64) arch=arm64 sum=61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515 ;;
-    x86_64) arch=x64 sum=e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32 ;;
-    *) die "Unknown processor $(uname -m)." ;;
-    esac
-    local name="node-v$node_version-darwin-$arch"
-    curl -fsSL --retry 3 -o "$work/node.tar.gz" "https://nodejs.org/dist/v$node_version/$name.tar.gz" ||
-      die "Couldn't download Node." "Check the connection, then run this again."
-    echo "$sum  $work/node.tar.gz" | shasum -a 256 -c - >/dev/null || die "The Node download is damaged." "Run this again."
-    tar -xzf "$work/node.tar.gz" -C "$work" "$name/bin/node" "$name/LICENSE"
-    mv "$work/$name" "$state/node-v$node_version"
-  fi
+  # The app's own runtime runs the helper, the way the app starts its server, so there is no Node to
+  # download. macOS lists this file by name under Login Items.
+  local run="$state/better-t3"
+  cat >"$work/better-t3" <<EOF
+#!/bin/bash
+app=$(printf %q "$app")
+name=\$(/usr/bin/defaults read "\$app/Contents/Info" CFBundleExecutable) || exit 1
+ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 exec "\$app/Contents/MacOS/\$name" "\$@"
+EOF
+  chmod 755 "$work/better-t3"
 
   cat >"$work/config" <<EOF
 SOURCE=download
@@ -65,16 +61,19 @@ RELEASES=$(printf %q "$releases")
 SERVICE_LABEL=$([ -n "$testing" ] || echo "$label")
 EOF
   [ -z "$testing" ] || echo "NOTIFY=0" >>"$work/config"
-  "$node" "$work/service/apps/web/scripts/custom-frontend/service.ts" --check || die "The helper doesn't start."
+  "$work/better-t3" "$work/service/apps/web/scripts/custom-frontend/service.ts" --check ||
+    die "The helper doesn't start." "Update T3 Code (Nightly) to its latest version, then run this again."
   [ -n "$testing" ] || launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   [ ! -d "$state/service" ] || mv "$state/service" "$work/service.old"
-  mv -f "$work/service" "$work/release-key.pub" "$work/uninstall.sh" "$work/config" "$state/"
+  mv -f "$work/service" "$work/release-key.pub" "$work/uninstall.sh" "$work/config" "$work/better-t3" "$state/"
+  rm -rf "$state"/node-v* # From installs that brought their own.
   ok "Installed in $state"
 
   step "Downloading Better T3 for your version of T3 Code"
   local switch="$state/service/apps/web/scripts/custom-frontend/frontendSwitch.ts"
-  "$node" "$switch" update | sed 's/^/  /'
-  [ -f "$state/frontend/index.html" ] || die "No frontend was installed (see above)."
+  "$run" "$switch" update | sed -E '/^\[/d; s/^/  /'
+  [ -f "$state/installed.json" ] ||
+    die "Better T3 isn't installed yet (see above)." "Check the connection, and that T3 Code is up to date, then run this again."
 
   if [ -z "$testing" ]; then
     mkdir -p "$agents" "$logs" "$HOME/.local/bin"
@@ -83,7 +82,7 @@ EOF
 # Better T3: t3-frontend [toggle|custom|standard|status|update|auto-update on|off|uninstall]
 if [ "\${1:-}" = uninstall ]; then exec bash $(printf %q "$state/uninstall.sh"); fi
 [ \$# -gt 0 ] || set -- toggle
-exec $(printf %q "$node") $(printf %q "$switch") "\$@"
+exec $(printf %q "$run") $(printf %q "$switch") "\$@"
 EOF
     chmod 755 "$HOME/.local/bin/t3-frontend"
     cat >"$agents/$label.plist" <<EOF
@@ -94,7 +93,7 @@ EOF
   <key>Label</key><string>$label</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$(xml "$node")</string>
+    <string>$(xml "$run")</string>
     <string>$(xml "$state/service/apps/web/scripts/custom-frontend/service.ts")</string>
   </array>
   <key>EnvironmentVariables</key>
@@ -111,10 +110,20 @@ EOF
     launchctl bootstrap "gui/$(id -u)" "$agents/$label.plist"
   fi
 
-  step "One step left, in the T3 Code app"
+  # Rerun on a Mac that already uses it: the app remembers the folder.
+  if [ -z "$testing" ] && grep -qF "$state/frontend" "$HOME/.t3/userdata/desktop-settings.json" 2>/dev/null; then
+    step "Done. T3 Code already uses Better T3."
+    return
+  fi
+
+  step "One step left, in T3 Code"
+  local paste="Paste this folder:"
+  if [ -z "$testing" ] && printf %s "$state/frontend" | pbcopy 2>/dev/null; then
+    paste="Press ⌘V to paste this folder, already copied for you:"
+  fi
   cat <<EOF
   1. Choose View → Use Custom Frontend…
-  2. Paste this folder:
+  2. $paste
        $state/frontend
   3. Choose Trust and Use.
 
@@ -122,6 +131,8 @@ EOF
   It updates itself from now on. ⇧⌘F switches to the standard frontend and back.
   Turn automatic updates off with: ~/.local/bin/t3-frontend auto-update off
 EOF
+  # Only for a person at a terminal: an agent runs this from inside the app.
+  if [ -z "$testing" ] && [ -t 1 ]; then open "$app"; fi
 }
 
 step() { printf '\n==> %s\n' "$*"; }
@@ -132,13 +143,20 @@ die() {
   exit 1
 }
 xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
+# fetch <address> <folder> <file>...: all files at once.
 fetch() {
-  mkdir -p "$(dirname "$3")"
-  if [ -n "${T3CODE_SOURCE:-}" ]; then
-    cp "$T3CODE_SOURCE/$2" "$3"
-  else
-    curl -fsSL --retry 3 -o "$3" "$1/$2" || die "Couldn't download $2." "Check the connection, then run this again."
-  fi
+  local from=$1 to=$2 file args=()
+  shift 2
+  for file in "$@"; do
+    mkdir -p "$to/$(dirname "$file")"
+    if [ -n "${T3CODE_SOURCE:-}" ]; then
+      cp "$T3CODE_SOURCE/$file" "$to/$file"
+    else
+      args+=(-o "$to/$file" "$from/$file")
+    fi
+  done
+  [ ${#args[@]} -eq 0 ] || curl -fsSL --parallel --fail-early --retry 3 "${args[@]}" ||
+    die "Couldn't download the helper." "Check the connection, then run this again."
 }
 
 # Called last, so a download cut short runs nothing.
