@@ -2571,6 +2571,84 @@ it.layer(
       }),
   );
 
+  it.effect("saves only unsaved terminal output when the manager shuts down", () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-terminal-" });
+      const { join } = yield* Path.Path;
+      const oldLogs = join(baseDir, "userdata", "logs", "terminals");
+      yield* fs.makeDirectory(oldLogs, { recursive: true });
+      // The old log name of this thread looks like an unfinished save.
+      const migratedThread = ".history-demo";
+      yield* fs.writeFileString(join(oldLogs, `${migratedThread}.log`), "old history\n");
+      const writes: string[] = [];
+      const firstWrite = yield* Deferred.make<void>();
+      const diskStuck = yield* Deferred.make<void>();
+      let stuck = false;
+      const { manager, ptyAdapter, logsDir } = yield* createManager().pipe(
+        Effect.provideService(Scope.Scope, scope),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          makeTempDirectoryScoped: () => Effect.succeed(baseDir),
+          remove: (target, options) =>
+            Effect.suspend(() => (stuck ? Effect.never : fs.remove(target, options))),
+          writeFileString: (filePath, data, options) =>
+            data.endsWith("cut off\n")
+              ? fs.writeFileString(filePath, "old", options).pipe(
+                  Effect.tap(() => {
+                    stuck = true;
+                    return Deferred.succeed(diskStuck, undefined);
+                  }),
+                  Effect.andThen(Effect.never),
+                )
+              : fs.writeFileString(filePath, data, options).pipe(
+                  Effect.tap(() => {
+                    writes.push(`${options?.flag ?? "w"}:${data}`);
+                    return Deferred.succeed(firstWrite, undefined);
+                  }),
+                ),
+        }),
+      );
+      const open = (terminalId: string, threadId = "thread-1") =>
+        Effect.gen(function* () {
+          yield* manager.open(openInput({ threadId, terminalId }));
+          const process = ptyAdapter.processes.at(-1)!;
+          process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+          return process;
+        });
+      const ended = yield* open("ended");
+      ended.emitData("already saved\n");
+      ended.emitExit({ exitCode: 0, signal: 0 });
+      yield* Deferred.await(firstWrite);
+      // Reopening an ended terminal clears its history and saves that at once.
+      const reopened = yield* open("reopened");
+      reopened.emitExit({ exitCode: 0, signal: 0 });
+      (yield* open("reopened")).emitData("unsaved 1\n");
+      (yield* open("running")).emitData("unsaved 2\n");
+      (yield* open(DEFAULT_TERMINAL_ID, migratedThread)).emitData("cut off\n");
+
+      // Detached, so a shutdown that never ends fails this test instead of holding up the run.
+      const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void));
+      yield* Deferred.await(diskStuck);
+      yield* TestClock.adjust("3 seconds");
+      yield* Fiber.join(closing);
+
+      expect(writes).toEqual([
+        "w:already saved\n",
+        "w:",
+        "w:old history\n",
+        "a:unsaved 1\n",
+        "w:unsaved 2\n",
+      ]);
+      const threadLog = yield* historyLogPath(logsDir);
+      const runningLog = threadLog.replace(/\.log$/, `_${Base64Url.encode("running")}.log`);
+      expect(yield* fs.readFileString(runningLog)).toBe("unsaved 2\n");
+      const migratedLog = yield* historyLogPath(logsDir, migratedThread);
+      expect(yield* fs.readFileString(migratedLog)).toBe("old history\n");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("force-kills a closed terminal that ignores SIGTERM when the manager shuts down", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();
