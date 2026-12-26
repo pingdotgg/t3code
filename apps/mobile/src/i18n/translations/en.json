@@ -1546,6 +1546,7 @@
   "d86e0df3c9fdfcb2": "Keep part of an account's usage for yourself. Before an account falls below its minimum, threads in a profile move to the next account, or pause until the limit resets. A model you pick outside a profile ignores these rules.",
   "35909301b5036b4a": "5-hour minimum",
   "62bfb671379a9844": "Weekly minimum",
+  "9cdcd9b7b37742c4": "Credit minimum",
   "4e24c9a14defef79": "Schedule banked reset",
   "2223cdcdbe414216": [["count"], " banked · used at 0% weekly or 30 seconds before expiry"],
   "a8c6d7ce0c39c8e8": "Auto-start 5-hour window",

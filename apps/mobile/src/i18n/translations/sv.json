@@ -1546,6 +1546,7 @@
   "d86e0df3c9fdfcb2": "Spara en del av ett kontos användning åt dig själv. Innan ett konto hamnar under sitt minimum flyttas trådar i en profil till nästa konto eller pausas tills gränsen återställs. En modell du väljer utanför en profil ignorerar reglerna.",
   "35909301b5036b4a": "5-timmarsminimum",
   "62bfb671379a9844": "Veckominimum",
+  "9cdcd9b7b37742c4": "Kreditminimum",
   "4e24c9a14defef79": "Schemalägg sparad återställning",
   "2223cdcdbe414216": [["count"], " sparade · används vid 0 % av veckogränsen eller 30 sekunder före utgång"],
   "a8c6d7ce0c39c8e8": "Starta 5-timmarsfönstret automatiskt",

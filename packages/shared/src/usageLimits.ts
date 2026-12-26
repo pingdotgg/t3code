@@ -849,14 +849,18 @@ function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["ki
   return undefined;
 }
 
-// Codex primary/secondary ids name slots; its individual credit cap is a separate allowance.
 /** The prepaid credit an API key spends, which has no session or weekly window. */
 export const API_CREDIT_WINDOW_ID = "api_credit";
+/** A plan's monthly API credit: Anthropic refuses Claude Code requests on it. */
+export const API_CREDIT_WITHOUT_CLAUDE_CODE_WINDOW_ID = "api_credit_without_claude_code";
 
 export function isCreditWindow(window: Pick<ServerProviderUsageWindow, "id">) {
-  return window.id === API_CREDIT_WINDOW_ID;
+  return (
+    window.id === API_CREDIT_WINDOW_ID || window.id === API_CREDIT_WITHOUT_CLAUDE_CODE_WINDOW_ID
+  );
 }
 
+// Codex primary/secondary ids name slots; its individual credit cap is a separate allowance.
 function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWindow): string {
   // Credits differ in size, so their percentages do not average; the label carries the amount.
   if (isCreditWindow(window)) return `${window.id}:${window.label}`;

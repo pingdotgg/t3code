@@ -32,6 +32,7 @@ import {
   accountIdentity,
   hubModelSlug,
   instanceHubs,
+  API_CREDIT_WITHOUT_CLAUDE_CODE_WINDOW_ID,
   isCreditWindow,
   isModelScopedWindow,
   isUsageSpent,
@@ -880,6 +881,18 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     ...(session === undefined ? {} : { session }),
     ...(weekly === undefined ? {} : { weekly }),
   };
+  if (
+    windows.some(({ id }) => id === API_CREDIT_WITHOUT_CLAUDE_CODE_WINDOW_ID) &&
+    input.providers.find(({ instanceId }) => instanceId === selection.instanceId)?.driver ===
+      "claudeAgent"
+  ) {
+    return {
+      ...base,
+      ...readings,
+      state: "unavailable",
+      reason: "Skipped: Anthropic does not let this API credit pay for Claude Code.",
+    };
+  }
   // What starts there now may be refused once, and continues as soon as the refill shows.
   if (input.refills?.(selection)) {
     return { ...base, ...readings, state: "ok", reason: "A banked reset is about to refill it." };

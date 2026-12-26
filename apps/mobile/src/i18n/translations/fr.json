@@ -1546,6 +1546,7 @@
   "d86e0df3c9fdfcb2": "Gardez pour vous une partie du quota d’un compte. Avant qu’un compte ne passe sous son minimum, les fils d’un profil passent au compte suivant ou se mettent en pause jusqu’à la réinitialisation de la limite. Un modèle choisi en dehors d’un profil ignore ces règles.",
   "35909301b5036b4a": "Minimum sur 5 heures",
   "62bfb671379a9844": "Minimum hebdomadaire",
+  "9cdcd9b7b37742c4": "Minimum de crédit",
   "4e24c9a14defef79": "Planifier la réinitialisation en réserve",
   "2223cdcdbe414216": [["count"], " en réserve · utilisée à 0 % de la limite hebdomadaire ou 30 secondes avant son expiration"],
   "a8c6d7ce0c39c8e8": "Démarrer automatiquement la fenêtre de 5 heures",
