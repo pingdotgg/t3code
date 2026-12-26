@@ -648,10 +648,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         const loadingThisSession =
           Option.isSome(gate) && notification.sessionId === gate.value.sessionId;
         if (loadingThisSession) {
-          const lastActivityAtMillis = yield* Clock.currentTimeMillis;
+          const lastActivityAtNanos = yield* Clock.monotonicTimeNanos;
           yield* Ref.update(sessionLoadGateRef, (current) =>
-            Option.isSome(current)
-              ? Option.some({ ...current.value, lastActivityAtMillis })
+            Option.isSome(current) && current.value.sessionId === notification.sessionId
+              ? Option.some({ ...current.value, lastActivityAtNanos })
               : current,
           );
         }
@@ -841,7 +841,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           sessionLoadGateRef,
           Option.some({
             sessionId: loadPayload.sessionId,
-            lastActivityAtMillis: yield* Clock.currentTimeMillis,
+            lastActivityAtNanos: yield* Clock.monotonicTimeNanos,
           }),
         );
         yield* logRequest({ method: "session/load", payload: loadPayload, status: "started" });
@@ -852,10 +852,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             const gate = yield* Ref.get(sessionLoadGateRef);
             if (Option.isNone(gate)) return yield* Effect.never;
             const idleUntil =
-              gate.value.lastActivityAtMillis + Duration.toMillis(startupRequestTimeout);
-            const now = yield* Clock.currentTimeMillis;
+              gate.value.lastActivityAtNanos + Duration.toNanosUnsafe(startupRequestTimeout);
+            const now = yield* Clock.monotonicTimeNanos;
             if (now >= idleUntil) return;
-            yield* Effect.sleep(Duration.millis(idleUntil - now));
+            yield* Effect.sleep(Duration.nanos(idleUntil - now));
           }
         });
         const response = yield* Effect.raceFirst(

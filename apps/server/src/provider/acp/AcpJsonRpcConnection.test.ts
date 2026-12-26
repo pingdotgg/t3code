@@ -848,11 +848,15 @@ describe("AcpSessionRuntime", () => {
             : Effect.void,
         protocolLogging: {
           logIncoming: true,
+          // One entry per decoded replay notification, however stdout was chunked.
           logger: (event) =>
-            event.stage === "raw" &&
-            typeof event.payload === "string" &&
-            event.payload.includes("mock-replay-")
-              ? Queue.offer(replayed, undefined).pipe(Effect.asVoid)
+            event.stage === "decoded" && Array.isArray(event.payload)
+              ? Queue.offerAll(
+                  replayed,
+                  event.payload
+                    .filter((message) => JSON.stringify(message).includes("mock-replay-"))
+                    .map(() => undefined),
+                ).pipe(Effect.asVoid)
               : Effect.void,
         },
       });
