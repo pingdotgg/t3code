@@ -38,6 +38,24 @@ export function availableCloudEnvironmentPresentation(
       statusText: message,
     };
   }
+  if (input.statusError) {
+    return {
+      connectionError: input.statusError,
+      connectionErrorTraceId: input.statusErrorTraceId,
+      connectionState: "error",
+      statusText: input.statusError,
+    };
+  }
+
+  if (input.isStatusPending) {
+    return {
+      connectionError: null,
+      connectionErrorTraceId: null,
+      connectionState: "available",
+      statusText: resolve(msg("Available · Checking relay status...")),
+    };
+  }
+
   if (input.status?.status === "online") {
     return {
       connectionError: null,
@@ -60,21 +78,10 @@ export function availableCloudEnvironmentPresentation(
     };
   }
 
-  if (input.statusError) {
-    return {
-      connectionError: input.statusError,
-      connectionErrorTraceId: input.statusErrorTraceId,
-      connectionState: "error",
-      statusText: input.statusError,
-    };
-  }
-
   return {
     connectionError: null,
     connectionErrorTraceId: null,
     connectionState: "available",
-    statusText: input.isStatusPending
-      ? resolve(msg("Available · Checking relay status..."))
-      : resolve(msg("Available · Relay status unknown")),
+    statusText: resolve(msg("Available · Relay status unknown")),
   };
 }
