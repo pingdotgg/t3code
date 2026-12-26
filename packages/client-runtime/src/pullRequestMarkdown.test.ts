@@ -1,4 +1,3 @@
-import { sourceControlClients } from "./sourceControlClients.ts";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -17,6 +16,7 @@ import {
   resolveChangeRequestMediaUrl,
   resolveRelativeArtifactLink,
 } from "./pullRequestReferences.ts";
+import { sourceControlClients } from "./sourceControlClients.ts";
 
 const definitionParser = unified().use(remarkParse).use(remarkGfm);
 

@@ -85,11 +85,14 @@ export const make = Effect.gen(function* () {
     // Anyone can write a URL into a body, so only a server the user is signed in to is ever asked.
     const token = yield* Cache.get(tokens, base);
     if (Option.isNone(token)) return null;
-    const response = yield* fetchWithToken(request, token.value);
-    if (response?.status !== 401) return response;
-    // An OAuth token expires sooner than the cache; the CLI renews it when asked again.
-    yield* Cache.invalidate(tokens, base);
-    const renewed = yield* Cache.get(tokens, base);
-    return Option.isNone(renewed) ? response : yield* fetchWithToken(request, renewed.value);
+    let response = yield* fetchWithToken(request, token.value);
+    if (response?.status === 401) {
+      // An OAuth token expires sooner than the cache; the CLI renews it when asked again.
+      yield* Cache.invalidate(tokens, base);
+      const renewed = yield* Cache.get(tokens, base);
+      if (Option.isSome(renewed)) response = yield* fetchWithToken(request, renewed.value);
+    }
+    // A refused token must not hide a public image, which the client can load without one.
+    return response?.status === 401 || response?.status === 403 ? null : response;
   });
 });

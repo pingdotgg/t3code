@@ -2004,5 +2004,15 @@ it.effect("asks only signed-in servers for an attachment and keeps the token on 
         authorization === "token gt-1" ? new Response(null, { status: 401 }) : ok(),
     );
     assert.deepStrictEqual(expired.statuses, [200]);
+
+    // A token the server refuses leaves a public image to the client.
+    for (const status of [401, 403]) {
+      const refused = yield* fetchAttachments(
+        [`https://forge.example/${ATTACHMENT}`],
+        { gtHosts: ["https://forge.example"] },
+        () => new Response(null, { status }),
+      );
+      assert.deepStrictEqual(refused.statuses, [undefined]);
+    }
   }),
 );
