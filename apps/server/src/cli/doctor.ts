@@ -76,6 +76,12 @@ const interruptOnHangup = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
   const report = yield* readServerSettingsFileReport;
   if (Option.isNone(report)) return;
+  if (report.value._tag === "Unreadable") {
+    yield* Console.log(
+      `Cannot read settings file (${report.value.reason}): ${report.value.settingsPath}`,
+    );
+    return;
+  }
   if (report.value._tag === "Rejected") {
     yield* Console.log(
       `Settings file rejected: ${report.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${report.value.reason.replaceAll("\n", "\n  ")}`,

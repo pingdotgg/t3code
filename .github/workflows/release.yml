@@ -44,218 +44,117 @@ permissions:
   id-token: none
 
 jobs:
-  # Picks the commit every later job builds. Nightlies and tag pushes build the
-  # triggering commit. Manual stable releases build the commit of the latest
-  # published nightly, so stable only ever ships a build that nightly users
-  # have already run. Scheduled runs also decide here whether a nightly is due.
+  # Picks the commit every later job builds, its version and its tag. Nightlies
+  # and tag pushes build the triggering commit. Manual stable releases build the
+  # commit of the latest published nightly, so stable only ever ships a build
+  # that nightly users have already run. Scheduled runs also decide here whether a
+  # nightly is due: when none is, `tag` stays empty and no build job starts.
   # The PAUSE_NIGHTLY repository variable skips scheduled runs only; every later
   # job needs this one, so a skip here skips the whole run. `update_feed` runs
   # without it and checks the variable itself.
-  resolve_commit:
-    name: Resolve release commit
+  # Every release waits on this job, so it installs nothing and checks out only
+  # what it reads, from the triggering commit.
+  preflight:
+    name: Preflight
     if: github.repository == 'pingdotgg/t3code' && (github.event_name != 'schedule' || vars.PAUSE_NIGHTLY != 'true')
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
-      ref: ${{ steps.resolve.outputs.ref }}
-      nightly_version: ${{ steps.resolve.outputs.nightly_version }}
-      has_changes: ${{ steps.resolve.outputs.has_changes }}
+      release_channel: ${{ steps.release.outputs.release_channel }}
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      release_name: ${{ steps.release.outputs.name }}
+      previous_tag: ${{ steps.release.outputs.previous_tag }}
+      cli_dist_tag: ${{ steps.release.outputs.cli_dist_tag }}
+      is_prerelease: ${{ steps.release.outputs.is_prerelease }}
+      make_latest: ${{ steps.release.outputs.make_latest }}
+      ref: ${{ steps.release.outputs.ref }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            /.github/scripts/
+            /apps/desktop/package.json
+          sparse-checkout-cone-mode: false
 
-      - id: resolve
-        name: Resolve release commit
+      - id: release
+        name: Resolve release commit and version
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           DISPATCH_CHANNEL: ${{ inputs.channel }}
+          DISPATCH_VERSION: ${{ inputs.version }}
         with:
           # Every call here is a read; retry GitHub's transient 5xx and dropped connections.
           retries: 3
           script: |
             const {
               assertCommitOnDefaultBranch,
+              assertNightlyOrder,
               assertReleaseSource,
               shouldReleaseNightly,
               resolveLatestNightlyCommit,
             } = require('./.github/scripts/check-nightly-release.cjs');
+            const {
+              prereleaseVersion,
+              previousReleaseTag,
+              stableVersion,
+            } = require('./.github/scripts/release-version.cjs');
 
-            const dispatchChannel = process.env.DISPATCH_CHANNEL || 'preview';
-            const releaseChannel = context.eventName === 'schedule'
+            const isDispatch = context.eventName === 'workflow_dispatch';
+            const channel = context.eventName === 'schedule'
               ? 'nightly'
-              : context.eventName === 'workflow_dispatch'
-                ? dispatchChannel
+              : isDispatch
+                ? process.env.DISPATCH_CHANNEL || 'preview'
                 : 'stable';
+            await assertReleaseSource({ github, context, releaseChannel: channel });
 
-            await assertReleaseSource({ github, context, releaseChannel });
-
-            if (context.eventName === 'schedule') {
-              core.setOutput('has_changes', await shouldReleaseNightly({ github, context, core }));
-              core.setOutput('ref', context.sha);
-            } else if (context.eventName === 'workflow_dispatch' && dispatchChannel === 'stable') {
-              const { tag, sha, version } = await resolveLatestNightlyCommit({ github, context, core });
-              await assertCommitOnDefaultBranch({ github, context, sha });
-              core.notice(`Stable release builds ${sha}, the commit shipped by ${tag}.`);
-              core.setOutput('ref', sha);
-              core.setOutput('nightly_version', version);
+            let ref = context.sha;
+            let release;
+            if (channel === 'stable') {
+              let version = context.ref.replace('refs/tags/', '');
+              if (isDispatch) {
+                const nightly = await resolveLatestNightlyCommit({ github, context, core });
+                await assertCommitOnDefaultBranch({ github, context, sha: nightly.sha });
+                core.notice(`Stable release builds ${nightly.sha}, the commit shipped by ${nightly.tag}.`);
+                ref = nightly.sha;
+                version = process.env.DISPATCH_VERSION || nightly.version;
+              }
+              release = stableVersion(version);
             } else {
-              core.setOutput('ref', context.sha);
+              // Preview is a manual-only test train: it exercises the release flow up to a
+              // draft release for a commit end users must never receive. It stays a draft
+              // (see "Publish release"), its desktop builds carry no update feed, no updater
+              // manifest is attached, and npm gets nothing, so no install can be offered one.
+              release = prereleaseVersion({
+                channel,
+                desktopVersion: require('./apps/desktop/package.json').version,
+                date: new Date(),
+                runNumber: context.runNumber,
+                sha: ref,
+              });
             }
 
-  preflight:
-    name: Preflight
-    needs: [resolve_commit]
-    if: |
-      needs.resolve_commit.result == 'success' &&
-      (github.event_name != 'schedule' || needs.resolve_commit.outputs.has_changes == 'true')
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 10
-    outputs:
-      release_channel: ${{ steps.release_meta.outputs.release_channel }}
-      version: ${{ steps.release_meta.outputs.version }}
-      tag: ${{ steps.release_meta.outputs.tag }}
-      release_name: ${{ steps.release_meta.outputs.name }}
-      short_sha: ${{ steps.release_meta.outputs.short_sha }}
-      previous_tag: ${{ steps.previous_tag.outputs.previous_tag }}
-      cli_dist_tag: ${{ steps.release_meta.outputs.cli_dist_tag }}
-      is_prerelease: ${{ steps.release_meta.outputs.is_prerelease }}
-      make_latest: ${{ steps.release_meta.outputs.make_latest }}
-      ref: ${{ needs.resolve_commit.outputs.ref }}
-    steps:
-      # Every release waits on this. With a sparse checkout, actions/checkout fetches
-      # file contents in a second round trip, about 8s slower than one shallow fetch.
-      # The repository is public, so Git needs no credentials.
-      - name: Checkout
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ needs.resolve_commit.outputs.ref }}
-        run: &shallow_checkout |
-          set -euo pipefail
-          export GIT_TERMINAL_PROMPT=0
-          git init .
-          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
-          git sparse-checkout set --no-cone '/*' '!/.repos/'
-          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+            // Reads every release, so it overlaps the due check. It only matters once a nightly is due.
+            const outOfOrder = channel === 'nightly'
+              ? assertNightlyOrder({ github, context, tag: release.tag }).then(() => undefined, (error) => error)
+              : undefined;
+            if (context.eventName === 'schedule' && !(await shouldReleaseNightly({ github, context, core }))) return;
+            const orderError = await outOfOrder;
+            if (orderError) throw orderError;
 
-      # "Resolve previous release tag" reads tag names only.
-      - name: Fetch release tags
-        run: git fetch --depth=1 --filter=tree:0 origin 'refs/tags/v*:refs/tags/v*' 'refs/tags/nightly-v*:refs/tags/nightly-v*'
-
-      - name: Setup dependencies
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
-        env:
-          pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
-
-      - id: release_meta
-        name: Resolve release version
-        shell: bash
-        env:
-          DISPATCH_CHANNEL: ${{ github.event.inputs.channel }}
-          DISPATCH_VERSION: ${{ github.event.inputs.version }}
-          NIGHTLY_VERSION: ${{ needs.resolve_commit.outputs.nightly_version }}
-          NIGHTLY_DATE: ${{ github.run_started_at }}
-          NIGHTLY_SHA: ${{ needs.resolve_commit.outputs.ref }}
-          NIGHTLY_RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "schedule" || ( "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_CHANNEL:-preview}" == "nightly" ) ]]; then
-            nightly_date="$(date -u -d "$NIGHTLY_DATE" +%Y%m%d)"
-
-            node scripts/resolve-nightly-release.ts \
-              --date "$nightly_date" \
-              --run-number "$NIGHTLY_RUN_NUMBER" \
-              --sha "$NIGHTLY_SHA" \
-              --github-output
-
-            echo "release_channel=nightly" >> "$GITHUB_OUTPUT"
-            echo "cli_dist_tag=nightly" >> "$GITHUB_OUTPUT"
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "make_latest=false" >> "$GITHUB_OUTPUT"
-          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_CHANNEL:-preview}" == "preview" ]]; then
-            # Manual-only test train: exercises the release flow up to a draft
-            # release for a commit end users must never receive. Never scheduled.
-            # Same versioning as nightly under its own prerelease identifier.
-            # A preview release stays a draft (see "Publish prerelease"), its
-            # desktop builds carry no update feed, no updater manifest is
-            # attached, and npm gets nothing, so no install can be offered one.
-            nightly_date="$(date -u -d "$NIGHTLY_DATE" +%Y%m%d)"
-
-            node scripts/resolve-nightly-release.ts \
-              --channel preview \
-              --date "$nightly_date" \
-              --run-number "$NIGHTLY_RUN_NUMBER" \
-              --sha "$NIGHTLY_SHA" \
-              --github-output
-
-            echo "release_channel=preview" >> "$GITHUB_OUTPUT"
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "make_latest=false" >> "$GITHUB_OUTPUT"
-          else
-            if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-              raw="${DISPATCH_VERSION:-$NIGHTLY_VERSION}"
-              if [[ -z "$raw" ]]; then
-                echo "workflow_dispatch stable releases need a version input or a published nightly." >&2
-                exit 1
-              fi
-            else
-              raw="${GITHUB_REF_NAME}"
-            fi
-
-            version="${raw#v}"
-            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-              echo "Invalid release version: $raw" >&2
-              exit 1
-            fi
-
-            echo "release_channel=stable" >> "$GITHUB_OUTPUT"
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-            echo "tag=v$version" >> "$GITHUB_OUTPUT"
-            echo "name=T3 Code v$version" >> "$GITHUB_OUTPUT"
-            echo "cli_dist_tag=latest" >> "$GITHUB_OUTPUT"
-            if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
-              echo "make_latest=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-              echo "make_latest=false" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-
-      - name: Check nightly order
-        if: steps.release_meta.outputs.release_channel == 'nightly'
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        env:
-          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
-        with:
-          retries: 3
-          script: |
-            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
-            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
-
-      - id: previous_tag
-        name: Resolve previous release tag
-        run: |
-          node scripts/resolve-previous-release-tag.ts \
-            --channel "${{ steps.release_meta.outputs.release_channel }}" \
-            --current-tag "${{ steps.release_meta.outputs.tag }}" \
-            --github-output
-
-      # Share only the verification results, not the large registry metadata cache.
-      - name: Upload dependency verification
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-dependency-verification
-          path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
+            const { stdout } = await exec.getExecOutput(
+              'git', ['ls-remote', '--tags', '--refs', 'origin', 'v*', 'nightly-v*'], { silent: true },
+            );
+            const tags = stdout.split('\n').filter(Boolean).map((line) => line.split('refs/tags/')[1]);
+            const outputs = { ...release, ref, previous_tag: previousReleaseTag({ channel, tag: release.tag, tags }) };
+            core.info(JSON.stringify(outputs, null, 2));
+            for (const [name, value] of Object.entries(outputs)) core.setOutput(name, value);
 
   quality:
     name: Release quality checks
     needs: [preflight]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.preflight.outputs.tag != '' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
@@ -284,7 +183,7 @@ jobs:
   test:
     name: Release tests
     needs: [preflight]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.preflight.outputs.tag != '' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
@@ -320,7 +219,7 @@ jobs:
   test_web:
     name: Release web tests ${{ matrix.shard }}
     needs: [preflight]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.preflight.outputs.tag != '' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     strategy:
@@ -375,11 +274,11 @@ jobs:
           vp run --filter @t3tools/web build
           node apps/web/scripts/verify-built-boot.ts
 
-  # Server test files run one at a time, so more small runners beat fewer big ones.
+  # Each server test file runs in its own process, one per vCPU, as in ci.yml.
   test_server:
     name: Release server tests ${{ matrix.shard }}
     needs: [preflight]
-    if: ${{ !failure() && !cancelled() && needs.preflight.result == 'success' }}
+    if: ${{ !failure() && !cancelled() && needs.preflight.outputs.tag != '' }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     strategy:
@@ -396,10 +295,10 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
+      # No task cache token, unlike ci.yml: a release must run every test, and
+      # without it `test:cached` below has no earlier results to replay.
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
-        with:
-          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
       # No Electron setup here: `t3` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
@@ -428,24 +327,35 @@ jobs:
             node apps/server/node_modules/playwright-core/cli.js install-deps chromium
           fi
 
+      # Transformed modules keyed by content, not test results. ci.yml saves them on main.
+      - name: Restore Vitest module cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vitest-cache
+          key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ needs.preflight.outputs.ref }}
+          restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      # A ref older than test:cached runs its files one at a time.
       - name: Test
-        run: vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          if [[ -f scripts/test-cached.ts ]]; then
+            vp run test:cached -- --shard "$SHARD" --concurrency 4 apps/server
+          else
+            vp run --filter t3 test --shard "$SHARD"
+          fi
 
   relay_public_config:
     name: Resolve T3 Connect public config
-    # Consumes only the release commit, not preflight's resolved version, so it
-    # runs alongside preflight instead of after it. The condition mirrors preflight's.
-    needs: [resolve_commit]
-    if: |
-      needs.resolve_commit.result == 'success' &&
-      (github.event_name != 'schedule' || needs.resolve_commit.outputs.has_changes == 'true')
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    needs: [preflight]
+    if: needs.preflight.outputs.tag != ''
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     # Previews build any branch, but production admits only main and v* tags.
     # The empty name runs previews with no environment, so their Clerk and relay
-    # ids come from .env.example. Everything else matches nightly: the tracing
-    # read below needs only repository-level Cloudflare credentials.
-    environment:
+    # ids come from .env.example.
+    environment: &relay_environment
       name: ${{ inputs.channel != 'preview' && 'production' || '' }}
     outputs:
       clerk_publishable_key: ${{ steps.public_config.outputs.clerk_publishable_key }}
@@ -453,8 +363,6 @@ jobs:
       clerk_cli_oauth_client_id: ${{ steps.public_config.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ steps.public_config.outputs.relay_url }}
     env:
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       RELAY_DOMAIN: ${{ vars.RELAY_DOMAIN }}
       RELAY_API_ZONE_NAME: ${{ vars.RELAY_API_ZONE_NAME }}
       CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
@@ -462,50 +370,12 @@ jobs:
       CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.CLERK_CLI_OAUTH_CLIENT_ID }}
     steps:
       - name: Checkout
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ needs.resolve_commit.outputs.ref }}
-        run: *shallow_checkout
-
-      - name: Setup dependencies
-        uses: ./.github/actions/setup-ci-deps
+        if: inputs.channel == 'preview'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          install-args: --filter=t3code-relay...
-
-      # The client config the prod deploy published, read from Alchemy's state store
-      # without planning or applying. Its tokens ship in every client build, so the
-      # PublishClientConfig record holds no secret and is never sealed: reading it needs
-      # no AWS access, unlike the stack output. Select the backend explicitly to avoid
-      # loading the stack's provider credentials; suppress informational logs and strip
-      # the credential-refresh progress prefix before parsing JSON. The token is masked
-      # before it is written.
-      - name: Read production relay tracing config
-        shell: bash
-        working-directory: infra/relay
-        run: |
-          set -euo pipefail
-          output="$(npx alchemy state read T3CodeRelay/prod/PublishClientConfig --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
-          field() {
-            jq -er --arg key "$1" '.input[$key] | select(type == "string" and . != "")' <<<"$output" \
-              || { echo "Relay client config is missing $1" >&2; exit 1; }
-          }
-          url="$(field clientTracingUrl)"
-          dataset="$(field clientTracingDataset)"
-          token="$(field clientTracingToken)"
-          echo "::add-mask::$token"
-          {
-            echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_URL=$url"
-            echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=$dataset"
-            echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=$token"
-          } > "$RUNNER_TEMP/relay-client-tracing.env"
-
-      - name: Upload relay client tracing config
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: relay-client-tracing-config
-          path: ${{ runner.temp }}/relay-client-tracing.env
-          if-no-files-found: error
-          retention-days: 1
+          ref: ${{ needs.preflight.outputs.ref }}
+          sparse-checkout: /.env.example
+          sparse-checkout-cone-mode: false
 
       - id: public_config
         name: Resolve production relay public config
@@ -549,14 +419,92 @@ jobs:
           echo "clerk_cli_oauth_client_id=$CLERK_CLI_OAUTH_CLIENT_ID" >> "$GITHUB_OUTPUT"
           echo "relay_url=https://$relay_domain" >> "$GITHUB_OUTPUT"
 
+  # Reading this config takes an install, so it runs beside the builds instead of
+  # before them. build_bundle waits for the artifact, and the desktop jobs load it
+  # after the bundle.
+  relay_tracing_config:
+    name: Read relay tracing config
+    needs: [preflight]
+    if: needs.preflight.outputs.tag != ''
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 5
+    environment: *relay_environment
+    steps:
+      # With a nearly full sparse checkout, actions/checkout fetches file contents in
+      # a second round trip, about 8s slower than one shallow fetch.
+      # The repository is public, so Git needs no credentials.
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}
+        run: &shallow_checkout |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3code-relay...
+
+      # The Macs cannot read the record Linux jobs cache, because a cache entry
+      # matches only the path it was saved from. Without this artifact they
+      # verify a changed lockfile themselves.
+      - name: Upload dependency verification
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dependency-verification
+          path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
+
+      # The client config the prod deploy published, read from Alchemy's state store
+      # without planning or applying. Its tokens ship in every client build, so the
+      # PublishClientConfig record holds no secret and is never sealed: reading it needs
+      # no AWS access, unlike the stack output. Select the backend explicitly to avoid
+      # loading the stack's provider credentials; suppress informational logs and strip
+      # the credential-refresh progress prefix before parsing JSON. The token is masked
+      # before it is written.
+      - name: Read production relay tracing config
+        shell: bash
+        working-directory: infra/relay
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          output="$(npx alchemy state read T3CodeRelay/prod/PublishClientConfig --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
+          field() {
+            jq -er --arg key "$1" '.input[$key] | select(type == "string" and . != "")' <<<"$output" \
+              || { echo "Relay client config is missing $1" >&2; exit 1; }
+          }
+          url="$(field clientTracingUrl)"
+          dataset="$(field clientTracingDataset)"
+          token="$(field clientTracingToken)"
+          echo "::add-mask::$token"
+          {
+            echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_URL=$url"
+            echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=$dataset"
+            echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=$token"
+          } > "$RUNNER_TEMP/relay-client-tracing.env"
+
+      - name: Upload relay client tracing config
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relay-client-tracing-config
+          path: ${{ runner.temp }}/relay-client-tracing.env
+          if-no-files-found: error
+          retention-days: 1
+
   # The platform-independent JS (server bundle, web client, Electron main) is
   # built exactly once here and handed to every platform job as `js-bundle`.
   # The relay/Clerk values are baked into the bundle, so they belong to this
   # job rather than to the packaging jobs.
   build_bundle:
     name: Build JS bundle
-    # Same gating as relay_public_config: only the release commit is needed, so
-    # this runs alongside preflight. See the condition comment there.
     needs: [preflight, relay_public_config]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' }}
     runs-on: blacksmith-32vcpu-ubuntu-2404
@@ -575,26 +523,52 @@ jobs:
           CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}
         run: *shallow_checkout
 
-      # pnpm checks the lockfile and policy before reusing this result. A missing
-      # artifact leaves the cache empty, so installation runs the checks again.
-      - name: Download dependency verification
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release-dependency-verification
-          path: ${{ runner.temp }}/pnpm-metadata
-
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      # Polls instead of using `needs` so the setup above overlaps the read. The
+      # artifact is resolved by ID, because a re-run of every job leaves the
+      # previous attempt's artifact in this run under the same name.
+      - name: Wait for relay client tracing config
+        id: tracing
+        timeout-minutes: 15
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
-          pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
+          TRACING_JOB: Read relay tracing config
+        with:
+          script: |
+            const run = { ...context.repo, run_id: context.runId, per_page: 100 };
+            const attempt_number = Number(process.env.GITHUB_RUN_ATTEMPT);
+            let giveUpAt = Date.now() + 2 * 60_000;
+            while (Date.now() < giveUpAt) {
+              try {
+                const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { ...run, attempt_number });
+                const job = jobs.find(({ name }) => name === process.env.TRACING_JOB);
+                if (job?.conclusion && job.conclusion !== 'success') {
+                  return core.setFailed(`${job.name} ended (${job.conclusion}), so its config will not arrive.`);
+                }
+                if (job && !job.conclusion) giveUpAt = Date.now() + 2 * 60_000;
+                if (job) {
+                  const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...run, name: 'relay-client-tracing-config' });
+                  const config = data.artifacts
+                    .filter(({ created_at }) => created_at >= job.started_at)
+                    .sort((a, b) => b.id - a.id)[0];
+                  if (config) return core.setOutput('artifact_id', config.id);
+                }
+              } catch (error) {
+                core.warning(`Could not read this run's jobs or artifacts: ${error.message}`);
+              }
+              await new Promise((resolve) => setTimeout(resolve, 2_000));
+            }
+            core.setFailed('No relay-client-tracing-config artifact in this run.');
 
       - name: Download relay client tracing config
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: relay-client-tracing-config
+          artifact-ids: ${{ steps.tracing.outputs.artifact_id }}
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/relay-client-tracing
 
       - name: Load relay client tracing config
@@ -672,6 +646,29 @@ jobs:
         with:
           name: npm-launcher
           path: npm-packages/t3.tgz
+          if-no-files-found: error
+          retention-days: 30
+
+      # The release job runs this bundle, so publishing needs no install.
+      - name: Bundle the updater manifest merge
+        working-directory: scripts
+        run: |
+          node_modules/.bin/esbuild --bundle --platform=node --format=esm \
+            --define:import.meta.main=false --outfile="$RUNNER_TEMP/merge-manifests.mjs" <<'EOF'
+          import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+          import * as NodeServices from "@effect/platform-node/NodeServices";
+          import * as Effect from "effect/Effect";
+          import { mergeReleaseUpdateManifestFiles } from "./merge-release-update-manifests.ts";
+          NodeRuntime.runMain(
+            mergeReleaseUpdateManifestFiles(process.argv[2]).pipe(Effect.provide(NodeServices.layer)),
+          );
+          EOF
+
+      - name: Upload the updater manifest merge
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: merge-manifests
+          path: ${{ runner.temp }}/merge-manifests.mjs
           if-no-files-found: error
           retention-days: 30
 
@@ -921,7 +918,7 @@ jobs:
     needs: [preflight]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.release_channel != 'preview' && needs.preflight.outputs.previous_tag != '' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 8
+    timeout-minutes: 13
     continue-on-error: true
     permissions:
       # GitHub's generate-notes endpoint needs write access.
@@ -948,7 +945,7 @@ jobs:
 
       - name: Write release notes
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -998,30 +995,26 @@ jobs:
     permissions:
       contents: write
     steps:
+      # No ref: a stable release's commit can be older than this workflow, and these
+      # scripts belong to the workflow.
       - name: Checkout
-        shell: bash
-        env:
-          CHECKOUT_REF: ${{ needs.preflight.outputs.ref }}
-        run: *shallow_checkout
-
-      - name: Check nightly order
-        if: needs.preflight.outputs.release_channel == 'nightly'
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        env:
-          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          retries: 3
-          script: |
-            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
-            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/actions/setup-ci-deps/
+            /.github/scripts/
+            /package.json
+            /pnpm-workspace.yaml
+          sparse-checkout-cone-mode: false
 
-      - name: Setup dependencies
+      - name: Setup Node.js
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@t3tools/scripts...
+          install: "false"
 
-      # Overlaps the artifact downloads. The wait below ends it before any
-      # workspace script runs, so the Play key lives only in this process.
+      # Overlaps the artifact downloads. The wait below ends it before any code
+      # from the release commit runs, so the Play key lives only in this process.
       # `exec` lets the runner's stop signals reach node directly.
       - id: android_apk
         name: Download nightly Android APK
@@ -1037,6 +1030,17 @@ jobs:
           if [ -n "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" ]; then
             exec node .github/scripts/mirror-play-apk.cjs
           fi
+
+      - name: Check nightly order
+        if: needs.preflight.outputs.release_channel == 'nightly'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        with:
+          retries: 3
+          script: |
+            const { assertNightlyOrder } = require('./.github/scripts/check-nightly-release.cjs');
+            await assertNightlyOrder({ github, context, tag: process.env.RELEASE_TAG });
 
       - name: Download all desktop artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1098,32 +1102,40 @@ jobs:
             exit 1
           fi
 
+      - name: Download the updater manifest merge
+        if: needs.preflight.outputs.release_channel != 'preview'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: merge-manifests
+          path: ${{ runner.temp }}/merge-manifests
+
       # electron-updater reads one manifest per platform and channel and picks
       # the file entry whose name carries the running arch. Require every
       # platform's two build jobs to have produced matching metadata before
       # merging it, so a successful release can never strand one architecture.
       - name: Merge desktop updater manifests
         if: needs.preflight.outputs.release_channel != 'preview'
-        run: node scripts/merge-release-update-manifests.ts release-assets
+        run: node "$RUNNER_TEMP/merge-manifests/merge-manifests.mjs" release-assets
 
       # Updater manifests and blockmaps are what electron-updater consumes.
       # They are only listed for channels an updater is meant to follow.
+      # Publishing fails when a pattern matches nothing, so each platform and
+      # architecture gets its own.
       - id: release_files
         name: Resolve release asset list
         shell: bash
         run: |
           {
             echo 'files<<EOF'
-            echo 'release-assets/*.dmg'
-            echo 'release-assets/*.zip'
-            echo 'release-assets/*.AppImage'
-            echo 'release-assets/*.deb'
-            echo 'release-assets/*.exe'
+            printf 'release-assets/T3-Code-*%s\n' \
+              {arm64,x64}.{dmg,zip,exe} {arm64,x86_64}.AppImage {arm64,amd64}.deb
+            printf 'release-assets/t3-*%s\n' \
+              -{darwin-arm64,linux-arm64,linux-x64}.tar.gz -win32-{arm64,x64}.zip
             if [[ "${{ needs.preflight.outputs.release_channel }}" != "preview" ]]; then
-              echo 'release-assets/*.blockmap'
-              echo 'release-assets/*.yml'
+              printf 'release-assets/T3-Code-*%s.blockmap\n' {arm64,x64}.{dmg,zip,exe}
+              # The merge above requires the macOS and Windows manifests.
+              printf 'release-assets/*%s.yml\n' '' -linux -linux-arm64
             fi
-            echo 'release-assets/*.tar.gz'
             # A failed or timed-out fetch can leave partial bytes, so list the APK
             # only when this attempt's fetch succeeded and Play had one ready.
             if [[ "${{ steps.android_apk.outcome }}" == "success" ]]; then
@@ -1172,51 +1184,37 @@ jobs:
           Built from `${{ needs.preflight.outputs.ref }}`.
           EOF
 
+      # See .github/scripts/publish-release.cjs for what a re-run does.
       - name: Publish release
-        if: needs.preflight.outputs.previous_tag != ''
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          tag_name: ${{ needs.preflight.outputs.tag }}
-          target_commitish: ${{ needs.preflight.outputs.ref }}
-          name: ${{ needs.preflight.outputs.release_name }}
-          generate_release_notes: ${{ hashFiles('release-notes.md') == '' }}
-          body_path: ${{ hashFiles('release-notes.md') != '' && 'release-notes.md' || '' }}
-          previous_tag: ${{ needs.preflight.outputs.previous_tag }}
-          prerelease: ${{ needs.preflight.outputs.is_prerelease }}
-          draft: ${{ needs.preflight.outputs.is_prerelease }}
-          make_latest: ${{ needs.preflight.outputs.make_latest }}
-          files: ${{ steps.release_files.outputs.files }}
-          fail_on_unmatched_files: true
-          token: ${{ github.token }}
-
-      - name: Publish first release
-        if: needs.preflight.outputs.previous_tag == ''
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          tag_name: ${{ needs.preflight.outputs.tag }}
-          target_commitish: ${{ needs.preflight.outputs.ref }}
-          name: ${{ needs.preflight.outputs.release_name }}
-          generate_release_notes: ${{ needs.preflight.outputs.release_channel != 'preview' }}
-          body_path: ${{ needs.preflight.outputs.release_channel == 'preview' && 'release-notes.md' || '' }}
-          prerelease: ${{ needs.preflight.outputs.is_prerelease }}
-          draft: ${{ needs.preflight.outputs.is_prerelease }}
-          make_latest: ${{ needs.preflight.outputs.make_latest }}
-          files: ${{ steps.release_files.outputs.files }}
-          fail_on_unmatched_files: true
-          token: ${{ github.token }}
-
-      # The action keeps a stable release a draft until its assets finish uploading, but publishes a
-      # prerelease first. Desktop clients update connected servers from the CLI archives as soon as
-      # they see the release, so a prerelease also goes public only once every asset is attached.
-      # Previews stay drafts, because a draft has no git tag. releases.atom lists the 10 newest tags,
-      # a day's `preview` tags can sort above its `nightly` ones, and older updaters find nightlies only there.
-      - name: Publish prerelease
-        if: needs.preflight.outputs.is_prerelease == 'true' && needs.preflight.outputs.release_channel != 'preview'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          RELEASE_CHANNEL: ${{ needs.preflight.outputs.release_channel }}
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
-        run: gh release edit "$RELEASE_TAG" --draft=false
+          RELEASE_NAME: ${{ needs.preflight.outputs.release_name }}
+          RELEASE_REF: ${{ needs.preflight.outputs.ref }}
+          PREVIOUS_TAG: ${{ needs.preflight.outputs.previous_tag }}
+          IS_PRERELEASE: ${{ needs.preflight.outputs.is_prerelease }}
+          FILES: ${{ steps.release_files.outputs.files }}
+        with:
+          script: |
+            const { publishRelease } = require('./.github/scripts/publish-release.cjs');
+            await publishRelease({
+              github,
+              context,
+              core,
+              token: process.env.GH_TOKEN,
+              release: {
+                channel: process.env.RELEASE_CHANNEL,
+                tag: process.env.RELEASE_TAG,
+                target: process.env.RELEASE_REF,
+                name: process.env.RELEASE_NAME,
+                notesFile: 'release-notes.md',
+                previousTag: process.env.PREVIOUS_TAG,
+                isPrerelease: process.env.IS_PRERELEASE === 'true',
+                files: process.env.FILES.split('\n').filter(Boolean),
+              },
+            });
 
   # Repair the public pointer even on scheduled ticks that skip publication.
   # GitHub controls the order of releases.atom, which older installs still read.
@@ -1386,8 +1384,8 @@ jobs:
   # npm-before-client order in docs/operations/03_release.md holds for users.
   build_web:
     name: Build hosted web app
-    needs: [preflight, relay_public_config]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' && needs.preflight.outputs.release_channel != 'preview' }}
+    needs: [preflight, relay_public_config, relay_tracing_config]
+    if: ${{ !cancelled() && needs.relay_public_config.result == 'success' && needs.relay_tracing_config.result == 'success' && needs.preflight.outputs.release_channel != 'preview' }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 10
     outputs:

@@ -52,6 +52,11 @@ const PRESENTATION = {
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
 } as const;
 
+const COPILOT_SLASH_COMMANDS = [
+  { ...COMPACT_SLASH_COMMAND, input: { hint: "Optional instructions" } },
+  ...COPILOT_PROMPT_COMMANDS,
+];
+
 const PLAN_LABELS: Readonly<Record<string, string>> = {
   free: "Copilot Free",
   individual: "Copilot Pro",
@@ -104,7 +109,7 @@ const snapshot = (
       ),
       found.agents ?? [],
     ),
-    slashCommands: settings.enabled ? [COMPACT_SLASH_COMMAND, ...COPILOT_PROMPT_COMMANDS] : [],
+    slashCommands: settings.enabled ? COPILOT_SLASH_COMMANDS : [],
     skills: copilotSkills(found.skills ?? []),
     probe,
   });
@@ -134,12 +139,39 @@ const optional = <A>(operation: string, call: () => Promise<A>) =>
     Effect.orElseSucceed(() => undefined),
   );
 
+const signedInAuth = (
+  auth: Awaited<ReturnType<CopilotClientHandle["auth"]>>,
+): ServerProvider["auth"] => ({
+  status: "authenticated",
+  // The GitHub CLI's login and an instance's own token are not Copilot's to sign out of.
+  canLogout: auth.authType === "user",
+  // The account's name; clients hide this field until asked, as they do an address.
+  ...(auth.login?.trim() ? { email: auth.login.trim() } : {}),
+});
+
 const NO_ACCESS = "This GitHub account cannot use GitHub Copilot.";
 
 const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cwd: string) {
   const auth = yield* copilotCall("auth.status", () => client.auth());
+  const own = {
+    auth,
+    models: yield* copilotCall("models.own", () => client.ownModels()),
+    autoTiers: [],
+    quota: undefined,
+    account: undefined,
+  };
   if (!auth.isAuthenticated) {
-    return yield* new CopilotSdkError({ operation: "auth.status", reason: "not_signed_in" });
+    if (own.models.length === 0) {
+      return yield* new CopilotSdkError({ operation: "auth.status", reason: "not_signed_in" });
+    }
+    const [skills, agents] = yield* Effect.all(
+      [
+        optional("skills.discover", () => client.skills(cwd)),
+        optional("agents.discover", () => client.agents(cwd)),
+      ],
+      { concurrency: "unbounded" },
+    );
+    return { ...own, skills, agents };
   }
   const [models, autoTiers, quota, account, skills, agents] = yield* Effect.all(
     [
@@ -156,7 +188,9 @@ const readAccount = Effect.fnUntraced(function* (client: CopilotClientHandle, cw
   const listed = Result.all({ models, autoTiers });
   if (Result.isFailure(listed) || listed.success.models.length === 0) {
     if (account?.chatEnabled === false) {
+      if (own.models.length > 0) return { ...own, skills, agents };
       return {
+        auth,
         noAccess: account.canSignUp
           ? `${NO_ACCESS} Sign up at https://github.com/features/copilot, then refresh.`
           : `${NO_ACCESS} Check your plan, or ask your company for access.`,
@@ -237,7 +271,7 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
   const found = result.success.value;
   if (found.broken !== undefined) return failed(found.broken);
   if (found.noAccess !== undefined) {
-    return failed(found.noAccess, { auth: { status: "authenticated" } });
+    return failed(found.noAccess, { auth: signedInAuth(found.auth) });
   }
   const { auth, models, autoTiers, quota, account, skills, agents } = found;
   const plan = account?.plan;
@@ -248,15 +282,14 @@ export const checkCopilotProvider = Effect.fn("checkCopilotProvider")(function* 
     installed: true,
     version,
     status: models.length > 0 ? "ready" : "warning",
-    auth: {
-      status: "authenticated",
-      // The GitHub CLI's login and an instance's own token are not Copilot's to sign out of.
-      canLogout: auth.authType === "user",
-      ...(label === undefined ? {} : { label }),
-      // The account's name; clients hide this field until asked, as they do an address.
-      ...(auth.login?.trim() ? { email: auth.login.trim() } : {}),
-    },
-    ...(models.length > 0 ? {} : { message: "GitHub Copilot returned no models." }),
+    auth: auth.isAuthenticated
+      ? { ...signedInAuth(auth), ...(label === undefined ? {} : { label }) }
+      : { status: "unknown" },
+    ...(models.length > 0
+      ? auth.isAuthenticated
+        ? {}
+        : { message: "Using your own models. Sign in to use GitHub's models too." }
+      : { message: "GitHub Copilot returned no models." }),
     ...(usageLimits === undefined ? {} : { usageLimits }),
   };
   return {

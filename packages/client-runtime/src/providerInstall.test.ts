@@ -85,6 +85,11 @@ it("offers each action for a downloaded program in one place on the provider's p
     canRemove: true,
   });
   expect(program(antigravity, behind, true)).toMatchObject({ action: null, canRemove: true });
+  // That it is installed goes without saying: the page has its version.
+  expect(program(antigravity, { ...behind, installedVersion: "1.5.22" })).toMatchObject({
+    status: null,
+    action: "Reinstall Antigravity",
+  });
   // Signing in offers the install. What a broken download left behind can still be removed.
   const missing = { ...antigravity, installed: false, status: "error" } as ServerProvider;
   const broken = { ...behind, phase: "failed", installedVersion: null } as ProviderInstallState;
