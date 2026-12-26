@@ -27,6 +27,7 @@ function makeTestWindow(
   } = {},
 ) {
   const listeners = new Map<string, Set<() => void>>();
+  const rendererListeners = new Map<string, Set<(event: unknown) => void>>();
   const sentMessages: SentMessage[] = [];
   let destroyed = false;
   let minimized = true;
@@ -62,6 +63,11 @@ function makeTestWindow(
       listeners.get(eventName)?.delete(listener);
     },
     webContents: {
+      on: (eventName: string, listener: (event: unknown) => void) => {
+        const eventListeners = rendererListeners.get(eventName) ?? new Set();
+        eventListeners.add(listener);
+        rendererListeners.set(eventName, eventListeners);
+      },
       send: (channel: string, ...args: readonly unknown[]) => {
         const message = { channel, args };
         sentMessages.push(message);
@@ -78,6 +84,13 @@ function makeTestWindow(
     isRestored: () => restored,
     isFocused: () => focused,
     closedListenerCount: () => listeners.get("closed")?.size ?? 0,
+    rendererListenerCount: () =>
+      [...rendererListeners.values()].reduce((count, set) => count + set.size, 0),
+    emitRenderer: (eventName: string) => {
+      for (const listener of rendererListeners.get(eventName) ?? []) {
+        listener({});
+      }
+    },
     close: () => {
       destroyed = true;
       const closedListeners = [...(listeners.get("closed") ?? [])];
@@ -189,6 +202,39 @@ describe("DesktopSshPasswordPrompts", () => {
             .map((message) => message.args),
           [[request.requestId]],
         );
+      }).pipe(Effect.provide(layer(testWindow.window)));
+    },
+  );
+
+  it.effect.each(["did-navigate", "render-process-gone"] as const)(
+    "cancels every prompt a page was showing on %s",
+    (pageReplaced) => {
+      const testWindow = makeTestWindow();
+
+      return Effect.gen(function* () {
+        const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
+        const fibers = yield* Effect.forEach(["devbox", "buildbox"], (destination) =>
+          prompts
+            .request({ destination, username: "julius", prompt: "Password:", attempt: 1 })
+            .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true })),
+        );
+
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        assert.equal(testWindow.sentMessages.length, 2);
+        testWindow.emitRenderer("did-start-navigation");
+        yield* Effect.yieldNow;
+        assert.isTrue(fibers.every((fiber) => fiber.pollUnsafe() === undefined));
+
+        testWindow.emitRenderer(pageReplaced);
+        const errors = yield* Fiber.joinAll(fibers);
+
+        assert.deepEqual(
+          errors.map((error) => error._tag),
+          ["DesktopSshPromptWindowClosedError", "DesktopSshPromptWindowClosedError"],
+        );
+        // Prompts share one listener per event, so many prompts cannot exceed Node's listener cap.
+        assert.equal(testWindow.rendererListenerCount(), 2);
       }).pipe(Effect.provide(layer(testWindow.window)));
     },
   );

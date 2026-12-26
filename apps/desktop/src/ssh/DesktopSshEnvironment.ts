@@ -160,7 +160,7 @@ function toSshPasswordPromptError(
       message = `SSH authentication cancelled for ${cause.destination}.`;
       break;
     case "DesktopSshPromptWindowClosedError":
-      message = "SSH authentication was cancelled because the app window closed.";
+      message = "SSH authentication was cancelled because the app window closed or reloaded.";
       break;
     case "DesktopSshPromptServiceStoppedError":
       message = "SSH password prompt service stopped.";
