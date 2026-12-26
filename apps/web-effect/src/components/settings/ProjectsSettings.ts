@@ -4,7 +4,7 @@ import * as Query from "effect/ui/Query";
 import * as Router from "effect/ui/Router";
 import * as Subscription from "effect/ui/Subscription";
 import * as Html from "effect/ui/html/Html";
-import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
+import { planProjectRemoval, projectDraftMoves } from "@t3tools/client-runtime/state/projects";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
@@ -12,6 +12,7 @@ import { ScopedProjectRef } from "@t3tools/contracts/environment";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -235,8 +236,8 @@ const lineageOf = (thread: RemovalShell["threads"][number]) => ({
 class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/RemoveProjects", {
   args: {
     projects: Schema.Array(SettingsDataApi.DataProjectRemoval),
-    /** A checkout the project keeps, which the removed ones' drafts move to. */
-    kept: Schema.NullOr(ScopedProjectRef),
+    /** Every checkout of the project, the removed ones included: where their drafts can move. */
+    checkouts: Schema.Array(ScopedProjectRef),
     leftScope: Schema.NullOr(Schema.String),
   },
   success: ProjectsSettingsMessage,
@@ -244,27 +245,41 @@ class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/Rem
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
-      return ({ projects, kept, leftScope }) =>
-        Effect.forEach(
-          projects,
-          (project) =>
-            api
-              .deleteProject(project)
-              .pipe(
-                Effect.andThen(
-                  kept === null ? Effect.void : moveProjectDraftSessions(project, kept),
-                ),
+      const checkoutOf = (ref: ScopedProjectRef) => ({
+        environmentId: ref.environmentId,
+        id: ref.projectId,
+      });
+      return ({ projects, checkouts, leftScope }) =>
+        Effect.gen(function* () {
+          const removed: Array<ScopedProjectRef> = [];
+          const deleted = yield* Effect.forEach(
+            projects,
+            (project) =>
+              Effect.tap(api.deleteProject(project), () =>
+                Effect.sync(() => removed.push(project)),
               ),
-          { discard: true },
-        ).pipe(
-          Effect.match({
+            { discard: true },
+          ).pipe(Effect.result);
+          // Only once every delete settles: a draft moved to a checkout removed next would go too.
+          yield* Effect.forEach(
+            projectDraftMoves(checkouts.map(checkoutOf), removed.map(checkoutOf)),
+            ({ from, to }) =>
+              to === undefined
+                ? Effect.void
+                : moveProjectDraftSessions(
+                    { environmentId: from.environmentId, projectId: from.id },
+                    { environmentId: to.environmentId, projectId: to.id },
+                  ),
+            { discard: true },
+          );
+          return Result.match(deleted, {
             onSuccess: () => ProjectsSettingsMessage.SucceededRemoveMembers({ leftScope }),
             onFailure: (error) =>
               ProjectsSettingsMessage.FailedProjectChange({
                 message: SettingsDataApi.dataErrorText(error),
               }),
-          }),
-        );
+          });
+        });
     }),
   );
 }
@@ -549,7 +564,6 @@ export const ProjectsSettings = Html.component({
         const group = removalGroup($.model, $.props, groupKey);
         if (group === null) return $.evolve({ busy: false });
         const members = group.members.filter((member) => memberIds.includes(member.id));
-        const keptMember = group.members.find((member) => !memberIds.includes(member.id));
         const m = messagesFor($.reads.i18n.locale);
         const { confirmationMessage, isWholeGroup, confirmedThreads } = planProjectRemoval(
           {
@@ -592,10 +606,10 @@ export const ProjectsSettings = Html.component({
             projectId: member.id,
             ...confirmedThreads(member),
           })),
-          kept:
-            keptMember === undefined
-              ? null
-              : { environmentId: keptMember.environmentId, projectId: keptMember.id },
+          checkouts: group.members.map((member) => ({
+            environmentId: member.environmentId,
+            projectId: member.id,
+          })),
           leftScope: isWholeGroup ? ($.props.projectScope ?? null) : null,
         };
         return $.evolve({ confirming: ConfirmDialog.opened(question, removal) });

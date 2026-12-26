@@ -67,7 +67,9 @@ export const Root = <Msg, RV = never, RF = never>(
     }
   };
   const submenuKey = `${options.key ?? ""}:${parentItem}`;
+  // Hosts without a DOM (stories, SSR) have no pointer trip to hold for.
   const traveling = () =>
+    typeof document !== "undefined" &&
     document.querySelector(
       `${attrSelector("data-hover-intent-submenu", submenuKey)}[data-hover-intent-traveling]`,
     ) !== null;

@@ -1,5 +1,5 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -9,9 +9,11 @@ import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { AppNoDeps } from "../src/components/App.ts";
-import { AppRoute } from "../src/routes.ts";
+import { AppRoute, DraftId } from "../src/routes.ts";
+import { draftSessionStore, type DraftSession } from "../src/components/newThread/draftSession.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { project, thread } from "../testkit/FakeServer.ts";
 import { scopeProjectKey } from "../src/components/settings/CoreScopeSentence.ts";
@@ -190,6 +192,68 @@ it.effect("a project is removed from the settings project list, once confirmed (
     yield* play.expect(remove).toBeAbsent();
     assert.isEmpty((yield* PlayServers).primary.shell.current().projects);
   }).pipe(Effect.provide(settingsApp("/settings/projects"))),
+);
+
+const widgets = {
+  canonicalKey: "github.com/acme/widgets",
+  locator: {
+    source: "git-remote" as const,
+    remoteName: "origin",
+    remoteUrl: "https://github.com/acme/widgets.git",
+  },
+  displayName: "acme/widgets",
+};
+
+const draftOn = (projectId: string): DraftSession => ({
+  environmentId: EnvironmentId.make(PRIMARY_ENVIRONMENT_ID),
+  projectId: ProjectId.make(projectId),
+  scratch: false,
+  pickedModel: null,
+  extraModels: [],
+  interactionMode: "default",
+  runtimeMode: null,
+  envMode: "local",
+  selectedBranch: null,
+  startFromOrigin: false,
+  worktreePath: null,
+  worktreeRepositories: null,
+  environmentSelection: "auto",
+  loadBalancedEnvironmentId: null,
+});
+
+it.effect(
+  "removing a project that stops partway keeps a removed checkout's draft on the checkout left, as apps/web (#65295)",
+  () =>
+    Effect.gen(function* () {
+      const draft = draftSessionStore(DraftId.make("draft-1"));
+      draft.write(draftOn("proj-1"));
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      (yield* PlayServers).primary.projects.refuseDeletes("proj-2");
+      yield* play.click(HtmlLocator.role("button", { name: "Remove codething-mvp" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
+      yield* play.expect(Locator.text("shutting down", { exact: false })).toExist();
+      assert.deepStrictEqual(
+        (yield* PlayServers).primary.shell.current().projects.map((row) => row.id),
+        [ProjectId.make("proj-2")],
+      );
+      assert.strictEqual(Option.getOrThrow(draft.read()).projectId, "proj-2");
+    }).pipe(
+      Effect.provide(
+        settingsApp("/settings/projects", {
+          capabilities: { ...DEFAULT_CAPABILITIES, repositoryIdentity: true },
+          shell: {
+            projects: [
+              project({ id: "proj-1", repositoryIdentity: widgets }),
+              project({
+                id: "proj-2",
+                workspaceRoot: "/workspace/widgets-2",
+                repositoryIdentity: widgets,
+              }),
+            ],
+          },
+        }),
+      ),
+    ),
 );
 
 it.effect("a project's worktree reset clears its override instead of pinning the default", () =>

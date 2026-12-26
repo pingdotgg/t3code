@@ -8,6 +8,7 @@ import { scriptRunCommands } from "../thread/lastInvokedScripts.ts";
 import { AppMessage } from "./appSchema.ts";
 import type { AppState } from "./appShells.ts";
 import { activeThreadOf, type PanelStores, rightPanelOpen, terminalOpenOf } from "./appState.ts";
+import { currentFocusContext } from "./workspaceFocus.ts";
 
 /**
  * The page's shortcut table: the commands App handles, by the page it shows. The sidebar's
@@ -68,11 +69,12 @@ export function shortcutOf(
   stores: PanelStores,
 ): AppMessage | undefined {
   if (press.composing) return undefined;
+  const focus = currentFocusContext(model.focus);
   const options = {
     keybindings,
     context: {
-      terminalFocus: model.focus.terminalFocus,
-      previewFocus: model.focus.previewFocus,
+      terminalFocus: focus.terminalFocus,
+      previewFocus: focus.previewFocus,
       terminalOpen: terminalOpenOf(model, stores),
       usagePageOpen: model.route._tag === "Usage",
       // The Pull requests and Issues pages publish their own panel's.
@@ -85,7 +87,7 @@ export function shortcutOf(
     },
   };
   // Capture, as apps/web: the terminal stops its keys from bubbling, and F6 must still leave it.
-  if (phase === "capture" && !model.focus.keybindingCapture) {
+  if (phase === "capture" && !focus.keybindingCapture) {
     const focus = resolveHandledCommand(press, WORKSPACE_FOCUS, options);
     if (focus !== null) {
       return AppMessage.PressedWorkspaceFocusKey({
@@ -101,7 +103,7 @@ export function shortcutOf(
   if (phase === "bubble" && model.route._tag === "PullRequests" && press.key === "Escape") {
     return AppMessage.PressedEscapeOnPullRequests();
   }
-  if (phase === "capture" && model.focus.keybindingCapture) return undefined;
+  if (phase === "capture" && focus.keybindingCapture) return undefined;
   const handled = handledOn(model);
   // apps/web's chat route also runs the open project's script shortcuts.
   const scripts = activeThreadOf(model) === null ? null : scriptRunCommands(keybindings);

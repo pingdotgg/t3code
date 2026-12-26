@@ -107,9 +107,12 @@ const TestLayer = makeBrowserApp();
 it.live("draws a large Markdown file in pieces, and finds a word in a piece not drawn", () =>
   Effect.gen(function* () {
     const { paragraph, container } = yield* mountPreview(text);
-    // Only the pieces in or near view are drawn: a few hundred of the file's paragraphs.
+    // Only the pieces in or near view are drawn: a few hundred of the file's paragraphs. Pieces
+    // render in time slices, so on a busy machine the first frames can draw more until they fill.
     const paragraphs = () => container.querySelectorAll("p").length;
-    expect(paragraphs()).toBeLessThan(PARAGRAPHS / 5);
+    yield* Effect.promise(() =>
+      expectElement.poll(paragraphs, { timeout: 20_000 }).toBeLessThan(PARAGRAPHS / 5),
+    );
 
     // Focus in the text, where a click on it leaves it.
     paragraph(0)?.closest<HTMLElement>("[data-virtual-list-viewport]")?.focus();
@@ -279,7 +282,8 @@ it.live(
         [...container.querySelectorAll("li")].find((item) =>
           item.textContent?.includes("Details live here."),
         );
-      expect(note()).toBeUndefined();
+      // Not drawn once the list settles on the pieces in view (see the test above).
+      yield* Effect.promise(() => expectElement.poll(note, { timeout: 20_000 }).toBeUndefined());
       // The reference's link is an inline box with no height, which the pointer can't press.
       container.querySelector<HTMLElement>("a[data-footnote-ref]")?.click();
       yield* Effect.promise(() =>

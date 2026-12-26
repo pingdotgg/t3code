@@ -40,6 +40,7 @@ export interface ProjectsOptions {
 
 export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsOptions = {}) => {
   let deletesHeld: Deferred.Deferred<void> | null = null;
+  const deletesRefused = new Set<string>();
   const mutations = answer(ctx.host, WS_METHODS.projectsMutate, (mutation) => {
     if (mutation.type === "project.create") {
       const created = project({
@@ -76,6 +77,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
         const threads = [...shell.current().threads, ...shell.current().archivedThreads]
           .filter((thread) => thread.projectId === row.id)
           .map((thread) => thread.id);
+        if (deletesRefused.has(row.id)) return refuse("The server is shutting down.");
         const expected = new Set(mutation.expectedThreadIds ?? threads);
         if (threads.some((id) => !expected.has(id))) {
           return refuse("The project gained threads since the delete was confirmed.");
@@ -150,6 +152,8 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
     agentSessionScans,
     agentSessionImports,
     scratchEnsures,
+    /** Deletes of this project fail, as a server that goes away mid-removal. */
+    refuseDeletes: (projectId: string) => void deletesRefused.add(projectId),
     /** Later deletes are taken at once but done only when the returned effect runs. */
     holdDeletes: () => {
       const gate = Deferred.makeUnsafe<void>();

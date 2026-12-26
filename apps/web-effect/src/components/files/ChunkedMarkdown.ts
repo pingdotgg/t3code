@@ -251,12 +251,14 @@ const MountChunkedScroller = Mount.makeStream(
           if (frame === 0) frame = requestAnimationFrame(settle);
         };
 
-        // The reader scrolling first keeps the place they scrolled to.
-        const dropRestore = () => {
+        // The reader scrolling first keeps the place they scrolled to, over a saved place or a
+        // link's target still waiting for its piece.
+        const dropHolds = () => {
           restore = null;
+          fragment = null;
         };
         const onKeyDown = (event: KeyboardEvent) => {
-          dropRestore();
+          dropHolds();
           selectAllWithin(node, event);
         };
         const onCopy = (event: ClipboardEvent) => {
@@ -289,8 +291,8 @@ const MountChunkedScroller = Mount.makeStream(
             node.addEventListener("copy", onCopy);
             node.addEventListener("click", onClick, { capture: true });
             node.addEventListener("scroll", schedule, { passive: true });
-            node.addEventListener("wheel", dropRestore, { passive: true });
-            node.addEventListener("pointerdown", dropRestore, { passive: true });
+            node.addEventListener("wheel", dropHolds, { passive: true });
+            node.addEventListener("pointerdown", dropHolds, { passive: true });
             observer.observe(node, { childList: true, subtree: true });
             schedule();
           }),
@@ -302,8 +304,8 @@ const MountChunkedScroller = Mount.makeStream(
               node.removeEventListener("copy", onCopy);
               node.removeEventListener("click", onClick, { capture: true });
               node.removeEventListener("scroll", schedule);
-              node.removeEventListener("wheel", dropRestore);
-              node.removeEventListener("pointerdown", dropRestore);
+              node.removeEventListener("wheel", dropHolds);
+              node.removeEventListener("pointerdown", dropHolds);
             }),
         );
         yield* Stream.runForEach(changes, (next) =>
