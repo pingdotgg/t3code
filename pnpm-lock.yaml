@@ -3160,6 +3160,9 @@ importers:
       jszip:
         specifier: 3.10.1
         version: 3.10.1
+      tailwindcss:
+        specifier: 4.3.3
+        version: 4.3.3
       typescript-legacy:
         specifier: npm:typescript@~6.0.3
         version: typescript@6.0.3
