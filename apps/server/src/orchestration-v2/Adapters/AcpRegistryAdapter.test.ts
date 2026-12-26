@@ -1075,6 +1075,7 @@ describe("AcpRegistryAdapter", () => {
       const endpoint = "http://127.0.0.1:43123/mcp";
       const inspectTransport = Effect.fn("inspectTransport")(function* (
         settings: Record<string, unknown>,
+        environment: NodeJS.ProcessEnv = {},
       ) {
         const instanceId = ProviderInstanceId.make("acp-registry-mcp-transport");
         const threadId = ThreadId.make("thread-acp-registry-mcp-transport");
@@ -1090,6 +1091,7 @@ describe("AcpRegistryAdapter", () => {
         let loadActivation: FakeAcpRuntimeAttachment | undefined;
         const reg = yield* openRegistryHarness({
           settings,
+          environment,
           instanceId,
           threadId,
           runtimeMode: "full-access",
@@ -1164,8 +1166,15 @@ describe("AcpRegistryAdapter", () => {
         "Bearer opened-token",
       );
 
-      const gemini = yield* inspectTransport({ agentId: "gemini" });
-      assert.deepEqual(gemini.initial.httpMcpServers, []);
+      const gemini = yield* inspectTransport(
+        { agentId: "gemini" },
+        { HTTPS_PROXY: "http://proxy.example:8080", NO_PROXY: "corp.example" },
+      );
+      assert.equal(gemini.initial.processEnvironment?.NO_PROXY, "corp.example,127.0.0.1");
+      assert.deepEqual(
+        gemini.initial.httpMcpServers,
+        http("Bearer opened-token", "deferred-proxy"),
+      );
       assert.deepEqual(gemini.initial.mcpServers, stdio("Bearer opened-token", true));
 
       const agy = yield* inspectTransport({
@@ -1174,14 +1183,6 @@ describe("AcpRegistryAdapter", () => {
         commandArgs: ["acp"],
       });
       assert.deepEqual(agy.initial.mcpServers, stdio("Bearer opened-token", true));
-
-      const cmdc = yield* inspectTransport({
-        source: "local",
-        commandPath: "C:\\tools\\cmdc.exe",
-        commandArgs: ["acp"],
-      });
-      assert.deepEqual(cmdc.initial.httpMcpServers, http("Bearer opened-token", "deferred-proxy"));
-      assert.deepEqual(cmdc.initial.mcpServers, stdio("Bearer opened-token", true));
     }).pipe(Effect.provide(layerTest)),
   );
 

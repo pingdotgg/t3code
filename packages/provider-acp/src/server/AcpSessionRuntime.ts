@@ -985,9 +985,16 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     const mcpCapabilities = initializeResult.agentCapabilities?.mcpCapabilities;
     const acpServers = activationOptions?.acpMcpServers ?? options.acpMcpServers ?? [];
     const httpServers = activationOptions?.httpMcpServers ?? options.httpMcpServers ?? [];
+    // Every stdio bridge is a whole T3 runtime, so an agent that takes HTTP gets none.
     const selected =
       mcpCapabilities?.acp === true && acpServers.length > 0
-        ? acpServers
+        ? mcpCapabilities.http === true
+          ? acpServers.map((server) =>
+              "type" in server && server.type === "acp"
+                ? server
+                : (httpServers.find((candidate) => candidate.name === server.name) ?? server),
+            )
+          : acpServers
         : mcpCapabilities?.http === true && httpServers.length > 0
           ? httpServers
           : (activationOptions?.mcpServers ?? options.mcpServers ?? []);

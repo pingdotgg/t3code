@@ -415,7 +415,14 @@ describe("AcpSessionRuntime", () => {
     expect(AcpSessionRuntime.selectAcpAgentAuthMethod(methods, "missing")).toBeUndefined();
   });
 
-  it.effect("prefers MCP-over-ACP only when the agent advertises that transport", () => {
+  it.effect.each([
+    { transports: "MCP-over-ACP", env: {}, notes: { command: "/usr/bin/node" } },
+    {
+      transports: "MCP-over-ACP and HTTP",
+      env: { T3_ACP_MCP_HTTP: "1" },
+      notes: { type: "http", url: "http://127.0.0.1:1/mcp/up/notes" },
+    },
+  ])("gives an agent that advertises $transports no avoidable stdio bridge", ({ env, notes }) => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
     return Effect.gen(function* () {
       const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
@@ -425,7 +432,10 @@ describe("AcpSessionRuntime", () => {
         (event) => event.method === "session/new" && event.status === "started",
       );
       expect(created?.payload).toMatchObject({
-        mcpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }],
+        mcpServers: [
+          { type: "acp", name: "t3-code", serverId: "t3-code" },
+          { name: "notes", ...notes },
+        ],
       });
       // This agent does not advertise additional directories, so the thread's other folders stay out.
       expect(created?.payload).not.toHaveProperty("additionalDirectories");
@@ -435,13 +445,20 @@ describe("AcpSessionRuntime", () => {
           spawn: {
             command: mockAgentCommand,
             args: mockAgentArgs,
-            env: { T3_ACP_MCP_ACP: "1" },
+            env: { T3_ACP_MCP_ACP: "1", ...env },
           },
           cwd: process.cwd(),
           clientInfo: { name: "t3-test", version: "0.0.0" },
           authMethodId: "test",
           mcpServers: [{ type: "stdio", name: "t3-code", command: "/usr/bin/node", args: [] }],
-          acpMcpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }],
+          acpMcpServers: [
+            { type: "acp", name: "t3-code", serverId: "t3-code" },
+            { name: "notes", command: "/usr/bin/node", args: [], env: [] },
+          ],
+          httpMcpServers: [
+            { type: "http", name: "t3-code", url: "http://127.0.0.1:1/mcp", headers: [] },
+            { type: "http", name: "notes", url: "http://127.0.0.1:1/mcp/up/notes", headers: [] },
+          ],
           extraRoots: ["/tmp/t3-tracked"],
           requestLogger: (event) =>
             Effect.sync(() => {
