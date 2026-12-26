@@ -10440,7 +10440,7 @@
   "2445d23d94ec5409": "Commit messages, pull requests, and branch names",
   "59380ed34b3c571f": "Voice transcript cleanup",
   "c2f235a6c0a96d6d": "Text generators on",
-  "f98d58cf02a357b2": "Model APIs that write titles, commit messages and other short text.",
+  "95705cc78fe149da": "Model APIs that write titles, commit messages and other short text. Every project shares them.",
   "9f06f839d33cb550": ["More actions for ", ["name"]],
   "3d7bbc303ccd2dd1": "More actions",
   "ee3867e0e204032a": ["Replace ", ["credential"]],

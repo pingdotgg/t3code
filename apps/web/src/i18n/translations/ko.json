@@ -10214,7 +10214,7 @@
   "2445d23d94ec5409": "커밋 메시지, 풀 리퀘스트, 브랜치 이름",
   "59380ed34b3c571f": "음성 받아쓰기 정리",
   "c2f235a6c0a96d6d": "Text generators on",
-  "f98d58cf02a357b2": "Model APIs that write titles, commit messages and other short text.",
+  "95705cc78fe149da": "Model APIs that write titles, commit messages and other short text. Every project shares them.",
   "9f06f839d33cb550": [["name"], "에 대한 추가 작업"],
   "3d7bbc303ccd2dd1": "추가 작업",
   "ee3867e0e204032a": ["Replace ", ["credential"]],

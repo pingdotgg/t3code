@@ -114,7 +114,7 @@ export function MachineTextGenerators() {
       machine={
         machines.length > 1 ? (
           <Select value={shown.environmentId} onValueChange={setPicked}>
-            <SelectTrigger size="sm" className="w-52" aria-label={gt`Text generators on`}>
+            <SelectTrigger size="sm" className="w-60" aria-label={gt`Text generators on`}>
               <SelectValue>{label}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -169,7 +169,7 @@ function TextGeneratorsSettings({
     <>
       <SettingsSection
         {...setting("text-generators")}
-        description={gt`Model APIs that write titles, commit messages and other short text.`}
+        description={gt`Model APIs that write titles, commit messages and other short text. Every project shares them.`}
         headerAction={
           <div className="flex items-center gap-2">
             {machine}
