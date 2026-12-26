@@ -626,8 +626,14 @@ export function createVcsActionManager<R, E>(
         );
       }
       const stateAtom = vcsActionStateAtom(key);
-      // A refresh can start while an action runs, and must not take or clear that action's state.
-      if (input.operation === "refresh_status" && registry.get(stateAtom).isRunning) {
+      const running = registry.get(stateAtom);
+      // A refresh must not take or clear another action's state. A newer refresh does take over
+      // from an older one, so the state stays busy until the last refresh ends.
+      if (
+        input.operation === "refresh_status" &&
+        running.isRunning &&
+        running.operation !== "refresh_status"
+      ) {
         return action();
       }
       const next = beginVcsActionState(input);
