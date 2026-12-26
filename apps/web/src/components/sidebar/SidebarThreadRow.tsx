@@ -136,6 +136,7 @@ import {
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
 import {
+  isIndefiniteSnooze,
   pickSnoozePreset,
   resolveSnoozePresets,
   snoozeWakeLabel,
@@ -215,7 +216,13 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
 export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
   const nowMinute = useNowMinute();
   const m = useMessages();
-  return snoozeWakeLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` }, m);
+  const label = snoozeWakeLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` }, m);
+  // The infinity glyph renders much shorter than digits at the same size, so enlarge it to match.
+  return isIndefiniteSnooze(props.snoozedUntil) ? (
+    <span className="text-xl leading-none">{label}</span>
+  ) : (
+    label
+  );
 }
 
 export function JumpHintBadge(props: { label: string }) {
