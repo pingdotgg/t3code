@@ -2,6 +2,7 @@ import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { requireSettingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { SourceControlProviderInfo } from "@t3tools/contracts/sourceControl";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { API_PROBE_TIMEOUT } from "@t3tools/source-control-core/server/discovery";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
@@ -16,6 +17,7 @@ import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -230,8 +232,19 @@ function problemError(input: {
   return make("failed", written || `Bitbucket returned HTTP ${status}.`);
 }
 
+const timedOut = (operation: string, cause: unknown) =>
+  Effect.fail(
+    new BitbucketDataCenterError({
+      operation,
+      reason: "failed",
+      detail: "Bitbucket did not answer in time.",
+      cause,
+    }),
+  );
+
 /** @public */
 export const make = Effect.gen(function* () {
+  const scope = yield* Effect.scope;
   const host = yield* SourceControlHost.SourceControlHost;
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
@@ -406,17 +419,7 @@ export const make = Effect.gen(function* () {
         effect.pipe(
           Effect.scoped,
           Effect.timeout(TIMEOUT),
-          Effect.catchTags({
-            TimeoutError: (cause) =>
-              Effect.fail(
-                new BitbucketDataCenterError({
-                  operation: input.operation,
-                  reason: "failed",
-                  detail: "Bitbucket did not answer in time.",
-                  cause,
-                }),
-              ),
-          }),
+          Effect.catchTags({ TimeoutError: (cause) => timedOut(input.operation, cause) }),
         ),
       ),
   );
@@ -520,13 +523,22 @@ export const make = Effect.gen(function* () {
     const onWebHost = remote.hostname === base.hostname.toLowerCase();
     // Without a port in the remote, `~/.ssh/config` may set it.
     if (onWebHost && remote.port === null) return repository;
-    const readEndpoint = requireServer("readSshEndpoint").pipe(
-      Effect.flatMap((server) => Cache.get(sshEndpoints, server)),
-    );
+    const readEndpoint = Effect.gen(function* () {
+      const server = yield* requireServer("readSshEndpoint");
+      const read = Cache.get(sshEndpoints, server);
+      if (onWebHost || (yield* Cache.has(sshEndpoints, server))) return yield* read;
+      // Keep one cold request alive so a slow answer can identify the host on the next lookup.
+      const pending = yield* Effect.forkIn(read, scope, { startImmediately: true });
+      return yield* Fiber.join(pending);
+    });
     // The web host is the configured server's own, so an unreadable port does not disown it.
     const endpoint = yield* onWebHost
       ? readEndpoint.pipe(Effect.orElseSucceed(() => null))
-      : readEndpoint;
+      : // Probing an unrelated host must not hold up discovery past its normal budget.
+        readEndpoint.pipe(
+          Effect.timeout(API_PROBE_TIMEOUT),
+          Effect.catchTags({ TimeoutError: (cause) => timedOut("readSshEndpoint", cause) }),
+        );
     if (endpoint === null) return onWebHost ? repository : null;
     return (onWebHost || endpoint.hostname === remote.hostname) &&
       (remote.port === null || remote.port === (endpoint.port ?? "22"))
