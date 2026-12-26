@@ -16,7 +16,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
-import { selectRetryableWorkspacePreparationRunIds } from "./threadSelections";
+import { selectWorkspacePreparationRecoveries } from "./threadSelections";
 import {
   holdWorktreeSetupSnapshot,
   resolveVisibleWorktreeSetup,
@@ -74,7 +74,7 @@ export function useWorktreeSetup(input: {
   const runPreparing = activityRun?.status === "preparing";
   const retryableRunIdsKey = useThreadStructureValue(
     threadDetailRef,
-    selectRetryableWorkspacePreparationRunIds,
+    selectWorkspacePreparationRecoveries,
   );
   // Stop settles the run before checkout cleanup publishes the final setup snapshot.
   const snapshotQuery = useEnvironmentQuery(
@@ -129,15 +129,21 @@ export function useWorktreeSetup(input: {
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
       : isPreparingWorktree);
 
-  const [retryableRunIds, setRetryableRunIds] = useState({
-    key: retryableRunIdsKey,
-    ids: new Set(retryableRunIdsKey === "" ? [] : (retryableRunIdsKey.split("\n") as RunId[])),
-  });
+  const recoverableRunIds = (key: string) => {
+    const lines = key === "" ? [] : key.split("\n");
+    return {
+      key,
+      ids: new Set(lines.map((line) => line.slice(1) as RunId)),
+      workLocallyIds: new Set(
+        lines.flatMap((line) => (line.startsWith("L") ? [line.slice(1) as RunId] : [])),
+      ),
+    };
+  };
+  const [retryableRunIds, setRetryableRunIds] = useState(() =>
+    recoverableRunIds(retryableRunIdsKey),
+  );
   if (retryableRunIds.key !== retryableRunIdsKey) {
-    setRetryableRunIds({
-      key: retryableRunIdsKey,
-      ids: new Set(retryableRunIdsKey === "" ? [] : (retryableRunIdsKey.split("\n") as RunId[])),
-    });
+    setRetryableRunIds(recoverableRunIds(retryableRunIdsKey));
   }
 
   const begin = useStableCallback(
@@ -187,12 +193,12 @@ export function useWorktreeSetup(input: {
     });
     return result._tag === "Success" && result.value.cancelled;
   });
-  const retryPreparation = useStableCallback((runId: RunId) => {
+  const retryPreparation = useStableCallback((runId: RunId, workLocally?: boolean) => {
     if (!threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
     retryingWorkspacePreparationRunIds.add(runId);
     void retryWorkspacePreparation({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, runId },
+      input: { threadId: threadRef.threadId, runId, workLocally: workLocally === true },
     }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
   });
   // Failed bootstrap deletes threads and terminals; expose terminals only for active threads.
@@ -210,6 +216,7 @@ export function useWorktreeSetup(input: {
     isPreparingWorktree,
     blocksSend,
     retryableRunIds: retryableRunIds.ids,
+    workLocallyRunIds: retryableRunIds.workLocallyIds,
     begin,
     cancel,
     retryPreparation,

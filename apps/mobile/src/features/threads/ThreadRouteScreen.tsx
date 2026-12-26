@@ -135,7 +135,7 @@ import {
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { workspacePreparationRecoveries } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
@@ -182,7 +182,8 @@ const selectHasDeferredTurnWork = (rows: ReadonlyArray<ThreadStructureVisibleTur
 
 const selectRetryablePreparation = (structure: ThreadStructure | null) =>
   structure !== null &&
-  workspacePreparationRetryRunIds(structure.runs, structure.turnItems).size > 0;
+  workspacePreparationRecoveries(structure.runs, structure.turnItems, structure.thread.worktreePath)
+    .size > 0;
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;

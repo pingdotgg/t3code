@@ -92,6 +92,7 @@ export function V2LifecycleRow(props: {
   readonly resourceSummary?: boolean | undefined;
   readonly runs: ReadonlyArray<HandoffTimelineRun>;
   readonly onRetryWorkspacePreparation?: (() => void) | undefined;
+  readonly onWorkLocally?: (() => void) | undefined;
   /** The thread whose agent stopped the run, when a person did not. */
   readonly stoppedBy?: OrchestrationV2ThreadReference | undefined;
   readonly onOpenThread: (
@@ -131,9 +132,16 @@ export function V2LifecycleRow(props: {
         }
         trailing={
           props.onRetryWorkspacePreparation ? (
-            <Button size="xs" variant="outline" onClick={props.onRetryWorkspacePreparation}>
-              <T>Retry</T>
-            </Button>
+            <span className="flex shrink-0 items-center gap-1.5">
+              <Button size="xs" variant="outline" onClick={props.onRetryWorkspacePreparation}>
+                <T>Retry</T>
+              </Button>
+              {props.onWorkLocally ? (
+                <Button size="xs" variant="outline" onClick={props.onWorkLocally}>
+                  <T>Work locally</T>
+                </Button>
+              ) : null}
+            </span>
           ) : null
         }
       />

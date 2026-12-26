@@ -47,7 +47,7 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { workspacePreparationRecoveries } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -1681,12 +1681,28 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     setHeldEntry(listsMessage ? null : outboxEntry);
   }
   const pendingEntry = listsMessage ? null : (outboxEntry ?? heldEntry);
-  const retryablePreparation = useMemo(
+  const latestRecoveries = useMemo(
     () =>
-      projection !== null &&
-      workspacePreparationRetryRunIds(projection.runs, projection.turnItems).size > 0,
+      projection === null
+        ? null
+        : workspacePreparationRecoveries(
+            projection.runs,
+            projection.turnItems,
+            projection.thread.worktreePath,
+          ),
     [projection],
   );
+  const recoveriesKey =
+    latestRecoveries === null
+      ? ""
+      : Array.from(latestRecoveries, ([runId, recovery]) => `${recovery}:${runId}`).join("\n");
+  // Rows read this from context, so it changes only when what a row offers does.
+  const [recoveries, setRecoveries] = useState({ key: recoveriesKey, byRun: latestRecoveries });
+  if (recoveries.key !== recoveriesKey) {
+    setRecoveries({ key: recoveriesKey, byRun: latestRecoveries });
+  }
+  const preparationRecoveries = recoveries.byRun;
+  const retryablePreparation = recoveriesKey !== "";
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
@@ -2142,8 +2158,19 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           environmentId,
           input: { threadId },
         }),
+      preparationRecoveries,
     }),
-    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      openAgents,
+      preparationRecoveries,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(

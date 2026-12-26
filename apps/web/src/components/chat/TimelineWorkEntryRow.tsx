@@ -414,6 +414,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const m = useMessages();
   const { threadRef, onImageExpand, timestampFormat } = ctx;
   const { retryableWorkspacePreparationRunIds, onRetryWorkspacePreparation } = ctx;
+  const { workLocallyWorkspacePreparationRunIds } = ctx;
   const threadTarget = useThreadReadTarget(
     workEntry,
     ctx.activeThreadEnvironmentId,
@@ -573,7 +574,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           </div>
         ) : null}
         {retryRunId !== null && onRetryWorkspacePreparation ? (
-          <div className="ms-7.5 pb-1">
+          <div className="ms-7.5 flex flex-wrap gap-1.5 pb-1">
             <Button
               type="button"
               size="xs"
@@ -583,6 +584,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <RotateCcwIcon aria-hidden />
               <T>Retry</T>
             </Button>
+            {workLocallyWorkspacePreparationRunIds.has(retryRunId) ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => onRetryWorkspacePreparation(retryRunId, true)}
+              >
+                <T>Work locally</T>
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </WorkLogRow>

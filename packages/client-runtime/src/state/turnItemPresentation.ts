@@ -29,41 +29,55 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
   );
 }
 
-export function workspacePreparationRetryRunIds(
+/** What a run whose workspace preparation failed or was stopped can still do. */
+export type WorkspacePreparationRecovery = "retry" | "retry_or_work_locally";
+
+/**
+ * A stopped preparation is read from its run and the thread, not from its step: step retention
+ * deletes that step, and the run still never got a worktree.
+ */
+export function workspacePreparationRecoveries(
   runs: ReadonlyArray<
     Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation">
   >,
   items: ReadonlyArray<ThreadStructureTurnItem>,
-): ReadonlySet<OrchestrationV2Run["id"]> {
-  const stoppedRuns = new Map<OrchestrationV2Run["id"], "failed" | "interrupted">();
+  worktreePath: string | null,
+): ReadonlyMap<OrchestrationV2Run["id"], WorkspacePreparationRecovery> {
+  const recoveries = new Map<OrchestrationV2Run["id"], WorkspacePreparationRecovery>();
+  const undecided = new Map<OrchestrationV2Run["id"], (typeof runs)[number]>();
   for (const run of runs) {
     if (run.workspacePreparation === undefined) continue;
-    if (
-      run.status === "failed" ||
-      (run.status === "interrupted" &&
-        run.startedAt === null &&
-        run.workspacePreparation.type === "worktree")
-    ) {
-      stoppedRuns.set(run.id, run.status);
+    const forWorktree = run.workspacePreparation.type === "worktree";
+    if (run.status === "interrupted" && run.startedAt === null && forWorktree) {
+      if (worktreePath === null) recoveries.set(run.id, "retry_or_work_locally");
+      else undecided.set(run.id, run);
+    } else if (run.status === "failed") {
+      undecided.set(run.id, run);
     }
   }
-  const retryable = new Set<OrchestrationV2Run["id"]>();
-  if (stoppedRuns.size === 0) return retryable;
+  if (undecided.size === 0) return recoveries;
   for (const item of items) {
     if (item.runId === null) continue;
-    const runStatus = stoppedRuns.get(item.runId);
+    const run = undecided.get(item.runId);
     if (
-      (runStatus === "failed" &&
+      (run?.status === "failed" &&
         item.type === "error" &&
         item.status === "failed" &&
         item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) ||
-      (runStatus === "interrupted" &&
+      (run?.status === "interrupted" &&
         item.type === "command_execution" &&
         item.input === WORKSPACE_PREPARATION_INPUT &&
         item.status === "interrupted")
     ) {
-      retryable.add(item.runId);
+      recoveries.set(
+        run.id,
+        worktreePath === null &&
+          run.startedAt === null &&
+          run.workspacePreparation?.type === "worktree"
+          ? "retry_or_work_locally"
+          : "retry",
+      );
     }
   }
-  return retryable;
+  return recoveries;
 }

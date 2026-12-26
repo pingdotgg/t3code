@@ -174,6 +174,7 @@ export interface ThreadLaunchPreparationInput {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  readonly workLocally?: boolean | undefined;
 }
 
 export interface ThreadLaunchResult {
@@ -2011,8 +2012,10 @@ const make = Effect.gen(function* () {
           commandId: input.commandId,
           threadId: input.threadId,
           runId: input.runId,
+          ...(input.workLocally === true ? { workLocally: true } : {}),
         })
         .pipe(Effect.provideService(WorktreeSetupTracker.WorkspaceRetryStopped, retry.isStopped));
+      if (input.workLocally === true) yield* setupTracker.forget(input.threadId);
       yield* prepareRun(input);
       return dispatched;
     }).pipe(Effect.uninterruptible);

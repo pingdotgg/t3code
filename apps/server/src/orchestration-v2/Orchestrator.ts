@@ -15411,6 +15411,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       OrchestrationV2ThreadProjection,
       "runs" | "attempts" | "nodes" | "providerThreads" | "turnItems"
     >,
+    // Step retention deletes a stopped preparation's step; a retry records it again.
+    restoreStep?: { readonly at: DateTime.Utc; readonly ordinal: number },
   ) => {
     const run = projection.runs.find((candidate) => candidate.id === command.runId);
     const attempt = projection.attempts.find((candidate) => candidate.id === run?.activeAttemptId);
@@ -15418,7 +15420,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === run?.providerThreadId,
     );
-    const preparationItem = projection.turnItems.find(
+    const recordedItem = projection.turnItems.find(
       (
         candidate,
       ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }> =>
@@ -15426,6 +15428,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         candidate.type === "command_execution" &&
         candidate.input === WORKSPACE_PREPARATION_INPUT,
     );
+    const preparationItem:
+      | Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>
+      | undefined =
+      recordedItem ??
+      (restoreStep === undefined ||
+      run === undefined ||
+      rootNode === undefined ||
+      providerThread === undefined
+        ? undefined
+        : {
+            id: idAllocator.derive.turnItemFromProviderItem({
+              driver: providerThread.driver,
+              nativeItemId: `workspace-preparation:${run.id}`,
+            }),
+            threadId: run.threadId,
+            runId: run.id,
+            nodeId: rootNode.id,
+            providerThreadId: providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: restoreStep.ordinal,
+            status: "interrupted",
+            title: WORKSPACE_PREPARATION_INPUT,
+            startedAt: restoreStep.at,
+            completedAt: restoreStep.at,
+            updatedAt: restoreStep.at,
+            type: "command_execution",
+            input: WORKSPACE_PREPARATION_INPUT,
+          });
     if (
       run === undefined ||
       (command.type === "prepared-run.retry"
@@ -15701,7 +15733,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         state: handoff.state,
       });
     }
-    const state = preparedRunState(command, projection);
+    const now = yield* DateTime.now;
+    // Without its step, the run and the thread still say that it never got a worktree.
+    const stepDeleted = !projection.turnItems.some(
+      (item) => item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT,
+    );
+    const state = preparedRunState(
+      command,
+      projection,
+      stepDeleted ? { at: now, ordinal: yield* nextTurnItemOrdinal(projection) } : undefined,
+    );
     const failureItem = projection.turnItems.find(
       (candidate): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "error" }> =>
         candidate.type === "error" &&
@@ -15714,8 +15755,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (state.run.status === "interrupted"
         ? state.run.workspacePreparation.type !== "worktree" ||
           state.run.startedAt !== null ||
-          state.preparationItem.status !== "interrupted"
+          (projection.thread.worktreePath !== null &&
+            (stepDeleted || state.preparationItem.status !== "interrupted"))
         : failureItem === undefined) ||
+      (command.workLocally === true &&
+        (state.run.workspacePreparation.type !== "worktree" ||
+          state.run.startedAt !== null ||
+          projection.thread.worktreePath !== null)) ||
       projection.thread.archivedAt !== null ||
       projection.thread.deletedAt !== null
     ) {
@@ -15732,7 +15778,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "Another run is active on this thread.",
       });
     }
-    const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const scope = {
       threadId: command.threadId,
@@ -15779,7 +15824,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       ...scope,
       type: "run.updated",
-      payload: { ...state.run, status: "preparing", completedAt: null },
+      payload: {
+        ...state.run,
+        status: "preparing",
+        completedAt: null,
+        ...(command.workLocally === true ? { workspacePreparation: { type: "root" } } : {}),
+      },
     });
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;

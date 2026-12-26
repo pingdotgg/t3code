@@ -7,7 +7,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { workspacePreparationRetryRunIds } from "./turnItemPresentation.ts";
+import { workspacePreparationRecoveries } from "./turnItemPresentation.ts";
 
 function command(input: string): OrchestrationV2TurnItem {
   const now = DateTime.makeUnsafe("2026-08-03T00:00:00.000Z");
@@ -66,19 +66,48 @@ function run(
   };
 }
 
-describe("workspacePreparationRetryRunIds", () => {
-  it("offers a retry while the run still ends in its failed preparation", () => {
+describe("workspacePreparationRecoveries", () => {
+  const runId = RunId.make("run-1");
+  const recoveries = (...input: Parameters<typeof workspacePreparationRecoveries>) => [
+    ...workspacePreparationRecoveries(...input),
+  ];
+
+  it("offers what the server accepts for a run that ends in its failed preparation", () => {
     const failure = [preparationFailure("failed")];
-    expect([...workspacePreparationRetryRunIds([run("failed", worktree)], failure)]).toEqual([
-      RunId.make("run-1"),
+    expect(recoveries([run("failed", worktree)], failure, null)).toEqual([
+      [runId, "retry_or_work_locally"],
     ]);
-    expect(workspacePreparationRetryRunIds([run("preparing", worktree)], failure).size).toBe(0);
-    expect(workspacePreparationRetryRunIds([run("failed")], failure).size).toBe(0);
+    expect(recoveries([run("failed", worktree)], failure, "/worktree")).toEqual([[runId, "retry"]]);
+    expect(recoveries([run("preparing", worktree)], failure, null)).toEqual([]);
+    expect(recoveries([run("failed")], failure, null)).toEqual([]);
     expect(
-      workspacePreparationRetryRunIds(
+      recoveries(
         [run("failed", worktree)],
         [preparationFailure("failed", "provider_crashed")],
-      ).size,
-    ).toBe(0);
+        null,
+      ),
+    ).toEqual([]);
+  });
+
+  it("[#46321] recovers a stopped worktree setup after its step was deleted", () => {
+    expect(recoveries([run("interrupted", worktree)], [], null)).toEqual([
+      [runId, "retry_or_work_locally"],
+    ]);
+    // With a worktree bound, only the interrupted step says that setup did not finish.
+    expect(recoveries([run("interrupted", worktree)], [], "/worktree")).toEqual([]);
+    expect(
+      recoveries(
+        [run("interrupted", worktree)],
+        [{ ...command("Preparing workspace"), status: "interrupted" }],
+        "/worktree",
+      ),
+    ).toEqual([[runId, "retry"]]);
+    expect(
+      recoveries(
+        [{ ...run("interrupted", worktree), startedAt: DateTime.makeUnsafe(0) }],
+        [],
+        null,
+      ),
+    ).toEqual([]);
   });
 });

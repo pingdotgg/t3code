@@ -64,7 +64,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { workspacePreparationRecoveries } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -1017,41 +1017,72 @@ function WorkspacePreparationRetryButton(props: {
   readonly runId: RunId;
   readonly inline?: boolean;
 }) {
-  const retryable = useAtomValue(
+  const recovery = useAtomValue(
     environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
     (thread) => {
       const projection = thread?.projection;
       const run = projection?.runs.find((candidate) => candidate.id === props.runId);
-      return (
-        projection !== undefined &&
-        run !== undefined &&
-        workspacePreparationRetryRunIds([run], projection.turnItems).has(run.id)
-      );
+      return projection === undefined || run === undefined
+        ? undefined
+        : workspacePreparationRecoveries(
+            [run],
+            projection.turnItems,
+            projection.thread.worktreePath,
+          ).get(run.id);
     },
   );
   const gt = useGT();
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
   const [busy, setBusy] = useState(false);
-  if (!retryable) return null;
+  if (recovery === undefined) return null;
+  const press = (workLocally: boolean) => {
+    setBusy(true);
+    void Haptics.selectionAsync();
+    void retry({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId, runId: props.runId, workLocally },
+    }).finally(() => setBusy(false));
+  };
   return (
-    <View className={props.inline ? "shrink-0" : "ml-7 mt-2"}>
+    <View className={cn("flex-row flex-wrap gap-2", props.inline ? "shrink-0" : "ml-7 mt-2")}>
       <Button
         label={gt`Retry`}
         tone="secondary"
         accessibilityLabel={gt`Retry workspace preparation`}
         disabled={busy}
-        onPress={() => {
-          setBusy(true);
-          void Haptics.selectionAsync();
-          void retry({
-            environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: props.runId },
-          }).finally(() => setBusy(false));
-        }}
+        onPress={() => press(false)}
         icon="arrow.clockwise"
       />
+      {recovery === "retry_or_work_locally" ? (
+        <WorkLocallyButton
+          environmentId={props.environmentId}
+          disabled={busy}
+          onPress={() => press(true)}
+        />
+      ) : null}
     </View>
   );
+}
+
+/** Mounted only beside a recoverable setup, so ordinary rows do not listen to the server config. */
+function WorkLocallyButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly disabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
+  );
+  return supported ? (
+    <Button
+      label={gt`Work locally`}
+      tone="secondary"
+      disabled={props.disabled}
+      onPress={props.onPress}
+    />
+  ) : null;
 }
 
 function ToolCodeText({
