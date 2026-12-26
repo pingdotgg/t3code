@@ -521,6 +521,46 @@ describe("AgentScope service", () => {
     ),
   );
 
+  it.effect("asks systemd to stop only this server's remaining agents on shutdown", () =>
+    Effect.gen(function* () {
+      const { calls, first, second } = yield* withFakeSystemd(
+        ({ scope, calls, units, cgroupRoot }) =>
+          Effect.gen(function* () {
+            const launch = Effect.fnUntraced(function* (
+              threadId: string,
+              options?: { shared?: boolean; survivesRestart?: boolean },
+            ) {
+              const { unit } = yield* scope.wrap({
+                command: "agent",
+                args: [],
+                name: "test",
+                threadId,
+                ...options,
+              });
+              assert(unit);
+              yield* scope.hold(unit, 42);
+              return unit;
+            });
+            const first = yield* launch("a");
+            units.set(first, { activeState: "active", result: "success" });
+            yield* launch("shared", { shared: true });
+            yield* launch("terminal", { survivesRestart: true });
+            const second = yield* launch("b");
+            units.set(second, { activeState: "active", result: "success" });
+            const stopped = yield* launch("exited");
+            exitedAgent(units, cgroupRoot, stopped, { populated: true, oomKills: 0 });
+            yield* scope.stop(stopped);
+            const gone = yield* launch("gone");
+            yield* scope.stop(gone);
+            expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", stopped]]);
+            return { calls, first, second };
+          }),
+        { leftovers: true, liveOwner: true },
+      );
+      expect(stopsOf(calls).slice(1)).toEqual([["--user", "stop", "--no-block", first, second]]);
+    }),
+  );
+
   it.effect("startup waits only for the cleanup of leftover agents", () =>
     withFakeSystemd(
       ({ completed }) =>

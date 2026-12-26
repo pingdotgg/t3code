@@ -366,6 +366,7 @@ export const make = Effect.gen(function* () {
   interface TrackedScope {
     readonly unit: string;
     readonly shared: boolean;
+    stopOnShutdown: boolean;
     oomKilled: boolean;
     /** The agent itself, as opposed to its tools and the holder. */
     pid?: number;
@@ -376,6 +377,18 @@ export const make = Effect.gen(function* () {
     diagnosed: boolean;
   }
   const scopeByThread = new Map<string, TrackedScope>();
+  if (found !== undefined) {
+    // Start systemd's stop timeout at shutdown for agents their providers missed.
+    // Another server may share the slice, so name only the units we launched.
+    yield* Effect.addFinalizer(() => {
+      const units = [...scopeByThread.values()].flatMap((tracked) =>
+        tracked.stopOnShutdown && tracked.pid !== undefined ? [tracked.unit] : [],
+      );
+      return units.length === 0
+        ? Effect.void
+        : run(found.systemctl, ["--user", "stop", "--no-block", ...units]).pipe(Effect.asVoid);
+    });
+  }
   const findByUnit = (unit: string) =>
     [...scopeByThread].find(([, tracked]) => tracked.unit === unit);
 
@@ -442,6 +455,7 @@ export const make = Effect.gen(function* () {
     threadId: string,
     unit: string | undefined,
     shared = false,
+    survivesRestart = false,
   ) {
     const previous = scopeByThread.get(threadId);
     scopeByThread.delete(threadId);
@@ -449,6 +463,7 @@ export const make = Effect.gen(function* () {
       scopeByThread.set(threadId, {
         unit,
         shared,
+        stopOnShutdown: !shared && !survivesRestart,
         oomKilled: false,
         toolOomKills: 0,
         forceKilled: false,
@@ -543,6 +558,10 @@ export const make = Effect.gen(function* () {
     const state = yield* readScope(scope.systemctl, unit);
     if (state === undefined) return false;
     const owner = findByUnit(unit);
+    const done = () => {
+      if (owner !== undefined) owner[1].stopOnShutdown = false;
+      return true;
+    };
     if (owner !== undefined && scope.supportsOomPolicy && !owner[1].diagnosed) {
       const [threadId, tracked] = owner;
       if (options?.sigkill === true && !tracked.forceKilled) {
@@ -561,7 +580,7 @@ export const make = Effect.gen(function* () {
       state.result === "oom-kill" ||
       state.populated === false
     )
-      return true;
+      return done();
     // The kernel counts OOM kills before signaling the victim. Let OOMPolicy
     // record the result before a manual stop can overwrite it; an unreadable
     // counter cannot rule out that race. Older managers need us to stop it, and
@@ -571,11 +590,13 @@ export const make = Effect.gen(function* () {
       state.oomPolicy !== "continue" &&
       (state.oomKills === undefined || state.oomKills > 0)
     )
-      return true;
+      return done();
     if (options?.stopDelay !== undefined) yield* Effect.sleep(options.stopDelay);
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
     // systemctl exits 5 for a unit that has unloaded since the read above.
-    return stopped._tag === "Some" && (stopped.value.code === 0 || stopped.value.code === 5);
+    if (stopped._tag === "Some" && (stopped.value.code === 0 || stopped.value.code === 5))
+      return done();
+    return false;
   });
 
   const stop: AgentScopeShape["stop"] = Effect.fn("AgentScope.stop")(function* (unit, options) {
@@ -694,7 +715,7 @@ export const make = Effect.gen(function* () {
       // Clear the launch thread's previous scope instead.
       const owned = threadId !== undefined && !(continuing && shared === true);
       if (threadId !== undefined)
-        yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
+        yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared, survivesRestart);
       const systemdScope: AgentSystemdScope = {
         systemdRun: scope.systemdRun,
         runtimeDir: scope.runtimeDir,
