@@ -30,6 +30,9 @@ const GENERATED_FILES = new Set([
   "deno.lock",
   "flake.lock",
   "gemfile.lock",
+  "generated-uniwind-default-theme-variables.json",
+  "generated-uniwind-theme-names.json",
+  "generated-uniwind-themes.css",
   "go.sum",
   "go.work.sum",
   "gradle.lockfile",
@@ -46,18 +49,24 @@ const GENERATED_FILES = new Set([
   "podfile.lock",
   "poetry.lock",
   "pubspec.lock",
+  "uniwind-types.d.ts",
   "uv.lock",
   "yarn.lock",
 ]);
 const GENERATED_NAME =
-  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.(gw\.)?go$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
+  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
+// The schema state Entity Framework and Drizzle Kit write beside each migration, and the dump Rails
+// rewrites after one (`db/queue_schema.rb` for an extra database).
+const MIGRATION_SNAPSHOT_PATH =
+  /ContextModelSnapshot\.cs$|(^|\/)meta\/(?:\d{4,}_snapshot|_journal)\.json$|(^|\/)\d{14}_[^/]+\/snapshot\.json$|(^|\/)db\/(?:\w+_)?(?:schema\.rb|structure\.sql)$/;
 
-const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$)/i;
+const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|fakes?)\.go$)/i;
 // Verify and ApprovalTests snapshots. Case-sensitive: `Order.Approved.cs` is a C# partial class.
 const DOTNET_SNAPSHOT_NAME = /\.(approved|verified)\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$/;
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
 const MOCK_PREFIX = /^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)/;
+const JS_TEST_FIXTURE = /^test[-_]?fixtures?\.(?:[cm]?[jt]s|[jt]sx)$/i;
 const MOCK_DIRS = new Set([
   "__fixtures__",
   "__mocks__",
@@ -72,11 +81,12 @@ const MOCK_DIRS = new Set([
   "testfixtures",
 ]);
 
+// `API_SPEC.md` is a specification, `user_spec.rb` is a test.
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$|\.tests\.ps1$)/i;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
-const CLASS_TEST_NAME = /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)|Tests?\.mm)$/;
+const CLASS_TEST_NAME = /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|vb|php|swift|m)|Tests?\.mm)$/;
 const CPP_FILE = /\.(cc|cpp|cxx|mm|h|hpp)$/i;
 const CPP_UNITTEST_NAME = /_unittests?\.[^.]+$/i;
 // `SVGTests.cpp` can be product code, so a C++ class name counts only inside a folder such as
@@ -98,6 +108,12 @@ const TEST_DIRS = new Set([
   "test",
   "tests",
 ]);
+
+// .NET keeps tests in a project beside the code, such as `Shop.Tests/` or `Shop.Api.IntegrationTests/`.
+const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
+
+// Xcode names a test target's folder after its app, such as `ShopTests/` or `ShopUITests/`.
+const XCODE_TEST_PATH = /[^/]Tests\/.*\.(?:swift|mm?|h|plist)$/;
 
 const DOCS_NAME =
   /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
@@ -133,12 +149,18 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   const name = segments.pop() ?? "";
   const dirs = segments.map((segment) => segment.toLowerCase());
   const inDir = (set: ReadonlySet<string>) => dirs.some((dir) => set.has(dir));
-  if (GENERATED_FILES.has(name.toLowerCase()) || GENERATED_NAME.test(name) || inDir(GENERATED_DIRS))
+  if (
+    GENERATED_FILES.has(name.toLowerCase()) ||
+    GENERATED_NAME.test(name) ||
+    name === "wire_gen.go" ||
+    inDir(GENERATED_DIRS)
+  )
     return "generated";
   if (
     MOCK_NAME.test(name) ||
     DOTNET_SNAPSHOT_NAME.test(name) ||
     MOCK_PREFIX.test(name) ||
+    JS_TEST_FIXTURE.test(name) ||
     inDir(MOCK_DIRS)
   )
     return "mocks";
@@ -147,10 +169,14 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     CLASS_TEST_NAME.test(name) ||
     STANDALONE_JS_TEST.test(name) ||
     inDir(TEST_DIRS) ||
+    segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     GRADLE_TEST_PATH.test(path) ||
+    XCODE_TEST_PATH.test(path) ||
     isCppTest(name, dirs)
   )
     return "tests";
+  // After mocks and tests, so a snapshot in a fixture folder stays test support.
+  if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
   if (
     (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name)) &&
     !NOT_DOCS_NAME.test(name) &&
