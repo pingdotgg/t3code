@@ -444,6 +444,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
             token: "token-v2",
           },
         }),
+
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: "https://alpha.tail1234.ts.net", kind: "tailnet" }],
+        }),
+        Connection.awaitLearnedBearerRoute(box),
+        Story.Client.registerBearer(box, { connectionId: "alpha-new", bearerToken: "token-v1" }),
+        Connection.expectEntry(box, { hasLearnedBearerRoute: false }),
       );
     },
   );
