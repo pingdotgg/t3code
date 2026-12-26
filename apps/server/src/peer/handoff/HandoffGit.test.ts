@@ -1574,7 +1574,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const { laptop, box, outDir, root } = yield* repos;
         yield* sh(laptop, ["checkout", "--quiet", "-b", "fix/staged"]);
         yield* fileSystem.writeFileString(path.join(laptop, "app.ts"), "staged content\n");
-        yield* sh(laptop, ["add", "app.ts"]);
+        yield* sh(laptop, ["add", "--chmod=+x", "app.ts"]);
         yield* fileSystem.writeFileString(path.join(laptop, "app.ts"), "unstaged content\n");
 
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "staged", outDir });
@@ -1594,6 +1594,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           "unstaged content\n",
         );
         assert.equal(yield* sh(worktree, ["show", ":app.ts"]), "staged content");
+        assert.match(yield* sh(worktree, ["ls-tree", packed.snapshot, "app.ts"]), /^100755 /);
       }),
     ),
   );
