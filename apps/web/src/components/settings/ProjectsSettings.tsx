@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isRemovingAny, removingProjectsAtom } from "@t3tools/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
@@ -10,6 +12,7 @@ import { useEnvironmentsWithScope } from "../../state/session";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
@@ -101,6 +104,7 @@ function ProjectList() {
     groups.flatMap((group) => group.memberProjects),
     AuthOrchestrationOperateScope,
   );
+  const removing = useAtomValue(removingProjectsAtom);
   return (
     <SettingsScopeNotice
       inline
@@ -111,12 +115,15 @@ function ProjectList() {
         );
         if (!members.every((member) => editableIds.has(member.environmentId))) return null;
         const scopedGroup = scopeProjectSettingsGroup(group, members);
+        const isRemoving = isRemovingAny(removing, members);
         return (
           <SharedTooltipTrigger
             render={
               <Button
                 size="icon-xs"
                 variant="ghost-destructive"
+                disabled={isRemoving}
+                aria-busy={isRemoving}
                 aria-label={gt`Remove ${{ name: scopedGroup.displayName }}`}
                 onClick={() =>
                   void removeProjectMembers(members, scopedGroup, group.memberProjects)
@@ -129,7 +136,7 @@ function ProjectList() {
                 : gt`Remove project`
             }
           >
-            <Trash2Icon />
+            {isRemoving ? <Spinner aria-hidden /> : <Trash2Icon />}
           </SharedTooltipTrigger>
         );
       }}

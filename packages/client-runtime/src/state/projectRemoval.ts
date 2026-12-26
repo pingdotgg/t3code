@@ -1,9 +1,51 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+
+import { scopedProjectKey, scopeProjectRef } from "../environment/scoped.ts";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+type RemovalMember = Pick<EnvironmentProject, "id" | "environmentId">;
+
+const removalKey = (member: RemovalMember) =>
+  scopedProjectKey(scopeProjectRef(member.environmentId, member.id));
+
+/** Checkouts being removed. App-wide, because a removal outlives the page that started it. */
+export const removingProjectsAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("project-removal:running"),
+);
+
+export const isRemovingAny = (
+  removing: ReadonlySet<string>,
+  members: ReadonlyArray<RemovalMember>,
+) => members.some((member) => removing.has(removalKey(member)));
+
+/**
+ * Runs `remove`, which deletes `members`, unless one of them is already being removed: a second
+ * delete would fail once the first is done. Resolves null when skipped.
+ */
+export async function runProjectRemoval<A>(
+  registry: AtomRegistry.AtomRegistry,
+  members: ReadonlyArray<RemovalMember>,
+  remove: () => Promise<A>,
+): Promise<A | null> {
+  if (isRemovingAny(registry.get(removingProjectsAtom), members)) return null;
+  const keys = members.map(removalKey);
+  registry.update(removingProjectsAtom, (current) => new Set([...current, ...keys]));
+  try {
+    return await remove();
+  } finally {
+    registry.update(
+      removingProjectsAtom,
+      (current) => new Set([...current].filter((key) => !keys.includes(key))),
+    );
+  }
+}
 
 export function planProjectRemoval<
   Thread extends Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "lineage">,

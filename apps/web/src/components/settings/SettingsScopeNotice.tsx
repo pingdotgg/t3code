@@ -191,7 +191,7 @@ export function SettingsScopeNotice({
       return (
         <div key={key} className="group/choice relative first:rounded-t-xl last:rounded-b-xl">
           {row}
-          <span className="absolute inset-y-0 end-11 hidden items-center opacity-0 transition-opacity group-focus-within/choice:opacity-100 group-hover/choice:opacity-100 pointer-coarse:opacity-100 sm:flex">
+          <span className="absolute inset-y-0 end-11 hidden items-center opacity-0 transition-opacity group-focus-within/choice:opacity-100 group-hover/choice:opacity-100 has-[[aria-busy=true]]:opacity-100 pointer-coarse:opacity-100 sm:flex">
             {choice.action}
           </span>
         </div>

@@ -1,6 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
+import { useAtomValue } from "@effect/atom-react";
+import { isRemovingAny, removingProjectsAtom } from "@t3tools/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
@@ -28,6 +30,7 @@ import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -277,6 +280,9 @@ function ProjectDetail({
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
     ) ?? group.memberProjects[0]!;
   const removeProjectMembers = useRemoveProjectMembers();
+  const removing = useAtomValue(removingProjectsAtom);
+  const isRemoving = isRemovingAny(removing, group.memberProjects);
+  const isRemovingGroup = group.memberProjects.every((member) => isRemovingAny(removing, [member]));
   const projectNameEditedRef = useRef(false);
 
   const faviconPath = group.faviconPath ?? null;
@@ -371,10 +377,12 @@ function ProjectDetail({
         <Button
           size="sm"
           variant="outline"
-          disabled={!editableIds.has(member.environmentId)}
+          disabled={isRemoving || !editableIds.has(member.environmentId)}
+          aria-busy={isRemovingAny(removing, [member])}
           onClick={() => void removeMembers([member])}
           aria-label={gt`Remove checkout ${{ path: member.workspaceRoot }}`}
         >
+          {isRemovingAny(removing, [member]) ? <Spinner aria-hidden /> : null}
           {gt({ context: "verb, removes a checkout" })`Remove`}
         </Button>
       ) : null}
@@ -649,10 +657,11 @@ function ProjectDetail({
               <Button
                 size="sm"
                 variant="destructive-outline"
-                disabled={!canEditGroup}
+                disabled={isRemoving || !canEditGroup}
+                aria-busy={isRemovingGroup}
                 onClick={() => void removeMembers(group.memberProjects)}
               >
-                <Trash2Icon />
+                {isRemovingGroup ? <Spinner aria-hidden /> : <Trash2Icon />}
                 {hasOtherMembers
                   ? gt`Remove checkout`
                   : group.memberProjects.length > 1
