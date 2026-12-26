@@ -1,4 +1,5 @@
 import {
+  MAX_START_TIME_INTERVAL_MS,
   scheduledTaskEffectiveIntervalMs,
   type ScheduledTaskSchedule,
 } from "@t3tools/contracts/scheduledTask";
@@ -6,11 +7,53 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 
 export function parseTimeOfDay(value: string): { hour: number; minute: number } | null {
   const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value.trim());
   if (!match) return null;
   return { hour: Number(match[1]), minute: Number(match[2]) };
+}
+
+/** Its slots are times of day in the server's zone, not a duration after the last one. */
+function runsAtClockTimes(schedule: ScheduledTaskSchedule): boolean {
+  return (
+    schedule.type === "fixed_time" ||
+    (schedule.type === "interval" && schedule.startTime !== undefined)
+  );
+}
+
+/**
+ * Counts slots on the wall clock and starts over at `startTime` each day, so every day has the
+ * same run times, also when the interval does not divide a day or a clock change falls between.
+ */
+function nextSlotFromStartTime(
+  everyMs: number,
+  startTime: string,
+  from: DateTime.DateTime,
+): DateTime.DateTime | null {
+  const time = parseTimeOfDay(startTime);
+  if (time === null) return null;
+  const interval = Math.min(scheduledTaskEffectiveIntervalMs(everyMs), MAX_START_TIME_INTERVAL_MS);
+  const wallMs = DateTime.withDate(from, (date) => date.getTime());
+  const startMs = time.hour * HOUR_MS + time.minute * MINUTE_MS;
+  const sinceStart = (((wallMs - startMs) % DAY_MS) + DAY_MS) % DAY_MS;
+  const slot = Math.min((Math.floor(sinceStart / interval) + 1) * interval, DAY_MS);
+  const wait = slot - sinceStart;
+  // A clock change keeps these on the same minutes, and the repeated hour needs its runs too.
+  if (HOUR_MS % interval === 0) return DateTime.addDuration(from, wait);
+  const advance = (date: Date) => {
+    date.setTime(date.getTime() + wait);
+  };
+  const next = DateTime.mutate(from, advance);
+  if (DateTime.toEpochMillis(next) > DateTime.toEpochMillis(from)) return next;
+  // `from` is in the repeated hour and this slot had its turn the first time around.
+  return nextSlotFromStartTime(
+    everyMs,
+    startTime,
+    DateTime.mutate(from, advance, { disambiguation: "later" }),
+  );
 }
 
 export function nextScheduledRunAt(
@@ -27,6 +70,9 @@ export function nextScheduledRunAt(
       : null;
   }
   if (schedule.type === "interval") {
+    if (schedule.startTime !== undefined) {
+      return nextSlotFromStartTime(schedule.everyMs, schedule.startTime, from);
+    }
     // Intervals advance elapsed time, including across daylight-saving changes.
     const interval = scheduledTaskEffectiveIntervalMs(schedule.everyMs);
     if (intervalDueAt === undefined) return DateTime.addDuration(from, interval);
@@ -57,26 +103,27 @@ export function nextScheduledRunAt(
   return null;
 }
 
-const HALF_DAY_MS = 12 * 60 * MINUTE_MS;
 // The widest gap between two zones, from UTC-12 to UTC+14.
-const MAX_ZONE_SHIFT_MS = 26 * 60 * MINUTE_MS;
+const MAX_ZONE_SHIFT_MS = 26 * HOUR_MS;
 
 /**
- * Where a fixed-time slot saved in another time zone belongs in the zone of `now`: the
- * scheduled time nearest to it, so the runs before and after stay about half a day away or
- * more. Null when the slot already fits this zone, or when it should stand because the
+ * Where a clock-time slot saved in another time zone belongs in the zone of `now`: the
+ * scheduled time nearest to it, so the runs before and after stay about half the usual gap
+ * away or more. Null when the slot already fits this zone, or when it should stand because the
  * nearest time has passed or is another occurrence.
  */
-export function rezonedFixedTimeSlot(
+export function rezonedSlot(
   schedule: ScheduledTaskSchedule,
   slot: DateTime.DateTime,
   now: DateTime.Zoned,
 ): DateTime.DateTime | null {
-  if (schedule.type !== "fixed_time") return null;
+  if (!runsAtClockTimes(schedule)) return null;
+  const gapMs =
+    schedule.type === "interval" ? scheduledTaskEffectiveIntervalMs(schedule.everyMs) : DAY_MS;
   const slotMs = DateTime.toEpochMillis(slot);
   const nearest = nextScheduledRunAt(
     schedule,
-    DateTime.setZone(DateTime.makeUnsafe(slotMs - HALF_DAY_MS), now.zone),
+    DateTime.setZone(DateTime.makeUnsafe(slotMs - gapMs / 2), now.zone),
   );
   if (nearest === null) return null;
   const nearestMs = DateTime.toEpochMillis(nearest);
@@ -93,25 +140,30 @@ function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
   return unique.join(",");
 }
 
+/** Compares parsed times so padded-hour edits do not reschedule pending runs. */
+function isSameTimeOfDay(a: string, b: string): boolean {
+  const aTime = parseTimeOfDay(a);
+  const bTime = parseTimeOfDay(b);
+  return (
+    aTime !== null && bTime !== null && aTime.hour === bTime.hour && aTime.minute === bTime.minute
+  );
+}
+
 export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedule): boolean {
   if (a.type === "interval") {
     return (
       b.type === "interval" &&
-      scheduledTaskEffectiveIntervalMs(a.everyMs) === scheduledTaskEffectiveIntervalMs(b.everyMs)
+      scheduledTaskEffectiveIntervalMs(a.everyMs) === scheduledTaskEffectiveIntervalMs(b.everyMs) &&
+      (a.startTime === undefined || b.startTime === undefined
+        ? a.startTime === b.startTime
+        : isSameTimeOfDay(a.startTime, b.startTime))
     );
   }
   if (a.type === "webhook") return b.type === "webhook";
   if (a.type === "once") return b.type === "once" && Date.parse(a.runAt) === Date.parse(b.runAt);
   if (b.type !== "fixed_time") return false;
-  // Compare parsed times so padded-hour edits do not reschedule pending runs.
-  const aTime = parseTimeOfDay(a.timeOfDay);
-  const bTime = parseTimeOfDay(b.timeOfDay);
   return (
-    aTime !== null &&
-    bTime !== null &&
-    aTime.hour === bTime.hour &&
-    aTime.minute === bTime.minute &&
-    weekdayKey(a.weekdays) === weekdayKey(b.weekdays)
+    isSameTimeOfDay(a.timeOfDay, b.timeOfDay) && weekdayKey(a.weekdays) === weekdayKey(b.weekdays)
   );
 }
 
@@ -128,8 +180,8 @@ export function isMissedFixedTimeRun(
 
 /**
  * Where a slot belongs when the clock that saved it at `savedAt` turned out to be ahead of
- * `now`. Null when the slot stands. An interval slot more than one interval away proves
- * that by itself; a fixed time further away can also come from another time zone.
+ * `now`. Null when the slot stands. A slot more than one plain interval away proves that by
+ * itself; a clock time further away can also come from another time zone.
  */
 function slotSavedAhead(
   schedule: ScheduledTaskSchedule,
@@ -138,17 +190,17 @@ function slotSavedAhead(
   now: DateTime.DateTime,
   lastRunAt?: DateTime.DateTime,
 ): DateTime.DateTime | null {
-  // After a small step back, the next fixed time can be the one that just ran.
+  // After a small step back, the next clock time can be the one that just ran.
   if (
-    schedule.type !== "interval" &&
+    (schedule.type !== "interval" || schedule.startTime !== undefined) &&
     (savedAt === undefined ||
       DateTime.toEpochMillis(savedAt) - DateTime.toEpochMillis(now) <= MISSED_FIXED_TIME_GRACE_MS)
   ) {
     return null;
   }
   let next = nextScheduledRunAt(schedule, now);
-  // A fixed time that already ran stays used, whichever clock it ran on.
-  if (next !== null && schedule.type === "fixed_time" && lastRunAt !== undefined) {
+  // A clock time that already ran stays used, whichever clock it ran on.
+  if (next !== null && runsAtClockTimes(schedule) && lastRunAt !== undefined) {
     const sinceSlotMs = DateTime.toEpochMillis(lastRunAt) - DateTime.toEpochMillis(next);
     if (sinceSlotMs >= 0 && sinceSlotMs <= MISSED_FIXED_TIME_GRACE_MS) {
       next = nextScheduledRunAt(schedule, next);

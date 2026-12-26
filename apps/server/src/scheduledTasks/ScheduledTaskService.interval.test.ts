@@ -102,6 +102,54 @@ it.effect.each([
   ),
 );
 
+it.effect("an interval with a start time keeps its clock times through runs and edits", () =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", "America/New_York");
+    yield* TestClock.setTime(Date.parse("2026-07-01T10:17:42-04:00"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const everyMs = 3 * 60 * 60_000;
+      const save = (schedule: object) =>
+        decodeInput({ ...input, schedule: { type: "interval", everyMs, ...schedule } });
+      const noon = "2026-07-01T16:00:00.000Z";
+
+      const { task } = yield* service.upsert(yield* save({ startTime: "09:00" }));
+      expect(task.nextRunAt).toBe(noon);
+
+      const manual = yield* service.runNow({ id: task.id });
+      expect(manual.task.nextRunAt).toBe(noon);
+
+      // A client that predates start times saves the interval without one.
+      const kept = yield* service.upsert({ ...(yield* save({})), id: task.id });
+      expect(kept.task.schedule).toEqual({ type: "interval", everyMs, startTime: "09:00" });
+      expect(kept.task.nextRunAt).toBe(noon);
+
+      const tooLong = yield* service
+        .upsert({ ...(yield* save({ everyMs: 25 * 60 * 60_000 })), id: task.id })
+        .pipe(Effect.flip);
+      expect(tooLong.message).toContain("at most 24 hours");
+
+      const cleared = yield* service.upsert({
+        ...(yield* save({ startTime: null })),
+        id: task.id,
+      });
+      expect(cleared.task.schedule).toEqual({ type: "interval", everyMs });
+      expect(cleared.task.nextRunAt).toBe("2026-07-01T17:17:42.000Z");
+    }).pipe(
+      Effect.provide(
+        makeScheduledTaskServiceLayer({
+          decorateLaunch: (real) => ({
+            ...real,
+            launch: (request) =>
+              Effect.succeed(makeStubLaunchResult(ThreadId.make("thread:start-time"), request)),
+            isNonGitProject: () => Effect.succeed(false),
+          }),
+        }),
+      ),
+    );
+  }).pipe(Effect.provideService(ServerActivation, Effect.never)),
+);
+
 it.effect("keeps an interval edited during Run now", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();

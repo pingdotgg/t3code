@@ -5,7 +5,7 @@ import {
   isSameSchedule,
   makeSlotCorrections,
   nextScheduledRunAt,
-  rezonedFixedTimeSlot,
+  rezonedSlot,
 } from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
@@ -68,6 +68,52 @@ describe("scheduled task schedule calculation", () => {
   });
 
   it.each([
+    // Created at 10:17, three-hourly from 09:00 runs on the clock and through the night.
+    { every: 180, from: "2026-07-01T10:17:42-04:00", next: "2026-07-01T12:00:00-04:00" },
+    { every: 180, from: "2026-07-01T21:00:00-04:00", next: "2026-07-02T00:00:00-04:00" },
+    { every: 180, from: "2026-07-02T06:00:00-04:00", next: "2026-07-02T09:00:00-04:00" },
+    // An interval that does not divide a day starts over at the start time.
+    { every: 300, from: "2026-07-02T05:00:00-04:00", next: "2026-07-02T09:00:00-04:00" },
+    { every: 1440, from: "2026-07-01T09:00:00-04:00", next: "2026-07-02T09:00:00-04:00" },
+    // Clocks go forward at 02:00 and back at 02:00; 03:00 stays 03:00.
+    { every: 180, from: "2026-03-08T00:00:00-05:00", next: "2026-03-08T03:00:00-04:00" },
+    { every: 180, from: "2026-11-01T00:00:00-04:00", next: "2026-11-01T03:00:00-05:00" },
+    // The repeated hour gets every sub-hour run, but not a second 01:30 of a longer interval.
+    { every: 30, from: "2026-11-01T01:30:00-04:00", next: "2026-11-01T01:00:00-05:00" },
+    { every: 90, from: "2026-11-01T01:10:00-05:00", next: "2026-11-01T03:00:00-05:00" },
+  ])("runs every $every min from 09:00: $from is followed by $next", ({ every, from, next }) => {
+    const slot = nextScheduledRunAt(
+      { type: "interval", everyMs: every * 60_000, startTime: "09:00" },
+      DateTime.makeZonedUnsafe(from, { timeZone: "America/New_York" }),
+      // The slot that was due does not matter: the start time decides.
+      DateTime.makeUnsafe("2026-01-01T00:07:00.000Z"),
+    );
+    expect(slot ? DateTime.formatIso(slot) : null).toBe(
+      DateTime.formatIso(DateTime.makeUnsafe(next)),
+    );
+  });
+
+  it("keeps a started interval on its clock times when the zone or the clock changes", () => {
+    const schedule = { type: "interval", everyMs: 10_800_000, startTime: "09:00" } as const;
+    // Noon saved in UTC+8, read in UTC+7.
+    const moved = rezonedSlot(
+      schedule,
+      DateTime.makeUnsafe("2026-12-14T04:00:00.000Z"),
+      DateTime.makeZonedUnsafe("2026-12-14T01:05:00.000Z", { timeZone: "Asia/Bangkok" }),
+    );
+    expect(moved ? DateTime.formatIso(moved) : null).toBe("2026-12-14T05:00:00.000Z");
+    // The 12:00 run just fired; two seconds back it must not fire again.
+    const corrected = makeSlotCorrections().correct(
+      "started",
+      schedule,
+      DateTime.makeUnsafe("2026-12-14T15:00:00.000Z"),
+      DateTime.makeZonedUnsafe("2026-12-14T11:59:58.000Z", { timeZone: "UTC" }),
+      DateTime.makeUnsafe("2026-12-14T12:00:01.000Z"),
+    );
+    expect(corrected).toBeNull();
+  });
+
+  it.each([
     // The next Monday slot, saved in UTC+8, moves an hour later for UTC+7 instead of adding a run.
     { saved: "2026-12-13T23:30:00.000Z", zone: "Asia/Bangkok", moved: "2026-12-14T00:30:00.000Z" },
     { saved: "2026-12-14T00:30:00.000Z", zone: "Asia/Shanghai", moved: "2026-12-13T23:30:00.000Z" },
@@ -75,7 +121,7 @@ describe("scheduled task schedule calculation", () => {
     { saved: "2026-12-14T15:30:00.000Z", zone: "Asia/Tokyo", moved: null },
     { saved: "2026-12-13T23:30:00.000Z", zone: "Asia/Shanghai", moved: null },
   ])("moves a slot saved at $saved to the nearest one in $zone", ({ saved, zone, moved }) => {
-    const slot = rezonedFixedTimeSlot(
+    const slot = rezonedSlot(
       { type: "fixed_time", timeOfDay: "07:30", weekdays: [1] },
       DateTime.makeUnsafe(saved),
       DateTime.makeZonedUnsafe("2026-12-12T00:00:00.000Z", { timeZone: zone }),
@@ -85,7 +131,7 @@ describe("scheduled task schedule calculation", () => {
 
   it("does not schedule a day again when the zone moves west after that day's run", () => {
     // Monday's 07:30 ran in UTC+8; at 06:45 Monday in UTC+7 the saved slot is Tuesday's.
-    const slot = rezonedFixedTimeSlot(
+    const slot = rezonedSlot(
       { type: "fixed_time", timeOfDay: "07:30" },
       DateTime.makeUnsafe("2026-12-14T23:30:00.000Z"),
       DateTime.makeZonedUnsafe("2026-12-13T23:45:00.000Z", { timeZone: "Asia/Bangkok" }),
@@ -126,6 +172,18 @@ describe("scheduled task schedule calculation", () => {
     ).toBe(true);
     expect(
       isSameSchedule({ type: "interval", everyMs: 60_000 }, { type: "interval", everyMs: 120_000 }),
+    ).toBe(false);
+    expect(
+      isSameSchedule(
+        { type: "interval", everyMs: 60_000, startTime: "9:00" },
+        { type: "interval", everyMs: 60_000, startTime: "09:00" },
+      ),
+    ).toBe(true);
+    expect(
+      isSameSchedule(
+        { type: "interval", everyMs: 60_000, startTime: "09:00" },
+        { type: "interval", everyMs: 60_000 },
+      ),
     ).toBe(false);
     expect(
       isSameSchedule(

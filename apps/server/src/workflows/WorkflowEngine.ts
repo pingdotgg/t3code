@@ -43,7 +43,7 @@ import {
   isMissedFixedTimeRun,
   makeSlotCorrections,
   nextScheduledRunAt,
-  rezonedFixedTimeSlot,
+  rezonedSlot,
 } from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
@@ -483,7 +483,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             yield* store.triggerSet(id, DateTime.formatIso(corrected));
             continue;
           }
-          const rezoned = rezonedFixedTimeSlot(trigger.schedule, dueAt, now);
+          const rezoned = rezonedSlot(trigger.schedule, dueAt, now);
           if (rezoned !== null) {
             // A crash can leave a time saved whose run has started: its new time is that same run.
             if (!(yield* store.runSeen(definition.name, `trigger:${id}:${due}`))) {
@@ -500,7 +500,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             // A time saved in another zone can be this same slot, and a crash can leave it saved
             // after its run started. `rezoned` is null once the slot has passed, so look from dueAt.
             const localDue = DateTime.setZone(dueAt, now.zone);
-            const moved = rezonedFixedTimeSlot(trigger.schedule, dueAt, localDue);
+            const moved = rezonedSlot(trigger.schedule, dueAt, localDue);
             if (
               moved !== null &&
               DateTime.Equivalence(moved, slot) &&

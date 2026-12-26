@@ -1,3 +1,4 @@
+import type { StartTimeDraft } from "./scheduledTaskStartTime.ts";
 import {
   webhookFilterDraftsChanged,
   type WebhookDedupeDraft,
@@ -154,17 +155,18 @@ export function rebaseScheduledTaskSchedule<
   return contested.length > 0 ? keep(session, contested) : session;
 }
 
-type MobileScheduleDraft = WebhookDedupeDraft & {
-  readonly mode: unknown;
-  readonly timeOfDay: unknown;
-  readonly runAt: unknown;
-  readonly weekdays: unknown;
-  readonly intervalMinutes: unknown;
-  readonly signature: unknown;
-  readonly maxDeliveryAgeMinutes: unknown;
-  readonly filters: ReadonlyArray<WebhookFilterDraft>;
-  readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-};
+type MobileScheduleDraft = WebhookDedupeDraft &
+  StartTimeDraft & {
+    readonly mode: unknown;
+    readonly timeOfDay: unknown;
+    readonly runAt: unknown;
+    readonly weekdays: unknown;
+    readonly intervalMinutes: unknown;
+    readonly signature: unknown;
+    readonly maxDeliveryAgeMinutes: unknown;
+    readonly filters: ReadonlyArray<WebhookFilterDraft>;
+    readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
+  };
 
 type MobileTaskDraft = {
   readonly task: unknown;
@@ -215,6 +217,7 @@ export function rebaseMobileScheduledTaskDraft<T extends MobileTaskDraft>(
       ["runAt"],
       ["weekdays"],
       ["intervalMinutes"],
+      ["startTime", "savedStartTime"],
       ["signature"],
       ["maxDeliveryAgeMinutes"],
       ["replayKey", "savedReplayKey"],

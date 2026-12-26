@@ -25,6 +25,8 @@ const TimeOfDay = TrimmedNonEmptyString.check(
 ).annotate({ description: "Local time as HH:MM, such as 09:30." });
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
+/** An interval with a start time starts over there each day, so it cannot be longer than one. */
+export const MAX_START_TIME_INTERVAL_MS = 24 * 60 * 60_000;
 
 /** Older tasks can store intervals shorter than the scheduler allows. */
 export function scheduledTaskEffectiveIntervalMs(everyMs: number): number {
@@ -36,6 +38,8 @@ const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 const ScheduledTaskIntervalSchedule = Schema.Struct({
   type: Schema.Literal("interval"),
   everyMs: ScheduledTaskIntervalMs,
+  /** Omitted: count from the save or the last run. */
+  startTime: Schema.optional(TimeOfDay),
 });
 
 const ScheduledTaskFixedTimeSchedule = Schema.Struct({
@@ -238,8 +242,10 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     type: Schema.Literal("interval"),
     everyMs: ScheduledTaskIntervalMs.check(
       Schema.isGreaterThanOrEqualTo(MIN_SCHEDULED_TASK_INTERVAL_MS),
-    ).annotate({
-      description: "Min 60000.",
+    ),
+    // Omitted keeps the stored time, so a client that predates it can re-save a task without clearing it.
+    startTime: Schema.optional(Schema.NullOr(TimeOfDay)).annotate({
+      description: "Daily anchor, HH:MM. Null clears.",
     }),
   }),
   ScheduledTaskFixedTimeSchedule,

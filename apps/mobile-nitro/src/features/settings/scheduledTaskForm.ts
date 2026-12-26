@@ -1,4 +1,12 @@
 import {
+  EMPTY_START_TIME,
+  intervalFromLabel,
+  startTimeDraft,
+  startTimeError,
+  startTimeInput,
+  type StartTimeDraft,
+} from "@t3tools/client-runtime/scheduled-task-start-time";
+import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookDedupeDraft,
@@ -22,19 +30,20 @@ import { msg, part, plural, select } from "gt-i18n";
 import type { MessageResolver } from "../../i18n/messages.ts";
 
 /** apps/mobile's scheduledTaskDraft ScheduleDraft: every mode's fields, so switching modes keeps them. */
-export type ScheduleDraft = WebhookDedupeDraft & {
-  readonly mode: "fixed_time" | "once" | "interval" | "webhook";
-  readonly timeOfDay: string;
-  /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
-  readonly runAt: string;
-  readonly weekdays: ReadonlyArray<number>;
-  readonly intervalMinutes: string;
-  readonly signature: ScheduledTaskWebhookSignature | null;
-  readonly maxDeliveryAgeMinutes: string;
-  readonly filters: ReadonlyArray<WebhookFilterDraft>;
-  /** The filter rows the form opened with. */
-  readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-};
+export type ScheduleDraft = WebhookDedupeDraft &
+  StartTimeDraft & {
+    readonly mode: "fixed_time" | "once" | "interval" | "webhook";
+    readonly timeOfDay: string;
+    /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
+    readonly runAt: string;
+    readonly weekdays: ReadonlyArray<number>;
+    readonly intervalMinutes: string;
+    readonly signature: ScheduledTaskWebhookSignature | null;
+    readonly maxDeliveryAgeMinutes: string;
+    readonly filters: ReadonlyArray<WebhookFilterDraft>;
+    /** The filter rows the form opened with. */
+    readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
+  };
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {
   mode: "fixed_time",
@@ -42,6 +51,7 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   runAt: "",
   weekdays: [1, 2, 3, 4, 5],
   intervalMinutes: "15",
+  ...EMPTY_START_TIME,
   signature: null,
   maxDeliveryAgeMinutes: "",
   replayKey: "",
@@ -68,6 +78,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
         ...DEFAULT_SCHEDULE,
         mode: "interval",
         intervalMinutes: String(scheduledTaskEffectiveIntervalMs(task.schedule.everyMs) / 60_000),
+        ...startTimeDraft(task.schedule),
       };
     case "webhook":
       return {
@@ -146,7 +157,9 @@ export function scheduleFromDraft(
   if (draft.mode === "interval") {
     const minutes = parseIntervalMinutes(draft.intervalMinutes);
     const everyMs = Math.round(minutes * 60_000);
-    return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
+    if (!(minutes >= 1) || !Number.isSafeInteger(everyMs)) return null;
+    if (startTimeError(draft.startTime, everyMs) !== null) return null;
+    return { type: "interval", everyMs, ...startTimeInput(draft) };
   }
   const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
   if (
@@ -224,12 +237,17 @@ export function describeSchedule(
       msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
     );
   }
-  if (task.schedule.type === "interval")
-    return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+  const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
+  if (task.schedule.type === "interval") {
+    const { everyMs, startTime } = task.schedule;
+    const interval = formatScheduledTaskInterval(everyMs, resolve);
+    return startTime === undefined
+      ? interval
+      : resolve(intervalFromLabel(interval, formatTime(startTime), zone));
+  }
   const days = task.schedule.weekdays?.length
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
-  const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)

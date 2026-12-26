@@ -31,6 +31,11 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  EMPTY_START_TIME,
+  startTimeError,
+  startTimeHint,
+} from "@t3tools/client-runtime/scheduled-task-start-time";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ProjectId, trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -590,6 +595,7 @@ function ScheduledTaskEditor(props: {
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
+  const offersStartTime = config?.environment.capabilities.intervalStartTimes === true;
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
 
@@ -645,7 +651,10 @@ function ScheduledTaskEditor(props: {
     const planned = scheduleFromDraft(
       currentDraft.schedule.mode === "webhook" && task?.schedule.type === "webhook"
         ? { ...currentDraft.schedule, signature: task.schedule.signature }
-        : currentDraft.schedule,
+        : offersStartTime
+          ? currentDraft.schedule
+          : // The hidden field can still hold a time picked for another environment.
+            { ...currentDraft.schedule, ...EMPTY_START_TIME },
       sendWebhookSettings,
     );
     if (
@@ -788,6 +797,10 @@ function ScheduledTaskEditor(props: {
   ];
   const runAt = new Date(draft.schedule.runAt);
   const intervalValid = parseIntervalMinutes(draft.schedule.intervalMinutes) >= 1;
+  const startTimeProblem = startTimeError(
+    draft.schedule.startTime,
+    parseIntervalMinutes(draft.schedule.intervalMinutes) * 60_000,
+  );
   const destinationFooter =
     draft.threadMode === "new_thread"
       ? m(msg("Each run starts a new thread."))
@@ -1244,6 +1257,24 @@ function ScheduledTaskEditor(props: {
                     "This task previously ran more than once per minute. Saving requires an interval of at least 1 minute.",
                   ),
                 )}
+              </Caption>
+            ) : null}
+            {offersStartTime ? (
+              <FormField
+                key={`start-time:${base.schedule.startTime}`}
+                label={m(msg("Start time"))}
+                placeholder="09:00"
+                defaultValue={draft.schedule.startTime}
+                disabled={disabled}
+                onChange={(startTime) => updateSchedule({ startTime: startTime.trim() })}
+              />
+            ) : null}
+            {offersStartTime ? (
+              <Caption
+                key="start-time-hint"
+                {...(startTimeProblem === null ? {} : { tone: "danger" as const })}
+              >
+                {m(startTimeProblem ?? startTimeHint(draft.schedule.startTime))}
               </Caption>
             ) : null}
           </>

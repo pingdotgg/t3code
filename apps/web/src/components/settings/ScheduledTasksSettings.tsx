@@ -63,6 +63,7 @@ import {
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { EMPTY_START_TIME, startTimeHint } from "@t3tools/client-runtime/scheduled-task-start-time";
 import {
   nextLocalHour,
   scheduledRunAtDraft,
@@ -238,6 +239,7 @@ const EMPTY_DRAFT: DraftState = {
   enabled: true,
   scheduleMode: "fixed",
   intervalMinutes: "15",
+  ...EMPTY_START_TIME,
   timeOfDay: "09:00",
   ...scheduledRunAtDraft(),
   weekdays: new Set([1, 2, 3, 4, 5]),
@@ -1712,6 +1714,8 @@ function ScheduledTaskEditorForm({
   const offersOnce =
     environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||
     task?.schedule.type === "once";
+  const offersStartTime =
+    environment?.serverConfig?.environment.capabilities.intervalStartTimes === true;
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts =
@@ -1873,9 +1877,11 @@ function ScheduledTaskEditorForm({
         return;
       }
     }
-    const schedule = scheduleFromDraft(draft, messages, sendWebhookSettings);
+    // The hidden field can still hold a time picked for another environment.
+    const scheduleDraft = offersStartTime ? draft : { ...draft, ...EMPTY_START_TIME };
+    const schedule = scheduleFromDraft(scheduleDraft, messages, sendWebhookSettings);
     if (schedule === null) {
-      for (const error of scheduleDraftErrors(draft, messages))
+      for (const error of scheduleDraftErrors(scheduleDraft, messages))
         reportFailure(error.title, error.description);
       return;
     }
@@ -2598,31 +2604,62 @@ function ScheduledTaskEditorForm({
                 </ToggleGroup>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <Label htmlFor="scheduled-task-interval">
-                  <T>Run every</T>
-                </Label>
-                <Input
-                  type="number"
-                  id="scheduled-task-interval"
-                  nativeInput
-                  min={1}
-                  step="any"
-                  className="w-24"
-                  value={draft.intervalMinutes}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
-                  }
-                />
-                <span className="text-xs text-muted-foreground">
-                  {gt`${plural(
-                    { count: Number(draft.intervalMinutes) },
-                    {
-                      one: "minute",
-                      other: "minutes",
-                    },
-                  )}`}
-                </span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="scheduled-task-interval">
+                    <T>Run every</T>
+                  </Label>
+                  <Input
+                    type="number"
+                    id="scheduled-task-interval"
+                    nativeInput
+                    min={1}
+                    step="any"
+                    className="w-24"
+                    value={draft.intervalMinutes}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
+                    }
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {gt`${plural(
+                      { count: Number(draft.intervalMinutes) },
+                      {
+                        one: "minute",
+                        other: "minutes",
+                      },
+                    )}`}
+                  </span>
+                </div>
+                {offersStartTime ? (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <Label htmlFor="scheduled-task-start-time">
+                        <T>Starting at</T>
+                      </Label>
+                      <Input
+                        type="time"
+                        id="scheduled-task-start-time"
+                        aria-describedby="scheduled-task-start-time-hint"
+                        nativeInput
+                        className="w-32"
+                        value={draft.startTime}
+                        onChange={(event) =>
+                          setDraft((current) => ({ ...current, startTime: event.target.value }))
+                        }
+                      />
+                      {runAtZone === undefined ? null : (
+                        <span className="text-xs text-muted-foreground">{runAtZone}</span>
+                      )}
+                    </div>
+                    <p
+                      id="scheduled-task-start-time-hint"
+                      className="w-full text-xs text-muted-foreground"
+                    >
+                      {messages(startTimeHint(draft.startTime))}
+                    </p>
+                  </>
+                ) : null}
               </div>
             )}
           </div>
