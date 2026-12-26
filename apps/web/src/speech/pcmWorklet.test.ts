@@ -45,6 +45,8 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   expect(levels(microphone)).toHaveLength(1);
   feed(new Float32Array(48_000).fill(0.25));
   feed(new Float32Array(2_400));
+  transcription.port.onmessage?.({ data: "check-sound" });
+  expect(transcription.port.postMessage).toHaveBeenLastCalledWith("sound");
 
   const measured = levels(microphone);
   expect(measured).toEqual(levels(transcription));
@@ -59,6 +61,10 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   expect(microphone.port.postMessage.mock.calls.every(([data]) => typeof data === "number")).toBe(
     true,
   );
+  // Noise suppression leaves a faint tail after the microphone goes silent.
+  transcription.process([[new Float32Array(24_000).fill(1e-5)]]);
+  transcription.port.onmessage?.({ data: "check-sound" });
+  expect(transcription.port.postMessage).toHaveBeenLastCalledWith("silence");
   microphone.port.onmessage?.({ data: "stop" });
   expect(microphone.port.postMessage).toHaveBeenLastCalledWith("stopped");
 });
