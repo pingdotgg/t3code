@@ -428,6 +428,7 @@ const decodeCodexBackgroundTerminalsListResponse = Schema.decodeUnknownEffect(
 const CODEX_INITIALIZE_TIMEOUT = "30 seconds";
 const CodexThreadSampleResponse = Schema.Struct({ text: Schema.NullOr(Schema.String) });
 const decodeCodexThreadSampleResponse = Schema.decodeUnknownEffect(CodexThreadSampleResponse);
+const CODEX_SAMPLE_UNCACHED_INPUT_LIMIT = 100_000;
 const CODEX_CLIENT_CAPABILITIES = {
   experimentalApi: true,
   optOutNotificationMethods: ["turn/diff/updated"],
@@ -3335,6 +3336,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           );
 
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        const sampleStateByThread = new Map<string, "pending" | "paused">();
         // Best effort: older Codex lacks thread/sample, and a sample fails once the user sends again.
         // Delegated threads share this session but have no one typing, so they never sample.
         const samplePromptSuggestion = Effect.fn("CodexAdapter.samplePromptSuggestion")(
@@ -3347,13 +3349,31 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (!canSuggestPrompt(source) || !(yield* promptSuggestionsEnabled)) {
               return;
             }
-            const response = yield* client.raw.request("thread/sample", {
-              threadId: nativeThreadId,
-              expectedTurnId: nativeTurnId,
-              turnTrigger: "automation",
-              prompt: PROMPT_SUGGESTION_INSTRUCTION,
-              effort: "low",
-            });
+            if (sampleStateByThread.has(nativeThreadId)) return;
+            sampleStateByThread.set(nativeThreadId, "pending");
+            const response = yield* client.raw
+              .request("thread/sample", {
+                threadId: nativeThreadId,
+                expectedTurnId: nativeTurnId,
+                turnTrigger: "automation",
+                prompt: PROMPT_SUGGESTION_INSTRUCTION,
+                effort: "low",
+              })
+              .pipe(
+                Effect.timeout(CODEX_APP_SERVER_REQUEST_DEADLINE),
+                Effect.onExit((exit) =>
+                  Effect.sync(() => {
+                    const uncached = Exit.isSuccess(exit)
+                      ? CodexSampleUsage.uncachedInputTokens(exit.value)
+                      : undefined;
+                    if (uncached !== undefined && uncached >= CODEX_SAMPLE_UNCACHED_INPUT_LIMIT) {
+                      sampleStateByThread.set(nativeThreadId, "paused");
+                    } else {
+                      sampleStateByThread.delete(nativeThreadId);
+                    }
+                  }),
+                ),
+              );
             yield* adapterOptions.sampleUsage
               .record({
                 instanceId: adapterOptions.instanceId,
@@ -6521,6 +6541,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               DateTime.formatIso(yield* DateTime.now),
             );
             context.latestContextUsage = tokenUsage;
+            // A main-turn cache hit can coexist with a sample miss, so only a smaller context resumes
+            // sampling. Turns that never sample count too.
+            if (
+              sampleStateByThread.get(payload.threadId) === "paused" &&
+              tokenUsage.inputTokens > 0 &&
+              tokenUsage.inputTokens < CODEX_SAMPLE_UNCACHED_INPUT_LIMIT
+            ) {
+              sampleStateByThread.delete(payload.threadId);
+            }
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,

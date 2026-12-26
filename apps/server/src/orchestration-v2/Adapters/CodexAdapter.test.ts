@@ -2339,6 +2339,102 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("pauses Codex sampling after an expensive miss until the context shrinks", () =>
+    Effect.gen(function* () {
+      // The last turn compacts, then grows past the limit again before it ends.
+      const contextSizes = [[150_000], [153_900], [160_820], [], [42_000, 120_000]];
+      const completedTurns: string[] = [];
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "suggestion-cache-miss",
+        promptSuggestions: Effect.succeed(true),
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const sizes = contextSizes[completedTurns.length] ?? [];
+              completedTurns.push(turnId);
+              for (const inputTokens of sizes) {
+                const usage = {
+                  totalTokens: inputTokens + 15,
+                  inputTokens,
+                  cachedInputTokens: inputTokens - 399,
+                  outputTokens: 15,
+                  reasoningOutputTokens: 0,
+                };
+                yield* controller.emitNotification("thread/tokenUsage/updated", {
+                  threadId,
+                  turnId,
+                  tokenUsage: { total: usage, last: usage, modelContextWindow: 400_000 },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method !== "thread/sample") return fallback();
+            const { expectedTurnId } = params as { readonly expectedTurnId: string };
+            const compacted = expectedTurnId === completedTurns[4];
+            const cachedInputTokens = compacted ? 40_503 : 18_076;
+            return Effect.succeed({
+              responseId: `response-${expectedTurnId}`,
+              text: compacted ? "Review the summary" : "Add tests",
+              inputTokens: compacted ? 42_487 : 153_857,
+              cachedInputTokens: expectedTurnId === completedTurns[0] ? 153_501 : cachedInputTokens,
+              outputTokens: 15,
+            });
+          },
+        },
+      });
+
+      yield* thread.turn("Review the implementation.");
+      assert.equal((yield* harness.awaitEventOf("prompt_suggestion.updated")).text, "Add tests");
+      const { turn: miss } = yield* thread.turn("Continue with the next step.");
+      yield* harness.awaitEventOf(
+        "prompt_suggestion.updated",
+        (event) => event.runId === miss.runId,
+      );
+      yield* thread.turn("Review the changes so far.");
+      yield* thread.turn("Check the remaining changes.");
+      const { turn: compacted } = yield* thread.turn("Continue after compaction.");
+      const recovered = yield* harness.awaitEventOf(
+        "prompt_suggestion.updated",
+        (event) => event.runId === compacted.runId,
+      );
+      assert.equal(recovered.text, "Review the summary");
+      assert.deepEqual(
+        controller
+          .requests()
+          .filter((request) => request.method === "thread/sample")
+          .map((request) => (request.params as { readonly expectedTurnId: string }).expectedTurnId),
+        [completedTurns[0], completedTurns[1], completedTurns[4]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("allows another suggestion after an unanswered Codex sample times out", () =>
+    Effect.gen(function* () {
+      const firstSample = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "suggestion-timeout",
+        promptSuggestions: Effect.succeed(true),
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method !== "thread/sample"
+              ? fallback()
+              : Effect.gen(function* () {
+                  if (yield* Deferred.succeed(firstSample, undefined)) {
+                    return yield* Effect.never;
+                  }
+                  return { text: "Add tests" };
+                }),
+        },
+      });
+      yield* thread.turn("Review the implementation.");
+      yield* Deferred.await(firstSample);
+      yield* TestClock.adjust("2 minutes");
+      yield* thread.turn("Continue the review.");
+      assert.equal((yield* harness.awaitEventOf("prompt_suggestion.updated")).text, "Add tests");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps suggestions when recording usage fails", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({

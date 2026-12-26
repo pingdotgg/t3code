@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -25,13 +26,29 @@ export const instanceDirectory = (
   );
 
 const Tokens = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-const SampleUsage = Schema.Struct({
-  responseId: Schema.optional(Schema.String),
+const SampleInputUsage = Schema.Struct({
   inputTokens: Schema.optional(Schema.NullOr(Tokens)),
   cachedInputTokens: Schema.optional(Schema.NullOr(Tokens)),
+});
+const SampleUsage = Schema.Struct({
+  ...SampleInputUsage.fields,
+  responseId: Schema.optional(Schema.String),
   outputTokens: Schema.optional(Schema.NullOr(Tokens)),
 });
+const decodeInputUsage = Schema.decodeUnknownOption(SampleInputUsage);
 const decodeUsage = Schema.decodeUnknownEffect(SampleUsage);
+
+export function uncachedInputTokens(response: unknown): number | undefined {
+  const usage = Option.getOrUndefined(decodeInputUsage(response));
+  if (
+    usage?.inputTokens == null ||
+    usage.cachedInputTokens == null ||
+    usage.cachedInputTokens > usage.inputTokens
+  ) {
+    return undefined;
+  }
+  return usage.inputTokens - usage.cachedInputTokens;
+}
 
 export class CodexSampleUsageWriteError extends Schema.TaggedError<CodexSampleUsageWriteError>()(
   "CodexSampleUsageWriteError",
