@@ -1529,6 +1529,41 @@ const canBind = (port) =>
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "adopts a healthy external server before downloading a different release",
+    () =>
+      Effect.gen(function* () {
+        const script = yield* captureLauncherFor({ archiveVersion: "1.2.4" });
+        const pairingScript = yield* captureLauncherFor({ archiveVersion: "1.2.4" }, "pairing");
+        // The host took over after the managed server exited, leaving its old PID on disk.
+        const result = runLauncher(script, {
+          archive: true,
+          hostT3: true,
+          recordedKind: "managed",
+          recordedServer: { pid: 99_999_999 },
+          launchLocks: { lock: `${process.pid}\n`, releaseAt: 1_000 },
+          pairingScript,
+        });
+        assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
+        assert.deepEqual(
+          result.events.filter((event) => event.startsWith("probe ")),
+          ["probe 4888 1000"],
+        );
+        assert.include(result.events, "pairing host");
+        assert.equal(result.pairingOutput, '{"credential":"host"}');
+        assert.notInclude(result.events, "download");
+
+        const managed = runLauncher(script, {
+          archive: true,
+          hostT3: true,
+          recordedKind: "managed",
+          allowFailure: true,
+        });
+        assert.equal(managed.status, 1);
+        assert.include(managed.events, "download");
+      }),
+  );
+
   it.live.skipIf(windowsHost)(
     "reconnects to the same server after migration outlasts both waits",
     () =>
