@@ -4689,7 +4689,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("a restart during worktree setup holds the next scheduled message until Retry", () =>
+  it.effect.each(["checkout", "setup"] as const)("restart in worktree %s keeps Retry", (phase) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
@@ -4724,39 +4724,62 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           workspaceStrategy: { type: "worktree", baseRef: "main" },
         },
       });
+      const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+      if (phase === "setup") {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("bind"),
+          threadId,
+          branch: "feature",
+          worktreePath: "/worktrees/feature",
+        });
+        yield* orchestrator.dispatch({
+          type: "prepared-run.progress",
+          commandId: CommandId.make("script"),
+          threadId,
+          runId,
+          phase,
+        });
+      }
       yield* recovery.recover;
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("next-slot"),
-        threadId,
-        messageId: MessageId.make("next-slot"),
-        scheduledTaskId,
-        text: "Run the checks",
-        attachments: [],
-        createdBy: "user",
-        creationSource: "web",
-        dispatchMode: { type: "start_immediately" },
-        deliveryIntent: "auto",
-      });
-      const { thread, runs, visibleTurnItems } = yield* orchestrator.getThreadProjection(threadId);
-      assert.isNull(thread.worktreePath);
+      const recovered = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(recovered.runs[0]?.status, "interrupted");
       assert.isTrue(
-        visibleTurnItems.some(
-          ({ item }) => item.type === "run_interrupt_result" && item.runId === runs[0]?.id,
+        recovered.visibleTurnItems.some(
+          ({ item }) => item.type === "run_interrupt_result" && item.runId === runId,
         ),
         "clients show Retry on this row",
       );
-      assert.equal(runs[1]?.status, "queued");
-      assert.isTrue(runs[1]?.queueHeld);
+      if (phase === "checkout") {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("next-slot"),
+          threadId,
+          messageId: MessageId.make("next-slot"),
+          scheduledTaskId,
+          text: "Run the checks",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "auto",
+        });
+        const { thread, runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNull(thread.worktreePath);
+        assert.equal(runs[1]?.status, "queued");
+        assert.isTrue(runs[1]?.queueHeld);
+      }
       yield* orchestrator.dispatch({
         type: "prepared-run.retry",
         commandId: CommandId.make("retry-setup"),
         threadId,
-        runId: runs[0]!.id,
+        runId,
       });
       const retried = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(retried.runs[0]?.status, "preparing");
-      assert.include(retried.runs[1], { status: "queued", queueHeld: false });
+      if (phase === "checkout") {
+        assert.include(retried.runs[1], { status: "queued", queueHeld: false });
+      }
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

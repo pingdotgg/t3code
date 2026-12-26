@@ -836,12 +836,10 @@ export const make = Effect.gen(function* () {
         }
       }
       for (const run of runs) {
-        // A cancelled run is skipped by the next send. Keep an unbound worktree setup
-        // retryable like Stop does, or that send would start in the project checkout.
+        // Keep worktree setup retryable like Stop does. Cancelling it would lose the prompt when
+        // a setup script was cut, or let the next send start in the project checkout.
         const status =
-          run.status === "preparing" &&
-          run.workspacePreparation?.type === "worktree" &&
-          projection.thread.worktreePath === null
+          run.status === "preparing" && run.workspacePreparation?.type === "worktree"
             ? "interrupted"
             : "cancelled";
         events.push({
