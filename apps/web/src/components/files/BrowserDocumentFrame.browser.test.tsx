@@ -50,9 +50,19 @@ const sizeChanged = (height: number) => ({
 
 describe("HtmlRenderDocument", () => {
   it("offers the same selection toolbar for preview text as for replies", async () => {
-    const html = injectHtmlRenderBootstrap(
-      '<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span></body></html>',
-    );
+    const html =
+      injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span><script>
+      addEventListener("message", ({ data }) => {
+        const shortcuts = data.params?.shortcuts;
+        if (shortcuts) parent.postMessage({ canCite: shortcuts.some(({ key }) => key === "u") }, "*");
+      });
+    </script></body></html>`);
+    let canCite: boolean | undefined;
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", ({ data }) => (canCite = data?.canCite ?? canCite), {
+      signal: listener.signal,
+    });
     const src = URL.createObjectURL(
       new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
     );
@@ -75,6 +85,13 @@ describe("HtmlRenderDocument", () => {
     const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
     await revenue.dblClick();
     const cite = screen.getByRole("button", { name: "Cite selection in composer" });
+    // The page forwards the Cite shortcut only once it has heard of it, which can be after the menu shows.
+    const selectRevenue = async () => {
+      await vi.waitFor(() => expect(canCite).toBe(false));
+      await revenue.dblClick();
+      await expect.element(cite).toBeVisible();
+      await vi.waitFor(() => expect(canCite).toBe(true));
+    };
     await expect.element(cite).toBeVisible();
     const menu = screen.getByRole("toolbar", { name: "Selection actions" });
     expect(menu.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
@@ -93,8 +110,7 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledWith("Revenue");
     await expect.element(cite).not.toBeInTheDocument();
 
-    await revenue.dblClick();
-    await expect.element(cite).toBeVisible();
+    await selectRevenue();
     const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
     await expect.element(menu).toHaveFocus();
@@ -103,16 +119,14 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledTimes(1);
 
     await revenue.click();
-    await revenue.dblClick();
-    await expect.element(cite).toBeVisible();
+    await selectRevenue();
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
     await expect.element(menu).toHaveFocus();
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
     await expect.element(cite).not.toBeInTheDocument();
 
-    await revenue.dblClick();
-    await expect.element(cite).toBeVisible();
+    await selectRevenue();
     await userEvent.keyboard("{Control>}{Shift>}{u>}");
     await expect.element(menu).toHaveFocus();
     await userEvent.keyboard("{/Shift}{/Control}");

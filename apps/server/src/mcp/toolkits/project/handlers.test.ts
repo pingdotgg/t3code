@@ -43,6 +43,8 @@ const clientLaunchHarness = (input: {
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
+  /** The environment's default model, for a project without its own, turned off in the model list. */
+  readonly hiddenEnvironmentModel?: ModelSelection;
   readonly defaultAutoPull?: boolean;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
@@ -61,7 +63,10 @@ const clientLaunchHarness = (input: {
     instanceId: ProviderInstanceId.make("claudeAgent"),
     model: "claude-opus",
   };
-  const projectDefaultModel = input.overrideModel === undefined ? modelSelection : null;
+  const projectDefaultModel =
+    input.overrideModel === undefined && input.hiddenEnvironmentModel === undefined
+      ? modelSelection
+      : null;
   const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
 
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -76,6 +81,17 @@ const clientLaunchHarness = (input: {
     },
     settings: {
       fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.hiddenEnvironmentModel === undefined
+        ? {}
+        : {
+            defaultModelSelection: input.hiddenEnvironmentModel,
+            providerModelPreferences: {
+              [input.hiddenEnvironmentModel.instanceId]: {
+                hiddenModels: [input.hiddenEnvironmentModel.model],
+                modelOrder: [],
+              },
+            },
+          }),
       ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
@@ -1032,6 +1048,42 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
         modelSelection: fallbackModel,
       });
       expect(launched[0]?.modelSelection).toEqual(fallbackModel);
+    }),
+  ),
+);
+
+it.effect("a client's launch passes over a hidden environment default", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        hiddenEnvironmentModel: { instanceId, model: "claude-opus" },
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: ["claude-opus", "claude-sonnet"].map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              capabilities: null,
+            })),
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      yield* call("t3_thread_launch", { projectId, title: "Hidden default" });
+      expect(launched[0]?.modelSelection).toEqual({ instanceId, model: "claude-sonnet" });
     }),
   ),
 );
