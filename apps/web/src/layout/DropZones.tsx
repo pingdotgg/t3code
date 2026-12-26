@@ -29,6 +29,7 @@ import {
 import { useLayoutStore } from "./layoutStore";
 import { useLayoutTabLabel } from "./PaneTabs";
 import { surfaceTabTitle } from "./surfaceTabLabels";
+import { availableSnapPresets, sameSnapSlot, type SnapPickerState } from "./layoutSnap";
 
 /** Pen C4fxiA: drop zones sit 8px inside the pane, 7.5px each side of its middle. */
 const ZONE_INSET = 8;
@@ -336,6 +337,70 @@ function DropPill({ x, y, children }: { x: number; y: number; children: ReactNod
   );
 }
 
+function SnapTopEdgeBar({ state }: { state: LayoutDragState }) {
+  if (state.snap || availableSnapPresets(state.strip).length === 0) return null;
+  const width = Math.min(96, Math.max(40, state.strip.right - state.strip.left - ZONE_INSET * 2));
+  const left = state.strip.left + (state.strip.right - state.strip.left - width) / 2;
+  return (
+    <div
+      data-layout-snap-handle=""
+      className="absolute rounded-model-tag surface-well inset-ring inset-ring-foreground/20"
+      style={{
+        left,
+        top: Math.max(0, state.strip.top + EXTEND_GAP),
+        width,
+        height: EXTEND_THICKNESS,
+      }}
+    />
+  );
+}
+
+function SnapPreviewZone({ strip, snap }: { strip: LayoutDragRect; snap: SnapPickerState }) {
+  if (!snap.slot) return null;
+  const stripWidth = strip.right - strip.left;
+  const stripHeight = strip.bottom - strip.top;
+  const preview = {
+    left: strip.left + snap.slot.fraction.left * stripWidth + ZONE_INSET,
+    top: strip.top + snap.slot.fraction.top * stripHeight + ZONE_INSET,
+    width: Math.max(0, snap.slot.fraction.width * stripWidth - ZONE_INSET * 2),
+    height: Math.max(0, snap.slot.fraction.height * stripHeight - ZONE_INSET * 2),
+  };
+  return (
+    <div
+      data-layout-snap-preview=""
+      className="absolute rounded-card surface-selected-soft inset-ring-2 inset-ring-foreground/30"
+      style={preview}
+    />
+  );
+}
+
+function SnapPickerPopup({ snap }: { snap: SnapPickerState }) {
+  return createPortal(
+    <div
+      data-layout-snap-picker=""
+      aria-hidden
+      className="pointer-events-none fixed z-[101] rounded-card surface-popover select-none"
+      style={{ left: snap.left, top: snap.top, width: snap.width, height: snap.height }}
+    >
+      {snap.tiles.flat().map((tile) => {
+        const active = sameSnapSlot(snap.slot, tile);
+        return (
+          <div
+            key={`${tile.preset.map(([w, r]) => `${w}x${r}`).join("-")}:${tile.column}:${tile.row}`}
+            data-layout-snap-slot={active ? "active" : ""}
+            className={cn(
+              "absolute rounded-control inset-ring",
+              active ? "bg-primary inset-ring-primary" : "surface-well inset-ring-foreground/20",
+            )}
+            style={tile.rect}
+          />
+        );
+      })}
+    </div>,
+    document.body,
+  );
+}
+
 /** A window overlay keeps webviews and iframes from swallowing layout drags. */
 export function LayoutDropZones() {
   const state = useLayoutDragState();
@@ -355,54 +420,66 @@ export function LayoutDropZones() {
   if (!state) return null;
   const zone = state.target ? targetZone(state, state.target) : null;
   const into = state.target && !fillsBlank ? intoTabs(state, state.target) : null;
-  return createPortal(
-    <div
-      data-layout-drag-overlay=""
-      aria-hidden
-      className="fixed inset-0 z-[90] cursor-grabbing select-none"
-    >
-      <div className="pointer-events-none absolute inset-0">
-        <div className="absolute inset-0" style={{ clipPath: zonesClipPath(state.composers) }}>
-          <ExtendBars state={state} />
-          {zone ? (
-            <div
-              className="absolute rounded-card bg-foreground/[0.04] inset-ring inset-ring-foreground/22"
-              style={zone}
-            />
-          ) : null}
-          {state.panes.map((pane) => (
-            <PaneGrips key={pane.paneId} pane={pane} target={state.target} />
-          ))}
-        </div>
-        {state.source.kind === "tab" ? (
-          <DraggedTabGhost
-            tabId={state.source.tabId}
-            count={state.source.tabIds?.length ?? 1}
-            point={state.point}
-          />
-        ) : state.source.kind === "thread" && threadGhost ? null : (
-          <DraggedTabGhostBody point={state.point}>
-            <DraggedContentLabel source={state.source} />
-          </DraggedTabGhostBody>
-        )}
-        {into ? <InsertionMarker tabs={into.tabs} index={into.index} clip={into.clip} /> : null}
-        {zone && state.target ? (
-          <DropPill x={zone.left + zone.width / 2} y={zone.top + zone.height / 2}>
-            <PillIcon target={state.target} />
-            {layoutDropLabel(state.target, into?.reorder ?? false, messages)}
-          </DropPill>
-        ) : null}
-        {state.composer ? (
-          <DropPill
-            x={(state.composer.left + state.composer.right) / 2}
-            y={state.composer.top - MENTION_PILL_LIFT}
-          >
-            <AtSignIcon aria-hidden className="size-3.25 shrink-0" />
-            <T>Mention thread</T>
-          </DropPill>
-        ) : null}
-      </div>
-    </div>,
-    document.body,
+  return (
+    <>
+      {createPortal(
+        <div
+          data-layout-drag-overlay=""
+          aria-hidden
+          className="fixed inset-0 z-[90] cursor-grabbing select-none"
+        >
+          <div className="pointer-events-none absolute inset-0">
+            <div className="absolute inset-0" style={{ clipPath: zonesClipPath(state.composers) }}>
+              <SnapTopEdgeBar state={state} />
+              {state.snap ? (
+                <SnapPreviewZone strip={state.strip} snap={state.snap} />
+              ) : (
+                <>
+                  <ExtendBars state={state} />
+                  {zone ? (
+                    <div
+                      className="absolute rounded-card bg-foreground/[0.04] inset-ring inset-ring-foreground/22"
+                      style={zone}
+                    />
+                  ) : null}
+                  {state.panes.map((pane) => (
+                    <PaneGrips key={pane.paneId} pane={pane} target={state.target} />
+                  ))}
+                </>
+              )}
+            </div>
+            {state.snap ? null : state.source.kind === "tab" ? (
+              <DraggedTabGhost
+                tabId={state.source.tabId}
+                count={state.source.tabIds?.length ?? 1}
+                point={state.point}
+              />
+            ) : state.source.kind === "thread" && threadGhost ? null : (
+              <DraggedTabGhostBody point={state.point}>
+                <DraggedContentLabel source={state.source} />
+              </DraggedTabGhostBody>
+            )}
+            {into ? <InsertionMarker tabs={into.tabs} index={into.index} clip={into.clip} /> : null}
+            {zone && state.target ? (
+              <DropPill x={zone.left + zone.width / 2} y={zone.top + zone.height / 2}>
+                <PillIcon target={state.target} />
+                {layoutDropLabel(state.target, into?.reorder ?? false, messages)}
+              </DropPill>
+            ) : null}
+            {state.composer ? (
+              <DropPill
+                x={(state.composer.left + state.composer.right) / 2}
+                y={state.composer.top - MENTION_PILL_LIFT}
+              >
+                <AtSignIcon aria-hidden className="size-3.25 shrink-0" />
+                <T>Mention thread</T>
+              </DropPill>
+            ) : null}
+          </div>
+        </div>,
+        document.body,
+      )}
+      {state.snap ? <SnapPickerPopup snap={state.snap} /> : null}
+    </>
   );
 }

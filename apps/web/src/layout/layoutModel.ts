@@ -1,5 +1,6 @@
 /** Layout functions stay pure and preserve identity on no-ops. Scoped tab keys permit multiple
  * environments; cameraWidth keeps long strips from reflowing. */
+import { snapUnits, type SnapSlot } from "./layoutSnap";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
@@ -2011,6 +2012,97 @@ export function moveLayoutTabs(
       { ...createPane(kept[0]!), tabs: kept, activeTabId: groupActiveId },
       first.column.width,
     ),
+  );
+}
+
+function isTabIdList(
+  source: string | readonly string[] | LayoutTabContent,
+): source is readonly string[] {
+  return Array.isArray(source);
+}
+
+/** Reuse focused workspace pane groups in reading order. Excess panes fold into the snapped pane as tabs. */
+export function snapLayoutTab(
+  state: LayoutState,
+  source: string | readonly string[] | LayoutTabContent,
+  slot: SnapSlot,
+): LayoutState {
+  const movingTabs: LayoutTab[] = [];
+  let movingActiveId: string | null = null;
+  let reusedPane: LayoutPane | null = null;
+  const movingIds = new Set<string>();
+
+  if (typeof source === "string" || isTabIdList(source)) {
+    const ids = typeof source === "string" ? [source] : source;
+    const locations = ids
+      .map((id) => findLayoutTab(state, (tab) => tab.id === id))
+      .filter((location): location is LayoutTabLocation => location !== null);
+    if (locations.length === 0) return state;
+    const first = locations[0]!;
+    for (const location of locations) {
+      if (movingIds.has(location.tab.id)) continue;
+      movingIds.add(location.tab.id);
+      movingTabs.push(keepLayoutTabObject(location.tab));
+    }
+    movingActiveId =
+      locations.find((location) => location.pane.activeTabId === location.tab.id)?.tab.id ??
+      movingTabs[0]!.id;
+    if (
+      locations.every((location) => location.pane.id === first.pane.id) &&
+      first.pane.tabs.length === movingIds.size
+    ) {
+      reusedPane = first.pane;
+    }
+  } else {
+    const existing = findLayoutTabByContent(state, source);
+    if (existing) {
+      movingIds.add(existing.tab.id);
+      movingTabs.push(keepLayoutTabObject(existing.tab));
+      movingActiveId = existing.tab.id;
+      if (existing.pane.tabs.length === 1) reusedPane = existing.pane;
+    } else {
+      const tab = createLayoutTab(source);
+      movingTabs.push(tab);
+      movingActiveId = tab.id;
+    }
+  }
+
+  const workspace = selectFocusedWorkspace(state);
+  const detached =
+    movingIds.size > 0
+      ? mapPanes(state, (pane) => {
+          const nextTabs = pane.tabs.filter((item) => !movingIds.has(item.id));
+          return nextTabs.length === pane.tabs.length ? pane : { ...pane, tabs: nextTabs };
+        })
+      : state;
+  const remaining = selectFocusedWorkspace(detached)
+    .columns.flatMap((column) => column.panes)
+    .filter((pane) => pane.tabs.length > 0);
+  const totalSlots = slot.preset.reduce((sum, [, rows]) => sum + rows, 0);
+  const otherSlotCount = Math.max(0, totalSlots - 1);
+  const keptPanes = remaining.slice(0, otherSlotCount);
+  // Provisional tabs must become permanent before sharing a pane with another ghost.
+  const excessTabs = remaining
+    .slice(otherSlotCount)
+    .flatMap((pane) => pane.tabs.map(keepLayoutTabObject));
+  const targetTabs = [...movingTabs, ...excessTabs];
+  const target: LayoutPane = reusedPane
+    ? { ...reusedPane, tabs: targetTabs, activeTabId: movingActiveId, size: 1 }
+    : { ...createPane(targetTabs[0]!), tabs: targetTabs, activeTabId: movingActiveId };
+  const units = snapUnits(slot.preset);
+  const columns = slot.preset.map(([weight, rows], column) => {
+    const panes = Array.from({ length: rows }, (_, row) => {
+      const pane =
+        column === slot.column && row === slot.row
+          ? target
+          : (keptPanes.shift() ?? createPane(createLayoutTab(createLayoutLauncherContent(null))));
+      return { ...pane, size: 1 / rows };
+    });
+    return { id: createLayoutId("column"), panes, width: weight / units };
+  });
+  return focusLayoutTab(
+    normalizeLayout(replaceWorkspaceColumns(detached, workspace.id, columns)),
+    movingActiveId,
   );
 }
 

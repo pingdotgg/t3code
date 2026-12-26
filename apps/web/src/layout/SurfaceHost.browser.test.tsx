@@ -2291,3 +2291,74 @@ it("reuses preview file tabs in place, styles them italic, and promotes via Keep
   expect(isPreviewFileSurface(surfaceFor("file:src/third.ts")!)).toBe(false);
   expect(tabButton(thirdTab.tab.id)!.querySelector("span.italic")).toBeNull();
 });
+
+it("shows the snap picker for a dragged workspace tab, previews a slot, and commits it", async () => {
+  using _tabs = setup(0.5);
+  await page.viewport(1460, 820);
+  await using screen = await render(
+    <>
+      <Host />
+      <LayoutDropZones />
+    </>,
+  );
+  const tab = screen.container.querySelector<HTMLElement>("[data-layout-pane-tab]")!;
+  const start = tab.getBoundingClientRect();
+  const strip = screen.container
+    .querySelector<HTMLElement>("[data-layout-strip]")!
+    .getBoundingClientRect();
+  const move = (x: number, y: number) =>
+    window.dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: x, clientY: y }),
+    );
+  tab.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      pointerId: 1,
+      button: 0,
+      clientX: start.x + 12,
+      clientY: start.y + 10,
+    }),
+  );
+  // Before hitting the top edge, the subtle top handle bar is shown.
+  move(strip.left + strip.width / 2, strip.top + 120);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-layout-snap-handle]")).not.toBeNull(),
+  );
+  // Moving to the top edge opens the snap picker.
+  move(strip.left + strip.width / 2, strip.top + 2);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-layout-snap-picker]")).not.toBeNull(),
+  );
+  // Hover the bottom-right slot of the 4th preset (left full, right stacked).
+  const picker = document.querySelector<HTMLElement>("[data-layout-snap-picker]")!;
+  const pickerRect = picker.getBoundingClientRect();
+  move(pickerRect.left + 12 + 3 * (72 + 12) + 54, pickerRect.top + 12 + 36);
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-layout-snap-slot="active"]')).not.toBeNull();
+    expect(document.querySelector("[data-layout-snap-preview]")).not.toBeNull();
+  });
+  // Dragging away dismisses the picker back to normal drop zones.
+  move(strip.left + strip.width / 2, strip.top + 260);
+  await vi.waitFor(() => expect(document.querySelector("[data-layout-snap-picker]")).toBeNull());
+  // Re-open, hover the same slot, and drop to commit.
+  move(strip.left + strip.width / 2, strip.top + 2);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-layout-snap-picker]")).not.toBeNull(),
+  );
+  move(pickerRect.left + 12 + 3 * (72 + 12) + 54, pickerRect.top + 12 + 36);
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-layout-snap-slot="active"]')).not.toBeNull(),
+  );
+  window.dispatchEvent(
+    new PointerEvent("pointerup", {
+      bubbles: true,
+      pointerId: 1,
+      clientX: pickerRect.left + 12 + 3 * (72 + 12) + 54,
+      clientY: pickerRect.top + 12 + 36,
+    }),
+  );
+  await vi.waitFor(() => expect(document.querySelector("[data-layout-drag-overlay]")).toBeNull());
+  const columns = useLayoutStore.getState().layout.workspaces[0]!.columns;
+  expect(columns.map((column) => column.panes.length)).toEqual([1, 2]);
+  expect(columns.map((column) => column.width)).toEqual([0.5, 0.5]);
+});
