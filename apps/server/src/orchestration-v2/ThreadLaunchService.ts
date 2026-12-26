@@ -1428,6 +1428,14 @@ const make = Effect.gen(function* () {
                   expectedWorktreePath: workspaceRecorded ? removedPath : null,
                   worktreePath: null,
                   branch: null,
+                  ...(runId === null
+                    ? {
+                        worktreeSetup: {
+                          status: "failed" as const,
+                          detail: "Worktree setup cancelled.",
+                        },
+                      }
+                    : {}),
                 })
                 .pipe(Effect.ignore);
             }).pipe(
@@ -1594,7 +1602,19 @@ const make = Effect.gen(function* () {
         Effect.andThen(
           // No run carries this failure, so the next message must not start in the checkout.
           runId === null && holdsWorkspace && !Cause.hasInterruptsOnly(cause)
-            ? setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause)))
+            ? Effect.gen(function* () {
+                const detail = failureDetail(Cause.squash(cause));
+                yield* setupTracker.failWorkspace(threadId, detail);
+                yield* threads
+                  .dispatch({
+                    type: "thread.metadata.update",
+                    commandId: CommandId.make(`${input.commandId}:workspace-fail`),
+                    threadId,
+                    expectedWorktreePath: null,
+                    worktreeSetup: { status: "failed", detail },
+                  })
+                  .pipe(Effect.ignoreCause({ log: true }));
+              })
             : Effect.void,
           failPreparedRun(
             input,
@@ -1727,6 +1747,8 @@ const make = Effect.gen(function* () {
                 : { outputSchema: input.initialMessage.outputSchema }),
               ...(input.generateTitle === true ? { titleSeed: input.title } : {}),
             };
+      const pendingWorktreeSetup =
+        initialMessage === undefined && workspaceStrategy.type === "worktree";
       const claimDispatch =
         input.reuseExistingThread === true
           ? threads.dispatch({
@@ -1734,6 +1756,7 @@ const make = Effect.gen(function* () {
               commandId: input.commandId,
               threadId: candidateThreadId,
               expectedEmpty: true,
+              ...(pendingWorktreeSetup ? { worktreeSetup: { status: "pending" as const } } : {}),
             })
           : threads.dispatch({
               type: "thread.create",
@@ -1747,6 +1770,7 @@ const make = Effect.gen(function* () {
               interactionMode: input.interactionMode,
               branch: initialBranch,
               worktreePath: initialWorktreePath,
+              ...(pendingWorktreeSetup ? { worktreeSetup: { status: "pending" as const } } : {}),
               ...(input.reviewPullRequest === undefined
                 ? {}
                 : { reviewPullRequest: input.reviewPullRequest }),

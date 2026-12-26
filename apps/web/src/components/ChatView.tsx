@@ -3547,10 +3547,8 @@ export default function ChatView(props: ChatViewProps) {
               : sideChatsOffered && !isServerThread
                 ? gt`Side chats start after the first message.`
                 : sideChat.available &&
-                    orchestrationV2WorktreePending(
-                      activeThread?.worktreePath ?? null,
-                      serverProjection?.runs ?? [],
-                    )
+                    serverProjection &&
+                    orchestrationV2WorktreePending(serverProjection.thread, serverProjection.runs)
                   ? gt`Available once the thread's worktree is set up.`
                   : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());

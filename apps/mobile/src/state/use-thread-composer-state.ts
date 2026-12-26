@@ -1060,9 +1060,10 @@ export function useThreadComposerState(input: {
       return resolve(msg("Side chats start after the first message."));
     }
     if (
+      selectedThreadProjection &&
       orchestrationV2WorktreePending(
-        selectedThreadShell.worktreePath ?? null,
-        selectedThreadProjection?.projection.runs ?? [],
+        selectedThreadProjection.projection.thread,
+        selectedThreadProjection.projection.runs,
       )
     ) {
       return resolve(msg("Available once the thread's worktree is set up."));

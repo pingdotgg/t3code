@@ -6149,6 +6149,107 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "keeps failed empty worktree guard across directory repair and hands off on deferred worktree retry",
+    () =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const fs = yield* FileSystem.FileSystem;
+        const missing = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ewt-miss-" });
+        const replacement = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ewt-fix-" });
+        const projectId = ProjectId.make("project:empty-wt-repair");
+        yield* projects.create({
+          commandId: CommandId.make("ewt-proj"),
+          projectId,
+          title: "Repair",
+          workspaceRoot: missing,
+        });
+        const otherId = ThreadId.make("thread:ewt-other");
+        const failedId = ThreadId.make("thread:ewt-failed");
+        const base = {
+          type: "thread.create" as const,
+          projectId,
+          modelSelection,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: null,
+          createdBy: "agent" as const,
+          creationSource: "mcp" as const,
+        };
+        yield* orchestrator.dispatch({
+          ...base,
+          commandId: CommandId.make("ewt-o"),
+          threadId: otherId,
+          title: "Other",
+        });
+        yield* orchestrator.dispatch({
+          ...base,
+          commandId: CommandId.make("ewt-f"),
+          threadId: failedId,
+          title: "Failed",
+          worktreeSetup: { status: "failed", detail: "layout blocked" },
+        });
+        yield* tracker.failWorkspace(failedId, "layout blocked");
+        yield* fs.remove(missing, { recursive: true });
+        yield* workspace.moveWorkspace({
+          threadId: otherId,
+          target: { type: "project-directory", path: replacement },
+        });
+        assert.deepEqual((yield* orchestrator.getThreadProjection(failedId)).thread.worktreeSetup, {
+          status: "failed",
+          detail: "layout blocked",
+        });
+        assert.equal(yield* tracker.workspaceFailure(failedId), "layout blocked");
+
+        const retryCmd = CommandId.make("ewt-retry");
+        const msg = {
+          type: "message.dispatch" as const,
+          threadId: failedId,
+          text: "Build",
+          attachments: [],
+          modelSelection,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+        };
+        const rootErr = yield* orchestrator
+          .dispatch({
+            ...msg,
+            commandId: retryCmd,
+            messageId: MessageId.make("ewt-m1"),
+            dispatchMode: { type: "defer_start", workspaceStrategy: { type: "root" } },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(rootErr, Orchestrator.OrchestratorCommandRejectedError);
+        const accepted = yield* orchestrator.dispatch({
+          ...msg,
+          commandId: retryCmd,
+          messageId: MessageId.make("ewt-m1"),
+          dispatchMode: {
+            type: "defer_start",
+            workspaceStrategy: { type: "worktree", baseRef: "main" },
+          },
+        });
+        const runEvent = accepted.storedEvents.find(({ event }) => event.type === "run.created");
+        assert(runEvent?.event.type === "run.created");
+        const runId = runEvent.event.payload.id;
+        assert.isNull((yield* orchestrator.getThreadProjection(failedId)).thread.worktreeSetup);
+        assert.isNull(yield* tracker.workspaceFailure(failedId));
+        const relErr = yield* orchestrator
+          .dispatch({
+            type: "prepared-run.release",
+            commandId: CommandId.make("ewt-rel"),
+            threadId: failedId,
+            runId,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(relErr, Orchestrator.OrchestratorDispatchError);
+      }).pipe(Effect.scoped),
+  );
 });
 
 it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it) => {

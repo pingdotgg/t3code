@@ -15,7 +15,9 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import type { ProviderReplayLayerOptions } from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -32,6 +34,7 @@ import {
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -52,6 +55,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 };
 
 interface LaunchFixtureOptions {
+  readonly databaseLayer?: ProviderReplayLayerOptions["databaseLayer"];
   readonly workspaceRoot: string;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
@@ -82,6 +86,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     prefix: "t3-launch-test-",
     name: "thread-launch",
     baseDir: options.workspaceRoot,
+    ...(options.databaseLayer === undefined ? {} : { databaseLayer: options.databaseLayer }),
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
     ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
   });
@@ -234,6 +239,70 @@ const preparationSettled = (threadId: ThreadId) =>
     );
     return yield* threads.getThreadProjection(threadId);
   });
+
+it.live("a failed empty worktree launch still blocks the first send after restart", () =>
+  withGitRepo("launch-empty-restart-", ({ tmp, repo }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        `${repo}/t3.json`,
+        JSON.stringify({ worktreeLayout: { create: "make checkout" } }),
+      );
+      const databaseLayer = SqlitePersistence.layerFromPath(`${tmp}/state.sqlite`).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const fixture = makeLaunchFixture({ workspaceRoot: repo, databaseLayer });
+      const threadId = ThreadId.make("empty-worktree");
+      const send = (id: string) =>
+        Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const result = yield* Effect.result(
+            threads.sendToThread({
+              projectId,
+              commandId: CommandId.make(id),
+              threadId,
+              messageId: MessageId.make(id),
+              text: "Build",
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "mcp",
+              mode: "auto",
+            }),
+          );
+          const { thread, runs } = yield* threads.getThreadProjection(threadId);
+          assert.isNull(thread.worktreePath);
+          assert.deepEqual(runs, []);
+          assert.equal(result._tag, "Failure");
+        });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const projects = yield* ProjectService.ProjectService;
+        yield* projects.create({
+          commandId: CommandId.make("project-create"),
+          projectId,
+          title: "Project",
+          workspaceRoot: repo,
+        });
+        const input = launchInput({
+          command: "empty-launch",
+          thread: threadId,
+          workspace: { type: "worktree", baseRef: "main" },
+        });
+        yield* launches.checkWorktreeBase(input);
+        yield* launches.launch({ ...input, createdBy: "agent", creationSource: "mcp" });
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.equal((yield* tracker.get(threadId))?.phase, "failed");
+        yield* send("before");
+      }).pipe(Effect.provide(fixture.layer));
+      yield* Effect.gen(function* () {
+        const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+        yield* recovery.recover;
+        yield* send("after");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
 
 it.live("bounds concurrent first launches to one thread per command and replays idempotently", () =>
   withGitRepo("launch-concurrent-", ({ repo }) =>
