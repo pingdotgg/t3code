@@ -2,8 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  agentMessageStartsExpanded,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -90,5 +95,14 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+
+  it.each([
+    ["", true],
+    [ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, true],
+    ["Review finished", false],
+  ])("starts another agent's message open only when it has no words: %j", (text, expanded) => {
+    const presentation = resolveUserMessagePresentation({ role: "user", createdBy: "agent", text });
+    expect(agentMessageStartsExpanded(presentation)).toBe(expanded);
   });
 });

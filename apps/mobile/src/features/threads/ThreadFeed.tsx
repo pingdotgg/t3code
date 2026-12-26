@@ -108,6 +108,7 @@ import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
+  agentMessageStartsExpanded,
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
   resolveUserMessageDelivery,
@@ -2380,7 +2381,7 @@ function renderFeedEntry(
     readonly onCancelPendingWorkRowCopy: () => void;
     readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
     readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
-    readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
+    readonly onToggleWorkRow: (rowId: string, anchorKey: string, startsExpanded?: boolean) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
@@ -2869,7 +2870,9 @@ function renderFeedEntry(
         (message.senderThreadId
           ? scopeThreadRef(props.environmentId, message.senderThreadId)
           : null);
-      const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
+      const foldStartsExpanded = agentMessageStartsExpanded(presentation);
+      const foldExpanded =
+        foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? foldStartsExpanded);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const referenceIds = new Set(
         collectComposerContextReferences(renderedText).map((reference) => reference.contextId),
@@ -2999,7 +3002,7 @@ function renderFeedEntry(
                       ?.trim() ?? "",
                   ).trim()}
                   expanded={foldExpanded}
-                  onToggle={() => props.onToggleWorkRow(foldRowId, entry.id)}
+                  onToggle={() => props.onToggleWorkRow(foldRowId, entry.id, foldStartsExpanded)}
                   iconSubtleColor={iconSubtleColor}
                 />
               ) : null}
@@ -5263,9 +5266,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   // Lone rows share their group's disclosure state so opened details survive a second call joining.
-  const toggleWorkRow = (rowId: string, groupId?: string) => {
+  const toggleWorkRow = (rowId: string, groupId?: string, startsExpanded = false) => {
     setInteractionState((current) => {
-      const expanded = !(current.expandedWorkRows[rowId] ?? false);
+      const expanded = !(current.expandedWorkRows[rowId] ?? startsExpanded);
       return {
         ...current,
         expandedWorkRows: { ...current.expandedWorkRows, [rowId]: expanded },
@@ -5276,9 +5279,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
 
-  const onToggleWorkRow = (rowId: string, anchorKey: string) => {
+  const onToggleWorkRow = (rowId: string, anchorKey: string, startsExpanded?: boolean) => {
     preserveDisclosurePosition(anchorKey);
-    toggleWorkRow(rowId);
+    toggleWorkRow(rowId, undefined, startsExpanded);
   };
 
   const onToggleToolRow = (rowId: string, anchorKey: string, groupId?: string) => {

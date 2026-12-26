@@ -196,6 +196,13 @@ export function resolveUserMessagePresentation(message: {
   };
 }
 
+/** Another agent's message folds to its first line; without words, that line would hide its files. */
+export function agentMessageStartsExpanded(
+  presentation: Pick<ReturnType<typeof resolveUserMessagePresentation>, "text" | "attribution">,
+): boolean {
+  return presentation.attribution === "agent" && presentation.text.trim() === "";
+}
+
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
 };
