@@ -3250,6 +3250,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.map((result) => (result.exitCode === 0 ? branchNameFromHeadRef(result.stdout) : null)),
     );
 
+  // Git reports physical roots in the letter case on disk. On macOS, Effect's realPath follows
+  // symlinks but keeps the case it was given, so a project saved in another case never matched.
+  const resolvePhysicalCwd = (cwd: string) =>
+    Effect.promise(() => NodeFS.promises.realpath(cwd).catch(() => null));
+
   const resolveRepositoryPathsUncached = Effect.fn("resolveRepositoryPathsUncached")(function* (
     cwd: string,
   ) {
@@ -3278,11 +3283,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : layout.exitCode === 0
           ? yield* readWorktreeRoot(cwd)
           : null;
-    // Git reports physical roots, so resolve project aliases before comparing.
-    const physicalCwd =
-      worktreeRoot === null
-        ? null
-        : yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
+    const physicalCwd = worktreeRoot === null ? null : yield* resolvePhysicalCwd(cwd);
     const isAtRepositoryRoot =
       worktreeRoot === null || physicalCwd === null
         ? undefined
@@ -3340,7 +3341,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     const repository = yield* resolveRepositoryPaths(cwd, refresh);
     if (repository?.physicalCwd == null) return repository;
-    const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
+    const physicalCwd = yield* resolvePhysicalCwd(cwd);
     if (physicalCwd === null || physicalCwd === repository.physicalCwd) return repository;
     const cacheKey = normalizeRepositoryPathsCacheKey(cwd);
     yield* Cache.invalidate(repositoryPathsRefreshCache, cacheKey);
@@ -3370,7 +3371,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const { gitDir, gitCommonDir, physicalCwd, worktreeRoot } = repository;
       if (gitDir === null || physicalCwd === null || worktreeRoot === null) return undefined;
       // The cached layout belongs to the directory the cwd resolved to when it was read.
-      if ((yield* fileSystem.realPath(cwd)) !== physicalCwd) return undefined;
+      if ((yield* resolvePhysicalCwd(cwd)) !== physicalCwd) return undefined;
       // Below the root, a repository created later in between owns the cwd; only Git sees it.
       if (path.relative(worktreeRoot, physicalCwd) !== "") return undefined;
       if ((yield* fileSystem.stat(physicalCwd)).type !== "Directory") return undefined;
@@ -5535,7 +5536,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const { gitCommonDir, gitDir, worktreeRoot } = repositoryPaths;
       const cacheKey = normalizeRepositoryPathsCacheKey(cwd);
       if (!(yield* Cache.has(repositoryPathsCache, cacheKey))) {
-        const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
+        const physicalCwd = yield* resolvePhysicalCwd(cwd);
         const isAtRepositoryRoot =
           physicalCwd === null ? undefined : path.relative(worktreeRoot, physicalCwd) === "";
         if (
