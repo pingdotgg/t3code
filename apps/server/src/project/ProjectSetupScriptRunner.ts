@@ -293,6 +293,24 @@ function wrapCommandForCompletion(
   }
 }
 
+// Typed on its own once the script's lines are done, so they reach the shell exactly as written.
+function statusReportLine(shell: CompletionShell | null, sentinel: string): string {
+  switch (shell) {
+    case null:
+      return `echo ${sentinel}%errorlevel%`;
+    case "powershell":
+      return `$__t3ok = $?; Write-Host "${sentinel}$([int](-not $__t3ok))"`;
+    case "fish":
+      return `printf '\\n${sentinel}%s\\n' $status`;
+    case "nushell":
+      return `print $"\\n${sentinel}($env.LAST_EXIT_CODE)"`;
+    case "posix":
+      return `printf '\\n${sentinel}%s\\n' "$?"`;
+  }
+}
+// The shell is idle when the report is typed, so one that understands it answers at once.
+const STATUS_REPORT_TIMEOUT = "10 seconds";
+
 /** @public */
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
@@ -436,6 +454,8 @@ export const make = Effect.gen(function* () {
       readonly threadId: string;
       readonly terminalId: string;
       readonly onStartupPrompt: Effect.Effect<void>;
+      /** A program the script runs can start a line editor too, so only quiet counts. */
+      readonly untilIdle?: true;
     }) {
       const outcome = yield* Deferred.make<"ready" | "exited">();
       let reading = false;
@@ -462,7 +482,9 @@ export const make = Effect.gen(function* () {
         if (event.type === "exited" || event.type === "closed") {
           return Deferred.succeed(outcome, "exited").pipe(Effect.asVoid);
         }
-        return reading ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid) : Effect.void;
+        return reading && !input.untilIdle
+          ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid)
+          : Effect.void;
       });
       // A startup prompt runs as a child process, so a busy shell keeps waiting for the user.
       const quiet = Effect.gen(function* () {
@@ -597,20 +619,31 @@ export const make = Effect.gen(function* () {
       T3CODE_TERMINAL_SHELL: "",
     };
     const observe = input.observeCompletion;
-    const completionToken = observe ? (yield* random.uuidV4()).replaceAll("-", "") : null;
+    // A setup nobody waits for is typed as written and asked for its status afterwards.
+    const reportsStatus = observe === undefined && trigger === "setup";
+    const completionToken =
+      observe || reportsStatus ? (yield* random.uuidV4()).replaceAll("-", "") : null;
     const echoedWrapperLines: string[] = [];
     // Subscribe before opening so neither startup activity nor the sentinel can race the listeners.
     const observed =
-      observe && completionToken
+      completionToken !== null
         ? yield* observeTerminalCompletion({
             threadId: input.threadId,
             terminalId,
             sentinel: completionSentinel(completionToken),
             sentinelPattern: completionSentinelPattern(completionToken),
             echoedWrapperLines,
-            onOutputLine: observe.onOutputLine,
+            onOutputLine: observe?.onOutputLine,
           })
         : undefined;
+    const idle = reportsStatus
+      ? yield* watchShellReadiness({
+          threadId: input.threadId,
+          terminalId,
+          onStartupPrompt: Effect.void,
+          untilIdle: true,
+        })
+      : undefined;
     const readiness = yield* watchShellReadiness({
       threadId: input.threadId,
       terminalId,
@@ -670,24 +703,27 @@ export const make = Effect.gen(function* () {
         Effect.sync(() => {
           observed?.unsubscribe();
           readiness.unsubscribe();
+          idle?.unsubscribe();
         }),
       ),
     );
 
-    // Only an observed setup reports how it ended. A settle script can undo the setup, and a
-    // setup nobody observes leaves the worktree in a state nobody knows.
     if (trigger === "setup" && observed !== undefined) {
       yield* setupRecords.begin(setupRecord);
       yield* observed.result.pipe(
         Effect.flatMap(({ exitCode }) =>
           setupRecords.settle({ ...setupRecord, succeeded: exitCode === 0 }),
         ),
+        // No caller runs the completion of a setup it does not wait for.
+        Effect.ensuring(Effect.sync(() => (reportsStatus ? observed.unsubscribe() : undefined))),
         Effect.forkIn(serviceScope),
       );
-    } else {
+    } else if (trigger === "settle") {
+      // A settle script can undo the setup.
       yield* setupRecords.forget(input.worktreePath);
     }
 
+    let pasted = false;
     // Return once the terminal exists so callers can show it while a startup prompt waits.
     // PowerShell and cmd have no line-editor signal.
     const commandWriter = yield* (
@@ -702,6 +738,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fnUntraced(function* (shell) {
           if (shell === "exited" || commandLine === null) return false;
+          pasted = shell === "ready" && completionShell === "posix";
           const writeInput = {
             threadId: input.threadId,
             terminalId,
@@ -709,10 +746,9 @@ export const make = Effect.gen(function* () {
             ...(shellPid === null ? {} : { expectedPid: shellPid }),
             // A live line editor takes the whole line as one paste, so line-editor plugins
             // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
-            data:
-              shell === "ready" && completionShell === "posix"
-                ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
-                : projectScriptTerminalInput(commandLine),
+            data: pasted
+              ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
+              : projectScriptTerminalInput(commandLine),
           };
           if (input.canWriteCommand === undefined) {
             yield* terminalManager.write(writeInput);
@@ -734,9 +770,32 @@ export const make = Effect.gen(function* () {
       Effect.forkIn(serviceScope),
     );
 
+    if (idle !== undefined && observed !== undefined && completionToken !== null) {
+      yield* Fiber.join(commandWriter).pipe(
+        Effect.flatMap((written) => (written ? idle.wait : Effect.succeed("exited" as const))),
+        Effect.flatMap((shell) => {
+          if (shell === "exited") return Effect.void;
+          const line = statusReportLine(completionShell, completionSentinel(completionToken));
+          return terminalManager.write({
+            threadId: input.threadId,
+            terminalId,
+            ...(shellPid === null ? {} : { expectedPid: shellPid }),
+            data: pasted ? `\x1b[200~ ${line}\x1b[201~\r` : projectScriptTerminalInput(line),
+          });
+        }),
+        Effect.andThen(observed.result.pipe(Effect.timeoutOption(STATUS_REPORT_TIMEOUT))),
+        // A shell that cannot answer (csh, one a startup file replaced) leaves no record.
+        Effect.ensuring(observed.abandon()),
+        Effect.ensuring(Effect.sync(() => idle.unsubscribe())),
+        Effect.ignore,
+        Effect.forkIn(serviceScope),
+      );
+    }
+
     const completion = observed?.completion.pipe(
       Effect.onInterrupt(() =>
-        Fiber.interrupt(commandWriter).pipe(
+        observed.abandon().pipe(
+          Effect.andThen(Fiber.interrupt(commandWriter)),
           Effect.andThen(Effect.sync(() => readiness.unsubscribe())),
           Effect.andThen(
             shellPid === null
@@ -783,7 +842,7 @@ export const make = Effect.gen(function* () {
       terminalId,
       cwd,
       async: script.async !== false,
-      ...(completion ? { completion } : {}),
+      ...(completion && observe ? { completion } : {}),
       commandWritten: Fiber.await(commandWriter).pipe(
         Effect.map((exit) => Exit.isSuccess(exit) && exit.value),
       ),

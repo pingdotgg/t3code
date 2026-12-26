@@ -289,7 +289,6 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
 );
 export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe(
   Layer.provide(layerProjectService),
-  // Layers memoize by reference, so storage cleanup forgets the records this runner reads.
   Layer.provide(WorktreeSetupRecords.layer),
   // Whether a thread came from a linked environment, which skips setup.
   Layer.provide(ProjectionStore.layer),

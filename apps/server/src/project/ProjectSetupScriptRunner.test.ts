@@ -283,7 +283,7 @@ const makeHarness = Effect.fn(function* (options: {
           layerProjectionStore,
           layerSettings,
           layerNode,
-          WorktreeSetupRecords.layer.pipe(Layer.provide(layerConfig), Layer.provide(layerNode)),
+          WorktreeSetupRecords.layer.pipe(Layer.provide(layerNode)),
         ),
       ),
     ),
@@ -309,10 +309,15 @@ const makeHarness = Effect.fn(function* (options: {
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project,
   });
-  // A second thread that starts in the same worktree, as the launch service asks for it.
-  const join = runner
-    .runForThread({ threadId: "thread-2", worktreePath, unlessAlreadyRun: true, project })
-    .pipe(Effect.map((result) => result.status));
+  // The record lives in the checkout's Git directory.
+  const checkOut = fs.makeDirectory(path.join(worktreePath, ".git"), { recursive: true });
+  const removeCheckout = fs.remove(worktreePath, { recursive: true });
+  yield* checkOut;
+  // Another thread that starts in the same worktree, as the launch service asks for it.
+  const join = (joiningThreadId: string) =>
+    runner
+      .runForThread({ threadId: joiningThreadId, worktreePath, unlessAlreadyRun: true, project })
+      .pipe(Effect.map((result) => result.status));
   const emitOutput = (data: string) =>
     Effect.suspend(() => {
       const proc = processes.at(-1);
@@ -354,6 +359,8 @@ const makeHarness = Effect.fn(function* (options: {
   return {
     start,
     join,
+    checkOut,
+    removeCheckout,
     listeners,
     writes,
     outputLines,
@@ -500,7 +507,7 @@ describe("ProjectSetupScriptRunner", () => {
     (phase) =>
       Effect.gen(function* () {
         const opening = yield* Deferred.make<void>();
-        const { start, listeners, writes, emitOutput } = yield* makeHarness(
+        const { start, join, listeners, writes, emitOutput } = yield* makeHarness(
           phase === "opening" ? { opening } : {},
         );
         const pending =
@@ -520,6 +527,8 @@ describe("ProjectSetupScriptRunner", () => {
         expect(listeners.size).toBe(0);
         yield* emitOutput("\r\n% \x1b[?2004h");
         expect(yield* Queue.size(writes)).toBe(0);
+        // The stopped setup holds no claim on the worktree it leaves behind.
+        if (phase === "completion") expect(yield* join("thread-2")).toBe("started");
       }),
   );
 
@@ -552,28 +561,62 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
-  it.effect("a second thread in a worktree runs setup only where it has not succeeded", () =>
+  it.effect("a thread that joins a worktree skips the setup that succeeded in this checkout", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({});
-      const finish = Effect.fnUntraced(function* (exitCode: number) {
-        const run = yield* harness.start;
-        if (run.status !== "started" || !run.completion) return yield* Effect.die("no run");
-        expect(yield* harness.join).toBe("already-run");
-        yield* harness.emitOutput("% \x1b[?2004h");
-        const sentinel = (yield* Queue.take(harness.writes)).match(
-          /__T3_SETUP_DONE___[a-f0-9]+:/,
-        )?.[0];
-        yield* harness.emitOutput(`${sentinel}${exitCode}\r\n% `);
-        expect(yield* run.completion).toMatchObject({ exitCode });
-      });
-      yield* finish(0);
-      expect(yield* harness.join).toBe("already-run");
+      const run = yield* harness.start;
+      if (run.status !== "started" || !run.completion) return yield* Effect.die("no run");
+      expect(yield* harness.join("thread-2")).toBe("already-run");
+      yield* harness.emitOutput("% \x1b[?2004h");
+      const sentinel = (yield* Queue.take(harness.writes)).match(
+        /__T3_SETUP_DONE___[a-f0-9]+:/,
+      )?.[0];
+      yield* harness.emitOutput(`${sentinel}0\r\n% `);
+      expect(yield* run.completion).toMatchObject({ exitCode: 0 });
+      expect(yield* harness.join("thread-2")).toBe("already-run");
       expect(harness.processes).toHaveLength(1);
 
-      yield* finish(1);
-      expect(yield* harness.join).toBe("started");
-      // That run reports nothing back, so the thread after it runs setup too.
-      expect(yield* harness.join).toBe("started");
+      // A new checkout at the same path has not been set up.
+      yield* harness.removeCheckout;
+      yield* harness.checkOut;
+      expect(yield* harness.join("thread-2")).toBe("started");
+    }),
+  );
+
+  it.effect.each([
+    { exitCode: 0, next: "already-run" },
+    { exitCode: 1, next: "started" },
+  ])(
+    "a setup nobody waits for is typed as written and reports exit code $exitCode afterwards",
+    ({ exitCode, next }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ command: "echo one\necho two" });
+        expect(yield* harness.join("thread-2")).toBe("started");
+        yield* harness.emitOutput("% \x1b[?2004h");
+        expect(yield* Queue.take(harness.writes)).toBe("\x1b[200~ echo one\necho two\x1b[201~\r");
+        expect(yield* harness.join("thread-3")).toBe("already-run");
+
+        yield* harness.emitOutput("one\r\ntwo\r\n% ");
+        yield* TestClock.adjust("6 seconds");
+        const report = yield* Queue.take(harness.writes);
+        expect(report).toContain('"$?"');
+        const sentinel = report.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
+        yield* harness.emitOutput(`${sentinel}${exitCode}\r\n% `);
+        expect(yield* harness.join("thread-3")).toBe(next);
+        if (exitCode === 0) expect(yield* harness.join("thread-4")).toBe(next);
+      }),
+  );
+
+  it.effect("a shell that never reports leaves the next thread to run setup", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ shell: "/bin/tcsh" });
+      expect(yield* harness.join("thread-2")).toBe("started");
+      yield* TestClock.adjust("3 seconds");
+      yield* Queue.take(harness.writes);
+      yield* TestClock.adjust("6 seconds");
+      yield* Queue.take(harness.writes);
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* harness.join("thread-3")).toBe("started");
     }),
   );
 });

@@ -1588,9 +1588,7 @@ it.layer(
               Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
             ),
             ServerSettings.layerTest(),
-            WorktreeSetupRecords.layer.pipe(
-              Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
-            ),
+            WorktreeSetupRecords.layer,
           ),
         );
         const runner = yield* ProjectSetupScriptRunner.make.pipe(

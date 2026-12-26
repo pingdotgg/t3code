@@ -1,7 +1,4 @@
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -9,16 +6,15 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import * as ServerConfig from "../config.ts";
-
 interface WorktreeSetupKey {
   readonly projectId: string;
   readonly worktreePath: string;
 }
 
 /**
- * Which worktrees a project's setup script has succeeded in, so a later thread there does not run
- * it again. No call waits for the disk: a thread's start runs through them.
+ * Which checkouts a project's setup script has succeeded in, so a later thread there does not run
+ * it again. The record is a file in the checkout's own Git directory: it survives a restart and
+ * goes when the checkout is removed, so a new checkout at the same path starts without one.
  */
 export class WorktreeSetupRecords extends Context.Service<
   WorktreeSetupRecords,
@@ -27,143 +23,113 @@ export class WorktreeSetupRecords extends Context.Service<
     readonly has: (
       input: WorktreeSetupKey & { readonly command: string },
     ) => Effect.Effect<boolean>;
+    /** Every `begin` is ended by one `settle`. */
     readonly begin: (input: WorktreeSetupKey) => Effect.Effect<void>;
     readonly settle: (
       input: WorktreeSetupKey & { readonly command: string; readonly succeeded: boolean },
     ) => Effect.Effect<void>;
-    /** Whatever may have undone the setup (a settle script, a freed install) calls this. */
+    /** Whatever may have undone the setup (a settle script, a freed install, a moved checkout) calls this. */
     readonly forget: (worktreePath: string) => Effect.Effect<void>;
   }
 >()("t3/project/WorktreeSetupRecords") {}
 
-const PersistedRecords = Schema.Struct({
-  version: Schema.Literal(1),
-  records: Schema.Array(
-    Schema.Struct({
-      worktreePath: Schema.String,
-      projectId: Schema.String,
-      command: Schema.String,
-    }),
-  ),
-});
-const PersistedRecordsJson = Schema.fromJsonString(PersistedRecords);
-const decodePersistedRecords = Schema.decodeUnknownEffect(PersistedRecordsJson);
-const encodePersistedRecords = Schema.encodeSync(PersistedRecordsJson);
+const RECORD_FILE = "t3-setup.json";
+const RecordJson = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    commands: Schema.Record(Schema.String, Schema.String),
+  }),
+);
+const decodeRecord = Schema.decodeUnknownEffect(RecordJson);
+const encodeRecord = Schema.encodeSync(RecordJson);
 
-const RUNNING = Symbol("running");
-// Nothing removes the record of a worktree deleted outside T3, so the oldest worktrees go first.
-const MAX_WORKTREES = 1_000;
+// A linked worktree's `.git` is a file naming its directory; anything else is the directory.
+const recordFile = Effect.fn("WorktreeSetupRecords.recordFile")(function* (worktreePath: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dotGit = path.join(worktreePath, ".git");
+  const gitDir = yield* fileSystem.readFileString(dotGit).pipe(
+    Effect.map((contents) => /^gitdir: (.+)$/m.exec(contents)?.[1]?.trim()),
+    Effect.orElseSucceed(() => undefined),
+  );
+  return path.join(gitDir === undefined ? dotGit : path.resolve(worktreePath, gitDir), RECORD_FILE);
+});
+
+/** For a caller that holds no `WorktreeSetupRecords`: the record is only this file. */
+export const forgetWorktreeSetup = Effect.fn("WorktreeSetupRecords.forgetWorktreeSetup")(
+  function* (worktreePath: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    yield* fileSystem.remove(yield* recordFile(worktreePath), { force: true });
+  },
+  Effect.catch((cause) => Effect.logWarning("worktree setup record was not removed", cause)),
+);
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const { stateDir } = yield* ServerConfig.ServerConfig;
-  const scope = yield* Effect.scope;
-  const filePath = path.join(stateDir, "worktree-setup-records.json");
-  const records = new Map<string, Map<string, string | typeof RUNNING>>();
   const writing = yield* Semaphore.make(1);
-  const loaded = yield* Deferred.make<void>();
-  // Worktrees changed while the file was still being read: what the file says of them is older.
-  const changedBeforeLoad = new Set<string>();
-  let unsaved = false;
-
-  const projectsAt = (key: string) => {
-    let projects = records.get(key);
-    if (projects === undefined) {
-      records.set(key, (projects = new Map()));
-      for (const oldest of records.keys()) {
-        if (records.size <= MAX_WORKTREES) break;
-        records.delete(oldest);
-      }
-    }
-    return projects;
-  };
-
-  const write = Effect.suspend(() => {
-    if (!unsaved) return Effect.void;
-    unsaved = false;
-    const contents = encodePersistedRecords({
-      version: 1,
-      records: [...records].flatMap(([worktreePath, projects]) =>
-        [...projects].flatMap(([projectId, command]) =>
-          command === RUNNING ? [] : [{ worktreePath, projectId, command }],
-        ),
-      ),
-    });
-    return writeFileStringAtomically({ filePath, contents }).pipe(
+  const running = new Map<string, number>();
+  const claim = (input: WorktreeSetupKey) =>
+    `${path.resolve(input.worktreePath)}\0${input.projectId}`;
+  const withFiles = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
+    effect.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
-      Effect.provideService(HostProcess.Platform, platform),
-      Effect.onInterrupt(() =>
-        Effect.sync(() => {
-          unsaved = true;
-        }),
-      ),
-      Effect.catch((cause) => Effect.logWarning("failed to save worktree setup records", cause)),
     );
-  }).pipe(writing.withPermits(1));
-  // Nobody waits for the file: a setup the agent waits for ends when its script does.
-  const change = (worktreePath: string, mutate: (key: string) => boolean) =>
-    Effect.suspend(() => {
-      const key = path.resolve(worktreePath);
-      if (!Deferred.isDoneUnsafe(loaded)) changedBeforeLoad.add(key);
-      if (!mutate(key)) return Effect.void;
-      unsaved = true;
-      return Deferred.await(loaded).pipe(
-        Effect.andThen(write),
-        Effect.forkIn(scope),
-        Effect.asVoid,
-      );
-    });
-  // A server that stops before the file was read has nothing it can safely write over it.
-  yield* Effect.addFinalizer(() => (Deferred.isDoneUnsafe(loaded) ? write : Effect.void));
 
-  yield* fileSystem.readFileString(filePath).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
-      () => Effect.succeed(null),
-    ),
-    Effect.flatMap((contents) =>
-      contents === null ? Effect.succeed(null) : decodePersistedRecords(contents),
-    ),
-    Effect.map((persisted) => {
-      for (const { worktreePath, projectId, command } of persisted?.records ?? []) {
-        if (!changedBeforeLoad.has(worktreePath)) projectsAt(worktreePath).set(projectId, command);
-      }
-      changedBeforeLoad.clear();
-    }),
-    Effect.catch((cause) => Effect.logWarning("failed to read worktree setup records", cause)),
-    Effect.ensuring(Deferred.succeed(loaded, undefined)),
-    Effect.forkIn(scope),
+  const readCommands = (file: string) =>
+    fileSystem.readFileString(file).pipe(
+      Effect.flatMap(decodeRecord),
+      Effect.map((record) => record.commands),
+      Effect.orElseSucceed((): Readonly<Record<string, string>> => ({})),
+    );
+
+  const has: WorktreeSetupRecords["Service"]["has"] = Effect.fn("WorktreeSetupRecords.has")(
+    function* (input) {
+      if (running.has(claim(input))) return true;
+      const commands = yield* readCommands(yield* withFiles(recordFile(input.worktreePath)));
+      return commands[input.projectId] === input.command;
+    },
   );
 
-  // Until the file is read nothing is known, and setup runs as it would without a record.
-  const has: WorktreeSetupRecords["Service"]["has"] = (input) =>
-    Effect.sync(() => {
-      const record = records.get(path.resolve(input.worktreePath))?.get(input.projectId);
-      return record === RUNNING || record === input.command;
-    });
-
   const begin: WorktreeSetupRecords["Service"]["begin"] = (input) =>
-    change(input.worktreePath, (key) => {
-      const projects = projectsAt(key);
-      const replaced = projects.get(input.projectId);
-      projects.set(input.projectId, RUNNING);
-      return replaced !== undefined && replaced !== RUNNING;
+    Effect.sync(() => {
+      running.set(claim(input), (running.get(claim(input)) ?? 0) + 1);
     });
 
-  const settle: WorktreeSetupRecords["Service"]["settle"] = (input) =>
-    change(input.worktreePath, (key) => {
-      const projects = projectsAt(key);
-      if (input.succeeded) projects.set(input.projectId, input.command);
-      else projects.delete(input.projectId);
-      if (projects.size === 0) records.delete(key);
-      return input.succeeded;
+  const release = (input: WorktreeSetupKey) =>
+    Effect.sync(() => {
+      const count = (running.get(claim(input)) ?? 1) - 1;
+      if (count > 0) running.set(claim(input), count);
+      else running.delete(claim(input));
     });
+
+  const record = Effect.fn("WorktreeSetupRecords.record")(
+    function* (input: WorktreeSetupKey, command: string | undefined) {
+      const file = yield* withFiles(recordFile(input.worktreePath));
+      const { [input.projectId]: previous, ...others } = yield* readCommands(file);
+      if (command === undefined && previous === undefined) return;
+      yield* fileSystem.writeFileString(
+        file,
+        encodeRecord({
+          version: 1,
+          commands: command === undefined ? others : { ...others, [input.projectId]: command },
+        }),
+      );
+    },
+    writing.withPermits(1),
+    // A folder with no Git directory keeps no record, and setup runs there every time.
+    Effect.catch((cause) => Effect.logDebug("worktree setup record was not written", cause)),
+  );
+
+  // A success keeps its claim until the record is written, so no thread joins in between.
+  const settle: WorktreeSetupRecords["Service"]["settle"] = (input) =>
+    input.succeeded
+      ? Effect.ensuring(record(input, input.command), release(input))
+      : Effect.andThen(release(input), record(input, undefined));
 
   const forget: WorktreeSetupRecords["Service"]["forget"] = (worktreePath) =>
-    change(worktreePath, (key) => records.delete(key));
+    writing.withPermits(1)(withFiles(forgetWorktreeSetup(worktreePath)));
 
   return WorktreeSetupRecords.of({ has, begin, settle, forget });
 });
