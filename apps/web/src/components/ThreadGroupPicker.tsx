@@ -1,9 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { part, plural, T, useGT } from "gt-react";
-import { CornerDownLeftIcon, MessageSquareIcon, PlusIcon } from "lucide-react";
+import { CornerDownLeftIcon, LayersIcon, PlusIcon } from "lucide-react";
 
-import { ThreadGroupIcon } from "./ProjectFavicon";
+import { ProjectIconGlyph } from "./ProjectFavicon";
 import {
   Command,
   CommandDialog,
@@ -67,12 +67,9 @@ export function ThreadGroupPicker(props: {
         >
           <div className="flex items-center gap-2 px-4 pt-3.5 pb-1 text-xs">
             <span className="shrink-0 font-medium">{label}</span>
-            <span className="ms-auto flex min-w-0 items-center gap-1.5 text-muted-foreground">
-              <MessageSquareIcon className="size-3.5 shrink-0" />
-              <span dir="auto" className="truncate">
-                {threads.length === 1 ? threads[0]?.title : threadCount(threads.length)}
-              </span>
-            </span>
+            {threads.length > 1 ? (
+              <span className="ms-auto text-muted-foreground">{threadCount(threads.length)}</span>
+            ) : null}
           </div>
           <div className="border-b border-foreground/5">
             <CommandInput
@@ -98,7 +95,11 @@ export function ThreadGroupPicker(props: {
                       onClick={() => !busy && props.onJoin(group)}
                     >
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-secondary-label ring-1 ring-foreground/5 ring-inset">
-                        <ThreadGroupIcon icon={group.icon} className="size-4" />
+                        {group.icon ? (
+                          <ProjectIconGlyph icon={group.icon} className="size-4" />
+                        ) : (
+                          <LayersIcon className="size-4 text-secondary-label" />
+                        )}
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span dir="auto" className="truncate font-medium">
