@@ -1165,14 +1165,13 @@ export const layer = Layer.effect(
         .pipe(
           Effect.map(({ messages }) => messages.find((message) => message.id === messageId)?.runId),
         );
-      const clearHeldWarning = (fromContinuation = false) =>
+      const clearRecoveredError = (errors: ReadonlyArray<string>) =>
         sql`
           UPDATE scheduled_tasks
           SET last_run_status = 'succeeded', last_run_error = NULL
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
-            AND last_run_status = 'failed'
-            ${fromContinuation ? sql`` : sql`AND last_run_error = ${HELD_OCCURRENCE_ERROR}`}
+            AND last_run_status = 'failed' AND last_run_error IN ${sql.in(errors)}
           RETURNING task_id
         `.pipe(Effect.map((rows) => rows.length > 0));
       const readRunsFrom = (startRunId: RunId) =>
@@ -1197,6 +1196,7 @@ export const layer = Layer.effect(
         runs: ReadonlyArray<OrchestrationV2Run>,
       ) => {
         const ordered = runs.toSorted((left, right) => left.ordinal - right.ordinal);
+        const retried: OrchestrationV2Run[] = [];
         let active = start;
         for (const seen = new Set<RunId>([start.id]); ;) {
           const next = ordered.find(
@@ -1207,7 +1207,8 @@ export const layer = Layer.effect(
                 candidate.usageLimitContinuationOfRunId === active.id ||
                 (active.status === "failed" && candidate.manualContinuationOfRunId === active.id)),
           );
-          if (next === undefined) return active;
+          if (next === undefined) return { current: active, retried };
+          if (active.status === "failed") retried.push(active);
           seen.add(next.id);
           active = next;
         }
@@ -1225,7 +1226,7 @@ export const layer = Layer.effect(
       // time. A newer run of the task replaces this watch, and a deleted task ends it.
       while (true) {
         const [stillThisRun] = yield* sql`
-          SELECT 1 AS present FROM scheduled_tasks
+          SELECT last_run_status FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
         `;
@@ -1239,9 +1240,26 @@ export const layer = Layer.effect(
         const runs = yield* readRunsFrom(messageRunId);
         const baseRun = runs.find((candidate) => candidate.id === messageRunId);
         if (baseRun === undefined) return yield* finished;
-        const current = followContinuation(baseRun, runs);
+        const { current, retried } = followContinuation(baseRun, runs);
         const runId = current.id;
-        const isContinuation = runId !== messageRunId;
+        // A later slot can miss its time or fail its gate without replacing this watch.
+        // Only a held warning or a usage limit from this chain belongs to the resumed run.
+        const recoveredErrors = [HELD_OCCURRENCE_ERROR];
+        if (stillThisRun.last_run_status === "failed" && retried.length > 0) {
+          const { turnItems } = yield* threadManagement.getProjectThreadRecords(
+            thread,
+            ["turnItems"],
+            {
+              turnItemRunIds: retried.map((run) => run.id),
+              turnItemTypes: ["error"],
+              turnItemStatuses: ["failed"],
+            },
+          );
+          for (const previous of retried) {
+            const failure = latestRootProviderFailure(previous, turnItems);
+            if (failure?.class === "usage_limit") recoveredErrors.push(failure.message);
+          }
+        }
         // A declined steer, or one the turn ended without reading, requeues the message as its
         // own run; Send now moves it into the running turn.
         const movedToNewRun = Stream.merge(
@@ -1270,7 +1288,7 @@ export const layer = Layer.effect(
         // succeeded with Queued cleared in between.
         if (!ThreadManagementService.isTerminalRunStatus(current.status)) {
           const changed = yield* markQueued(queued);
-          if ((!queued && (yield* clearHeldWarning(isContinuation))) || changed)
+          if ((!queued && (yield* clearRecoveredError(recoveredErrors))) || changed)
             yield* notifyChanged;
         }
         const run = yield* Effect.raceFirst(
@@ -1338,7 +1356,7 @@ export const layer = Layer.effect(
           }
         }
         if (run.status === "completed" && !undelivered) {
-          const cleared = yield* clearHeldWarning(isContinuation || run.id !== messageRunId);
+          const cleared = yield* clearRecoveredError(recoveredErrors);
           const unqueued = yield* markQueued(false);
           const removed = yield* sql`
             DELETE FROM scheduled_tasks
@@ -1373,8 +1391,8 @@ export const layer = Layer.effect(
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
             AND (last_run_status = 'succeeded'
-              OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR})
-              ${isContinuation || run.id !== messageRunId ? sql`OR (last_run_status = 'failed' AND last_run_error IS NOT ${error})` : sql``})
+              OR (last_run_status = 'failed' AND last_run_error IN ${sql.in(recoveredErrors)}
+                AND last_run_error IS NOT ${error}))
           RETURNING task_id
         `;
         if (updated.length > 0 || (yield* markQueued(false))) yield* notifyChanged;
@@ -1387,7 +1405,7 @@ export const layer = Layer.effect(
           const mergedRuns = afterRuns.some((c) => c.id === run.id)
             ? afterRuns
             : [...afterRuns, run];
-          if (followContinuation(run, mergedRuns).id !== run.id) continue;
+          if (followContinuation(run, mergedRuns).current.id !== run.id) continue;
           if (latestExecutedRun(mergedRuns)?.id !== run.id) return yield* finished;
           const chain = usageLimitContinuationChain(run, mergedRuns);
           const chainItems =
