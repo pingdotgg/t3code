@@ -79,6 +79,7 @@ import {
   takeCachedAndroidNotificationPath,
 } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
+import { consumeIosLaunchURL } from "./native/iosLaunchURL";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { WelcomeAfterSignOut } from "./features/connection/WelcomeRouteScreen";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
@@ -193,7 +194,8 @@ const appLinking = {
     (await consumeInitialAppURL({
       getInitialURL: () => Linking.getInitialURL(),
       clearInitialURL: () => Linking.clearInitialURL(),
-      consumeNativeLaunchIntent: () => consumeAndroidLaunchIntent("url"),
+      consumeNativeLaunchIntent: (url) =>
+        Platform.OS === "ios" ? consumeIosLaunchURL(url) : consumeAndroidLaunchIntent("url"),
       cloudConfigured: hasCloudPublicConfig(),
       isAndroid: Platform.OS === "android",
     })) ?? (await launchWorkspaceURL()),
