@@ -1468,10 +1468,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (completed) turn.texts.delete(nativeId);
       else turn.texts.set(nativeId, entry);
       if (entry.text.length === 0) return;
-      if (completed && kind === "text") {
-        turn.answer = entry.text;
-        turn.closingText = entry;
-      }
+      // Reports match the verbatim answer, even whitespace. Replaying earlier text as final must preserve it.
+      if (completed && kind === "text" && phase === undefined) turn.answer = entry.text;
+      // Some models send a "\n\n" text block before tool calls; publishing it leaves an empty message.
+      if (kind === "text" && !turn.ordinals.has(nativeId) && entry.text.trim().length === 0) return;
+      if (completed && kind === "text") turn.closingText = entry;
       const status = completed ? "completed" : "running";
       const completedAt = completed ? updatedAt : null;
       if (!nodeUnchanged) {
