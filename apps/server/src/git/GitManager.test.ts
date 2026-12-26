@@ -2020,11 +2020,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           ],
         },
       });
+      let redirectFork = false;
       const { manager } = yield* makeManager({
         sourceControlProvider: {
           ...service,
-          resolveRemoteWebHost: ({ context }) =>
-            Effect.succeed(context.remoteUrl === forkUrl ? "github.com" : null),
+          resolveRemoteWebHost: ({ cwd, context }) =>
+            Effect.sync(() => {
+              if (redirectFork) {
+                runGitSyncForFakeCheckout(cwd, ["config", "remote.fork-seed.url", originDir]);
+              }
+              return context.remoteUrl === forkUrl ? "github.com" : null;
+            }),
         },
       });
 
@@ -2049,10 +2055,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       // GitHub and GitCafe can check out the same fork head under different local names.
       for (const alias of ["pr-777/main", "contributor/main"]) {
         yield* runGit(repoDir, ["checkout", "--track", "-b", alias, "fork-seed/main"]);
-        if (alias === "pr-777/main") {
-          yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Update the fork PR"]);
-        }
-        const result = yield* manager.createPullRequest({
+        const open = manager.createPullRequest({
           cwd: repoDir,
           projectId: ProjectId.make("project-1"),
           headBranch: alias,
@@ -2060,6 +2063,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           title: "Fork PR from main",
           body: "Body",
         });
+        if (alias === "pr-777/main") {
+          yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Update the fork PR"]);
+          // Redirect both fetch and push during host resolution. Neither may update origin.
+          const readOrigin = runGit(repoDir, ["ls-remote", "origin", "refs/heads/main"]);
+          const before = yield* readOrigin;
+          redirectFork = true;
+          expect(yield* Effect.flip(open)).toMatchObject({ reason: "push-failed" });
+          expect((yield* readOrigin).stdout).toBe(before.stdout);
+          redirectFork = false;
+          yield* runGit(repoDir, ["remote", "set-url", "fork-seed", forkUrl]);
+        }
+        const result = yield* open;
         expect(
           (yield* runGit(repoDir, ["ls-remote", "origin", `refs/heads/${alias}`])).stdout,
         ).toBe("");

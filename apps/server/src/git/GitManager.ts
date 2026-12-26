@@ -2727,16 +2727,19 @@ export const make = Effect.gen(function* () {
         : null;
       const provider = remote ? yield* sourceControlProviders.get(definition.kind) : null;
       if (remote && provider?.resolveRemoteWebHost) {
+        const requestedHost = link.authority ?? link.host;
         const host = yield* provider.resolveRemoteWebHost({
           cwd,
-          context: { provider: remote, remoteName: input.remoteName, remoteUrl },
+          context: { provider: remote, remoteName: input.remoteName, remoteUrl, requestedHost },
           resolveContext: (request) =>
             sourceControlProviders
               .resolveHandle(request)
               .pipe(Effect.map((handle) => handle.context)),
         });
+        // A host lookup can outlive a remote change, even one that only switches transport.
+        if ((yield* readRemoteUrl(cwd, input.remoteName)) !== remoteUrl) return null;
         if (host !== null) {
-          if (host !== (link.authority ?? link.host)) return null;
+          if (host !== requestedHost) return null;
           remoteKey = remoteKey.replace(/^[^/]+/u, () => link.host);
         }
       }
