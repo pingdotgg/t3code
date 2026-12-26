@@ -208,7 +208,7 @@ export function hideConcealedOutput(text: string): string {
 export function concealPrefix(text: string, start: number): string {
   if (start <= 0) return "";
   // The cut can fall inside the sequence that conceals.
-  const crossing = /^\[?[\d;:]*m/u.exec(text.slice(start, start + 32))?.[0] ?? "";
+  const crossing = /^\[?[\d;:]*m/u.exec(text.slice(start))?.[0] ?? "";
   const dropped = text.slice(0, start) + crossing;
   if (!dropped.includes(ESC) || !MAY_CONCEAL.test(dropped)) return "";
   let pen: Pen = {};

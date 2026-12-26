@@ -656,12 +656,19 @@ export function fileSearchFailureText(
     : preview;
 }
 
+/** Open rows ask again on every render. */
+const shownCommandOutputs = new WeakMap<OrchestrationV2TurnItem, string>();
+
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "notification":
       return item.detail?.trim() || null;
     case "command_execution": {
-      const output = hideConcealedOutput(commandItemOutput(item) ?? "");
+      let output = shownCommandOutputs.get(item);
+      if (output === undefined) {
+        output = hideConcealedOutput(commandItemOutput(item) ?? "");
+        shownCommandOutputs.set(item, output);
+      }
       return output.trim() ? output : null;
     }
     case "dynamic_tool":

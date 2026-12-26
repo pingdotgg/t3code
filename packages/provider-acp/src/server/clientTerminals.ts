@@ -32,14 +32,15 @@ const terminalRequestError = (message: string, cause?: unknown) =>
   );
 
 const EMPTY_CHUNK = new Uint8Array(0);
+const UNFINISHED_SGR = /\u001b(?:\[[\d;:]*)?$/u;
 
 interface OutputBufferState {
   chunks: Array<Uint8Array>;
   start: number;
   bytes: number;
   truncated: boolean;
-  /** Puts back the conceal that was in effect where the kept output starts. */
-  concealPrefix: string;
+  /** What of the dropped output still acts on the kept output: a conceal, an escape cut in two. */
+  carried: string;
   readonly limit: number;
 }
 
@@ -48,9 +49,10 @@ function trimOutputStart(state: OutputBufferState, bytes: number): void {
   while (remaining > 0) {
     const head = state.chunks[state.start]!;
     const dropped = head.subarray(0, remaining);
-    if (dropped.includes(0x1b)) {
-      const text = state.concealPrefix + NodeBuffer.Buffer.from(dropped).toString("latin1");
-      state.concealPrefix = concealPrefix(text, text.length);
+    if (state.carried !== "" || dropped.includes(0x1b)) {
+      const text = state.carried + NodeBuffer.Buffer.from(dropped).toString("latin1");
+      state.carried =
+        concealPrefix(text, text.length) + (UNFINISHED_SGR.exec(text.slice(-64))?.[0] ?? "");
     }
     if (head.byteLength <= remaining) {
       // Release the bytes immediately and let Buffer.concat skip the empty slots.
@@ -318,7 +320,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               start: 0,
               bytes: 0,
               truncated: false,
-              concealPrefix: "",
+              carried: "",
               limit: Math.min(
                 request.outputByteLimit ?? DEFAULT_OUTPUT_BYTE_LIMIT,
                 MAX_OUTPUT_BYTE_LIMIT,
@@ -415,8 +417,10 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
   const readOutputSnapshot: AcpClientTerminals["readOutputSnapshot"] = (sessionId, terminalId) => {
     const terminal = terminals.get(terminalId);
     if (terminal === undefined || terminal.sessionId !== sessionId) return undefined;
+    const { carried } = terminal.buffer;
+    const output = readOutput(terminal.buffer);
     return {
-      output: terminal.buffer.concealPrefix + readOutput(terminal.buffer),
+      output: concealPrefix(carried + output, carried.length) + output,
       truncated: terminal.buffer.truncated,
       exitStatus: terminal.exitStatus,
     };

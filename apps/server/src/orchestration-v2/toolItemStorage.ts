@@ -21,15 +21,17 @@ const REMOVED_MARKER_LENGTH = 64;
 const MAX_DEPTH = 32;
 
 /** Keeps both ends: a command's verdict is last. The result fits `max`, so capping twice is a no-op. */
-function keepEnds(text: string, max: number): string {
+function keepEnds(text: string, max: number, commandOutput = false): string {
   if (text.length <= max) return text;
   const side = Math.floor((max - REMOVED_MARKER_LENGTH) / 2);
   const head = text.slice(0, side).replace(/[\uD800-\uDBFF]$/u, "");
   const tail = text.slice(-side).replace(/^[\uDC00-\uDFFF]/u, "");
   const tailStart = text.length - tail.length;
+  const marker = `\n[${tailStart - head.length} characters removed]\n`;
+  if (!commandOutput) return `${head}${marker}${tail}`;
   // The removed part can hold the sequence that conceals the tail, or the one that reveals it.
-  const reveal = concealPrefix(text, head.length) === "" ? "" : "\u001b[28m";
-  return `${head}${reveal}\n[${tailStart - head.length} characters removed]\n${concealPrefix(text, tailStart)}${tail}`;
+  const reveal = concealPrefix(head, head.length) === "" ? "" : "\u001b[28m";
+  return `${head}${reveal}${marker}${concealPrefix(text, tailStart)}${tail}`;
 }
 
 /** Caps each string inside a tool value and keeps its JSON shape. Half an image is useless, so images stay whole. */
@@ -54,7 +56,7 @@ export function capToolItemForStorage(item: OrchestrationV2TurnItem): Orchestrat
     case "command_execution": {
       const input = keepEnds(item.input, MAX_STORED_TEXT_LENGTH);
       const output =
-        item.output === undefined ? undefined : keepEnds(item.output, MAX_STORED_TEXT_LENGTH);
+        item.output === undefined ? undefined : keepEnds(item.output, MAX_STORED_TEXT_LENGTH, true);
       return input === item.input && output === item.output
         ? item
         : { ...item, input, ...(output === undefined ? {} : { output }) };
