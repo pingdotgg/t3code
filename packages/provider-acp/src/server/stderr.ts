@@ -29,7 +29,7 @@ const SECRET_TOKEN_PATTERN =
   /\b(?:sk-[A-Za-z0-9][A-Za-z0-9_-]{7,}|ghp_[A-Za-z0-9]+|xox[a-zA-Z]-[A-Za-z0-9-]+)\b/g;
 
 const CUT_OFF_START_PATTERN = new RegExp(
-  String.raw`^(?:[^\n]{0,${ACP_STDERR_TAIL_MAX_CHARS - ACP_STDERR_EXCERPT_MAX_CHARS - 1}}\n|\s*\S+)`,
+  String.raw`^\s*(?:\S[^\n]{0,${ACP_STDERR_TAIL_MAX_CHARS - ACP_STDERR_EXCERPT_MAX_CHARS - 2}}\n|\S+)`,
 );
 
 export function appendAcpStderrTail(current: string, chunk: string): string {

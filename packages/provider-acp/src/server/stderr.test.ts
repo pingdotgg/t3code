@@ -104,7 +104,7 @@ describe("AcpStderr", () => {
     expect(sanitizeAcpStderrExcerpt(tail, "/Users/ada", {})).toBe("Error: could not start");
   });
 
-  it.each(["x-api-key: key-value", "api-key: key-value", "key-value"])(
+  it.each(["x-api-key: key-value", "api-key: key-value", "key-value", "\n\nkey-value"])(
     "hides a credential when the output held starts with %j and redaction shortens the rest",
     (start) => {
       const signInUrl = `https://accounts.google.com/?state=${"a".repeat(200)}\n`;
