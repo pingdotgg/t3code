@@ -21,13 +21,13 @@ export function modelPickerUsage(
 
   // The rail represents an account before a model is chosen. A model-specific cap
   // must never make every model on that account look exhausted.
+  // Like Usage, keep the last reported balance at reset until the provider refreshes it.
   const windows = planUsageWindows(provider.driver, limits.windows).filter(
     (window) =>
       !window.modelIds?.length &&
       !window.providerIds?.length &&
       windowLimitsModel(window, null) &&
-      (provider.driver !== "antigravity" || !antigravityUsagePool(window.id)) &&
-      (!window.resetsAt || Date.parse(window.resetsAt) > now),
+      (provider.driver !== "antigravity" || !antigravityUsagePool(window.id)),
   );
   const readings = [];
   for (const kind of ["session", "weekly", "monthly", "other"] as const) {
