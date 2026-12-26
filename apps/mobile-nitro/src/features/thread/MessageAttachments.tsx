@@ -157,11 +157,13 @@ function AttachmentVideo(props: {
   readonly width: number;
   readonly lone: boolean;
 }) {
-  const state = useAssetUrlState(props.environmentId, attachmentResource(props.attachment));
+  const resource = attachmentResource(props.attachment);
+  const state = useAssetUrlState(props.environmentId, resource);
   return (
     <View layout={{ width: props.width }}>
       <VideoFilePreview
         url={state._tag === "Success" ? state.url : null}
+        asset={{ environmentId: props.environmentId, resource }}
         inline
         media={{ name: props.attachment.name, mimeType: props.attachment.mimeType }}
         cornerRadius={MEDIA_RADIUS}

@@ -149,6 +149,8 @@ interface MediaVideoPlayerProps {
   readonly resolvePlaybackUri?: () => Promise<string | null>;
   readonly name: string;
   readonly thumbnailKey: string;
+  /** Names the video's bytes, so its poster can stay on the phone. */
+  readonly contentKey?: string | undefined;
   readonly thumbnailVisible?: boolean;
   readonly visible?: boolean;
   readonly unavailable?: boolean;
@@ -325,7 +327,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     : gt`Video unavailable`;
   const lone = props.loneMaxWidth !== undefined;
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(() => {
-    const thumbnail = lone ? cachedVideoThumbnail(props.thumbnailKey) : null;
+    const thumbnail = lone ? cachedVideoThumbnail(props.thumbnailKey, props.contentKey) : null;
     return thumbnail && { width: thumbnail.width, height: thumbnail.height };
   });
   const [bounds, setBounds] = useState<{ width: number; height: number } | null>(null);
@@ -341,13 +343,14 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
       props.thumbnailKey,
       async () => ({ uri: sizeSource, dispose: () => undefined }),
       controller.signal,
+      props.contentKey,
     ).then((thumbnail) => {
       if (thumbnail && !controller.signal.aborted) {
         setVideoSize({ width: thumbnail.width, height: thumbnail.height });
       }
     });
     return () => controller.abort();
-  }, [props.thumbnailKey, sizeSource]);
+  }, [props.contentKey, props.thumbnailKey, sizeSource]);
   const fittedFrame =
     props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
   const loneFrame =
@@ -407,6 +410,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
               <View className="absolute" style={loneFrame?.picture ?? StyleSheet.absoluteFill}>
                 <VideoThumbnailImage
                   cacheKey={props.thumbnailKey}
+                  contentKey={props.contentKey}
                   source={props.thumbnailVisible === false ? null : props.uri}
                   contentFit="contain"
                 />

@@ -12,6 +12,7 @@ import { useInspectorPane } from "../navigation/splitView.ts";
 import { environmentCatalog } from "../state/environmentCatalog.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { downloadImage, imageLoaderFor } from "./RemoteImage.tsx";
+import { videoPoster } from "./uikit.ts";
 
 // Below this, images stay after their last view, so that they come back at once.
 const MAX_BYTES_IN_MEMORY = 64 * 1024 * 1024;
@@ -70,7 +71,12 @@ clearWhenEnvironmentRemoved((environmentId) => {
 const isRegistered = (environmentId: EnvironmentId) =>
   appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.has(environmentId);
 
-function assetImage(environmentId: EnvironmentId, key: string, url: string): AssetImage {
+function assetImage(
+  environmentId: EnvironmentId,
+  key: string,
+  url: string,
+  download: (url: string) => Promise<ArrayBuffer>,
+): AssetImage {
   const known = imageByKey.get(key);
   // As by URL, what is not here yet, or is no image, is asked for again with its next URL.
   if (known !== undefined && (known.source.isImage || known.source.url === url)) {
@@ -85,7 +91,7 @@ function assetImage(environmentId: EnvironmentId, key: string, url: string): Ass
         const bytes = await imageStore.load(
           environmentId,
           key,
-          () => downloadImage(source.url),
+          () => download(source.url),
           () => isRegistered(environmentId),
         );
         source.bytes = bytes.byteLength + DECODED_BYTES;
@@ -131,9 +137,49 @@ export function useAssetImageLoader(
   const key =
     asset === null ? undefined : assetImageCacheKey(environmentId, resource, asset.fileRevision);
   const image =
-    asset === null || key === undefined ? null : assetImage(environmentId, key, asset.url);
+    asset === null || key === undefined
+      ? null
+      : assetImage(environmentId, key, asset.url, downloadImage);
   // Before the next task, so an image that a view has just taken is never freed.
   useLayoutEffect(() => (image === null ? undefined : holdImage(image)), [image]);
   if (asset === null) return null;
   return image === null ? imageLoaderFor(asset.url) : image.loader;
+}
+
+// Enough for a full-width inline frame at 3x.
+const POSTER_EDGE = 960;
+const readPoster = (url: string) => videoPoster(url, POSTER_EDGE);
+
+// One loader per video, so a row that scrolls back in keeps its decoded poster.
+const posterLoaders = new Map<string, ImageLoader>();
+function posterLoaderFor(url: string): ImageLoader {
+  const cached = posterLoaders.get(url);
+  if (cached !== undefined) return cached;
+  if (posterLoaders.size >= 20) posterLoaders.delete(posterLoaders.keys().next().value!);
+  const loader = new ImageLoader(() => readPoster(url), { allowCaching: true });
+  posterLoaders.set(url, loader);
+  return loader;
+}
+
+export interface VideoAsset {
+  readonly environmentId: EnvironmentId;
+  readonly resource: AssetResource;
+  readonly fileRevision?: string | undefined;
+}
+
+/**
+ * The loader of a video's first frame. Like {@link useAssetImageLoader}, the frame of a video whose
+ * content has a key stays on the phone, since reading it again downloads part of the video.
+ */
+export function useVideoPosterLoader(url: string, video: VideoAsset | undefined): ImageLoader {
+  // The React Compiler would keep a loader from an earlier render, which may be freed by now.
+  "use no memo";
+  useInspectorPane();
+  const key = video && assetImageCacheKey(video.environmentId, video.resource, video.fileRevision);
+  const image =
+    video === undefined || key === undefined
+      ? null
+      : assetImage(video.environmentId, `video-poster:${key}`, url, readPoster);
+  useLayoutEffect(() => (image === null ? undefined : holdImage(image)), [image]);
+  return image === null ? posterLoaderFor(url) : image.loader;
 }
