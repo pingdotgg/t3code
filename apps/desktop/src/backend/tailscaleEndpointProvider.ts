@@ -56,7 +56,7 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
   readonly port: number;
   readonly networkInterfaces: NetworkInterfaces;
   readonly status: TailscaleStatus | null;
-  readonly suppressTailscaleIp?: boolean;
+  readonly httpsOwnsPort: boolean;
 }): readonly AdvertisedEndpoint[] {
   const seen = new Set<string>();
   const endpoints: AdvertisedEndpoint[] = [];
@@ -69,7 +69,6 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
   // identity; the address alone does not show which network it came from.
   const hostRunsTailscale =
     tailnetIpv4Addresses.length > 0 ||
-    (input.status?.running !== false && Boolean(input.status?.magicDnsName)) ||
     interfaces.some(
       ([name, addresses]) => addresses !== undefined && isTailscaleInterface(name, addresses),
     );
@@ -86,7 +85,7 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
       const isTailscaleAddress =
         onTailscaleInterface || tailnetIpv4Addresses.includes(address.address);
       if (!isTailscaleAddress && hostRunsTailscale) continue;
-      if (isTailscaleAddress && input.suppressTailscaleIp) continue;
+      if (isTailscaleAddress && input.httpsOwnsPort) continue;
       seen.add(address.address);
 
       const httpBaseUrl = `http://${address.address}:${input.port}`;
@@ -212,16 +211,13 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
         ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
         ...(input.probe === undefined ? {} : { probe: input.probe }),
       });
-    // When Tailscale Serve terminates TLS on the backend port, plain HTTP on the tailnet IP hits
-    // Serve's HTTPS listener and fails with HTTP 400.
-    const suppressTailscaleIp =
-      input.serveEnabled === true &&
-      (input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT) === input.port &&
-      probeResult !== "unreachable";
     const ipEndpoints = resolveTailscaleIpAdvertisedEndpoints({
       ...input,
       status,
-      suppressTailscaleIp,
+      // Serve answers plain HTTP on its HTTPS port with a 400, so the IP link cannot pair.
+      httpsOwnsPort:
+        probeResult !== "unreachable" &&
+        (input.servePort ?? DEFAULT_TAILSCALE_SERVE_PORT) === input.port,
     });
 
     return Option.match(magicDnsEndpoint, {

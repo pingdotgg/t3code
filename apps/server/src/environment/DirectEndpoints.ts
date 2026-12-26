@@ -41,9 +41,8 @@ import {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-// Allow Windows's 1.8-2.6s `tailscale status` plus an independent HTTPS probe under the 5s config deadline.
-const TAILSCALE_STATUS_TIMEOUT = Duration.seconds(3);
-const TAILSCALE_PROBE_TIMEOUT = Duration.millis(1_800);
+// Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
+const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
@@ -105,7 +104,7 @@ export function resolveBoundEndpoints(input: {
   return [...new Set(addresses)]
     .filter((address) => !input.onCloudVm || tailscaleAddresses.has(address))
     .map((address) => ({
-      kind: tailscaleAddresses.has(address) || isTailnetHost(address) ? "tailnet" : "lan",
+      kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
     }));
 }
@@ -214,13 +213,11 @@ export const make = Effect.gen(function* () {
   // Starts now so the first client does not wait for its timeout.
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
-  const emptyServeState = {
-    servedUrl: Option.none<string>(),
-    httpsOwnsPort: false,
-    tailnetIpv4Addresses: new Set<string>() as ReadonlySet<string>,
-  };
-  const serveState = yield* Ref.make({ seq: 0, state: emptyServeState });
-  let serveDiscoverySeq = 0;
+  const serveState = yield* Ref.make<{
+    readonly servedUrl: Option.Option<string>;
+    readonly httpsOwnsPort: boolean;
+    readonly tailnetIpv4Addresses: ReadonlyArray<string>;
+  }>({ servedUrl: Option.none(), httpsOwnsPort: false, tailnetIpv4Addresses: [] });
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -277,68 +274,53 @@ export const make = Effect.gen(function* () {
     const endpoints = yield* config.loopbackByDefault
       ? resolveConnectOnly
       : resolveBound(config.host);
-    const { servedUrl, httpsOwnsPort, tailnetIpv4Addresses } = (yield* Ref.get(serveState)).state;
-    // When Tailscale Serve terminates TLS on the backend port, plain HTTP on the tailnet IP hits
-    // Serve's HTTPS listener and fails with HTTP 400.
-    const visibleEndpoints =
-      httpsOwnsPort && config.tailscaleServePort === config.port
-        ? endpoints.filter((endpoint) => {
-            if (!endpoint.httpBaseUrl.startsWith("http:")) return true;
-            if (endpoint.kind === "tailnet") return false;
-            const hostname = new URL(endpoint.httpBaseUrl).hostname;
-            return !tailnetIpv4Addresses.has(hostname) && !isTailnetHost(hostname);
-          })
-        : endpoints;
+    const { servedUrl, httpsOwnsPort, tailnetIpv4Addresses } = yield* Ref.get(serveState);
+    // Serve answers plain HTTP on its HTTPS port with a 400, so those addresses cannot connect.
+    const usable = httpsOwnsPort
+      ? endpoints.filter(
+          (endpoint) =>
+            endpoint.kind !== "tailnet" &&
+            !tailnetIpv4Addresses.includes(new URL(endpoint.httpBaseUrl).hostname),
+        )
+      : endpoints;
     return Option.isSome(servedUrl)
-      ? [...visibleEndpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
-      : visibleEndpoints;
+      ? [...usable, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
+      : usable;
   });
 
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
-      const discoverySeq = ++serveDiscoverySeq;
-      const status = yield* readTailscaleStatus.pipe(
-        Effect.timeoutOption(TAILSCALE_STATUS_TIMEOUT),
-        Effect.map(Option.getOrUndefined),
-        Effect.orElseSucceed(() => undefined),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
-      if (status !== undefined) {
-        const tailnetIpv4Addresses: ReadonlySet<string> = new Set(
-          status.running === false ? [] : status.tailnetIpv4Addresses,
-        );
-        let nextServeState: typeof emptyServeState;
-        if (status.magicDnsName === null) {
-          nextServeState = {
-            servedUrl: Option.none<string>(),
-            httpsOwnsPort: false,
-            tailnetIpv4Addresses,
-          };
-        } else {
+      const discovered = yield* readTailscaleStatus.pipe(
+        Effect.flatMap(({ magicDnsName, tailnetIpv4Addresses }) => {
+          if (magicDnsName === null) {
+            return Effect.succeed({
+              servedUrl: Option.none<string>(),
+              httpsOwnsPort: false,
+              tailnetIpv4Addresses,
+            });
+          }
           const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-            magicDnsName: status.magicDnsName,
+            magicDnsName,
             servePort: config.tailscaleServePort,
           });
-          // Let the HTTPS probe run under its own bounded deadline independently of status lookup.
-          const result = yield* probeTailscaleHttpsEndpoint({
-            baseUrl: httpBaseUrl,
-            environmentId,
-            timeout: TAILSCALE_PROBE_TIMEOUT,
-          }).pipe(
-            Effect.orElseSucceed(() => "unreachable" as const),
-            Effect.provideService(HttpClient.HttpClient, httpClient),
+          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
+            Effect.map((result) => ({
+              servedUrl: result === "matched" ? Option.some(httpBaseUrl) : Option.none<string>(),
+              httpsOwnsPort: result !== "unreachable" && config.tailscaleServePort === config.port,
+              tailnetIpv4Addresses,
+            })),
           );
-          nextServeState = {
-            servedUrl: result === "matched" ? Option.some(httpBaseUrl) : Option.none<string>(),
-            httpsOwnsPort: result !== "unreachable",
-            tailnetIpv4Addresses,
-          };
-        }
-        yield* Ref.update(serveState, (current) =>
-          discoverySeq < current.seq ? current : { seq: discoverySeq, state: nextServeState },
-        );
-      }
+        }),
+        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
+        Effect.orElseSucceed(() => Option.none()),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+      // No answer does not show that Serve released the port, so only the unverified URL goes.
+      yield* Ref.update(serveState, (current) =>
+        Option.getOrElse(discovered, () => ({ ...current, servedUrl: Option.none<string>() })),
+      );
     }
     return yield* resolveAvailable();
   });

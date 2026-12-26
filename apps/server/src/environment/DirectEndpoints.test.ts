@@ -14,7 +14,6 @@ import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -244,18 +243,15 @@ const layerConnect = (
     }),
   );
 
-const layerServeConfig = (
-  host: string,
-  options?: { readonly port?: number; readonly servePort?: number },
-) =>
+const layerServeConfig = (host: string, servePort = 443) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
       ...config,
       host,
-      port: options?.port ?? 3773,
+      port: 3773,
       tailscaleServeEnabled: true,
-      tailscaleServePort: options?.servePort ?? 443,
+      tailscaleServePort: servePort,
     })),
   ).pipe(
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-direct-" })),
@@ -428,278 +424,53 @@ describe("DirectEndpoints Tailscale Serve", () => {
   );
 
   effectIt.effect(
-    "omits plain-HTTP tailnet endpoints whenever Tailscale Serve terminates HTTPS on the backend port",
+    "omits HTTP tailnet addresses while Serve answers HTTPS on the backend port",
     () =>
       Effect.gen(function* () {
-        const probeOutcome = yield* Ref.make<"matched" | "other-https" | "unreachable">("matched");
-        const makeService = (input: {
-          readonly host?: string;
-          readonly port: number;
-          readonly servePort: number;
-          readonly interfaces?: ReturnType<typeof NodeOS.networkInterfaces>;
-        }) =>
-          DirectEndpoints.make.pipe(
-            Effect.provide(
-              Layer.mergeAll(
-                layerServeConfig(input.host ?? "0.0.0.0", {
-                  port: input.port,
-                  servePort: input.servePort,
-                }),
-                layerConnect(),
-                Layer.succeed(HostProcess.Platform, "darwin"),
-                Layer.succeed(HostProcess.NetworkInterfaces, () => input.interfaces ?? INTERFACES),
-                NodeFileSystem.layer,
-                layerTailscaleUp,
-                Layer.succeed(
-                  HttpClient.HttpClient,
-                  HttpClient.make((request) =>
-                    Ref.get(probeOutcome).pipe(
-                      Effect.flatMap((outcome) =>
-                        outcome === "unreachable"
-                          ? Effect.fail(
-                              new HttpClientError.HttpClientError({
-                                reason: new HttpClientError.TransportError({
-                                  request,
-                                  cause: new Error("ECONNREFUSED"),
-                                }),
-                              }),
-                            )
-                          : Effect.succeed(
-                              serveProbeResponse(request, outcome === "matched" ? 200 : 502),
-                            ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-
-        // Same port (3773) + matched Serve: omit http://<tailnet-ip>:3773/, keep LAN HTTP and Tailscale HTTPS.
-        const samePort = yield* makeService({ port: 3773, servePort: 3773 });
-        expect(yield* samePort.resolve()).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
-        ]);
-        expect(yield* samePort.resolveAvailable()).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
-        ]);
-
-        // Another HTTPS listener (or Serve 502) on the same port omits both HTTPS and plain-HTTP tailnet.
-        yield* Ref.set(probeOutcome, "other-https");
-        expect(yield* samePort.resolve()).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-        ]);
-
-        // If Serve stops listening (transport failure), plain-HTTP tailnet returns.
-        yield* Ref.set(probeOutcome, "unreachable");
-        expect(yield* samePort.resolve()).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
-        ]);
-
-        // IPv4-only Tailscale tunnel (matched via TailscaleIPs) is stripped while non-Tailscale CGNAT stays.
-        yield* Ref.set(probeOutcome, "matched");
-        const ipv4OnlyTailnet = yield* makeService({
-          port: 3773,
-          servePort: 3773,
-          interfaces: {
-            en0: INTERFACES.en0,
-            utun3: virtualInterface("100.85.0.1"),
-            utun5: virtualInterface("100.64.1.2"),
-          },
-        });
-        expect(yield* ipv4OnlyTailnet.resolve()).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-          { kind: "lan", httpBaseUrl: "http://100.85.0.1:3773/" },
-          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
-        ]);
-
-        // Explicit non-canonical Tailscale IPv6 bind is still classified as tailnet and omitted.
-        const explicitIpv6 = yield* makeService({
-          host: "FD7A:115C:A1E0::1",
-          port: 3773,
-          servePort: 3773,
-        });
-        expect(yield* explicitIpv6.resolve()).toEqual([
-          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
-        ]);
-
-        // Different ports (443 vs 3773): keep both plain-HTTP tailnet and Tailscale HTTPS.
-        const differentPort = yield* makeService({ port: 3773, servePort: 443 });
-        expect(yield* differentPort.resolve()).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
-          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
-        ]);
-
-        // Status lookup and HTTPS probe have separate deadlines: a 2.5s Windows-speed status check
-        // followed by a stalled 200 body still finishes within the probe's 1.8s budget as "other-https".
-        const slowStatusStalledProbe = yield* DirectEndpoints.make.pipe(
+        const probeStatus = yield* Ref.make<number | "refused">(200);
+        const service = yield* DirectEndpoints.make.pipe(
           Effect.provide(
             Layer.mergeAll(
-              layerServeConfig("0.0.0.0", { port: 3773, servePort: 3773 }),
+              layerServeConfig("0.0.0.0", 3773),
               layerConnect(),
               Layer.succeed(HostProcess.Platform, "darwin"),
-              Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
-              NodeFileSystem.layer,
-              Layer.succeed(
-                ChildProcessSpawner.ChildProcessSpawner,
-                ChildProcessSpawner.make(() =>
-                  Effect.sleep("2500 millis").pipe(
-                    Effect.as(
-                      ChildProcessSpawner.makeHandle({
-                        pid: ChildProcessSpawner.ProcessId(1),
-                        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-                        exitStatus: Effect.succeed({
-                          _tag: "Exited",
-                          code: ChildProcessSpawner.ExitCode(0),
-                        }),
-                        isRunning: Effect.succeed(false),
-                        kill: () => Effect.void,
-                        unref: Effect.succeed(Effect.void),
-                        stdin: Sink.drain,
-                        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
-                        stderr: Stream.empty,
-                        all: Stream.empty,
-                        getInputFd: () => Sink.drain,
-                        getOutputFd: () => Stream.empty,
-                      }),
-                    ),
-                  ),
-                ),
-              ),
-              Layer.succeed(
-                HttpClient.HttpClient,
-                HttpClient.make((request) =>
-                  Effect.succeed(
-                    HttpClientResponse.fromWeb(
-                      request,
-                      new Response(
-                        new ReadableStream({
-                          start() {
-                            // Never closes so body decode hits the probe deadline.
-                          },
-                        }),
-                        { status: 200, headers: { "content-type": "application/json" } },
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        const stalledFiber = yield* Effect.forkScoped(slowStatusStalledProbe.resolve());
-        yield* TestClock.adjust("2500 millis");
-        yield* TestClock.adjust("1800 millis");
-        expect(yield* Fiber.join(stalledFiber)).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-        ]);
-
-        // Overlapping discoveries: an older slow "other-https" result must not overwrite a newer
-        // "unreachable" result that already restored the plain-HTTP tailnet endpoint.
-        const olderProbeStarted = yield* Deferred.make<void>();
-        const finishOlderProbe = yield* Deferred.make<void>();
-        let probeAttempt = 0;
-        const overlapping = yield* DirectEndpoints.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              layerServeConfig("0.0.0.0", { port: 3773, servePort: 3773 }),
-              layerConnect(),
-              Layer.succeed(HostProcess.Platform, "darwin"),
-              Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+              // Without a Tailscale IPv6 address only `tailscale status` identifies the tunnel.
+              Layer.succeed(HostProcess.NetworkInterfaces, () => ({
+                en0: INTERFACES.en0,
+                utun5: virtualInterface("100.64.1.2"),
+              })),
               NodeFileSystem.layer,
               layerTailscaleUp,
               Layer.succeed(
                 HttpClient.HttpClient,
-                HttpClient.make((request) => {
-                  probeAttempt += 1;
-                  if (probeAttempt === 1) {
-                    return Deferred.succeed(olderProbeStarted, undefined).pipe(
-                      Effect.andThen(Deferred.await(finishOlderProbe)),
-                      Effect.as(serveProbeResponse(request, 502)),
-                    );
-                  }
-                  return Effect.fail(
-                    new HttpClientError.HttpClientError({
-                      reason: new HttpClientError.TransportError({
-                        request,
-                        cause: new Error("ECONNREFUSED"),
-                      }),
-                    }),
-                  );
-                }),
-              ),
-            ),
-          ),
-        );
-        const olderDiscovery = yield* Effect.forkScoped(overlapping.resolve());
-        yield* Deferred.await(olderProbeStarted);
-        const newerResult = yield* overlapping.resolve();
-        expect(newerResult).toEqual([
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
-          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
-        ]);
-        yield* Deferred.succeed(finishOlderProbe, undefined);
-        expect(yield* Fiber.join(olderDiscovery)).toEqual(newerResult);
-        expect(yield* overlapping.resolveAvailable()).toEqual(newerResult);
-
-        // If a later Tailscale status lookup fails after Serve was learned, preserve the HTTPS
-        // URL and keep suppressing the plain-HTTP tailnet endpoint.
-        const failStatus = yield* Ref.make(false);
-        const transientStatusFailure = yield* DirectEndpoints.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              layerServeConfig("0.0.0.0", { port: 3773, servePort: 3773 }),
-              layerConnect(),
-              Layer.succeed(HostProcess.Platform, "darwin"),
-              Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
-              NodeFileSystem.layer,
-              Layer.succeed(
-                ChildProcessSpawner.ChildProcessSpawner,
-                ChildProcessSpawner.make(() =>
-                  Ref.get(failStatus).pipe(
-                    Effect.map((failing) =>
-                      ChildProcessSpawner.makeHandle({
-                        pid: ChildProcessSpawner.ProcessId(1),
-                        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(failing ? 1 : 0)),
-                        exitStatus: Effect.succeed({
-                          _tag: "Exited",
-                          code: ChildProcessSpawner.ExitCode(failing ? 1 : 0),
-                        }),
-                        isRunning: Effect.succeed(false),
-                        kill: () => Effect.void,
-                        unref: Effect.succeed(Effect.void),
-                        stdin: Sink.drain,
-                        stdout: failing
-                          ? Stream.empty
-                          : Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
-                        stderr: Stream.empty,
-                        all: Stream.empty,
-                        getInputFd: () => Sink.drain,
-                        getOutputFd: () => Stream.empty,
-                      }),
-                    ),
+                HttpClient.make((request) =>
+                  Effect.flatMap(Ref.get(probeStatus), (status) =>
+                    status === "refused"
+                      ? Effect.fail(
+                          new HttpClientError.HttpClientError({
+                            reason: new HttpClientError.TransportError({ request }),
+                          }),
+                        )
+                      : Effect.succeed(serveProbeResponse(request, status)),
                   ),
                 ),
               ),
-              Layer.succeed(
-                HttpClient.HttpClient,
-                HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
-              ),
             ),
           ),
         );
-        const learned = [
-          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+        const lan = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
+
+        expect(yield* service.resolve()).toEqual([
+          lan,
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
-        ];
-        expect(yield* transientStatusFailure.resolve()).toEqual(learned);
-        yield* Ref.set(failStatus, true);
-        expect(yield* transientStatusFailure.resolve()).toEqual(learned);
-        expect(yield* transientStatusFailure.resolveAvailable()).toEqual(learned);
+        ]);
+        yield* Ref.set(probeStatus, 502);
+        expect(yield* service.resolve()).toEqual([lan]);
+        yield* Ref.set(probeStatus, "refused");
+        expect(yield* service.resolve()).toEqual([
+          lan,
+          { kind: "lan", httpBaseUrl: "http://100.64.1.2:3773/" },
+        ]);
       }),
   );
 });

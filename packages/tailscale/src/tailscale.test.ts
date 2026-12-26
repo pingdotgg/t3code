@@ -9,7 +9,6 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -105,7 +104,7 @@ function layerMockSpawner(
 }
 
 describe("tailscale", () => {
-  it.effect("distinguishes this server, another HTTPS listener, and an unreachable Serve URL", () =>
+  it.effect("tells this server from any other HTTPS answer on the Serve URL", () =>
     Effect.gen(function* () {
       const answerJson = (environmentId: string) =>
         HttpClient.make((request) =>
@@ -130,33 +129,8 @@ describe("tailscale", () => {
 
       assert.equal(yield* probeWith(answerJson("this-environment")), "matched");
       assert.equal(yield* probeWith(answerJson("another-environment")), "other-https");
-      assert.equal(
-        yield* probeWith(
-          HttpClient.make((request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(request, new Response(null, { status: 502 })),
-            ),
-          ),
-        ),
-        "other-https",
-      );
-      assert.equal(
-        yield* probeWith(
-          HttpClient.make((request) =>
-            Effect.fail(
-              new HttpClientError.HttpClientError({
-                reason: new HttpClientError.TransportError({
-                  request,
-                  cause: new Error("ECONNREFUSED"),
-                }),
-              }),
-            ),
-          ),
-        ),
-        "unreachable",
-      );
 
-      // A 200 OK whose body stalls still bounds execution to the probe timeout and reports other-https.
+      // Headers alone prove HTTPS owns the port, even when the body never arrives.
       const stalledBody = yield* Effect.forkScoped(
         probeWith(
           HttpClient.make((request) =>
