@@ -1625,6 +1625,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     foldExpansion.activate();
     return () => foldExpansion.dispose();
   }, [foldExpansion]);
+  const [previousLatestRun, setPreviousLatestRun] = useState(latestRun);
+  if (previousLatestRun !== latestRun) {
+    setPreviousLatestRun(latestRun);
+    if (latestRun && previousLatestRun) {
+      foldExpansion.latestRunChanged(previousLatestRun, latestRun);
+    }
+  }
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const threadKey = scopedThreadKey(threadRef);
   const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
