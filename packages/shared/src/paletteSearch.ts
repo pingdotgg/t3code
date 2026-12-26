@@ -1950,6 +1950,7 @@ export interface ThreadSearchSubject {
   /** Latest user activity, in epoch ms. */
   readonly activityAt: number | null;
   readonly opens?: ThreadOpenStats | null;
+  readonly settled?: boolean;
 }
 
 // Use reorders matches of about the same quality but never turns a mid-word

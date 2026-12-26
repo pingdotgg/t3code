@@ -2,17 +2,15 @@ import { workspaceRelativeFilePath } from "./path.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
+  INLINE_CODE_FILE_LINK_REGEX,
+  absoluteFilePathMatches,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
-  resolveMarkdownFileLinkTarget,
-} from "./markdownLinks.ts";
-
-import {
-  absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
+  resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
 describe("isMarkdownFileLinkLabel", () => {

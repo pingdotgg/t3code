@@ -1457,14 +1457,6 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
           length = end;
           base = undefined;
           wrotePrefix = false;
-          if (col < clearedPrefix) {
-            clearedPrefix = col;
-            dirtyEnd = Math.min(dirtyEnd, col);
-            if (dirtyStart >= dirtyEnd) {
-              dirtyStart = Infinity;
-              dirtyEnd = 0;
-            }
-          }
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);

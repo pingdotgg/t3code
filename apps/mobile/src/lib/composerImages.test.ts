@@ -266,7 +266,7 @@ describe("native pasted image cleanup", () => {
 
     expect(attachments).toHaveLength(1);
     expect(attachments[0]?.sizeBytes).toBeLessThanOrEqual(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
-    expect(files.get("file:///cache/rendered.jpeg")?.deleted).toBe(true);
+    expect(files.get("file:///cache/rendered.png")?.deleted).toBe(true);
   });
 
   it("keeps the readable images of a paste and still reports the one it dropped", async () => {
