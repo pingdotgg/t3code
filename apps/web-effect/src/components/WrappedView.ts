@@ -36,6 +36,7 @@ import {
 } from "../queries/wrapped/GetWrappedHistory.ts";
 import { Button, LucideIcon } from "../ui/index.ts";
 import { finaleStats, slideHeadline, titleSlide } from "./wrapped/wrappedCopy.ts";
+import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
 // Port of apps/web/src/components/wrapped/WrappedPage.tsx and WrappedStory.tsx: a start page that
 // reads every machine's year, then the story, one slide at a time.
@@ -69,6 +70,8 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   PressedStep: { delta: Schema.Number },
   PressedToggle: {},
   ElapsedSlide: {},
+  /** The page showed, which marks Wrapped opened as apps/web's route does on entering. */
+  Showed: {},
 });
 
 const ReportSchema = Schema.declare(
@@ -142,7 +145,7 @@ const WrappedViewBase = Html.component({
   model: WrappedModel,
   message: WrappedMessage,
   events: WrappedEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, opened: StoredWrappedOpened },
   queries: {
     histories: {
       queryMany: GetWrappedHistory,
@@ -189,6 +192,7 @@ const WrappedViewBase = Html.component({
       }
       return $.evolve({ paused: !$.model.paused });
     },
+    Showed: ($) => ($.reads.opened ? $ : $.run(StoredWrappedOpened.set(true))),
     ElapsedSlide: ($) => {
       const next = stepTo($, $.model.index + 1);
       return next === null ? $ : $.evolve(next);
@@ -201,6 +205,7 @@ const WrappedViewBase = Html.component({
       playing === null && wrappedState(props.environments, queries.histories, true).isLoading;
     const last = playing === null ? 0 : slidesOf(playing).length - 1;
     return [
+      Subscription.make("wrapped-showed", Stream.make(WrappedMessage.Showed())),
       !model.patience &&
         Subscription.make(
           "wrapped-patience",

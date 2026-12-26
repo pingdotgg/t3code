@@ -172,6 +172,7 @@ import {
   treeKeyOf,
 } from "./sidebar/sidebarTree.ts";
 import { branchCheckOf } from "./sidebar/SidebarBranchMismatch.ts";
+import { hasWrappedYear } from "@t3tools/client-runtime/state/wrapped-notice";
 import {
   clampWidth,
   maxWidthOf,
@@ -2776,7 +2777,25 @@ export const SidebarNoDeps = SidebarDef.make({
                               shrinks: true,
                               label: m(msg("Wrapped 2026")),
                               onPress: SidebarMessage.PressedNavigate({ target: "wrapped" }),
-                            }).children(LucideIcon(h, Gift, { size: 16 })),
+                            }).children(
+                              LucideIcon(h, Gift, { size: 16 }),
+                              // apps/web's SidebarChrome: marks Wrapped until it is opened.
+                              !h.reads.wrappedOpened &&
+                                hasWrappedYear(
+                                  h.props.threads.flatMap((thread) =>
+                                    thread.createdAt === undefined
+                                      ? []
+                                      : [{ createdAt: thread.createdAt }],
+                                  ),
+                                  (h.props.olderSettledCuts ?? []).map(({ cut }) => cut.count),
+                                ) &&
+                                h.span
+                                  .attr("aria-hidden", "true")
+                                  .attr("data-wrapped-unopened", "")
+                                  .class(
+                                    "absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar",
+                                  ),
+                            ),
                           }),
                         ],
                     shownUndoNotice !== null

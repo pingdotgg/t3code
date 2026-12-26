@@ -26,6 +26,7 @@ import {
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps } from "./sidebarSchema.ts";
+import { StoredWrappedOpened } from "../wrapped/wrappedNotice.ts";
 
 // Two letters reach the server only for titles below the older-settled cut.
 const MESSAGE_SEARCH_MIN_LENGTH = 2;
@@ -77,6 +78,7 @@ export const SidebarDef = Html.component({
     workingExpanded: StoredWorkingShelf,
     collapsedGroups: StoredCollapsedGroups,
     searchHistory: StoredSearchHistory,
+    wrappedOpened: StoredWrappedOpened,
   },
   queries: {
     // apps/web's useThreadSearch: every machine with projects searches, each from its own older

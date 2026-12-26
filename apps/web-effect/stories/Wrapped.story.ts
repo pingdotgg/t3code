@@ -5,7 +5,7 @@ import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,10 +17,23 @@ import { AppRoute } from "../src/routes.ts";
 import { edited } from "../testkit/ComposerHost.ts";
 import type { WrappedOptions } from "../testkit/server/Wrapped.ts";
 import { SHORT_WRAPPED_HISTORY, WRAPPED_HISTORY } from "../testkit/fixtures/Wrapped.ts";
+import { type PageStorage, storedLocally } from "../testkit/FakeBrowser.ts";
 import { makePlayApp, type PlayHost } from "../testkit/PlayApp.ts";
 
-const wrappedApp = (url: string, wrapped: WrappedOptions, saved: ReadonlyArray<PlayHost> = []) =>
-  Layer.mergeAll(makePlayApp({ url, primary: { wrapped }, saved }), TestGlobalEvents.layer);
+const wrappedApp = (
+  url: string,
+  wrapped: WrappedOptions,
+  saved: ReadonlyArray<PlayHost> = [],
+  storage: PageStorage = {},
+) =>
+  Layer.mergeAll(
+    makePlayApp({ url, primary: { wrapped }, saved, storage }),
+    TestGlobalEvents.layer,
+  );
+
+/** apps/web's key for Wrapped having been opened on this browser. */
+const OPENED_KEY = "t3code:wrapped-2026-opened";
+const unopenedDot = Locator.attr("data-wrapped-unopened");
 
 const heading = (name: string | RegExp) => HtmlLocator.role("heading", { name });
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name });
@@ -136,6 +149,33 @@ it.effect("Start waits for a machine still being read, and Start anyway plays wi
           wrapped: { history: WRAPPED_HISTORY, held: Deferred.await(slowBox) },
         },
       ]),
+    ),
+  ),
+);
+
+it.effect("a dot marks Wrapped in the sidebar until it is opened, and stays gone", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // The sidebar's threads are from this year, so Wrapped has something to tell.
+    yield* play.expect(Locator.inside(button("Wrapped 2026"), unopenedDot)).toExist();
+    yield* play.click(button("Wrapped 2026"));
+    yield* play.expect(heading("Your year in T3 Code.")).toExist();
+    yield* play.press("Escape");
+    yield* play.expect(heading("Your year in T3 Code.")).toBeAbsent();
+    yield* play.expect(button("Wrapped 2026")).toExist();
+    yield* play.expect(unopenedDot).toBeAbsent();
+    assert.strictEqual((yield* storedLocally).local?.[OPENED_KEY], "true");
+  }).pipe(Effect.provide(wrappedApp("/", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect("Wrapped opened in apps/web shows no dot", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(button("Wrapped 2026")).toExist();
+    yield* play.expect(unopenedDot).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      wrappedApp("/", { history: WRAPPED_HISTORY }, [], { local: { [OPENED_KEY]: "true" } }),
     ),
   ),
 );
