@@ -653,6 +653,8 @@ export interface AcpAdapterFlavor {
     event: AcpSessionRuntime.AcpSessionRuntimeEvent,
     cwd: string,
   ) => Effect.Effect<void>;
+  /** Publish an explicit final_answer for the closing reply of a successful turn. */
+  readonly markFinalReply?: boolean;
   readonly subagentsIdleOnTurnCompletion?: boolean;
   /**
    * Subagents that outlive the prompt with no end update; asked when a prompt or reply ends. `atWork`
@@ -1997,6 +1999,8 @@ interface ActiveTextSegment {
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
+  // Unnamed code may stay open across a tool. It becomes a closing reply only if it continues.
+  lengthAtLastTool?: number;
   finalAnswer?: boolean;
 }
 
@@ -4655,7 +4659,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* closeTextStream(context, "assistant");
         });
 
-        const finalizePreSteerReply = Effect.fnUntraced(function* (
+        const finalizeAssistantReply = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           segment: ActiveTextSegment,
         ) {
@@ -4731,7 +4735,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (preSteerStep.reply === null) {
             yield* closeTextStreams(context);
           } else {
-            yield* finalizePreSteerReply(context, preSteerStep.reply);
+            yield* finalizeAssistantReply(context, preSteerStep.reply);
           }
           for (const steer of ready) {
             yield* emitPendingSteer(context, steer);
@@ -4772,7 +4776,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ? reply.text.trim().length > 0
                 : isSubstantiveReply(reply))
             ) {
-              yield* finalizePreSteerReply(context, reply);
+              yield* finalizeAssistantReply(context, reply);
             }
           }
         });
@@ -4836,6 +4840,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (segment.sourceMessageId !== null || !acpUnnamedTextEndsInsideCode(segment.text))
             ) {
               yield* closeTextStream(context, kind);
+            } else if (kind === "assistant" && segment !== null && flavor.markFinalReply) {
+              segment.lengthAtLastTool = segment.text.length;
             }
           }
           yield* closeTextStream(context, "user");
@@ -11139,7 +11145,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
-          yield* closeTextStreams(context);
+          const reply =
+            settledStatus === "completed" && flavor.markFinalReply
+              ? lastAssistantReply(context)
+              : null;
+          if (
+            reply !== null &&
+            reply.text.length !== reply.lengthAtLastTool &&
+            !looksLikeInterimNarration(reply.text)
+          ) {
+            yield* finalizeAssistantReply(context, reply);
+          } else {
+            yield* closeTextStreams(context);
+          }
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
           yield* textEmissionPermit.withPermit(
@@ -13224,7 +13242,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     if (decision === "finalize_prior_reply" && existingReply !== null) {
                       // Close and mark the finished prior reply before the steer prompt launches
                       // so an immediate steer chunk cannot merge into the previous segment.
-                      yield* finalizePreSteerReply(context, existingReply);
+                      yield* finalizeAssistantReply(context, existingReply);
                     } else if (decision === "defer") {
                       pendingSteer = {
                         messageId: turnInput.message.messageId,

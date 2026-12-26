@@ -337,6 +337,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             "cognition.ai/subagentSupport": true,
             "cognition.ai/messageGrouping": true,
           },
+          markFinalReply: true,
           normalizeSessionUpdate: normalizeDevinSessionUpdate,
           normalizeToolCall: normalizeDevinToolCall,
           extractSubagentUpdate: extractDevinSubagentUpdate,

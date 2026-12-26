@@ -2016,6 +2016,42 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("marks only Devin's closing reply as final before the turn ends", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: "devin",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({
+            protocolVersion: 1,
+            agentCapabilities: {},
+          }),
+          onPrompt: emitPrompt(
+            u.chunk("Checking the branch.", "before"),
+            u.toolCall("check", { title: "Read config", kind: "read", status: "completed" }),
+            u.chunk("Done", "reply"),
+          ),
+        },
+      });
+      const turn = yield* reg.thread.startTurn("check it");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      const events = reg.harness.events();
+      const replies = events
+        .slice(0, events.indexOf(terminal))
+        .flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          !event.turnItem.streaming
+            ? [[event.turnItem.text, event.turnItem.phase]]
+            : [],
+        );
+      assert.deepEqual(replies, [
+        ["Checking the branch.", undefined],
+        ["Done", "final_answer"],
+      ]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("approves Devin's plan without choosing a bypass option it lists first", () =>
     Effect.gen(function* () {
       let recordedOutcome: unknown;
