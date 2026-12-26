@@ -134,7 +134,13 @@ export interface VcsCheckpointOps {
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).
    */
   readonly copyCheckpointRef: (
-    input: Omit<VcsListAuthoredPathsInput, "range">,
+    input: Omit<VcsListAuthoredPathsInput, "range"> & {
+      /**
+       * The checkpoint `toCheckpointRef` follows. Also false when the turn between them may have
+       * switched branches: only a capture works out where such a turn started.
+       */
+      readonly previousCheckpointRef?: CheckpointRef;
+    },
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would

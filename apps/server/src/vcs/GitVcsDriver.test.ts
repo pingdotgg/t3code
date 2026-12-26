@@ -2361,7 +2361,16 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
 it.effect("copies a checkpoint under another name without making a commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        // On a busy Windows machine this shell script fails while plain Git commands still work.
+        run: (input) =>
+          input.args.includes("submodule")
+            ? Effect.die(new Error("a repository without submodules needs no `git submodule`"))
+            : liveProcess.run(input),
+      }),
+    );
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-copy-" });
     const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
     const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
@@ -2384,6 +2393,32 @@ it.effect("copies a checkpoint under another name without making a commit", () =
     assert.strictEqual(yield* commitOf(5), existing);
     assert.isFalse(yield* copy(1, 6));
     assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(6) }));
+
+    // A turn that switched branches is diffed from where it landed, which only a capture works out.
+    const copyAfter = (previous: number, to: number) =>
+      driver.checkpoints.copyCheckpointRef({
+        cwd,
+        fromCheckpointRef: ref(5),
+        toCheckpointRef: ref(to),
+        previousCheckpointRef: ref(previous),
+      });
+    assert.isTrue(yield* copyAfter(2, 7));
+    assert.isTrue(yield* copyAfter(1, 8));
+    const outputOf = (args: ReadonlyArray<string>) =>
+      git(args).pipe(Effect.map((result) => result.stdout.trim()));
+    const other = yield* outputOf(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "other"]);
+    yield* git(["checkout", "--quiet", "--detach", other]);
+    assert.isFalse(yield* copyAfter(2, 9));
+    // A slow capture is committed after a switch it did not see, so its date cannot tell.
+    const message = yield* outputOf(["log", "-1", "--format=%B", ref(2)]);
+    const slow = yield* driver.execute({
+      operation: "checkpoint-test",
+      cwd,
+      args: ["commit-tree", `${ref(2)}^{tree}`, "-p", `${ref(2)}^`, "-m", message],
+      env: { GIT_COMMITTER_DATE: "@4102444800 +0000" },
+    });
+    yield* git(["update-ref", ref(3), slow.stdout.trim()]);
+    assert.isFalse(yield* copyAfter(3, 9));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
