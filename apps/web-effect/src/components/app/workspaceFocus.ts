@@ -272,6 +272,14 @@ const focusContextOf = (active: Element | null): FocusContext =>
         keybindingCapture: active.closest("[data-keybinding-capture]") !== null,
       };
 
+/**
+ * Where focus sits now, read from the document at key time as apps/web's readFocusContext does:
+ * the context `WorkspaceFocus` reports reaches the model a step after focus moves. `fallback`
+ * stands in on a host without a DOM.
+ */
+export const currentFocusContext = (fallback: FocusContext): FocusContext =>
+  typeof document === "undefined" ? fallback : focusContextOf(document.activeElement);
+
 const sameFocusContext = (a: FocusContext, b: FocusContext) =>
   a.terminalFocus === b.terminalFocus &&
   a.previewFocus === b.previewFocus &&
