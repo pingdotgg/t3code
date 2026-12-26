@@ -207,6 +207,8 @@ const REVIEW_DIFF_ARGS = [
   "--no-ext-diff",
   "--no-textconv",
   "--submodule=short",
+  // Git's default. Without it, `diff.ignoreSubmodules` hides submodule updates.
+  "--ignore-submodules=untracked",
   ...PATCH_RENDER_PREFIX_ARGS,
 ];
 const STATUS_UPSTREAM_REFRESH_INTERVAL = Duration.seconds(15);
@@ -9285,7 +9287,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const message = yield* Effect.forkChild(readReviewCommitMessage(cwd, commit.sha));
       const diffArgs = [
         ...REVIEW_DIFF_ARGS,
-        "--ignore-submodules=none",
         ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
       ];
       const readCommitStats = executeGit(
