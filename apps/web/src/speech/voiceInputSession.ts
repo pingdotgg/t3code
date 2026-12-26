@@ -1,6 +1,7 @@
 import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
+  VoiceTranscriptionError,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -24,7 +25,7 @@ import type {
 } from "@t3tools/contracts/speech";
 import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
@@ -40,7 +41,7 @@ import {
   useRawAudioChoice,
 } from "./voiceConsent";
 import { getMessages, msg, useMessages } from "gt-react";
-import { translatableError } from "@t3tools/client-runtime/errors";
+import { translatableError, translatableMessage } from "@t3tools/client-runtime/errors";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -96,8 +97,8 @@ export type VoiceInputSessionActivity = {
 };
 
 type SessionKey = {
-  /** Apple Speech and attachment-only sessions don't need an environment. */
-  readonly prepared: PreparedConnection | null;
+  /** Null for Apple Speech and attachment-only sessions, which don't need an environment. */
+  readonly environmentId: EnvironmentId | null;
   readonly grantId: string | null;
   readonly cloudProvider: CloudSpeechProvider | undefined;
   readonly cloudModel: CloudSpeechModelId | undefined;
@@ -148,9 +149,12 @@ export class VoiceInputSession {
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
+  /** The destination's current connection; a reconnect replaces it without ending the dictation. */
+  private connection: PreparedConnection | null;
 
-  constructor(key: SessionKey) {
+  constructor(key: SessionKey, connection: PreparedConnection | null) {
     this.key = key;
+    this.connection = connection;
     const hasAudioConsent = key.grantId ? bindAudioGrant(key.grantId) : () => false;
     let recordingPreferences:
       | {
@@ -210,10 +214,19 @@ export class VoiceInputSession {
         if (!this.disposed) void this.controller.interruptRecording(failure);
       },
     };
-    const platform = key.prepared
+    const platform = key.environmentId
       ? createBrowserVoiceInputPlatform({
           ...platformInput,
-          prepared: key.prepared,
+          getPrepared: () => {
+            if (!this.connection)
+              throw new VoiceTranscriptionError({
+                code: "transcription-failed",
+                ...translatableMessage(
+                  msg("Connection lost. Your recording is saved; retry once reconnected."),
+                ),
+              });
+            return this.connection;
+          },
           cloudProvider: key.cloudProvider,
           cloudModel: key.cloudModel,
           onText: (preview) => {
@@ -233,13 +246,16 @@ export class VoiceInputSession {
         this.target?.ownerKey !== options.draft.ownerKey
       )
         return null;
-      if (!preferences.cleanupPrepared)
+      // The draft's environment may have reconnected since the recording started.
+      const cleanupPrepared =
+        this.target.readContext().cleanupPrepared ?? preferences.cleanupPrepared;
+      if (!cleanupPrepared)
         return Promise.reject(
           translatableError(msg("The draft's environment is unavailable for transcript cleanup.")),
         );
       return runEnvironmentSpeech(
         postProcessEnvironmentTranscript(
-          preferences.cleanupPrepared,
+          cleanupPrepared,
           transcript,
           cleanupContext(options.draft),
           preferences.cleanup,
@@ -357,6 +373,10 @@ export class VoiceInputSession {
   };
 
   readonly getActivity = (): VoiceInputSessionActivity => this.activity;
+
+  setConnection(connection: PreparedConnection | null): void {
+    this.connection = connection;
+  }
 
   /** The recording's levels so far, mutated in place as each one arrives. */
   readonly getLevelHistory = (): Float32Array => this.levelHistory;
@@ -477,7 +497,7 @@ export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boo
 
 function sameKey(session: VoiceInputSession, key: SessionKey): boolean {
   return (
-    session.key.prepared === key.prepared &&
+    session.key.environmentId === key.environmentId &&
     session.key.grantId === key.grantId &&
     session.key.cloudProvider === key.cloudProvider &&
     session.key.cloudModel === key.cloudModel
@@ -490,8 +510,11 @@ function findSession(key: SessionKey): VoiceInputSession | null {
 }
 
 /** Every holder of a destination shares one session; the last release disposes it. */
-function retainVoiceInputSession(key: SessionKey): () => void {
-  const session = findSession(key) ?? new VoiceInputSession(key);
+function retainVoiceInputSession(
+  key: SessionKey,
+  connection: PreparedConnection | null,
+): () => void {
+  const session = findSession(key) ?? new VoiceInputSession(key, connection);
   sessions.set(session, (sessions.get(session) ?? 0) + 1);
   for (const listener of registryListeners) listener();
   let released = false;
@@ -524,6 +547,9 @@ function activeRecording() {
 }
 
 export function useRetainedVoiceInputSession(input: {
+  readonly environmentId: EnvironmentId | null;
+  /** The host refused dictation: unlike a dropped connection, this ends a take in progress. */
+  readonly denied?: boolean | undefined;
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
   readonly onDevice?: boolean | undefined;
@@ -533,18 +559,46 @@ export function useRetainedVoiceInputSession(input: {
   const [rawAudio] = useRawAudioChoice();
   const recording = useSyncExternalStore(subscribeRegistry, activeRecording);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain raw capture independently of changes to the transcription destination
-  useEffect(() => (recording ? retainVoiceInputSession(recording.key) : undefined), [recording]);
+  useEffect(
+    () => (recording ? retainVoiceInputSession(recording.key, null) : undefined),
+    [recording],
+  );
   const { cloudProvider, cloudModel } = input;
-  const prepared = input.onDevice ? null : input.prepared;
-  const grantId = input.onDevice || prepared ? input.grantId : null;
-  const ready = grantId !== null || rawAudio === true;
+  const onDevice = input.onDevice === true;
+  const prepared = onDevice ? null : input.prepared;
+  const chosen =
+    input.grantId !== null && (onDevice || (input.environmentId !== null && input.denied !== true));
+  const chosenEnvironmentId = onDevice ? null : input.environmentId;
+  const chosenSession = useSyncExternalStore(subscribeRegistry, () =>
+    chosen
+      ? findSession({
+          environmentId: chosenEnvironmentId,
+          grantId: input.grantId,
+          cloudProvider,
+          cloudModel,
+        })
+      : null,
+  );
+  // A session starts only while connected, but a dropped connection does not end one.
+  const usable = chosen && (onDevice || prepared !== null || chosenSession !== null);
+  const environmentId = usable ? chosenEnvironmentId : null;
+  const grantId = usable ? input.grantId : null;
+  const ready = usable || rawAudio === true;
+  const currentConnection = useEffectEvent(() => prepared);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || typeof navigator === "undefined") return;
-    return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
-  }, [ready, prepared, grantId, cloudProvider, cloudModel]);
+    return retainVoiceInputSession(
+      { environmentId, grantId, cloudProvider, cloudModel },
+      currentConnection(),
+    );
+  }, [ready, environmentId, grantId, cloudProvider, cloudModel]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the destination's current connection to the shared session
+  useEffect(() => {
+    chosenSession?.setConnection(prepared);
+  }, [chosenSession, prepared]);
   const destinationSession = useSyncExternalStore(subscribeRegistry, () =>
-    ready ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
+    ready ? findSession({ environmentId, grantId, cloudProvider, cloudModel }) : null,
   );
   return { session: recording ?? destinationSession, destinationSession };
 }

@@ -129,7 +129,7 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   });
   const onError = vi.fn();
   const platform = createBrowserVoiceInputPlatform({
-    prepared,
+    getPrepared: () => prepared,
     hasAudioConsent: () => true,
     getStreamingEnabled: () => streaming,
     getTranscriptionOptions: () => options,
@@ -200,18 +200,71 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   expect(platform.recorder.uri).toBeNull();
 });
 
-it("streams the opening audio in order when the destination becomes ready during capture", async () => {
+it("keeps capturing when the host can't be reached and checks it again before sending", async () => {
+  using microphone = capture();
+  const onError = vi.fn();
+  const onStatus = vi.fn();
+  const statuses = [
+    () => Promise.reject(new TypeError("network lost")),
+    async () => Response.json({ supported: false, reason: "Speech is turned off." }),
+    async () => Response.json(status),
+  ];
+  const languages: string[] = [];
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url === `${prepared.httpBaseUrl}/api/voice/status`) return statuses.shift()!();
+    if (request.url === `${prepared.httpBaseUrl}/api/voice/transcribe`) {
+      const body = decodeSpeechPcmRequest(new Uint8Array(await request.arrayBuffer()));
+      languages.push(body.options.speechLanguage);
+      return Response.json({ text: "hello" });
+    }
+    return fetch(input, init);
+  });
+  let speechLanguage = "fr";
+  const platform = createBrowserVoiceInputPlatform({
+    getPrepared: () => prepared,
+    hasAudioConsent: () => true,
+    getStatusListener: () => onStatus,
+    getStreamingEnabled: () => false,
+    getTranscriptionOptions: () => ({ ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage }),
+    getMicrophoneId: () => "",
+    onLevel() {},
+    onText() {},
+    onError,
+  });
+  const abort = new AbortController();
+  const transcription = await platform.transcriber.prepare({ signal: abort.signal });
+  await platform.recorder.prepareToRecordAsync();
+  platform.recorder.record();
+  microphone.feed(new Float32Array([0.1]));
+  await platform.recorder.stop();
+  const uri = platform.recorder.uri!;
+  speechLanguage = "en";
+  const retry = { signal: new AbortController().signal };
+  await expect(transcription.transcribe(uri, retry)).rejects.toMatchObject({ code: "unavailable" });
+  await expect(transcription.transcribe(uri, retry)).resolves.toBe("hello");
+  expect(languages).toEqual(["fr"]);
+  // Reporting the refusal would cancel the dictation and delete the take.
+  expect(onStatus).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
+  platform.deleteRecording(uri);
+});
+
+it.each([false, true])("streams opening audio in order, stream drops: %s", async (drop) => {
   using microphone = capture();
   const feed = vi.fn();
   const finish = vi.fn(async () => "hello");
   const ready = Promise.withResolvers<void>();
+  let loseStream!: () => void;
   const platform = createBrowserPcmCapture(
     {
       getMicrophoneId: () => "",
       onLevel() {},
       onError() {},
     },
-    async () => {
+    async (_options, _canStream, _recording, onStreamLost) => {
+      loseStream = onStreamLost;
       await ready.promise;
       return { locale: "en", streaming: { feed, finish }, transcribe: async () => "" };
     },
@@ -232,11 +285,27 @@ it("streams the opening audio in order when the destination becomes ready during
   expect(feed).not.toHaveBeenCalled();
   ready.resolve();
   await vi.waitFor(() => expect(feed).toHaveBeenCalledExactlyOnceWith(opening));
+  if (drop) loseStream();
   microphone.feed(continuing);
   await platform.recorder.stop();
+  if (drop) {
+    expect(transcription.streaming).toBeUndefined();
+    expect(feed.mock.calls).toEqual([[opening]]);
+    const uri = platform.recorder.uri!;
+    try {
+      const bytes = await (await fetch(uri)).arrayBuffer();
+      expect(new Float32Array(bytes)).toEqual(new Float32Array([0.1, 0.2]));
+    } finally {
+      platform.deleteRecording(uri);
+    }
+    return;
+  }
   expect(feed.mock.calls).toEqual([[opening], [continuing]]);
-  expect(platform.recorder.uri).toBeNull();
+  // The audio stays until the controller deletes it, in case the stream drops while finishing.
+  const uri = platform.recorder.uri!;
   await expect(transcription.streaming?.finish({ signal: abort.signal })).resolves.toBe("hello");
+  platform.deleteRecording(uri);
+  expect(platform.recorder.uri).toBeNull();
 });
 
 it.each([
@@ -276,7 +345,7 @@ it.each([
     });
     const abort = new AbortController();
     const platform = createBrowserVoiceInputPlatform({
-      prepared,
+      getPrepared: () => prepared,
       hasAudioConsent: () => true,
       getStatusListener: () => onStatus,
       getStreamingEnabled: () => enabled,

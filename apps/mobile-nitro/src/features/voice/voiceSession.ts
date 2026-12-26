@@ -25,7 +25,12 @@ import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { whenLaunchSettled } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import {
+  dictationEnabledAtom,
+  getNativeVoice,
+  voiceRecordingGrantAtom,
+  voiceRouteAtom,
+} from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -281,9 +286,15 @@ class GlobalVoiceSession {
 
   private ensureController(): VoiceInputController {
     if (this.controller !== null) return this.controller;
-    this.unsubscribeRoute = appAtomRegistry.subscribe(voiceRouteAtom, () => {
+    // The route also changes on every reconnect, which must not discard a dictation.
+    const unmountRoute = appAtomRegistry.mount(voiceRouteAtom);
+    const unsubscribeGrant = appAtomRegistry.subscribe(voiceRecordingGrantAtom, () => {
       if (!this.snapshot.rawAudio) this.controller?.cancel();
     });
+    this.unsubscribeRoute = () => {
+      unmountRoute();
+      unsubscribeGrant();
+    };
     this.unsubscribeRawAudio = appAtomRegistry.subscribe(rawAudioEnabledAtom, (enabled) => {
       const { rawAudio, state } = this.snapshot;
       if (!enabled && rawAudio && (state.phase === "preparing" || state.phase === "error")) {

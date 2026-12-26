@@ -219,6 +219,45 @@ describe("environment voice input", () => {
     ]);
   });
 
+  it("sends and keeps the recorded audio when a stream drops while finishing", async () => {
+    let streaming: PreparedVoiceTranscription["streaming"] = {
+      finish: async () => {
+        streaming = undefined;
+        throw new Error("socket closed");
+      },
+    };
+    const transcribe = vi
+      .fn<PreparedVoiceTranscription["transcribe"]>()
+      .mockRejectedValueOnce(
+        new VoiceTranscriptionError({ code: "unavailable", message: "Speech is turned off." }),
+      )
+      .mockResolvedValueOnce("kept text");
+    const harness = createHarness({
+      retryFailedRecording: true,
+      getTranscriber: () => ({
+        prepare: async () => ({
+          ...preparedTranscription(transcribe),
+          get streaming() {
+            return streaming;
+          },
+        }),
+      }),
+    });
+    await harness.controller.start();
+    await harness.controller.stop();
+    // The refusal's reason, with the code that offers Retry rather than Record again.
+    expect(harness.controller.currentState).toMatchObject({
+      phase: "error",
+      error: "Speech is turned off.",
+      errorCode: "transcription-failed",
+    });
+    expect(harness.deleted).toEqual([]);
+    await harness.controller.start();
+    expect(harness.commits[0]?.text).toBe("hello kept text");
+    expect(harness.recorder.record).toHaveBeenCalledOnce();
+    expect(harness.deleted).toEqual(["file:///voice.m4a"]);
+  });
+
   it("commits the raw transcript once when cleanup is skipped", async () => {
     const started = deferred<void>();
     const processed = deferred<string>();

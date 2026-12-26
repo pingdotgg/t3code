@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
+import { isHostRejection } from "../state/session.ts";
 import * as Schema from "effect/Schema";
 
 /** Cancellation is cooperative: settle only after the underlying work has stopped. */
@@ -46,6 +47,15 @@ export class VoiceTranscriptionError extends Schema.TaggedError<VoiceTranscripti
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+
+/**
+ * The host answered that it won't or can't transcribe, or the choice changed. Any other failure,
+ * such as a dropped connection, keeps the recording so it can be sent later.
+ */
+export const refusesVoiceTranscription = (error: unknown): boolean =>
+  isVoiceTranscriptionError(error) ? error.code !== "transcription-failed" : isHostRejection(error);
 
 export function throwIfVoiceTranscriptionAborted(signal: AbortSignal): void {
   if (signal.aborted) {

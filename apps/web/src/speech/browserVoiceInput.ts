@@ -13,6 +13,7 @@ import {
   transcribeEnvironmentPcm,
   type VoiceInputFailure,
   VoiceTranscriptionError,
+  refusesVoiceTranscription,
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -29,12 +30,13 @@ import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech"
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
-import { messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 export function createBrowserVoiceInputPlatform(input: {
-  readonly prepared: PreparedConnection;
+  /** Read per request, so a recording made across a reconnect still reaches its environment. */
+  readonly getPrepared: () => PreparedConnection;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   /** The exact OpenRouter model the grant names; required with that provider. */
   readonly cloudModel?: CloudSpeechModelId | undefined;
@@ -49,120 +51,131 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly onText: (text: SpeechStreamText) => void;
   readonly onError: (failure: VoiceInputFailure) => void;
 }) {
-  return createBrowserPcmCapture(input, async (options, canStream, recording) => {
-    const onStatus = input.getStatusListener?.();
-    const recordingOptions = input.getTranscriptionOptions();
-    const streamingEnabled = input.getStreamingEnabled();
-    const transcribeRecording = async (
-      uri: string,
-      { signal: transcriptionSignal }: VoiceTranscriptionOptions,
-    ) => {
-      try {
-        const response = await fetch(uri, { signal: transcriptionSignal });
-        const recording = await response.arrayBuffer();
-        // PCM16 halves the upload; older environments only take the recorder's Float32.
-        const pcm = input.prepared.descriptor?.capabilities.voicePcm16
-          ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
-          : new Uint8Array(recording);
-        const result = await runEnvironmentSpeech(
-          input.cloudProvider
-            ? transcribeCloudPcm(
-                input.prepared,
-                input.cloudProvider,
-                pcm,
-                recordingOptions,
-                input.hasAudioConsent,
-                input.cloudModel,
-              )
-            : transcribeEnvironmentPcm(
-                input.prepared,
-                pcm,
-                recordingOptions,
-                input.hasAudioConsent,
-              ),
-          { signal: transcriptionSignal },
+  let takeOptions: SpeechTranscriptionOptions;
+  return createBrowserPcmCapture(
+    input,
+    async (options, canStream, recording, loseStream, again) => {
+      // A listener told of a refusal cancels, which would delete a finished take instead of keeping
+      // it for Retry.
+      const onStatus = again ? undefined : input.getStatusListener?.();
+      // A take keeps the preferences it was started with.
+      if (!again) takeOptions = input.getTranscriptionOptions();
+      const recordingOptions = takeOptions;
+      const streamingEnabled = input.getStreamingEnabled();
+      const transcribeRecording = async (
+        uri: string,
+        { signal: transcriptionSignal }: VoiceTranscriptionOptions,
+      ) => {
+        try {
+          const response = await fetch(uri, { signal: transcriptionSignal });
+          const recording = await response.arrayBuffer();
+          // PCM16 halves the upload; older environments only take the recorder's Float32.
+          const prepared = input.getPrepared();
+          const pcm = prepared.descriptor?.capabilities.voicePcm16
+            ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
+            : new Uint8Array(recording);
+          const result = await runEnvironmentSpeech(
+            input.cloudProvider
+              ? transcribeCloudPcm(
+                  prepared,
+                  input.cloudProvider,
+                  pcm,
+                  recordingOptions,
+                  input.hasAudioConsent,
+                  input.cloudModel,
+                )
+              : transcribeEnvironmentPcm(prepared, pcm, recordingOptions, input.hasAudioConsent),
+            { signal: transcriptionSignal },
+          );
+          throwIfVoiceTranscriptionAborted(transcriptionSignal);
+          return result.text;
+        } catch (cause) {
+          throwIfVoiceTranscriptionAborted(transcriptionSignal);
+          if (isVoiceTranscriptionError(cause)) throw cause;
+          throw new VoiceTranscriptionError({
+            code: "transcription-failed",
+            ...translatableMessage(
+              msg("Voice transcription failed. Check the destination in Settings → Voice."),
+            ),
+            cause,
+          });
+        }
+      };
+      if (input.cloudProvider) {
+        if (input.cloudProvider === "openrouter" && !input.cloudModel)
+          throw new VoiceTranscriptionError({
+            code: "unavailable",
+            ...translatableMessage(msg("Choose an OpenRouter model in Settings → Voice.")),
+          });
+        await runEnvironmentSpeech(
+          requireCloudSpeechKey(input.getPrepared(), input.cloudProvider),
+          options,
         );
-        throwIfVoiceTranscriptionAborted(transcriptionSignal);
-        return result.text;
-      } catch (cause) {
-        throwIfVoiceTranscriptionAborted(transcriptionSignal);
-        if (isVoiceTranscriptionError(cause)) throw cause;
-        throw new VoiceTranscriptionError({
-          code: "transcription-failed",
-          ...translatableMessage(
-            msg("Voice transcription failed. Check the destination in Settings → Voice."),
-          ),
-          cause,
-        });
+        throwIfVoiceTranscriptionAborted(options.signal);
+        return {
+          locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
+          transcribe: transcribeRecording,
+        };
       }
-    };
-    if (input.cloudProvider) {
-      if (input.cloudProvider === "openrouter" && !input.cloudModel)
-        throw new VoiceTranscriptionError({
-          code: "unavailable",
-          ...translatableMessage(msg("Choose an OpenRouter model in Settings → Voice.")),
-        });
-      await runEnvironmentSpeech(
-        requireCloudSpeechKey(input.prepared, input.cloudProvider),
+      const status = await runEnvironmentSpeech(
+        getEnvironmentSpeechStatus(input.getPrepared()),
         options,
       );
       throwIfVoiceTranscriptionAborted(options.signal);
+      onStatus?.(status);
+      throwIfVoiceTranscriptionAborted(options.signal);
+      if (!status.supported)
+        throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
+      if (status.state === "missing-model")
+        throw new VoiceTranscriptionError({
+          code: "unavailable",
+          ...translatableMessage(msg("Could not start voice input")),
+        });
+      const language = status.languages
+        ? effectiveSpeechLanguage(
+            {
+              languages: status.languages,
+              supportsLanguageDetection: status.supportsLanguageDetection ?? false,
+            },
+            recordingOptions.speechLanguage,
+          )
+        : "auto";
+      const nativeStreaming = status.supportsStreaming && streamingEnabled;
+      const batchLocale =
+        status.supportsTranslation && recordingOptions.speechTranslateToEnglish ? "en" : language;
+      const batch = { locale: batchLocale, transcribe: transcribeRecording };
+      if (
+        !canStream() ||
+        (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
+      ) {
+        return batch;
+      }
+      // The environment closes a stream that hears nothing for 15 seconds, and the
+      // browser's microphone prompt can stay open longer than that.
+      await recording;
+      if (!canStream()) return batch;
+      const url = await runEnvironmentSpeech(
+        getEnvironmentSpeechStreamUrl(input.getPrepared()),
+        options,
+      );
+      if (!canStream()) return batch;
       return {
-        locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
+        locale: nativeStreaming ? language : batchLocale,
         transcribe: transcribeRecording,
+        streaming: openSpeechStream({
+          url,
+          canSend: input.hasAudioConsent,
+          options: recordingOptions,
+          audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
+          partialText: input.getPartialText?.() ?? true,
+          signal: options.signal,
+          onText: input.onText,
+          onError: loseStream,
+        }),
       };
-    }
-    const status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
-    throwIfVoiceTranscriptionAborted(options.signal);
-    onStatus?.(status);
-    throwIfVoiceTranscriptionAborted(options.signal);
-    if (!status.supported)
-      throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
-    if (status.state === "missing-model")
-      throw new VoiceTranscriptionError({
-        code: "unavailable",
-        ...translatableMessage(msg("Could not start voice input")),
-      });
-    const language = status.languages
-      ? effectiveSpeechLanguage(
-          {
-            languages: status.languages,
-            supportsLanguageDetection: status.supportsLanguageDetection ?? false,
-          },
-          recordingOptions.speechLanguage,
-        )
-      : "auto";
-    const nativeStreaming = status.supportsStreaming && streamingEnabled;
-    const batchLocale =
-      status.supportsTranslation && recordingOptions.speechTranslateToEnglish ? "en" : language;
-    const batch = { locale: batchLocale, transcribe: transcribeRecording };
-    if (
-      !canStream() ||
-      (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
-    ) {
-      return batch;
-    }
-    // The environment closes a stream that hears nothing for 15 seconds, and the
-    // browser's microphone prompt can stay open longer than that.
-    await recording;
-    if (!canStream()) return batch;
-    const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
-    if (!canStream()) return batch;
-    return {
-      locale: nativeStreaming ? language : batchLocale,
-      transcribe: transcribeRecording,
-      streaming: openSpeechStream({
-        url,
-        canSend: input.hasAudioConsent,
-        options: recordingOptions,
-        audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
-        partialText: input.getPartialText?.() ?? true,
-        signal: options.signal,
-        onText: input.onText,
-        onError: (error) => input.onError(messageFromError(error)),
-      }),
-    };
-  });
+    },
+    (cause) => !refusesVoiceTranscription(cause),
+  );
 }
 
 async function waitForAppleSpeech<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
