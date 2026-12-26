@@ -1,7 +1,8 @@
 import {
+  type DetectedPaste,
+  type PasteChoice,
   pastedSecretReference,
   pastedSecretReferenceFiles,
-  type pastedSecretsInEdit,
   uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -13,10 +14,8 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
-type Paste = NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
-
 /** Web's pasted-key prompt: whether to save the keys one edit inserted instead of sending them. */
-export async function confirmSecurePaste(paste: Paste): Promise<boolean> {
+export async function confirmSecurePaste(paste: DetectedPaste): Promise<PasteChoice> {
   const names = paste.secrets.map((secret) => secret.name).join(", ");
   const single = paste.secrets.length === 1;
   const choice = await showAlert(
@@ -33,14 +32,15 @@ export async function confirmSecurePaste(paste: Paste): Promise<boolean> {
       { title: mNow(msg("Save privately")) },
     ],
   );
-  return choice === 1;
+  if (choice === 1) return "private";
+  return choice === 0 ? "plain" : "dismiss";
 }
 
 /** Saves each key out of chat and resolves the references that stand in for the saved ones. */
 export async function storePastedKeys(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly paste: Paste;
+  readonly paste: DetectedPaste;
   /** The draft once the keys came out, whose reference names must not repeat. */
   readonly draft: string;
 }): Promise<ReadonlyArray<string>> {

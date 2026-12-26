@@ -179,6 +179,7 @@ import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
+  resolveNativeTextPaste,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
@@ -971,9 +972,10 @@ export const Composer = memo(function Composer(props: {
     if (!canAddSecret) return;
     securingPaste.current = true;
     void confirmSecurePaste(paste)
-      .then(async (confirmed) => {
+      .then(async (choice) => {
         // An edit made while the alert was up leaves the paste as typed.
-        if (!confirmed || latestDraftKey.current !== key || draftRef.current !== next) return;
+        if (choice !== "private" || latestDraftKey.current !== key || draftRef.current !== next)
+          return;
         const removed = next.slice(0, paste.start) + paste.text + next.slice(paste.end);
         const caret = paste.start + paste.text.length;
         latestReplaceDraft.current(removed, caret);
@@ -1636,15 +1638,49 @@ export const Composer = memo(function Composer(props: {
   const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
 
   // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
-  const pasteText = async (text: string, state: ComposerEditorState) => {
-    if (!editable) return;
-    const range = { start: state.selectionStart, end: state.selectionEnd };
+  const pasteText = async (pasted: string, state: ComposerEditorState) => {
+    if (!editable || securingPaste.current) return;
+    const clipboard = {
+      text: pasted,
+      value: state.text,
+      selection: { start: state.selectionStart, end: state.selectionEnd },
+    };
+    const resolved = await resolveNativeTextPaste({
+      clipboard,
+      canStore: canAddSecret,
+      // The intercepted text never reached the editor, so there is no key to remove.
+      fillPending: (value) =>
+        canOperate &&
+        fillPendingSecretRequest(environmentId, props.threadRef.threadId, value, () => {}),
+      confirm: (paste) => {
+        securingPaste.current = true;
+        setSavingPaste(true);
+        return confirmSecurePaste(paste);
+      },
+      store: (paste) =>
+        storePastedKeys({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          paste,
+          draft: state.text,
+        }),
+      isCurrent: () => latestDraftKey.current === draftKey && draftRef.current === state.text,
+    }).finally(() => {
+      securingPaste.current = false;
+      setSavingPaste(false);
+    });
+    if (!resolved) return;
+    const { value, selection: range, text } = resolved;
+    if (value !== state.text) {
+      replaceDraft(value, range.start);
+      if (!text) return;
+    }
     const insert = () => {
-      const insertion = replaceTextSelection({ value: state.text, selection: range, text });
+      const insertion = replaceTextSelection({ value, selection: range, text });
       replaceDraft(insertion.value, insertion.cursor);
     };
     const wouldExceedInputLimit = wouldTextPasteExceedLimit({
-      valueLength: state.text.length,
+      valueLength: value.length,
       selection: range,
       textLength: text.length,
       maxLength: PROVIDER_SEND_TURN_MAX_INPUT_CHARS,

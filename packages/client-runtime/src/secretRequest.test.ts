@@ -8,6 +8,7 @@ import {
   detectPastedSecret,
   detectPastedSecrets,
   pastedSecretsInEdit,
+  resolveNativeTextPaste,
   secretForUrl,
   secretForUrlOrSaved,
   secretRequestAnswerInput,
@@ -276,6 +277,81 @@ describe("detectPastedSecret", () => {
       ],
       text: `# config\r\n${publicLine}\r\nPORT=3000`,
     });
+  });
+
+  it("keeps saved keys out of an intercepted paste's remainder and puts references in the draft", async () => {
+    const key = `sk-or-v1-${hex(64)}`;
+    const stored: string[] = [];
+    const paste = await resolveNativeTextPaste({
+      clipboard: {
+        value: "before old after",
+        selection: { start: 7, end: 10 },
+        text: `TOKEN=${key}\nPORT=3000`,
+      },
+      canStore: true,
+      fillPending: () => false,
+      confirm: async () => "private",
+      store: async ({ secrets }) => {
+        stored.push(...secrets.map((secret) => secret.value));
+        return ["TOKEN_REF"];
+      },
+      isCurrent: () => true,
+    });
+    expect(stored).toEqual([key]);
+    expect(paste).toEqual({
+      value: "before TOKEN_REF  after",
+      selection: { start: 17, end: 17 },
+      text: "PORT=3000",
+    });
+  });
+
+  it("only releases a detected key as plain text on explicit choice when storage is available", async () => {
+    const clipboard = {
+      value: "",
+      selection: { start: 0, end: 0 },
+      text: `TOKEN=sk-or-v1-${hex(64)}\nPORT=3000`,
+    };
+    const input = {
+      clipboard,
+      canStore: true,
+      fillPending: () => false,
+      store: async () => [],
+      isCurrent: () => true,
+    };
+    expect(await resolveNativeTextPaste({ ...input, confirm: async () => "plain" })).toEqual(
+      clipboard,
+    );
+    expect(await resolveNativeTextPaste({ ...input, confirm: async () => "dismiss" })).toBeNull();
+    expect(await resolveNativeTextPaste({ ...input, confirm: async () => "private" })).toEqual({
+      ...clipboard,
+      text: "PORT=3000",
+    });
+    expect(
+      await resolveNativeTextPaste({
+        ...input,
+        confirm: async () => "plain",
+        isCurrent: () => false,
+      }),
+    ).toBeNull();
+  });
+
+  it("routes a lone key to a pending request without inserting it or opening a second prompt", async () => {
+    const key = `sk-or-v1-${hex(64)}`;
+    const paste = await resolveNativeTextPaste({
+      clipboard: {
+        value: "",
+        selection: { start: 0, end: 0 },
+        text: `TOKEN=${key}\n   \n`,
+      },
+      canStore: true,
+      fillPending: (value) => value === key,
+      confirm: async () => {
+        throw new Error("Unexpected prompt");
+      },
+      store: async () => [],
+      isCurrent: () => true,
+    });
+    expect(paste).toBeNull();
   });
 
   it("leaves a NAME=value line alone when a build tool publishes that name", () => {

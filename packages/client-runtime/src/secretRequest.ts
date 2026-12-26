@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { replaceTextSelection } from "./textPaste.ts";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -611,6 +612,50 @@ export function detectPastedSecrets(text: string, formatted = text) {
     },
   );
   return secrets.length === 0 ? null : { secrets, text: remaining.trim() ? remaining : "" };
+}
+
+export type DetectedPaste = NonNullable<ReturnType<typeof detectPastedSecrets>>;
+export type PasteChoice = "private" | "plain" | "dismiss";
+
+/**
+ * Native editors intercept large pastes before insertion. Resolve the prompt before
+ * either the attachment writer or the inline fallback can see the clipboard text.
+ */
+export async function resolveNativeTextPaste(input: {
+  readonly clipboard: {
+    readonly value: string;
+    readonly selection: { readonly start: number; readonly end: number };
+    readonly text: string;
+  };
+  readonly canStore: boolean;
+  readonly fillPending: (value: string) => boolean;
+  readonly confirm: (paste: DetectedPaste) => Promise<PasteChoice>;
+  readonly store: (paste: DetectedPaste) => Promise<ReadonlyArray<string>>;
+  readonly isCurrent: () => boolean;
+}) {
+  const { clipboard } = input;
+  const paste = detectPastedSecrets(clipboard.text);
+  if (!paste) return clipboard;
+  const [only] = paste.secrets;
+  if (only && paste.secrets.length === 1 && !paste.text && input.fillPending(only.value)) {
+    return null;
+  }
+  if (!input.canStore) return clipboard;
+  const choice = await input.confirm(paste);
+  if (choice === "dismiss" || !input.isCurrent()) return null;
+  if (choice === "plain") return clipboard;
+  const references = await input.store(paste);
+  if (!input.isCurrent()) return null;
+  if (!references.length) return paste.text ? { ...clipboard, text: paste.text } : null;
+
+  // Keep the references in the message even if the remaining text folds into a file.
+  const before = clipboard.value[clipboard.selection.start - 1];
+  const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
+  const { value, cursor } = replaceTextSelection({
+    ...clipboard,
+    text: `${prefix}${references.join(" ")} `,
+  });
+  return { value, selection: { start: cursor, end: cursor }, text: paste.text };
 }
 
 /** A key name must work as an env var and must not itself look like a key. */
