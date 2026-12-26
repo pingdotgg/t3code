@@ -35,6 +35,7 @@ vi.mock(import("~/state/server"), async (original) => {
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "ctrl+shift+u", command: "chat.citeSelection" },
+    { key: "mod+e", command: "chat.citeSelection" },
     { key: "mod+shift+]", command: "thread.next" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },
     { key: "mod+f", command: "chat.find", when: "!previewFocus" },
@@ -133,6 +134,41 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledTimes(2);
     await userEvent.keyboard("{/u}");
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
+  });
+
+  it("cites on a Mac when Command is released without a key-up for the letter", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body>Revenue<script>
+      addEventListener("message", ({ data }) => {
+        const shortcuts = data.params?.shortcuts;
+        if (shortcuts?.some(({ key }) => key === "e")) parent.postMessage("canCite", "*");
+      });
+    </script></body></html>`);
+    const canCite = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", ({ data }) => data === "canCite" && canCite(), {
+      signal: listener.signal,
+    });
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onCite = vi.fn(() => true);
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Chart" className="block size-full" onCite={onCite} />,
+    );
+    await page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue").dblClick();
+    await vi.waitFor(() => expect(canCite).toHaveBeenCalled());
+
+    // macOS sends the app no key-up for a letter released while Command is held.
+    const command = { key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91 };
+    const letter = { key: "e", code: "KeyE", windowsVirtualKeyCode: 69 };
+    await cdp().send("Input.dispatchKeyEvent", { ...command, type: "rawKeyDown", modifiers: 4 });
+    await cdp().send("Input.dispatchKeyEvent", { ...letter, type: "rawKeyDown", modifiers: 4 });
+    await expect.element(screen.getByRole("toolbar", { name: "Selection actions" })).toHaveFocus();
+    await cdp().send("Input.dispatchKeyEvent", { ...command, type: "keyUp", modifiers: 0 });
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledExactlyOnceWith("Revenue"));
   });
 
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
