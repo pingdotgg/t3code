@@ -42,6 +42,7 @@ const GENERATED_FILES = new Set([
   "module.bazel.lock",
   "mvnw",
   "mvnw.cmd",
+  "next-env.d.ts",
   "npm-shrinkwrap.json",
   "package-lock.json",
   "package.resolved",
@@ -55,6 +56,7 @@ const GENERATED_FILES = new Set([
   "pubspec.lock",
   "uniwind-types.d.ts",
   "uv.lock",
+  "worker-configuration.d.ts",
   "yarn.lock",
 ]);
 // Unity writes a `.meta` file beside every asset. Other tools use that suffix for files people edit.
