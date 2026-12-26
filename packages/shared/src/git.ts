@@ -256,9 +256,9 @@ export function normalizeGitRemoteUrl(value: string): string {
   if (repository !== null) return `${repository.host}/${repository.path}`;
   // The key is shown to clients and persisted, so a URL it cannot parse keeps only what names the
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
-  const remote = lowerCaseRemote(value);
+  const remote = lowerCaseRemote(value, (remote) => remote);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
-  if (url === null) return remote;
+  if (url === null) return stripGitSuffix(remote);
   const [, scheme = "", userinfo = "", rest = ""] = url;
   const colonIndex = userinfo.indexOf(":");
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);

@@ -100,6 +100,9 @@ describe("normalizeGitRemoteUrl", () => {
     expect(normalizeGitRemoteUrl("https://git.example.com/repo.git")).toBe(
       "https://git.example.com/repo",
     );
+    expect(normalizeGitRemoteUrl("https://git.example.com/repo.git.git")).toBe(
+      "https://git.example.com/repo.git",
+    );
     expect(normalizeGitRemoteUrl("https://git.example.com/repo@v2.git")).toBe(
       "https://git.example.com/repo@v2",
     );
