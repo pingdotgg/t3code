@@ -101,6 +101,10 @@ import {
   CodexSettings,
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import {
+  expandAssistantCitationsForProvider,
+  userTextOfExpandedCitations,
+} from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -559,6 +563,14 @@ function codexSkillMentionText(text: string): string {
 
 function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
   return text.matchAll(SKILL_MENTION_PATTERN).some((match) => skillNames.has(match[2] ?? ""));
+}
+
+/** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
+function steerInvokesCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
+  return (
+    mentionsCodexSkill(text, skillNames) &&
+    mentionsCodexSkill(userTextOfExpandedCitations(text), skillNames)
+  );
 }
 
 const BACKGROUND_COMMAND_DETAIL_COMMAND_MAX_LENGTH = 200;
@@ -2654,7 +2666,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     }),
     needsOwnTurn: Effect.fn("CodexAdapter.needsOwnTurn")(function ({ text, providerThreadId }) {
       const skillNames = skillNamesByCwd.get(threadCwds.get(providerThreadId) ?? "");
-      return Effect.succeed(skillNames !== undefined && mentionsCodexSkill(text, skillNames));
+      // `text` still holds citations as links; `steerTurn` gets them expanded.
+      return Effect.succeed(
+        skillNames !== undefined &&
+          steerInvokesCodexSkill(expandAssistantCitationsForProvider(text), skillNames),
+      );
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
@@ -10552,7 +10568,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Declining runs the message as the next turn.
               if (
                 turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
-                mentionsCodexSkill(
+                steerInvokesCodexSkill(
                   turnInput.message.text,
                   yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, turnInput.message.text),
                 )
