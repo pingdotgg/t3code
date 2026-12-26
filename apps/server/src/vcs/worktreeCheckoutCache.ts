@@ -8,9 +8,11 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -113,6 +115,15 @@ class WorktreeCheckoutCacheError extends Schema.TaggedError<WorktreeCheckoutCach
   }
 }
 
+class WorktreeVacateError extends Schema.TaggedError<WorktreeVacateError>()("WorktreeVacateError", {
+  worktreePath: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "Could not remove the empty worktree directory.";
+  }
+}
+
 interface CacheEntry {
   readonly directory: string;
   readonly tree: string;
@@ -134,7 +145,7 @@ interface StagedCheckout {
 export type PreparedCheckout = Effect.Effect<StagedCheckout | null>;
 
 /**
- * Clones a private, Git-written checkout with APFS copy-on-write, then rewrites the index's stat
+ * Clones a private, Git-written checkout with copy-on-write, then rewrites the index's stat
  * data so Git trusts the clones without re-reading them. An older cached checkout is moved to the
  * requested tree with `read-tree -m -u`. Undefined where the platform cannot clone a folder.
  */
@@ -144,13 +155,14 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
 }) {
   const clone = yield* CheckoutCloner.CheckoutCloner;
   if (clone === undefined) return undefined;
+  const windows = yield* HostProcess.isWindows;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const environment = yield* HostProcess.Environment;
   const builds = yield* Semaphore.make(1);
-  const pendingBuilds = new Set<string>();
+  const pendingBuilds = yield* FiberMap.make<string>();
   // Bumped by `clear`, so a build that started before it does not publish its result.
   let generation = 0;
   const { cacheDir, execute } = input;
@@ -254,6 +266,8 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       });
     const sparse = pairs.findLast(([key]) => key === "core.sparsecheckout")?.[1];
     if (sparse !== undefined && !GIT_FALSE.has(sparse.toLowerCase())) return null;
+    const fileMode = pairs.findLast(([key]) => key === "core.filemode")?.[1];
+    if (windows && fileMode !== undefined && !GIT_FALSE.has(fileMode.toLowerCase())) return null;
     const attributesFile = pairs
       .findLast(([key]) => key === "core.attributesfile")?.[1]
       ?.replace(/^~(?=$|\/)/, homeDirectory);
@@ -328,7 +342,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
           const batch = await Promise.all(
             paths.slice(start, start + STAT_BATCH).map((entryPath) =>
               NodeFSP.lstat(`${root}/${entryPath}`, { bigint: true }).then(
-                indexEntryStat,
+                (stat) => indexEntryStat(stat, windows),
                 (error) => {
                   if (error?.code === "ENOENT") return undefined;
                   throw error;
@@ -358,7 +372,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     if (parsed === null) return null;
     const paths = parsed.entries.map((entry) => entry.path);
     const stats = yield* statEntries(input.root, paths);
-    const index = restatIndex(parsed, stats, { verify: input.verify });
+    const index = restatIndex(parsed, stats, { verify: input.verify, windows });
     return index === null ? null : { index, paths, stats };
   });
 
@@ -478,7 +492,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   });
 
   // A smudge filter's output can depend on the environment and the network, as with Git LFS.
-  const usesFilter = Effect.fn("WorktreeCheckoutCache.usesFilter")(function* (
+  const requiresGitCheckout = Effect.fn("WorktreeCheckoutCache.requiresGitCheckout")(function* (
     cwd: string,
     bucket: string,
     tree: string,
@@ -498,8 +512,21 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       }).pipe(Effect.map(completeStdout));
     return yield* Effect.gen(function* () {
       if ((yield* run([...CACHE_INDEX_CONFIG, "read-tree", tree])) === null) return true;
-      const files = yield* run(["ls-files", "-z"]);
+      let files = yield* run([
+        "ls-files",
+        "-z",
+        ...(windows ? ["--format=%(objectmode) %(path)"] : []),
+      ]);
       if (files === null) return true;
+      if (windows) {
+        // Reject native links before read-tree writes an entire checkout the cloner cannot use.
+        if (
+          /(^|\0)120000 /u.test(files) &&
+          (yield* run(["config", "--bool", "core.symlinks"]))?.trim() !== "false"
+        )
+          return true;
+        files = files.replace(/(^|\0)[0-7]{6} /gu, "$1");
+      }
       const output = yield* run(["check-attr", "--cached", "--all", "-z", "--stdin"], files);
       return output === null || namesFilter(output);
     }).pipe(
@@ -528,11 +555,25 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     return output === null || namesFilter(output);
   });
 
+  // Scanners can briefly hold a file open just after checkout. Retry only the rename,
+  // never a registration or a checkout hook that may already have taken effect.
+  const renameDirectory = (from: string, to: string) => {
+    const rename = fileSystem.rename(from, to);
+    if (!windows) return rename;
+    return rename.pipe(
+      Effect.retry({
+        times: 3,
+        schedule: Schedule.spaced("30 millis"),
+        while: ({ reason }) => reason._tag === "Busy" || reason._tag === "PermissionDenied",
+      }),
+    );
+  };
+
   // Renamed first so nothing clones a half-deleted checkout; deleting a large one takes seconds.
   const discard = Effect.fn("WorktreeCheckoutCache.discard")(
     function* (target: string) {
       const trashed = `${target}.trash-${NodeCrypto.randomUUID()}`;
-      yield* fileSystem.rename(target, trashed);
+      yield* renameDirectory(target, trashed);
       yield* fileSystem.remove(trashed, { recursive: true });
     },
     // Uninterruptible: deleting is not resumable, and a half-deleted folder must not be left named.
@@ -647,16 +688,31 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const index = path.join(yield* gitDirOf(worktreePath), "index");
     const gitFile = path.join(worktreePath, ".git");
     const stagedGitFile = path.join(staged.files, ".git");
-    yield* fileSystem.rename(gitFile, stagedGitFile).pipe(
-      Effect.andThen(
-        fileSystem.rename(staged.files, worktreePath).pipe(
-          // Git refuses to remove a worktree without its `.git` file, which would strand this one.
-          Effect.onError(() => fileSystem.rename(stagedGitFile, gitFile).pipe(Effect.ignore)),
-        ),
-      ),
-      Effect.andThen(writeIndex(index, staged.index)),
-      Effect.uninterruptible,
-    );
+    // Git can unregister a missing worktree, but refuses an existing folder without
+    // its .git file. Restore the file only if the original directory is still there.
+    const restoreGitFile = () =>
+      fileSystem
+        .rename(stagedGitFile, gitFile)
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("could not restore the worktree .git file", { worktreePath, cause }),
+          ),
+        );
+    const move = renameDirectory(staged.files, worktreePath);
+    // Windows cannot rename over an existing directory, even an empty one.
+    const replace = windows
+      ? Effect.tryPromise({
+          try: () => NodeFSP.rmdir(worktreePath),
+          catch: (cause) => new WorktreeVacateError({ worktreePath, cause }),
+        }).pipe(Effect.onError(restoreGitFile), Effect.andThen(move))
+      : move.pipe(Effect.onError(restoreGitFile));
+    yield* fileSystem
+      .rename(gitFile, stagedGitFile)
+      .pipe(
+        Effect.andThen(replace),
+        Effect.andThen(writeIndex(index, staged.index)),
+        Effect.uninterruptible,
+      );
   });
 
   /**
@@ -669,6 +725,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     readonly worktreePath: string;
     readonly refName: string;
     readonly checkoutWorkers: string;
+    readonly pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"];
     readonly lockReason?: string | undefined;
     readonly prepared?: PreparedCheckout | undefined;
   }) {
@@ -770,11 +827,17 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       Effect.andThen(
         git("rollback", input.cwd, ["worktree", "remove", "--force", "--", worktreePath]),
       ),
-      Effect.flatMap((removed) =>
-        removed === null
-          ? Effect.logWarning("could not remove a partially created worktree", { worktreePath })
-          : Effect.void,
-      ),
+      Effect.flatMap((removed) => {
+        if (removed !== null) return Effect.void;
+        // If both rmdir and restoring .git failed, Git refuses to remove the empty
+        // directory. Forget only this registration, never other worktrees on offline drives.
+        return Effect.logWarning("could not remove a partially created worktree", {
+          worktreePath,
+        }).pipe(
+          Effect.andThen(input.pruneWorktrees({ cwd: input.cwd, path: worktreePath })),
+          Effect.ignore({ log: true }),
+        );
+      }),
     );
     // Registration and the rollback that undoes it can't be separated by an interruption.
     const target = yield* Effect.uninterruptibleMask((restore) =>
@@ -827,6 +890,14 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     checkoutWorkers: string,
   ) {
     if (!(yield* gitSupported)) return;
+    // A Dev Drive is commonly separate from the server's home. Avoid building a
+    // private checkout that could never be moved to the target volume.
+    if (windows) {
+      const root = (yield* fileSystem.exists(cacheDir)) ? cacheDir : path.dirname(cacheDir);
+      if ((yield* fileSystem.stat(root)).dev !== (yield* fileSystem.stat(worktreePath)).dev) {
+        return;
+      }
+    }
     const target = yield* describe(worktreePath, "HEAD");
     if (target === null) return;
     const entryFingerprint = yield* fingerprint(worktreePath, target.commonDir);
@@ -844,7 +915,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       if (changes.count < REBUILD_AFTER_CHANGED_FILES) return;
       base ??= entry;
     }
-    if (yield* usesFilter(worktreePath, target.bucket, target.tree)) return;
+    if (yield* requiresGitCheckout(worktreePath, target.bucket, target.tree)) return;
 
     for (const name of yield* fileSystem.readDirectory(target.bucket)) {
       if (!ENTRY_NAME.test(name)) {
@@ -918,9 +989,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       if (generation !== generationAtStart) {
         return yield* new WorktreeCheckoutCacheError({ detail: "the cache was cleared" });
       }
-      yield* Effect.uninterruptible(
-        fileSystem.rename(staging, path.join(target.bucket, entryName)),
-      );
+      yield* Effect.uninterruptible(renameDirectory(staging, path.join(target.bucket, entryName)));
     }).pipe(Effect.onError(() => discard(staging)));
 
     yield* touch(target.bucket);
@@ -950,17 +1019,17 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
 
   /** Caches the worktree's checkout in the background, so the next worktree can clone it. */
   const schedule = (worktreePath: string, generationAtStart: number, checkoutWorkers: string) =>
-    Effect.suspend(() => {
-      if (pendingBuilds.has(worktreePath)) return Effect.void;
-      pendingBuilds.add(worktreePath);
-      return build(worktreePath, generationAtStart, checkoutWorkers).pipe(
-        builds.withPermits(1),
-        Effect.ignoreCause({ log: true }),
-        Effect.ensuring(Effect.sync(() => pendingBuilds.delete(worktreePath))),
-        Effect.forkIn(scope),
-        Effect.asVoid,
-      );
-    });
+    build(worktreePath, generationAtStart, checkoutWorkers).pipe(
+      builds.withPermits(1),
+      Effect.ignoreCause({ log: true }),
+      FiberMap.run(pendingBuilds, path.resolve(worktreePath), {
+        onlyIfMissing: true,
+        startImmediately: false,
+      }),
+      Effect.asVoid,
+    );
+
+  const cancelBuild = (worktreePath: string) => FiberMap.remove(pendingBuilds, worktreePath);
 
   /** Deletes every cached checkout in the background; builds already running are dropped. */
   const clear = Effect.suspend(() => {
@@ -978,5 +1047,5 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   /** Pass to `schedule` from before a checkout starts. */
   const currentGeneration = Effect.sync(() => generation);
 
-  return { prepare, create, build, schedule, clear, currentGeneration };
+  return { prepare, create, build, schedule, cancelBuild, clear, currentGeneration };
 });

@@ -100,7 +100,7 @@ export function SettingsLabsRouteScreen() {
           icon="bolt.circle"
           capability="fastWorktreeCheckout"
           setting="fastWorktreeCheckout"
-          description={gt`On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.`}
+          description={gt`On Windows and Linux, T3 prepares a worktree while you type and deletes it after five minutes if you don’t send. On macOS (APFS) and Windows (ReFS), T3 can clone a cached checkout on the same volume. Turning this off clears that cache.`}
         />
         <MachineBetaSection
           title={gt`Delete old tool calls`}

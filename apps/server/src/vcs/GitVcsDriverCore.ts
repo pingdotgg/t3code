@@ -11203,6 +11203,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? checkoutCache
                 .create({
                   prepared: options?.preparedCheckout,
+                  pruneWorktrees,
                   cwd: input.cwd,
                   worktreePath,
                   refName: checkoutRef,
@@ -11218,11 +11219,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : stockCheckout.pipe(Effect.as(null))
         ).pipe(
           Effect.tap(sparseCheckout),
-          Effect.tap(
-            fastCheckout
-              ? checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers)
-              : Effect.void,
-          ),
           Effect.tap(
             onWorktreeClaimed
               ? Effect.uninterruptible(
@@ -11271,6 +11267,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
+    // A Git process with an early worktree as its cwd can block its move on Windows.
+    // Build only after adoption, from the final folder, including on a cold cache.
+    if (fastCheckout && !input.ahead && cloned?.wroteFiles !== false) {
+      yield* checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers);
+    }
     yield* updateWorktreeSubmodules(worktreePath, options);
 
     // Git re-reads only the files a cloned checkout had to write, so its refresh can come later.
@@ -11409,7 +11410,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const unused = `${folder}-unused`;
       const early = makeEarlyWorktree(folder, commitSha);
       earlyWorktrees.set(cwd, early);
-      const detached = { cwd, refName: commitSha, path: folder };
+      const detached = { cwd, refName: commitSha, path: folder, ahead: true };
       // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
       const ahead = { ...options, submodules: "none" } as const;
       yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
@@ -12007,6 +12008,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // in removeLinkedWorktree, and the leftover cleanup below on one directory.
     const target = path.resolve(input.cwd, input.path);
     yield* FiberMap.remove(indexRefreshes, target);
+    // A cache build runs Git with this worktree as its cwd, which pins the folder on Windows.
+    if (hostPlatform === "win32" && checkoutCache) yield* checkoutCache.cancelBuild(target);
     const result = yield* removeLinkedWorktree({
       operation: "GitVcsDriver.removeWorktree",
       cwd: input.cwd,
@@ -12618,7 +12621,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd, resolveCommonDir)),
       );
     }),
-    prepareWorktreeCheckout: checkoutCache?.prepare ?? (() => Effect.succeed(Effect.succeed(null))),
+    prepareWorktreeCheckout: Effect.fnUntraced(function* (cwd, refName) {
+      if (!checkoutCache || earlyWorktrees.has(cwd)) return Effect.succeed(null);
+      return yield* checkoutCache.prepare(cwd, refName);
+    }),
     updateWorktreeSubmodules,
     clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {

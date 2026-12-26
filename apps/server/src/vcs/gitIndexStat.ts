@@ -6,14 +6,14 @@ export const IN_PROCESS_INDEX_MAX_BYTES = 16 * 1024 * 1024;
 // Two-index path comparison runs on the event loop; larger pairs fall back to Git.
 export const IN_PROCESS_INDEX_DIFF_MAX_BYTES = 1024 * 1024;
 
-/** What Git compares in an index entry's stat data. Numbers are already truncated to 32 bits. */
+/** Keep full file identities until the collision check, even on Git for Windows. */
 export interface IndexEntryStat {
   readonly ctimeSeconds: number;
   readonly ctimeNanoseconds: number;
   readonly mtimeSeconds: number;
   readonly mtimeNanoseconds: number;
-  readonly dev: number;
-  readonly ino: number;
+  readonly dev: bigint;
+  readonly ino: bigint;
   readonly uid: number;
   readonly gid: number;
   readonly size: number;
@@ -377,7 +377,7 @@ function kindForMode(mode: number): IndexEntryStat["kind"] {
 export function restatIndex(
   parsed: ParsedIndex,
   stats: ReadonlyArray<IndexEntryStat | undefined>,
-  options: { readonly verify: boolean },
+  options: { readonly verify: boolean; readonly windows?: boolean },
 ): Uint8Array | null {
   const bytes = new Uint8Array(parsed.bytes);
   const view = new DataView(bytes.buffer);
@@ -391,7 +391,11 @@ export function restatIndex(
       if (kind !== "directory") return null;
       continue;
     }
-    if (stat.kind !== kind) return null;
+    // Git for Windows keeps executable bits in the index, and with core.symlinks=false
+    // it writes a link's target as a plain file. Never follow or clone a real link.
+    const expected =
+      options.windows && (kind === "executable" || kind === "symlink") ? "file" : kind;
+    if (stat.kind !== expected) return null;
     if (kind !== "directory") {
       const file = `${stat.dev}:${stat.ino}`;
       if (files.has(file)) return null;
@@ -410,8 +414,9 @@ export function restatIndex(
     view.setUint32(offset + 4, stat.ctimeNanoseconds);
     view.setUint32(offset + 8, stat.mtimeSeconds);
     view.setUint32(offset + 12, stat.mtimeNanoseconds);
-    view.setUint32(offset + 16, stat.dev);
-    view.setUint32(offset + 20, stat.ino);
+    // Keep real identities for the collision check above, then match Git for Windows' stat.
+    view.setUint32(offset + 16, options.windows ? 0 : Number(stat.dev & U32));
+    view.setUint32(offset + 20, options.windows ? 0 : Number(stat.ino & U32));
     view.setUint32(offset + 28, stat.uid);
     view.setUint32(offset + 32, stat.gid);
     view.setUint32(offset + 36, stat.size);
@@ -428,25 +433,30 @@ export function restatIndex(
 const U32 = 0xffff_ffffn;
 const BILLION = 1_000_000_000n;
 
-/** Converts a bigint `lstat` result the way Git does: each field truncated to 32 bits. */
-export function indexEntryStat(stat: {
-  readonly ctimeNs: bigint;
-  readonly mtimeNs: bigint;
-  readonly dev: bigint;
-  readonly ino: bigint;
-  readonly uid: bigint;
-  readonly gid: bigint;
-  readonly size: bigint;
-  readonly mode: bigint;
-}): IndexEntryStat {
+/** Git for Windows uses the creation time as ctime. */
+export function indexEntryStat(
+  stat: {
+    readonly birthtimeNs: bigint;
+    readonly ctimeNs: bigint;
+    readonly mtimeNs: bigint;
+    readonly dev: bigint;
+    readonly ino: bigint;
+    readonly uid: bigint;
+    readonly gid: bigint;
+    readonly size: bigint;
+    readonly mode: bigint;
+  },
+  windows = false,
+): IndexEntryStat {
   const type = Number(stat.mode) & MODE_TYPE_MASK;
+  const ctime = windows ? stat.birthtimeNs : stat.ctimeNs;
   return {
-    ctimeSeconds: Number((stat.ctimeNs / BILLION) & U32),
-    ctimeNanoseconds: Number(stat.ctimeNs % BILLION),
+    ctimeSeconds: Number((ctime / BILLION) & U32),
+    ctimeNanoseconds: Number(ctime % BILLION),
     mtimeSeconds: Number((stat.mtimeNs / BILLION) & U32),
     mtimeNanoseconds: Number(stat.mtimeNs % BILLION),
-    dev: Number(stat.dev & U32),
-    ino: Number(stat.ino & U32),
+    dev: stat.dev,
+    ino: stat.ino,
     uid: Number(stat.uid & U32),
     gid: Number(stat.gid & U32),
     size: Number(stat.size & U32),

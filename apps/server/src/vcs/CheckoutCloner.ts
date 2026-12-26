@@ -6,6 +6,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../config.ts";
+import { cloneRefsCheckout, supportsRefsCloning } from "./windowsCheckoutCloner.ts";
+
 export class CheckoutCloneError extends Schema.TaggedError<CheckoutCloneError>()(
   "CheckoutCloneError",
   {
@@ -21,8 +24,8 @@ export class CheckoutCloneError extends Schema.TaggedError<CheckoutCloneError>()
 }
 
 /**
- * Copies a file or a whole folder copy-on-write in one call, sharing data blocks until either
- * copy changes. The destination must not exist. Undefined where the platform has no such call.
+ * Clones a checkout into a new directory, sharing data blocks until either copy changes.
+ * Undefined where the cache cannot use copy-on-write.
  */
 export const CheckoutCloner = Context.Reference<
   ((source: string, destination: string) => Effect.Effect<void, CheckoutCloneError>) | undefined
@@ -31,11 +34,31 @@ export const CheckoutCloner = Context.Reference<
 // A single-executable server resolves packages on disk only through `require`.
 const requireForFfi = NodeModule.createRequire(import.meta.url);
 
-/** macOS `clonefile(2)`, which clones a folder hierarchy in the kernel; elsewhere nothing. */
 export const layer = Layer.effect(
   CheckoutCloner,
   Effect.gen(function* () {
-    if ((yield* HostProcess.Platform) !== "darwin") return undefined;
+    const platform = yield* HostProcess.Platform;
+    if (platform === "win32") {
+      const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
+      const release = yield* HostProcess.KernelRelease;
+      const supported = yield* Effect.tryPromise({
+        try: () => supportsRefsCloning(providerStatusCacheDir, release),
+        catch: (cause) =>
+          new CheckoutCloneError({
+            source: providerStatusCacheDir,
+            destination: "GetVolumeInformationW",
+            cause,
+          }),
+      }).pipe(Effect.orElseSucceed(() => false));
+      if (!supported) return undefined;
+      return Effect.fn("CheckoutCloner.refs")(function* (source: string, destination: string) {
+        yield* Effect.tryPromise({
+          try: () => cloneRefsCheckout(source, destination),
+          catch: (cause) => new CheckoutCloneError({ source, destination, cause }),
+        });
+      });
+    }
+    if (platform !== "darwin") return undefined;
     const loadClonefile = yield* Effect.cached(
       Effect.try({
         try: () => {
