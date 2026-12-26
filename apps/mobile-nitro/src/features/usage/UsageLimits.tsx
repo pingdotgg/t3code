@@ -2,18 +2,17 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { usageLimitRows, type UsageLimitRow } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
   type LimitAccount,
   type LimitPool,
-  type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
@@ -190,7 +189,7 @@ function CreditCount(props: { readonly account: LimitAccount }) {
 }
 
 function PoolWindowRow(props: {
-  readonly pool: LimitPoolWindow;
+  readonly pool: UsageLimitRow;
   readonly color: string;
   readonly now: number;
   readonly environmentIds: readonly string[] | null;
@@ -215,7 +214,7 @@ function PoolWindowRow(props: {
       environmentIds: props.environmentIds,
     });
 
-  const single = pool.columns.length === 1 ? pool.members[0] : undefined;
+  const single = pool.multipleAccounts ? undefined : pool.members[0];
   const resetDetail = refill ?? (single && resetLabels(single.window, now, m)?.full);
   const summary = (
     <View layout={{ gap: 6 }}>
@@ -442,7 +441,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
       {single ? <CreditCount account={single} /> : null}
     </View>
   );
-  const rows = displayLimitWindows(pool).map((window) => ({
+  const rows = usageLimitRows(pool).map((window) => ({
     window,
     details: pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
   }));

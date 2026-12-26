@@ -5,6 +5,12 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import {
+  displayLimitWindows,
+  type LimitAccount,
+  type LimitPool,
+  type LimitPoolWindow,
+} from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
@@ -60,6 +66,37 @@ export function toggleUsageProvider(
   if (next.has(provider)) next.delete(provider);
   else next.add(provider);
   return next;
+}
+
+export type UsageLimitRow = ReturnType<typeof usageLimitRows>[number];
+
+export function usageLimitRows(pool: LimitPool, { showZeroSpendCap = false } = {}) {
+  const windows = displayLimitWindows(pool);
+  const shared = new Set<LimitAccount>();
+  for (const { members } of windows) {
+    if (members.length > 1) {
+      for (const { account } of members) shared.add(account);
+    }
+  }
+  const needsAlignment = (row: LimitPoolWindow) =>
+    row.members.some(({ account }) => shared.has(account));
+  // A $0 cap has no percentage, but its cell still takes a column in the aligned grid.
+  const alignCaps =
+    showZeroSpendCap && windows.some((row) => row.kind === "monthly" && needsAlignment(row));
+  return windows.map((row) => {
+    const align = needsAlignment(row);
+    const keepCaps = align ? alignCaps : showZeroSpendCap && row.kind === "monthly";
+    return {
+      ...row,
+      multipleAccounts: pool.accounts.length > 1,
+      columns: row.columns.filter(
+        ({ account, window }) =>
+          window !== null ||
+          (align && shared.has(account)) ||
+          (keepCaps && account.limits.zeroSpendCap),
+      ),
+    };
+  });
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
