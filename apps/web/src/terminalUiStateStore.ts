@@ -762,7 +762,16 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
           const threadKey = terminalThreadKey(threadRef);
           const state = get();
           const previous = state.serverObservationsByThreadKey[threadKey];
-          const suppressedIds = new Set(state.suppressedTerminalIdsByThreadKey[threadKey]);
+          // A different manager can start empty before old sessions reattach.
+          const lastListedIds = previous?.snapshotId === snapshotId ? (previous?.ids ?? []) : [];
+          // The host dropped the closed terminal, so the next one listed under its id is new.
+          const suppressedTerminalIdsByThreadKey = lastListedIds
+            .filter((id) => !serverIds.includes(id))
+            .reduce(
+              (suppressed, id) => updateSuppressedTerminalId(suppressed, threadRef, id, false),
+              state.suppressedTerminalIdsByThreadKey,
+            );
+          const suppressedIds = new Set(suppressedTerminalIdsByThreadKey[threadKey]);
           const terminalUiStateByThreadKey = updateTerminalUiStateByThreadKey(
             state.terminalUiStateByThreadKey,
             threadRef,
@@ -770,8 +779,7 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
               reconcileThreadTerminalSessionIds(
                 terminalState,
                 serverIds.filter((id) => !suppressedIds.has(id)),
-                // A different manager can start empty before old sessions reattach.
-                previous?.snapshotId === snapshotId ? (previous?.ids ?? []) : [],
+                lastListedIds,
               ),
           );
           // Metadata is ordered by activity, which does not change which terminals were seen.
@@ -794,9 +802,14 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
           }
           if (
             terminalUiStateByThreadKey !== state.terminalUiStateByThreadKey ||
-            serverObservationsByThreadKey !== state.serverObservationsByThreadKey
+            serverObservationsByThreadKey !== state.serverObservationsByThreadKey ||
+            suppressedTerminalIdsByThreadKey !== state.suppressedTerminalIdsByThreadKey
           ) {
-            set({ terminalUiStateByThreadKey, serverObservationsByThreadKey });
+            set({
+              terminalUiStateByThreadKey,
+              serverObservationsByThreadKey,
+              suppressedTerminalIdsByThreadKey,
+            });
           }
         },
         clearTerminalUiState: removeTerminalUiState,
