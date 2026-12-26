@@ -1,3 +1,4 @@
+import { providerSignOutBlocked } from "@t3tools/client-runtime/provider-sign-in";
 import { environmentAccessLists } from "@t3tools/client-runtime/environment-access";
 import { AuthOtherClientSessionsRevokeResult } from "@t3tools/contracts/environmentHttp";
 import {
@@ -298,6 +299,7 @@ function projectLiveProvider(provider: ServerProvider): AgentsLiveProvider {
     authLabel: provider.auth.label ?? null,
     authEmail: provider.auth.email ?? null,
     canLogout: provider.auth.canLogout === true,
+    signOutBlocked: providerSignOutBlocked(provider),
     canAuthenticate: provider.setup?.canAuthenticate === true,
     documentationUrl: provider.setup?.documentationUrl ?? null,
     models: provider.models.map((model) => ({

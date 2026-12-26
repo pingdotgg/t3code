@@ -371,3 +371,38 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "Copilot on the GitHub CLI's login shows Sign out disabled, saying why, as apps/web (#65757)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(HtmlLocator.role("button", { name: "Switch account" })).toExist();
+      const signOut = HtmlLocator.role("group", { name: "Sign out" });
+      yield* play
+        .expect(signOut)
+        .toHaveAttribute(
+          "title",
+          "Copilot is using your GitHub CLI login, so you can't sign out here. Use Switch account to give Copilot its own login.",
+        );
+    }).pipe(
+      Effect.provide(
+        providersApp(
+          `/settings/providers?environmentId=${PRIMARY_ENVIRONMENT_ID}&instanceId=githubCopilot`,
+          {
+            serverConfig: {
+              providers: [
+                codex,
+                provider({
+                  instanceId: "githubCopilot",
+                  displayName: "GitHub Copilot",
+                  auth: { status: "authenticated", canLogout: false },
+                  setup: { canAuthenticate: true, canInstall: false },
+                }),
+              ],
+            },
+          },
+        ),
+      ),
+    ),
+);

@@ -1158,7 +1158,7 @@ export const AccountRow = (
                 size: "compact",
                 disabled: pending || !row.enabled,
                 onPress: Msg.PressedSignIn({ instanceId }),
-              }).children(signedIn ? m(msg("Change account")) : m(msg("Sign in")))
+              }).children(signedIn ? m(msg("Switch account")) : m(msg("Sign in")))
             : live.documentationUrl
               ? LinkButton(h, {
                   href: live.documentationUrl,
@@ -1173,7 +1173,17 @@ export const AccountRow = (
                 disabled: pending,
                 onPress: Msg.PressedSignOut({ instanceId }),
               }).children(m(msg("Sign out")))
-            : null,
+            : signedIn && live.signOutBlocked !== null
+              ? Settings.InertControl(h, {
+                  control: Button(h, {
+                    variant: "ghost-muted",
+                    size: "compact",
+                    disabled: true,
+                  }).children(m(msg("Sign out"))),
+                  reason: m(live.signOutBlocked),
+                  label: m(msg("Sign out")),
+                })
+              : null,
         ],
     children: active ? [AuthFlow(h, m, row, model, label)] : [],
   });
