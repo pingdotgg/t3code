@@ -8,6 +8,7 @@ export const piClient = defineProviderClient({
   label: "Pi",
   acpRegistryAgentIds: ["pi-acp"],
   settingsSchema: PiSettings,
+  installCommand: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
   icon: {
     viewBox: "165.29 165.29 469.43 469.43",
     fill: { light: "#0F0F0F", dark: "#F5F5F5" },
