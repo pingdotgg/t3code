@@ -949,7 +949,7 @@ export interface ProviderAdapterSessionRuntime {
    * resume the conversation, and T3 sees the background work and dev servers it started.
    */
   readonly releaseOnNetworkChange?: Effect.Effect<boolean>;
-  /** Whether something outside T3 deleted or replaced the program this process runs. */
+  /** Whether the program this process runs was deleted, replaced, or superseded by an update. */
   readonly programReplaced?: Effect.Effect<boolean>;
   /**
    * Called before Force stop closes the session. Set it when the process can outlive its session,

@@ -70,6 +70,7 @@ import {
   normalizeCustomModelSlug,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
+import { modelNeedsProviderUpdate } from "@t3tools/shared/listedModels";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -1483,7 +1484,15 @@ export function deriveEffectiveComposerModelState(input: {
         input.settings,
         input.providers,
         activeSelection.model,
-        { preserveUnavailableSelection: true },
+        {
+          preserveUnavailableSelection:
+            input.threadStarted ||
+            draft?.modelSelectionExplicit === true ||
+            !modelNeedsProviderUpdate(
+              input.providers.find((entry) => entry.instanceId === activeSelectionInstanceId),
+              activeSelection.model,
+            ),
+        },
       ) ??
       (input.selectedProvider === "antigravity" ? "" : null) ??
       resolveAppModelSelection(

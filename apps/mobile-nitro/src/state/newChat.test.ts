@@ -302,4 +302,25 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+  // A last model that needs a provider update must not move the person to another provider, not
+  // even when that provider's limit is spent and a fallback is set.
+  saved.config = {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      fallbackModelSelection: { instanceId: "codex", model: "gpt-5" },
+    },
+    providers: [
+      provider("codex", "gpt-5"),
+      {
+        ...provider("claudeAgent", "opus"),
+        usageLimits: { windows: [{ id: "five_hour", usedPercent: 100 }] },
+        updateRequiredModels: [{ slug: "fable", name: "Fable", minVersion: "2.0.0" }],
+      },
+    ],
+  };
+  await send({ threadId: "unpicked" });
+  expect(enqueueNewChat.mock.calls[2]?.[0].modelSelection).toEqual({
+    instanceId: "claudeAgent",
+    model: "opus",
+  });
 });

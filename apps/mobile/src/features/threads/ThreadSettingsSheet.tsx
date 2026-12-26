@@ -62,6 +62,8 @@ import { useReduceMotionEnabled } from "../../lib/appState";
 import {
   buildModelOptions,
   groupByProvider,
+  offeredProviders,
+  resolveThreadModelSelection,
   serverConfigForCwd,
   type ModelOption,
   type ProviderGroup,
@@ -315,6 +317,7 @@ type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly offeredProviders: ReturnType<typeof offeredProviders>;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
@@ -581,6 +584,11 @@ function ThreadSettingsSessionProvider(
     environmentId,
     ...(providerInstanceId ? { providerInstanceId } : {}),
     providerGroups,
+    offeredProviders: offeredProviders(
+      serverConfigForCwd(config, props.cwd),
+      props.lockedProviderInstanceId,
+      props.projectId,
+    ),
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
@@ -797,15 +805,13 @@ function buildThreadSettingsCatalogItems(
         items.push({ kind: "legacy", key, expanded });
       }
     }
-    if (group.updateRequired) {
-      const text = formatProviderUpdateRequiredNotice(
-        group.updateRequired,
-        session.searchQuery,
-        resolve,
-        locale,
-      );
-      if (text) items.push({ kind: "notice", key: `notice:${group.providerKey}`, text });
-    }
+  }
+  for (const provider of session.offeredProviders) {
+    const { instanceId } = provider;
+    // A provider left without models has no rail tab, so its notice shows on every one.
+    if (!searching && provider.models.length > 0 && instanceId !== session.rail) continue;
+    const text = formatProviderUpdateRequiredNotice(provider, session.searchQuery, resolve, locale);
+    if (text) items.push({ kind: "notice", key: `notice:${instanceId}`, text });
   }
   if (!items.some((item) => item.kind !== "header"))
     return [...items, { kind: "empty", key: "empty" }];
@@ -1304,7 +1310,8 @@ export function ExistingThreadSettingsRouteScreen({
     selectedEnvironmentRuntime?.serverConfig ?? null,
     selectedThreadCwd,
   );
-  const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
+  const modelSelection =
+    draftSettings.modelSelection ?? resolveThreadModelSelection(serverConfig, selectedThread);
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
     thread: selectedThread,
     projection: structure?.projection,

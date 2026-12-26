@@ -501,11 +501,13 @@ function ComposerNotice(props: {
 function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
   const theme = useTheme();
   const summary = useModelSummary(props.threadRef);
+  // A model that is not in the list has no icon to stand for it.
+  const compact = props.compact && summary.driver !== null;
   const title = summary.effortLabel ? `${summary.label} · ${summary.effortLabel}` : summary.label;
   return (
     <Pressable
       onPress={() => openModelPicker(props.threadRef)}
-      accessibilityTitle={props.compact ? title : undefined}
+      accessibilityTitle={compact ? title : undefined}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -514,14 +516,14 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
         paddingLeft: 6,
         paddingRight: 6,
         // Only the spelled-out label truncates; shrinking the icon-only chip would clip it.
-        flexShrink: props.compact ? 0 : 1,
+        flexShrink: compact ? 0 : 1,
         minWidth: 0,
       }}
     >
       {summary.driver === null ? null : (
         <ProviderIcon driver={summary.driver} iconUrl={summary.iconUrl} size={16} />
       )}
-      {props.compact ? null : (
+      {compact ? null : (
         <Text
           fontSize={13}
           color={theme.foreground}

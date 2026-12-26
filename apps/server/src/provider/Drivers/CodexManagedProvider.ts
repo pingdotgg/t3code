@@ -12,6 +12,7 @@ import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/se
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
@@ -19,6 +20,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
+import { type CodexProbedModels, withholdModelsUnknownToCodex } from "../codexModelCatalog.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -30,10 +32,12 @@ import {
   enabledSkillNames,
 } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import {
+  applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
+import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
@@ -63,6 +67,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
+  const modelCatalog = yield* ModelCatalog.ModelCatalog;
   const providerScope = yield* Scope.Scope;
   const runtime = yield* makeCodexManagedRuntime({
     instanceId,
@@ -140,6 +145,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           }),
         };
       });
+  const probedModels = yield* Ref.make<CodexProbedModels | null>(null);
   const setup = { canAuthenticate: true, canInstall: true };
   const runtimePaths = {
     homePath: runtime.homeLayout.sharedHomePath,
@@ -223,6 +229,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             effective.environment,
             managedAuth,
           ).pipe(Effect.provideService(Scope.Scope, providerScope));
+          yield* Ref.set(
+            probedModels,
+            draft.version
+              ? { version: draft.version, slugs: draft.models.map((model) => model.slug) }
+              : null,
+          );
           const credentials = yield* runtime.auth.access;
           // Another server can replace the saved profile while the native probe runs.
           // Never send that account's token with the launch profile's catalog labels.
@@ -235,10 +247,16 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
               operation: "models",
               detail: "The ChatGPT connection changed while checking Codex. Retry.",
             });
-          const models = yield* chatGptModels(credentials.accessToken, draft.models).pipe(
+          const accountModels = yield* chatGptModels(credentials.accessToken, draft.models).pipe(
             Effect.provideService(HttpClient.HttpClient, http),
           );
-          return { ...draft, models };
+          const offered = withholdModelsUnknownToCodex(
+            accountModels,
+            draft.models,
+            draft.version ?? executable.value.version,
+            yield* modelCatalog.current(DRIVER),
+          );
+          return { ...draft, ...offered, models: applyPreferredCodexDefaultModel(offered.models) };
         }),
       ),
       Effect.map((draft) =>
@@ -360,6 +378,10 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
         models,
         resolveRuntime: runtime.resolve,
+        installedProgram: installation.state.pipe(
+          Effect.map((state) => state.executablePath ?? null),
+        ),
+        probedModels: Ref.get(probedModels),
         skillNamesByCwd,
       }),
   });

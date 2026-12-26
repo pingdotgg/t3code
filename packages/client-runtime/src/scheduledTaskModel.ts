@@ -5,6 +5,7 @@ import {
   firstListedModel,
   isModelHidden,
   isProviderRunnable,
+  modelNeedsProviderUpdate,
   type ModelListSource,
 } from "@t3tools/shared/listedModels";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
@@ -18,7 +19,8 @@ export type ScheduledTaskModelSource = ModelListSource;
 /**
  * The model a new scheduled task starts on: the project's default, then the environment's, then
  * the first model the picker lists (its default first). Each must be one the task can run and
- * the picker lists; a hidden default falls back within its own provider first.
+ * the picker lists; a default that is hidden or needs a provider update falls back within its own
+ * provider first.
  */
 export function scheduledTaskDefaultModel(
   source: ScheduledTaskModelSource | null,
@@ -30,7 +32,7 @@ export function scheduledTaskDefaultModel(
 
   const configured = resolveProjectSettings(settings, projectId, project).settings
     .defaultModelSelection;
-  let hiddenDefaultInstanceId: ModelSelection["instanceId"] | null = null;
+  let unlistedDefaultInstanceId: ModelSelection["instanceId"] | null = null;
   for (const selection of [configured, settings.defaultModelSelection]) {
     if (!selection) continue;
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
@@ -38,10 +40,17 @@ export function scheduledTaskDefaultModel(
     const model = findProviderModel(provider, selection.model);
     if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
     if (isModelHidden(settings, provider, selection.model)) {
-      hiddenDefaultInstanceId ??= provider.instanceId;
+      unlistedDefaultInstanceId ??= provider.instanceId;
+      // An update brings this model back, so a default of another provider must not replace it.
+      if (
+        modelNeedsProviderUpdate(provider, selection.model) &&
+        settings.defaultModelSelection?.instanceId !== provider.instanceId
+      ) {
+        break;
+      }
       continue;
     }
     return normalizeSelectionOptions(selection, provider.driver, model?.capabilities);
   }
-  return firstListedModel(source, projectId, hiddenDefaultInstanceId);
+  return firstListedModel(source, projectId, unlistedDefaultInstanceId);
 }

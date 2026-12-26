@@ -22,7 +22,15 @@ export function findProviderModel(provider: ServerProvider, model: string) {
   );
 }
 
-/** Custom models stay visible even when listed as hidden. */
+/** A remembered, default or seeded model that needs an update gives way; a pick or custom model stays. */
+export const modelNeedsProviderUpdate = (
+  provider: Pick<ServerProvider, "models" | "updateRequiredModels"> | undefined,
+  slug: string,
+) =>
+  provider?.updateRequiredModels?.some((model) => model.slug === slug) === true &&
+  !provider.models.some((model) => model.slug === slug);
+
+/** Hidden by the user or in need of a provider update. Custom models stay visible either way. */
 export function isModelHidden(
   settings: Pick<ServerSettings, "providerModelPreferences">,
   provider: ServerProvider,
@@ -31,10 +39,11 @@ export function isModelHidden(
   const known = findProviderModel(provider, model);
   return (
     !known?.isCustom &&
-    (settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels?.includes(
-      known?.slug ?? model,
-    ) ??
-      false)
+    (modelNeedsProviderUpdate(provider, model) ||
+      (settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels?.includes(
+        known?.slug ?? model,
+      ) ??
+        false))
   );
 }
 
@@ -77,7 +86,7 @@ export function firstListedModel(
   return first ? { instanceId: first.instanceId, model: first.model.slug } : null;
 }
 
-/** A saved default as it stands, or a model that is still shown when the user hid it. */
+/** A saved default as it stands, or a model the picker lists when it is hidden or needs an update. */
 export function replaceHiddenModel(
   source: ModelListSource,
   projectId: ProjectId | null,
@@ -86,7 +95,13 @@ export function replaceHiddenModel(
   const provider = source.providers.find(
     (candidate) => candidate.instanceId === selection?.instanceId,
   );
-  return selection && provider && isModelHidden(source.settings, provider, selection.model)
-    ? firstListedModel(source, projectId, provider.instanceId)
-    : selection;
+  if (!selection || !provider || !isModelHidden(source.settings, provider, selection.model)) {
+    return selection;
+  }
+  const listed = firstListedModel(source, projectId, provider.instanceId);
+  // An update brings the model back, so another provider must not replace it.
+  return modelNeedsProviderUpdate(provider, selection.model) &&
+    listed?.instanceId !== provider.instanceId
+    ? selection
+    : listed;
 }
