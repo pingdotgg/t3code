@@ -66,7 +66,9 @@ const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|
 const DOTNET_SNAPSHOT_NAME = /\.(approved|verified)\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$/;
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
 const MOCK_PREFIX = /^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)/;
-const JS_TEST_FIXTURE = /^test[-_]?fixtures?\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const JS_TEST_FIXTURE = /(?:^|[._-])test[-_]?fixtures?\.(?:[cm]?[jt]s|[jt]sx)$/i;
+// Without a separator the capital T matters: userTestFixtures.ts, but not contestFixtures.ts.
+const JS_CAMEL_TEST_FIXTURE = /TestFixtures?\.(?:[cm]?[jt]s|[jt]sx)$/;
 // Playwright keeps a test file's snapshots in a folder beside it, such as `home.spec.ts-snapshots/`.
 const PLAYWRIGHT_SNAPSHOT_DIR = /\.(?:test|spec)\.[cm]?[jt]sx?-snapshots$/;
 const MOCK_DIRS = new Set([
@@ -163,6 +165,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     DOTNET_SNAPSHOT_NAME.test(name) ||
     MOCK_PREFIX.test(name) ||
     JS_TEST_FIXTURE.test(name) ||
+    JS_CAMEL_TEST_FIXTURE.test(name) ||
     dirs.some((dir) => PLAYWRIGHT_SNAPSHOT_DIR.test(dir)) ||
     inDir(MOCK_DIRS)
   )
