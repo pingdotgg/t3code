@@ -1997,6 +1997,15 @@ export const layer: Layer.Layer<
       );
       const isCommandMessage = (candidate: typeof message) =>
         isSlashCommandMessage(candidate) || commandNames.has(leadingSlashName(candidate) ?? "");
+      const contextRunIds = new Set(
+        projection.contextHandoffs.flatMap(({ delivery }) =>
+          delivery?.runId === undefined || delivery.status === "pending" ? [] : [delivery.runId],
+        ),
+      );
+      // The list may have changed since a run, so its own delivery record tells a command from a path.
+      const ranAsCommand = (source: typeof run) =>
+        maybeCommandMessageIds.has(source.userMessageId) &&
+        (compactionMessageIds().has(source.userMessageId) || !contextRunIds.has(source.id));
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
@@ -2470,14 +2479,12 @@ export const layer: Layer.Layer<
           // until a later run's is accepted. Slash command starts carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
           const runsById = new Map(projection.runs.map((source) => [source.id, source]));
-          const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
           let lastPromptOrdinal = 0;
           for (const attempt of acceptedAttempts) {
             if (missedRunIds.has(attempt.runId)) continue;
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
-            const message = messagesById.get(source.userMessageId);
-            if (message !== undefined && isCommandMessage(message)) continue;
+            if (ranAsCommand(source)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>
@@ -3245,11 +3252,7 @@ export const layer: Layer.Layer<
           const lastAnswered = Math.max(
             0,
             ...covered
-              .filter(
-                (source) =>
-                  source.status === "completed" &&
-                  !compactionMessageIds().has(source.userMessageId),
-              )
+              .filter((source) => source.status === "completed" && !ranAsCommand(source))
               .map((source) => source.ordinal),
           );
           return covered

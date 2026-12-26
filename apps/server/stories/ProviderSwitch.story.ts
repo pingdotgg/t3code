@@ -8,6 +8,14 @@ import * as Effect from "effect/Effect";
 
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 
+const recording = ChatFileAttachment.make({
+  type: "file",
+  id: ChatAttachmentId.make("voice-note-12345678-1234-1234-1234-123456789abc"),
+  name: "recording.wav",
+  mimeType: "audio/wav",
+  sizeBytes: 1,
+});
+
 describe("Spec: Provider Switch & Context Handoff", () => {
   const codexModel = {
     instanceId: ProviderInstanceId.make("codex"),
@@ -367,14 +375,6 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
-
-  const recording = ChatFileAttachment.make({
-    type: "file",
-    id: ChatAttachmentId.make("voice-note-12345678-1234-1234-1234-123456789abc"),
-    name: "recording.wav",
-    mimeType: "audio/wav",
-    sizeBytes: 1,
-  });
 
   it.effect("carries an unanswered voice note to the new provider after a usage limit", () => {
     const t1 = Thread.ref("limited-voice-note");
@@ -1160,6 +1160,29 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     },
   );
 
+  const listsCommands = (instanceId: ProviderInstanceId, names: () => ReadonlyArray<string>) =>
+    Effect.provideServiceEffect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+        ...registry,
+        getProviders: Effect.sync(() => [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready" as const,
+            auth: { status: "authenticated" as const },
+            checkedAt: "2026-12-25T00:00:00.000Z",
+            models: [],
+            slashCommands: names().map((name) => ({ name })),
+            skills: [],
+          },
+        ]),
+      })).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
+    );
+
   it.effect(
     "[#65641] a grouped command the provider lists runs bare and leaves the history for the next prompt",
     () => {
@@ -1194,29 +1217,41 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           provider: claude,
         }),
         Story.emit(Provider.turnCompleted(path)),
-      ).pipe(
-        Effect.provideServiceEffect(
-          ProviderRegistry.ProviderRegistry,
-          Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
-            ...registry,
-            getProviders: Effect.succeed([
-              {
-                instanceId: claudeModel.instanceId,
-                driver: ProviderDriverKind.make("claudeAgent"),
-                enabled: true,
-                installed: true,
-                version: null,
-                status: "ready" as const,
-                auth: { status: "authenticated" as const },
-                checkedAt: "2026-12-25T00:00:00.000Z",
-                models: [],
-                slashCommands: [{ name: "git/hello" }],
-                skills: [],
-              },
-            ]),
-          })).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
-        ),
-      );
+      ).pipe(listsCommands(claudeModel.instanceId, () => ["git/hello"]));
     },
   );
+
+  it.effect("[#65641] a grouped command removed after it ran still leaves its missed file", () => {
+    const t = Thread.ref("removed-command-file");
+    const path = Thread.ref("path-prompt-file");
+    let commands = ["git/hello"];
+    const droppedRecording = (thread: ThreadId) =>
+      [
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "", { attachments: [recording] })),
+        Story.turnStarts(thread, ""),
+        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+      ] as const;
+    const prompt = (thread: ThreadId, text: string, attachments: ReadonlyArray<string>) =>
+      [
+        Story.when(Thread.send(thread, text)),
+        Story.call(codex.startTurn, { threadId: thread, attachments }),
+        Story.succeed(codex.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.emit(Provider.turnCompleted(thread)),
+      ] as const;
+    return story(
+      ...droppedRecording(t),
+      ...prompt(t, "/git/hello WORLD", []),
+      Story.projection(t, () => {
+        commands = [];
+      }),
+      ...prompt(t, "continue", ["recording.wav"]),
+      ...prompt(t, "unrelated question", []),
+
+      ...droppedRecording(path),
+      ...prompt(path, "/etc/hosts looks wrong", ["recording.wav"]),
+      ...prompt(path, "unrelated question", []),
+    ).pipe(listsCommands(codexModel.instanceId, () => commands));
+  });
 });
