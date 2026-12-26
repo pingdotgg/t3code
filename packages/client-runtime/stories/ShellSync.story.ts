@@ -99,11 +99,45 @@ describe("Spec: Environment Shell Synchronization", () => {
         Shell.expectLive(box, { sequence: 51 }),
 
         // Stale removals (<= cursor 51) are ignored; live removals record removedAt without bumping generation.
-        Shell.push(box, Shell.threadRemoved(52, "thread-0"), Shell.threadRemoved(51, "thread-1")),
+        Shell.push(box, Shell.threadRemoved(52, "thread-0"), Shell.threadRemoved(51, "thread-2"), {
+          kind: "thread.updated",
+          sequence: 53,
+          location: "archive",
+          thread: {
+            ...v2ThreadShell,
+            id: ThreadId.make("thread-1"),
+            archivedAt: v2ThreadShell.updatedAt,
+          },
+        }),
         Shell.expectLive(box, {
-          sequence: 52,
+          sequence: 53,
           generationUnchanged: true,
-          removedAt: [["thread-0", 52]],
+          removedAt: [
+            ["thread-0", 52],
+            ["thread-1", 53],
+          ],
+        }),
+
+        Shell.push(
+          box,
+          Shell.snapshot(54, { threads: [{ ...v2ThreadShell, id: ThreadId.make("thread-0") }] }),
+        ),
+        Shell.expectLive(box, { sequence: 54, removedAt: [] }),
+        Shell.expectState(box, "only the restored parent loses its removal", (state) => {
+          expect([...state.knownRemovedThreadIds]).toEqual(["thread-1"]);
+        }),
+
+        // A reconnect snapshot at the same sequence preserves known removals.
+        Shell.reconnect(box, { minGeneration: 2 }),
+        Shell.acceptSub(box, { match: { afterSequence: 54 } }),
+        Shell.push(
+          box,
+          Shell.snapshot(54, { threads: [{ ...v2ThreadShell, id: ThreadId.make("thread-0") }] }),
+          Shell.synced(),
+        ),
+        Shell.expectLive(box, { sequence: 54, removedAt: [] }),
+        Shell.expectState(box, "a same-sequence reconnect keeps the removal", (state) => {
+          expect([...state.knownRemovedThreadIds]).toEqual(["thread-1"]);
         }),
 
         // An authoritative snapshot rewinds the cursor, bumps generation, and clears removedAt.
@@ -121,6 +155,9 @@ describe("Spec: Environment Shell Synchronization", () => {
           generationBumped: true,
           removedAt: [],
           threadTitle: "After completion",
+        }),
+        Shell.expectState(box, "a rewind forgets removals from the old history", (state) => {
+          expect(state.knownRemovedThreadIds.size).toBe(0);
         }),
 
         // A reconnect snapshot reuses deeply equal rows and never backfills omitted pullRequests.

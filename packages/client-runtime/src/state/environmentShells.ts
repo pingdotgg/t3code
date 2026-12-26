@@ -76,6 +76,8 @@ export interface EnvironmentShellState {
   };
   /** Sequences of the thread removals applied since the latest authoritative snapshot. */
   readonly removedAt: ReadonlyMap<ThreadId, number>;
+  /** For delegated task grouping, a partial snapshot cannot undo an observed removal. */
+  readonly knownRemovedThreadIds: ReadonlySet<ThreadId>;
 }
 
 /** The event sequence an environment's shell has applied through; undefined before its snapshot. */
@@ -119,6 +121,7 @@ export const EMPTY_SHELL_STATE: EnvironmentShellState = {
   error: Option.none(),
   generation: 0,
   removedAt: EMPTY_REMOVALS,
+  knownRemovedThreadIds: new Set(),
 };
 
 function shellStatusForSnapshot(
@@ -561,12 +564,23 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const appliedSequence = applied.snapshot.snapshotSequence;
         let sequence = next.snapshot.value.snapshotSequence;
         let removedAt: Map<ThreadId, number> | undefined;
+        let knownRemoved: Set<ThreadId> | undefined;
+        const recordPresence = (id: ThreadId, sequence: number, removed: boolean) => {
+          if (removed) {
+            removedAt ??= new Map(next.removedAt);
+            removedAt.set(id, sequence);
+            knownRemoved ??= new Set(next.knownRemovedThreadIds);
+            knownRemoved.add(id);
+          } else if ((knownRemoved ?? next.knownRemovedThreadIds).has(id)) {
+            knownRemoved ??= new Set(next.knownRemovedThreadIds);
+            knownRemoved.delete(id);
+          }
+        };
         for (const delta of deltas) {
           if (delta.sequence <= sequence || delta.sequence > appliedSequence) continue;
           switch (delta.kind) {
             case "thread.removed":
-              removedAt ??= new Map(next.removedAt);
-              removedAt.set(delta.threadId, delta.sequence);
+              recordPresence(delta.threadId, delta.sequence, true);
               break;
             case "thread.updated":
               // Replayed catch-up deltas may predate a backward host clock correction.
@@ -577,8 +591,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                   receivedAtMs,
                 );
               }
+              recordPresence(delta.thread.id, delta.sequence, delta.location === "archive");
               break;
             case "thread.patched":
+              recordPresence(delta.threadId, delta.sequence, delta.location === "archive");
               if (!waiting && delta.patch.updatedAt !== undefined) {
                 observeServerTime(
                   environmentId,
@@ -599,6 +615,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         next = {
           ...next,
           removedAt: removedAt ?? next.removedAt,
+          knownRemovedThreadIds: knownRemoved ?? next.knownRemovedThreadIds,
           snapshot: Option.some(applied.snapshot),
           status: waiting ? "synchronizing" : "live",
           error: Option.none(),
@@ -702,8 +719,22 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         previousSequence !== undefined &&
         (nextSnapshot.snapshotSequence < previousSequence ||
           (bootstrap && nextSnapshot.snapshotSequence === previousSequence));
+      // A reconnect snapshot at the same sequence did not roll back server history.
+      const historyRewound =
+        authoritative &&
+        previousSequence !== undefined &&
+        nextSnapshot.snapshotSequence < previousSequence;
+      let knownRemovedThreadIds = next.knownRemovedThreadIds;
+      if (historyRewound) {
+        knownRemovedThreadIds = EMPTY_SHELL_STATE.knownRemovedThreadIds;
+      } else if (authoritative && knownRemovedThreadIds.size > 0) {
+        const remaining = new Set(knownRemovedThreadIds);
+        for (const thread of nextSnapshot.threads) remaining.delete(thread.id);
+        knownRemovedThreadIds = remaining;
+      }
       next = {
         ...next,
+        knownRemovedThreadIds,
         ...(rewound
           ? {
               commandHistory: {

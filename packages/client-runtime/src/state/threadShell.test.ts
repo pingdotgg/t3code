@@ -19,7 +19,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import type { EnvironmentShellState } from "./shell.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
@@ -45,10 +45,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
   const shellStateAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<Pick<EnvironmentShellState, "status" | "removedAt">>({
-      status: "live",
-      removedAt: new Map(),
-    }),
+    Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "live" }),
   );
   const familyAtom = Atom.family((_key: string) =>
     Atom.make<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>(AsyncResult.initial()),
@@ -175,17 +172,25 @@ describe("v2 thread shell lists", () => {
 
       // The live shell removed it, so the copy stays hidden despite the cut.
       registry.set(snapshotAtom(remoteEnvironmentId), destination([]));
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: removal });
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        ...EMPTY_SHELL_STATE,
+        status: "live",
+        removedAt: removal,
+      });
       expectListed([]);
       expect(ids(threads.threadShellsAtom)).toEqual(["thread-left-behind"]);
 
       // Offline, the destination cannot say, so the copy is reachable again.
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: removal });
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        ...EMPTY_SHELL_STATE,
+        status: "cached",
+        removedAt: removal,
+      });
       expectListed(["thread-left-behind"]);
 
       // A new generation forgets removals: missing from a cut snapshot proves nothing until the
       // continuation's family is read without it.
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
+      registry.set(shellStateAtom(remoteEnvironmentId), { ...EMPTY_SHELL_STATE, status: "live" });
       expectListed(["thread-left-behind"]);
       family([]);
       expectListed([]);
@@ -922,6 +927,145 @@ describe("v2 thread shell lists", () => {
       registry.dispose();
     },
   );
+
+  it("keeps quiet completed tasks grouped while their missing parent's shell is unavailable", () => {
+    const { registry, threads, snapshotAtom, catalogValueAtom, shellStateAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const parent = { ...v2ThreadShell, settledOverride: "settled" as const, settledAt: v2Now };
+    const task: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("completed-remote-task"),
+      status: "completed",
+      activityRunStatus: null,
+      latestRunId: RunId.make("completed-run"),
+      delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
+    };
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [task] });
+    const unmount = registry.mount(threads.navigationThreadShellsAtom);
+    const listed = () =>
+      registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id);
+
+    const setStatus = (status: EnvironmentShellState["status"]) =>
+      registry.set(shellStateAtom(environmentId), { ...EMPTY_SHELL_STATE, status });
+    for (const status of ["empty", "cached", "synchronizing"] as const) {
+      setStatus(status);
+      registry.set(
+        snapshotAtom(environmentId),
+        status === "empty" ? null : { ...v2ShellSnapshot, threads: [] },
+      );
+      expect(listed()).toEqual([]);
+    }
+    // No listed parent speaks for the task, so its completion still notifies.
+    expect(registry.get(threads.delegatedUnderListedParentAtom).size).toBe(0);
+    expect(
+      registry.get(
+        threads.threadShellAtom({ environmentId: remoteEnvironmentId, threadId: task.id }),
+      )?.settledOverride,
+    ).toBeNull();
+
+    const approval = {
+      id: RuntimeRequestId.make("approval"),
+      kind: "command" as const,
+      createdAt: v2Now,
+    };
+    for (const change of [
+      { status: "running" as const },
+      { status: "failed" as const },
+      { activeRunId: RunId.make("continuation") },
+      { activityRunStatus: "waiting" as const },
+      { pendingRuntimeRequest: approval },
+      { pendingGuestMessageCount: 1 },
+      { pendingBackgroundTasks: [{ taskId: "continuation", kind: "monitor" as const }] },
+      { lastError: "Continuation failed" },
+      { hasActionableProposedPlan: true },
+      { pinnedAt: v2Now },
+      { settledOverride: "active" as const },
+    ]) {
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [{ ...task, ...change }],
+      });
+      expect(listed()).toEqual([task.id]);
+    }
+    const helper = {
+      ...task,
+      id: ThreadId.make("asking-helper"),
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      delegatedFrom: undefined,
+      lineage: {
+        ...task.lineage,
+        parentThreadId: task.id,
+        relationshipToParent: "subagent" as const,
+      },
+      pendingRuntimeRequest: approval,
+    };
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [task, helper],
+    });
+    expect(listed()).toEqual([task.id]);
+    for (const descendant of [
+      {
+        ...helper,
+        status: "completed" as const,
+        activityRunStatus: null,
+        pendingRuntimeRequest: null,
+        pendingBackgroundTasks: [{ taskId: "awaited-command", kind: "monitor" as const }],
+      },
+      {
+        ...task,
+        id: ThreadId.make("nested-task"),
+        delegatedFrom: { environmentId: remoteEnvironmentId, threadId: task.id, title: task.title },
+      },
+    ]) {
+      registry.set(snapshotAtom(remoteEnvironmentId), {
+        ...v2ShellSnapshot,
+        threads: [task, descendant],
+      });
+      expect(listed()).toEqual([task.id]);
+    }
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [task] });
+    expect(listed()).toEqual([]);
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...task, activityRunStatus: undefined }],
+    });
+    expect(listed()).toEqual([]);
+
+    setStatus("live");
+    expect(listed()).toEqual([task.id]);
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
+    expect(listed()).toEqual([parent.id]);
+    setStatus("cached");
+    expect(listed()).toEqual([parent.id]);
+    setStatus("live");
+    registry.set(
+      snapshotAtom(environmentId),
+      applyShellStreamEvent(
+        { ...v2ShellSnapshot, threads: [parent] },
+        { kind: "thread.removed", location: "active", sequence: 1, threadId: parent.id },
+      ),
+    );
+    registry.set(shellStateAtom(environmentId), {
+      ...EMPTY_SHELL_STATE,
+      status: "cached",
+      knownRemovedThreadIds: new Set([parent.id]),
+    });
+    expect(listed()).toEqual([task.id]);
+    setStatus("empty");
+    registry.set(snapshotAtom(environmentId), null);
+    expect(listed()).toEqual([]);
+    const catalog = registry.get(catalogValueAtom);
+    const entries = new Map(catalog.entries);
+    entries.set(environmentId, { ...entries.get(environmentId)!, enabled: false });
+    registry.set(catalogValueAtom, { ...catalog, entries });
+    expect(listed()).toEqual([task.id]);
+    unmount();
+    registry.dispose();
+  });
 
   it("preserves project memberships on updates and keeps the same thread separate per environment", () => {
     const harness = makeHarness([environmentId, remoteEnvironmentId]);
