@@ -298,6 +298,10 @@ export class ThreadLaunchService extends Context.Service<
       ThreadLaunchResult,
       ThreadLaunchError | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
+    /** The thread a launch creates: the named one, an accepted launch's own on a retry, or a new id. */
+    readonly resolveThreadId: (
+      input: ThreadLaunchInput,
+    ) => Effect.Effect<ThreadId, ThreadLaunchError>;
     /** Check a new worktree's base ref and branch name before creation for early errors; launch otherwise accepts and reports these failures inside the thread. */
     readonly checkWorktreeBase: (
       input: Pick<ThreadLaunchInput, "projectId" | "workspaceStrategy"> & {
@@ -477,6 +481,34 @@ const make = Effect.gen(function* () {
     receipts
       .getByCommandId(commandId)
       .pipe(Effect.mapError(mapError(input, "read-receipt", input.threadId)));
+
+  type LaunchReceipt = Effect.Success<ReturnType<typeof readReceipt>>;
+
+  // Recover ids from accepted launch receipts before allocating; retries have no client id and new ids collide with receipts.
+  const reusableReceipt = (input: ThreadLaunchInput, receipt: LaunchReceipt) =>
+    input.threadId === undefined &&
+    Option.isSome(receipt) &&
+    receipt.value.status === "accepted" &&
+    receipt.value.commandType === "thread.create"
+      ? receipt.value
+      : undefined;
+
+  const threadIdFor = (input: ThreadLaunchInput, receipt: LaunchReceipt) => {
+    const known = input.threadId ?? reusableReceipt(input, receipt)?.threadId;
+    return known === undefined
+      ? ids.allocate
+          .thread({ projectId: input.projectId })
+          .pipe(Effect.mapError(mapError(input, "create-thread")))
+      : Effect.succeed(known);
+  };
+
+  const resolveThreadId = Effect.fn("ThreadLaunchService.resolveThreadId")(function* (
+    input: ThreadLaunchInput,
+  ) {
+    return (
+      input.threadId ?? (yield* threadIdFor(input, yield* readReceipt(input, input.commandId)))
+    );
+  });
 
   const initialMessageCommandId = (commandId: CommandId) =>
     CommandId.make(`${commandId}:initial-message`);
@@ -1645,22 +1677,9 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         instanceId: input.modelSelection.instanceId,
       });
-      // Recover ids from accepted launch receipts before allocating; retries have no client id and new ids collide with receipts.
-      const reusableLaunchReceipt =
-        input.threadId === undefined &&
-        Option.isSome(launchReceipt) &&
-        launchReceipt.value.status === "accepted" &&
-        launchReceipt.value.commandType === "thread.create"
-          ? launchReceipt.value
-          : undefined;
-      const candidateThreadId =
-        input.threadId ??
-        reusableLaunchReceipt?.threadId ??
-        (yield* ids.allocate
-          .thread({ projectId: input.projectId })
-          .pipe(Effect.mapError(mapError(input, "create-thread"))));
+      const candidateThreadId = yield* threadIdFor(input, launchReceipt);
 
-      if (reusableLaunchReceipt !== undefined) {
+      if (reusableReceipt(input, launchReceipt) !== undefined) {
         const shell = yield* threads
           .getThreadShell(candidateThreadId)
           .pipe(Effect.mapError(mapError(input, "create-thread", candidateThreadId)));
@@ -2133,6 +2152,7 @@ const make = Effect.gen(function* () {
 
   return ThreadLaunchService.of({
     launch,
+    resolveThreadId,
     checkWorktreeBase,
     isNonGitProject,
     childWorktreeRepositories,

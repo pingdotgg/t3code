@@ -368,18 +368,19 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);
   }
-  if (input.threadId === undefined) {
-    return yield* new AttachmentClaims.AttachmentClaimError({
-      message: "Uploaded attachments need a thread id at launch.",
-    });
+  // Launch refuses to reuse a thread that has no id.
+  if (input.threadId === undefined && input.reuseExistingThread === true) {
+    return yield* launches.launch(input);
   }
+  const threadId = yield* launches.resolveThreadId(input);
   const claimed = yield* AttachmentClaims.claimPendingAttachments({
-    threadId: input.threadId,
+    threadId,
     attachments: input.initialMessage.attachments,
   });
   return yield* launches
     .launch({
       ...input,
+      threadId,
       initialMessage: {
         ...input.initialMessage,
         attachments: claimed.attachments,

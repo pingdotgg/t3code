@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
@@ -15,7 +16,9 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -34,6 +37,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
@@ -311,6 +315,51 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         assert.equal(settled.runs[0]?.status, "starting");
       }).pipe(Effect.provide(fixture.layer));
     }),
+  ),
+);
+
+it.live("launches with an uploaded image when the server picks the thread id, and replays", () =>
+  withGitRepo("launch-upload-", ({ repo }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const image = {
+        type: "image" as const,
+        id: ChatAttachmentId.make(createPendingAttachmentId()),
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      };
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+      yield* fs.writeFile(
+        resolveAttachmentPath({ attachmentsDir, attachment: image })!,
+        new Uint8Array([1, 2, 3]),
+      );
+      const input = launchInput({ command: "command:launch:upload", message: "Look" });
+      const request = {
+        ...input,
+        initialMessage: { ...input.initialMessage!, attachments: [image] },
+      };
+
+      const launched = yield* ThreadMessageIntake.launchThread(request);
+      const replayed = yield* ThreadMessageIntake.launchThread(request);
+
+      assert.equal(replayed.threadId, launched.threadId);
+      const { messages } = yield* threads.getThreadProjection(launched.threadId);
+      assert.equal(messages.length, 1);
+      const [sent] = messages[0]!.attachments;
+      assert.notEqual(sent!.id, image.id);
+      const files = yield* fs.readDirectory(attachmentsDir);
+      assert.sameMembers(files, [`${image.id}.png`, `${sent!.id}.png`]);
+    }).pipe(
+      Effect.provide(
+        DocumentText.layer.pipe(
+          Layer.provideMerge(makeLaunchFixture({ workspaceRoot: repo }).layer),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
   ),
 );
 
