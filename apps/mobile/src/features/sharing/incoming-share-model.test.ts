@@ -4,6 +4,7 @@ import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 
 import {
   buildIncomingShareDraft,
+  createIncomingShareFileCleanup,
   hasIncomingShareContent,
   isOwnedShareFileUri,
   isShareFileUriUnderOwnedRoots,
@@ -140,6 +141,7 @@ describe("incoming native shares", () => {
     ]);
     expect(draft.warnings).toEqual([]);
     expect(removeOwnedFile).not.toHaveBeenCalledWith(persistedUri);
+    expect(removeOwnedFile).toHaveBeenCalledWith("file:///cache/resized.png");
   });
 
   it("attaches a shared image labelled image/jpg as an image/jpeg image", async () => {
@@ -463,4 +465,85 @@ describe("share cleanup ownership", () => {
     }
     expect(owned(`${data}/files/SQLite/state.db`, "ios")).toBe(true);
   });
+
+  it.each(["android", "ios"] as const)(
+    "cleans fitted image copies on %s commit and rollback without broadening incoming deletion",
+    async (platform) => {
+      const header = Buffer.alloc(24);
+      header.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      header.set([0x49, 0x48, 0x44, 0x52], 12);
+      header.writeUInt32BE(3000, 16);
+      header.writeUInt32BE(1500, 20);
+      const cacheUri =
+        platform === "android"
+          ? "file:///data/user/0/codes.t3.app/cache/"
+          : "file:///var/mobile/Containers/Data/Application/APP/Library/Caches/";
+      const otherRootUris =
+        platform === "android"
+          ? ["file:///data/user/0/codes.t3.app/files/"]
+          : [
+              "file:///var/mobile/Containers/Data/Application/APP/Documents/",
+              "file:///var/mobile/Containers/Shared/AppGroup/GROUP/",
+            ];
+      const ownedIncomingUri =
+        platform === "android"
+          ? `${cacheUri}expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png`
+          : "file:///var/mobile/Containers/Shared/AppGroup/GROUP/a.png";
+      const unownedIncomingUri =
+        platform === "android"
+          ? `${cacheUri}other/sender.png`
+          : "file:///private/var/mobile/Containers/Shared/FileProvider/OTHER/sender.png";
+      const persistedUri = `${otherRootUris[0]}t3-composer-attachments/a.png`;
+
+      const run = async (action: "cleanup" | "rollback") => {
+        const deleted: string[] = [];
+        const fileCleanup = createIncomingShareFileCleanup(async (uri, appCreatedCopy) => {
+          if (appCreatedCopy || isOwnedShareFileUri(uri, { platform, cacheUri, otherRootUris })) {
+            deleted.push(uri);
+          }
+        });
+        await buildIncomingShareDraft({
+          id: `share-${platform}-${action}`,
+          createdAt: "2026-07-15T10:00:00.000Z",
+          payloads: [{ shareType: "image", value: unownedIncomingUri, mimeType: "image/png" }],
+          resolvedPayloads: [
+            {
+              shareType: "image",
+              value: unownedIncomingUri,
+              mimeType: "image/png",
+              contentUri: ownedIncomingUri,
+              contentType: "image",
+              contentMimeType: "image/png",
+              contentSize: 24,
+              originalName: "a.png",
+            },
+          ],
+          fileReader: {
+            readBase64: async () => header.toString("base64"),
+            persistFile: async () => {
+              fileCleanup.trackPersisted(persistedUri);
+              return persistedUri;
+            },
+            readSize: async () => 3,
+            removeOwnedFile: fileCleanup.trackOwned,
+            removeGeneratedFile: fileCleanup.trackGenerated,
+          },
+        });
+        await fileCleanup[action]();
+        return deleted;
+      };
+
+      const onCommit = await run("cleanup");
+      expect(onCommit).toContain("file:///cache/resized.png");
+      expect(onCommit).toContain(ownedIncomingUri);
+      expect(onCommit).not.toContain(unownedIncomingUri);
+      expect(onCommit).not.toContain(persistedUri);
+
+      const onRollback = await run("rollback");
+      expect(onRollback).toContain("file:///cache/resized.png");
+      expect(onRollback).toContain(persistedUri);
+      expect(onRollback).not.toContain(ownedIncomingUri);
+      expect(onRollback).not.toContain(unownedIncomingUri);
+    },
+  );
 });
