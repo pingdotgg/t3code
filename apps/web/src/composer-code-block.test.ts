@@ -203,6 +203,19 @@ describe("convertCodeFenceOnEnter", () => {
     expect(editor.state.doc.lastChild!.textContent).toBe("after");
   });
 
+  it.each(["# install", "---\ntitle: x", "- a\n- b", "> quoted", "---\n"])(
+    "keeps the Markdown markers of %j between two fences",
+    (body) => {
+      const editor = literalEditor(["```", "", "```"], 0);
+      const blocks = buildTiptapContent(body, () => null, { blocks: true });
+      editor.commands.insertContentAt({ from: 5, to: 7 }, blocks);
+      editor.commands.setTextSelection(4);
+      convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr));
+      expect(editor.state.doc.childCount).toBe(1);
+      expect(editor.state.doc.textContent).toBe(body);
+    },
+  );
+
   it("keeps the prose pasted below a closing fence", () => {
     // The paste parser reads the pasted closer as an opening fence that holds the prose.
     const editor = literalEditor(["```", "code"], 1);

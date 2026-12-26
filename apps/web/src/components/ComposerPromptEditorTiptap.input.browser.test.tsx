@@ -1110,19 +1110,25 @@ it.each([true])(
   },
 );
 
-it("closes a code block as its closing fence is typed, without sending on the next Enter", async () => {
-  const onCommandKeyDown = vi.fn((key: string, event: KeyboardEvent) => {
-    return key === "Enter" && !event.shiftKey;
-  });
+it("joins a pasted closing fence to the opening one, without sending on the next Enter", async () => {
+  const onCommandKeyDown = vi.fn((key: string) => key === "Enter");
   await using screen = await mountEditor("", true, [], undefined, onCommandKeyDown);
   const { editor } = screen;
   await act(async () => {
+    editor.commands.setContent([
+      { type: "paragraph", content: [{ type: "text", text: "```" }] },
+      { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "install" }] },
+      { type: "paragraph" },
+    ]);
     editor.commands.focus("end");
   });
   await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
-  await userEvent.keyboard("```{Shift>}{Enter}{/Shift}one{Shift>}{Enter}{/Shift}```");
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("```\none\n```\n");
-  onCommandKeyDown.mockClear();
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "```");
+  await act(async () => {
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("```\n# install\n```\n");
   await userEvent.keyboard("{Enter}");
   expect(onCommandKeyDown).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");

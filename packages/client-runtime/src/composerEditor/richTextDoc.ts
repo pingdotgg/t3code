@@ -420,7 +420,6 @@ export const ComposerCodeBlockExtension = CodeBlock.extend({
       ...this.parent?.(),
       language: { default: "" },
       fence: { default: "```" },
-      indent: { default: "" },
       close: { default: "\n```" },
     };
   },
@@ -458,14 +457,21 @@ function codeBlockSource(
   let fence = typeof attrs.fence === "string" && attrs.fence ? attrs.fence : "```";
   const language = typeof attrs.language === "string" ? attrs.language : "";
   let close = typeof attrs.close === "string" ? attrs.close : "";
-  const indent = typeof attrs.indent === "string" ? attrs.indent : "";
   const content = node.textContent;
+  const lines = content.split("\n");
+  // A closing fence typed or pasted as the last line closes the block, though Enter has not left it
+  // yet. Below another fence line it may belong to a nested sample, so that stays code.
+  if (
+    isClosingFence(lines.at(-1)!, fence) &&
+    !lines.slice(0, -1).some((line) => /^\s*(?:`{3}|~{3})/.test(line))
+  ) {
+    return { open: `${fence}${language}\n`, content, close: "" };
+  }
   // Use a longer fence when code contains a closing fence.
   const longest = Math.max(
     0,
-    ...content
-      .split("\n")
-      .filter((line) => isClosingFence(line, fence))
+    ...lines
+      .filter((line) => isClosingFence(line.replace(/^ {1,3}/, ""), fence))
       .map((line) => /^ {0,3}([`~]+)/.exec(line)![1]!.length),
   );
   if (longest > 0) {
@@ -476,7 +482,7 @@ function codeBlockSource(
   if (content && close.startsWith("\n\n")) close = close.slice(1);
   // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
-  return { open: `${indent}${fence}${language}${content ? "\n" : ""}`, content, close };
+  return { open: `${fence}${language}${content ? "\n" : ""}`, content, close };
 }
 
 const ComposerListItemExtension = ListItem.extend({
@@ -579,7 +585,7 @@ const ComposerHorizontalRuleExtension = HorizontalRule.extend({
   },
 });
 
-function isTrailingLineAfterRule(doc: ProseMirrorNode, index: number): boolean {
+export function isTrailingLineAfterRule(doc: ProseMirrorNode, index: number): boolean {
   const block = doc.child(index);
   return (
     index === doc.childCount - 1 &&
@@ -1080,7 +1086,7 @@ export function buildTiptapContent(
     entries.push({
       code: {
         type: "codeBlock",
-        attrs: { language, fence: opening.fence, indent: opening.indent, close },
+        attrs: { language, fence: opening.fence, close },
         ...(content ? { content: [{ type: "text", text: content }] } : {}),
       },
     });
