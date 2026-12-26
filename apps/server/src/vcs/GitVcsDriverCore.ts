@@ -7616,51 +7616,65 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.catch((error) => Effect.logDebug("Review index copy unavailable", error)),
   );
 
+  const readReviewIndexInputs = Effect.fn("GitVcsDriver.review.readIndexInputs")(function* (
+    cwd: string,
+    knownIndexPath: string | undefined,
+    gitConfigArgs: ReadonlyArray<string>,
+  ) {
+    const resolveIndexPath = Effect.gen(function* () {
+      if (knownIndexPath !== undefined) return knownIndexPath;
+      // A linked worktree or separate Git directory has a .git file. Only Git knows its index.
+      const dotGit = path.join(cwd, ".git");
+      const info = yield* fileSystem.lstat(dotGit).pipe(Effect.orElseSucceed(() => null));
+      if (info?.type === "Directory") return path.join(dotGit, "index");
+      const stdout = yield* runGitStdout(
+        "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.indexPath",
+        cwd,
+        ["rev-parse", "--git-path", "index"],
+      );
+      return path.resolve(cwd, stdout.replace(/\n$/, ""));
+    });
+    const [stagedDeletionsStdout, indexPath] = yield* Effect.all(
+      [
+        runGitStdoutWithOptions(
+          "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.stagedDeletions",
+          cwd,
+          [
+            ...gitConfigArgs,
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=D",
+            "-z",
+            "HEAD",
+            "--",
+          ],
+          { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+        ),
+        resolveIndexPath,
+      ],
+      { concurrency: 2 },
+    );
+    return {
+      stagedDeletions: new Set(stagedDeletionsStdout.split("\0").filter(Boolean)),
+      indexPath,
+    };
+  });
+
   const prepareReviewIndex = Effect.fn("prepareReviewIndex")(function* (
     cwd: string,
     untrackedPaths: ReadonlyArray<string>,
     allowPartial: boolean,
-    knownIndexPath: string | undefined,
-    isolated: boolean,
+    /** Null for an isolated index, which holds only the added paths. */
+    inputs: Effect.Success<ReturnType<typeof readReviewIndexInputs>> | null,
     gitConfigArgs: ReadonlyArray<string>,
-    checkedDeletions: boolean,
   ) {
-    const [stagedDeletionsStdout, indexValue] = yield* Effect.all(
-      [
-        isolated || checkedDeletions
-          ? Effect.succeed("")
-          : runGitStdoutWithOptions(
-              "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.stagedDeletions",
-              cwd,
-              [
-                ...gitConfigArgs,
-                "diff",
-                "--cached",
-                "--no-renames",
-                "--name-only",
-                "--diff-filter=D",
-                "-z",
-                "HEAD",
-                "--",
-              ],
-              { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
-            ),
-        isolated || knownIndexPath !== undefined
-          ? Effect.succeed(knownIndexPath ?? "")
-          : runGitStdout("GitVcsDriver.readUnifiedWorkingTreeReviewDiff.indexPath", cwd, [
-              "rev-parse",
-              "--git-path",
-              "index",
-            ]),
-      ],
-      { concurrency: 2 },
-    );
-    const stagedDeletions = new Set(stagedDeletionsStdout.split("\0").filter(Boolean));
     // Staged deletions never enter the index, so their worktree copies must not spend the budget.
     // A nested repository (listed with a trailing slash) with no commits cannot be indexed:
     // Git before 2.53 fails the add, and later versions accept it and then fail every diff.
     const candidates = yield* Effect.filter(
-      untrackedPaths.filter((relativePath) => !stagedDeletions.has(relativePath)),
+      untrackedPaths.filter((relativePath) => !inputs?.stagedDeletions.has(relativePath)),
       (relativePath) =>
         relativePath.endsWith("/")
           ? executeGit(
@@ -7703,9 +7717,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const prefix = `t3code-review-index-${process.pid}-`;
     // The pathspec excludes every other entry, so an index holding only the added paths diffs
     // the same as a copy of the real one. Git reads the missing file as an empty index.
-    const tempIndexPath = isolated
-      ? path.join(yield* fileSystem.makeTempDirectoryScoped({ prefix }), "index")
-      : yield* fileSystem.makeTempFileScoped({ prefix });
+    const tempIndexPath =
+      inputs === null
+        ? path.join(yield* fileSystem.makeTempDirectoryScoped({ prefix }), "index")
+        : yield* fileSystem.makeTempFileScoped({ prefix });
     const env = { GIT_INDEX_FILE: tempIndexPath } satisfies NodeJS.ProcessEnv;
     const tempIndexConfig = [
       ...gitConfigArgs,
@@ -7715,8 +7730,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "splitIndex.sharedIndexExpire=never",
     ];
     let refresh: Fiber.Fiber<void> | undefined;
-    if (!isolated) {
-      const indexPath = knownIndexPath ?? path.resolve(cwd, indexValue.replace(/\n$/, ""));
+    if (inputs !== null) {
+      const { indexPath } = inputs;
       const exists = yield* fileSystem.exists(indexPath);
       const stamp = exists ? ((yield* readReviewIndexStamp(cwd, indexPath))?.key ?? null) : null;
       const copy = reviewIndexCopies.get(indexPath);
@@ -7816,6 +7831,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(Effect.map(splitNullSeparatedGitStdoutPaths));
   };
 
+  // Worktrees whose last full listing found untracked files, so the next one likely will too.
+  const worktreesWithUntracked = new Set<string>();
+
   const prepareUntrackedReviewIndexOrReason = Effect.fn("prepareUntrackedReviewIndex")(function* (
     cwd: string,
     pathArgs: ReadonlyArray<string>,
@@ -7823,13 +7841,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     allowPartial: boolean,
     knownIndexPath?: string,
     gitConfigArgs: ReadonlyArray<string> = [],
-    /** Already excludes staged deletions, or names a file group using an isolated index. */
-    listed?: { readonly paths: ReadonlyArray<string>; readonly isolated: boolean },
+    /** What `pathArgs` name, when all of it is already listed as untracked. */
+    listed?: ReadonlyArray<string>,
   ) {
-    // A file group can use an empty index. A full preview or rename needs the tracked entries.
-    const isolated = listed?.isolated ?? (onlyPath !== undefined && pathArgs.length === 1);
+    // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
+    // real index entry.
+    const isolated = listed !== undefined || (onlyPath !== undefined && pathArgs.length === 1);
+    const readInputs = readReviewIndexInputs(cwd, knownIndexPath, gitConfigArgs);
+    const full = pathArgs.length === 0;
+    // Started beside the listing only when it will likely be needed: with no untracked files the
+    // listing is the only Git process.
+    const early =
+      full && worktreesWithUntracked.has(cwd)
+        ? yield* readInputs.pipe(Effect.forkScoped)
+        : undefined;
     const untracked =
-      listed?.paths ??
+      listed ??
       (yield* listUntrackedReviewPaths(cwd, pathArgs, isolated, gitConfigArgs).pipe(
         Effect.catchTags({
           GitCommandError: (error) =>
@@ -7842,18 +7869,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       (candidate) =>
         onlyPath === undefined || candidate === onlyPath || candidate === `${onlyPath}/`,
     );
+    if (full) {
+      if (paths.length > 0 && paths.length <= REVIEW_UNTRACKED_MAX_FILES)
+        worktreesWithUntracked.add(cwd);
+      else worktreesWithUntracked.delete(cwd);
+    }
     if (paths.length === 0) return { env: undefined, omitted: false };
     if (paths.length > REVIEW_UNTRACKED_MAX_FILES)
       return { unavailable: "Too many untracked files to count." };
-    const index = yield* prepareReviewIndex(
-      cwd,
-      paths,
-      allowPartial,
-      knownIndexPath,
-      isolated,
-      gitConfigArgs,
-      listed !== undefined,
-    ).pipe(
+    const inputs = isolated ? null : yield* early ? Fiber.join(early) : readInputs;
+    const index = yield* prepareReviewIndex(cwd, paths, allowPartial, inputs, gitConfigArgs).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
           Effect.fail(
@@ -7872,83 +7897,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { unavailable: "Untracked files are too large to count." };
     return index;
   });
-  // Tracked records can push status over the limit even when ls-files fits. Remember
-  // only the overflow, so each preview still discovers new paths during the backoff.
-  const oversizedReviewScans = yield* Cache.make<string, void>({
-    capacity: 128,
-    timeToLive: Duration.minutes(1),
-    lookup: () => Effect.void,
-  });
-
-  // Git for Windows preloads directories in parallel for status. One walk finds both
-  // untracked paths and staged deletions, including files recreated after git rm --cached.
-  const scanReviewWorktree = (cwd: string) =>
-    executeGit(
-      "GitVcsDriver.review.listUntracked",
+  const prepareUntrackedReviewIndex = (
+    cwd: string,
+    pathArgs: ReadonlyArray<string>,
+    onlyPath: string | undefined,
+    listed: ReadonlyArray<string> | undefined,
+  ) =>
+    prepareUntrackedReviewIndexOrReason(
       cwd,
-      [
-        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-        "status",
-        "--porcelain=v2",
-        "-z",
-        "--no-renames",
-        "--untracked-files=all",
-        "--ignore-submodules=dirty",
-      ],
-      { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
-    ).pipe(
-      Effect.map((result) => {
-        const records = splitNullSeparatedGitStdoutPaths(result);
-        const deleted = new Set(
-          records.filter((line) => line.startsWith("1 D")).map(parsePorcelainPath),
-        );
-        return records
-          .filter((line) => line.startsWith("? "))
-          .map((line) => line.slice(2))
-          .filter((file) => !deleted.has(file));
-      }),
-      Effect.tapError((error) =>
-        error.outputLength !== undefined
-          ? Cache.set(oversizedReviewScans, cwd, undefined)
-          : Effect.void,
-      ),
-      Effect.orElseSucceed(() => undefined),
-    );
-
-  const prepareUntrackedReviewIndex = Effect.fn("GitVcsDriver.review.prepareUntrackedIndex")(
-    function* (
-      cwd: string,
-      pathArgs: ReadonlyArray<string>,
-      onlyPath: string | undefined,
-      listed: ReadonlyArray<string> | undefined,
-    ) {
-      const scanned =
-        hostPlatform === "win32" &&
-        pathArgs.length === 0 &&
-        listed === undefined &&
-        !(yield* Cache.has(oversizedReviewScans, cwd))
-          ? yield* scanReviewWorktree(cwd)
-          : undefined;
-      const dotGit = path.join(cwd, ".git");
-      // A linked worktree or separate Git directory has a .git file. Ask Git for its index.
-      const plain =
-        scanned?.length &&
-        (yield* fileSystem.lstat(dotGit).pipe(Effect.orElseSucceed(() => null)))?.type ===
-          "Directory";
-      const result = yield* prepareUntrackedReviewIndexOrReason(
-        cwd,
-        pathArgs,
-        onlyPath,
-        true,
-        plain ? path.join(dotGit, "index") : undefined,
-        undefined,
-        listed === undefined
-          ? scanned && { paths: scanned, isolated: false }
-          : { paths: listed, isolated: true },
-      );
-      return "unavailable" in result ? null : result;
-    },
-  );
+      pathArgs,
+      onlyPath,
+      true,
+      undefined,
+      undefined,
+      listed,
+    ).pipe(Effect.map((result) => ("unavailable" in result ? null : result)));
 
   const resolveReviewMergeBase = Effect.fn("resolveReviewMergeBase")(function* (
     cwd: string,
