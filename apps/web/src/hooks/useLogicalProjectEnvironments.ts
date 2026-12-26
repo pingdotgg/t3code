@@ -45,7 +45,11 @@ export function useLogicalProjectEnvironments(
         environment.connection.phase,
         environment.serverConfig,
       );
-      if (scratchRoot === null && environment.environmentId !== activeProject.environmentId)
+      if (
+        scratchRoot === null &&
+        environment.connection.phase === "connected" &&
+        environment.environmentId !== activeProject.environmentId
+      )
         continue;
       const scratchProject =
         environment.environmentId === activeProject.environmentId

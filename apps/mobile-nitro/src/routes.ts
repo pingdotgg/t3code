@@ -50,6 +50,7 @@ export type AddProjectRoutes = {
       readonly environmentId: EnvironmentId;
       readonly threadId: ThreadId;
       readonly turnItemId?: TurnItemId;
+      readonly waitForPrompt?: true;
     };
     /** Prompt from a prompt-prefill link, carried into the new chat once the clone starts. */
     readonly prompt?: string;
@@ -253,7 +254,12 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-  ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadHandoff: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    /** Opened from the thread's own title: the moved thread waits for the next message. */
+    readonly waitForPrompt?: true;
+  };
   ThreadWorkspace: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;

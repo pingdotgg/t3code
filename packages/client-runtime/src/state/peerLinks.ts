@@ -305,10 +305,32 @@ export const threadCanChangeProject = (
   thread.lineage.relationshipToParent !== "subagent" &&
   threadCanStartHandoff(thread.handoff);
 
+/**
+ * Whether an open thread offers to run on another machine, even while work still holds the move.
+ * An older host would have the agent carry on there by itself instead of waiting for a message.
+ */
+export const threadOffersMachineSwitch = (
+  thread: Pick<EnvironmentThreadShell, "lineage" | "handoff" | "archivedAt" | "source">,
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean =>
+  config?.environment.capabilities.threadHandoffWaitForPrompt === true &&
+  thread.archivedAt === null &&
+  thread.lineage.relationshipToParent !== "subagent" &&
+  (thread.source.linkOrigin === undefined || !linkOriginIsFenced(thread.source.linkOrigin)) &&
+  threadCanStartHandoff(thread.handoff);
+
 /** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
 export const hostReportsMoveBlockers = (
   config: Pick<ServerConfig, "environment"> | null | undefined,
 ): boolean => config?.environment.capabilities.threadHandoffBlocked === true;
+
+/** Whether a turn, a held message or a subagent has to end before the thread can move. */
+export const threadMoveWaitsForWork = (
+  thread: Pick<EnvironmentThreadShell, "runtime" | "source" | "pendingBackgroundTasks">,
+): boolean =>
+  threadRuntimeIsActive(thread.runtime) ||
+  thread.source.handoffBlocked === true ||
+  thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
 
 /** Whether ThreadHandoff.start would accept a move the user starts now; mirror its refusals. */
 export const threadCanMoveNow = (
@@ -320,9 +342,7 @@ export const threadCanMoveNow = (
   thread.archivedAt === null &&
   (thread.source.linkOrigin === undefined || !linkOriginIsFenced(thread.source.linkOrigin)) &&
   threadCanStartHandoff(thread.handoff) &&
-  !threadRuntimeIsActive(thread.runtime) &&
-  thread.source.handoffBlocked !== true &&
-  !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
+  !threadMoveWaitsForWork(thread);
 
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,

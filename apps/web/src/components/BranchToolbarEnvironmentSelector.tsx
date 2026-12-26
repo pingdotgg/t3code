@@ -1,4 +1,4 @@
-import { ComposerSelectControl } from "./chat/ComposerControl";
+import { ComposerControl, ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
@@ -39,6 +39,8 @@ interface BranchToolbarEnvironmentSelectorProps {
   availableEnvironments: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
   onAddToMachine?: (() => void) | undefined;
+  /** Set for a started thread that may continue on another machine: the locked label opens it. */
+  onMoveThread?: (() => void) | undefined;
 }
 
 // Action values cannot collide with server-minted environment IDs.
@@ -54,6 +56,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   availableEnvironments,
   onEnvironmentChange,
   onAddToMachine,
+  onMoveThread,
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
   const statusId = useId();
@@ -84,25 +87,50 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
 
   // Match the xs control's height and padding: the composer strip has no min-height,
   // and its glass seam assumes that height even when this label is the only control.
-  if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
-    const lockedRow = (
-      <span
-        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
-        data-composer-context-control
+  if (
+    onMoveThread ||
+    envLocked ||
+    (onEnvironmentChange === undefined && onAddToMachine === undefined)
+  ) {
+    const label = activeEnvironment?.label ?? gt`Run on`;
+    const move = gt`Run on another machine`;
+    return (
+      <SharedTooltipTrigger
+        render={
+          onMoveThread ? (
+            <ComposerControl
+              size="xs"
+              className="min-w-0 max-w-full"
+              aria-label={`${label} · ${move}`}
+              onClick={onMoveThread}
+              data-composer-shortcut="composer.host"
+              data-composer-context-control
+            />
+          ) : (
+            <span
+              className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
+              data-composer-context-control
+            />
+          )
+        }
+        label={
+          <>
+            {onMoveThread ? `${label} · ${move}` : label}
+            <EnvironmentConnectionStatus environmentId={environmentId} />
+          </>
+        }
       >
         <EnvironmentMachineIcon
           kind={activeEnvironment?.machine ?? "server"}
           className="size-3 shrink-0"
         />
+        <EnvironmentConnectionStatus environmentId={environmentId} dotOnly />
         <ComposerContextLabel>
           <span dir={activeEnvironment ? textDirection(activeEnvironment.label) : undefined}>
-            {activeEnvironment?.label ?? gt`Run on`}
+            {label}
           </span>
         </ComposerContextLabel>
-      </span>
-    );
-    return (
-      <SharedTooltipTrigger render={lockedRow} label={activeEnvironment?.label ?? gt`Run on`} />
+      </SharedTooltipTrigger>
     );
   }
 

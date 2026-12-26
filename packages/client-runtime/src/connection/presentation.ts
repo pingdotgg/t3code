@@ -1,3 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadHandoffOption } from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
@@ -29,6 +31,7 @@ export interface EnvironmentConnectionPresentation {
    * says where to approve it and shows the code, and is not a failure.
    */
   readonly awaitingApproval?: true;
+  readonly pendingRoute?: true;
   readonly signInMissing?: true;
 }
 
@@ -49,8 +52,14 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "signInMissing"> {
+): Pick<
+  EnvironmentConnectionPresentation,
+  "error" | "i18nError" | "traceId" | "signInMissing" | "pendingRoute"
+> {
   return {
+    ...(failure?.reason === "session-pending" || failure?.failureCause === "tunnel_pending"
+      ? { pendingRoute: true }
+      : {}),
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
@@ -166,7 +175,7 @@ export function connectionSummary(
   resolve: M = mSource,
 ): ConnectionSummary {
   if (connection == null || connection.phase === "available") {
-    return { signal: "disconnected", text: resolve(msg("Not connected")) };
+    return { signal: "disconnected", text: headline ?? resolve(msg("Not connected")) };
   }
   const { phase } = connection;
   return {
@@ -176,7 +185,7 @@ export function connectionSummary(
         : phase === "connecting" ||
             phase === "unsupported" ||
             (phase === "reconnecting" &&
-              (connection.error === null || connection.awaitingApproval === true))
+              (connection.error === null || connection.awaitingApproval || connection.pendingRoute))
           ? "attention"
           : "disconnected",
     text:
@@ -184,6 +193,33 @@ export function connectionSummary(
       (phase === "unsupported" ? connectionErrorText(connection, resolve) : null) ??
       connectionStatusText({ ...connection, error: null }, resolve),
   };
+}
+
+/** A manual switch needs an editable destination. The original move action can use the host's link alone. */
+export function handoffDestinations(
+  options: readonly ThreadHandoffOption[],
+  connected: readonly EnvironmentId[],
+  host: string | null | undefined,
+  waitForPrompt: boolean | undefined,
+  resolve: M = mSource,
+) {
+  return options.map((option) => {
+    const direct = connected.includes(option.environmentId);
+    const needsConnection = waitForPrompt && !direct;
+    const reason = needsConnection ? resolve(msg("Not connected")) : option.reason;
+    const projectSelectionRequired = !needsConnection && option.projectSelectionRequired === true;
+    const movable = reason === null || projectSelectionRequired === true;
+    const status: ConnectionSummary =
+      reason !== null
+        ? { signal: direct ? "attention" : "disconnected", text: reason }
+        : !direct && host
+          ? { signal: "attention", text: resolve(msg`Reachable from ${{ machine: host }}`) }
+          : {
+              signal: "connected",
+              text: resolve(msg({ context: "connection status" })`Connected`),
+            };
+    return { ...option, reason, projectSelectionRequired, movable, status };
+  });
 }
 
 /**

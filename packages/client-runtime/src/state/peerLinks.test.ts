@@ -26,8 +26,17 @@ import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  v2MessageRow,
+  v2Projection,
+  v2ThreadId,
+  v2ThreadShell,
+} from "./orchestrationV2TestFixtures.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+  threadOffersMachineSwitch,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -200,5 +209,31 @@ describe("linkThroughRoutes", () => {
         urls: ["https://open.example"],
       },
     ]);
+  });
+});
+
+describe("threadOffersMachineSwitch", () => {
+  const config = (threadHandoffWaitForPrompt?: true) =>
+    ({ environment: { capabilities: { threadHandoffWaitForPrompt } } }) as never;
+  const thread = {
+    lineage: v2ThreadShell.lineage,
+    handoff: null,
+    archivedAt: null,
+    source: v2ThreadShell,
+  };
+  const linked = (access: "approval-required" | "full-access") => ({
+    ...thread,
+    source: { ...v2ThreadShell, linkOrigin: { sessionId: "session", label: "Studio", access } },
+  });
+
+  it("needs a host that can hold the moved thread for the next message", () => {
+    expect(threadOffersMachineSwitch(thread, config(true))).toBe(true);
+    expect(threadOffersMachineSwitch(thread, config())).toBe(false);
+    expect(threadOffersMachineSwitch(thread, null)).toBe(false);
+  });
+
+  it("leaves out threads the host would refuse to move", () => {
+    expect(threadOffersMachineSwitch(linked("full-access"), config(true))).toBe(true);
+    expect(threadOffersMachineSwitch(linked("approval-required"), config(true))).toBe(false);
   });
 });

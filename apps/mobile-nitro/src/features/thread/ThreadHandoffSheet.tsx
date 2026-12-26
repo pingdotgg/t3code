@@ -1,5 +1,8 @@
+import { connectedEnvironmentIdsAtom } from "../../state/threadList.ts";
+import { handoffDestinations } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { threadMoveWaitsForWork } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -19,6 +22,7 @@ import type { DetailRoutes } from "../../routes.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -26,6 +30,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
+import {
+  ConnectionSummaryLine,
+  useConnectionSummary,
+} from "../settings/EnvironmentConnectionStatus.tsx";
 import { useHandoffProject } from "./useHandoffProject.tsx";
 
 /**
@@ -38,7 +46,7 @@ export function ThreadHandoffSheet() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const focused = useIsFocused();
   const params = useRoute().params as DetailRoutes["ThreadHandoff"];
-  const { environmentId, threadId } = params;
+  const { environmentId, threadId, waitForPrompt } = params;
   const targets = useAtomValue(
     threadHandoffEnvironment.options({ environmentId, input: { threadId } }),
   );
@@ -54,7 +62,12 @@ export function ThreadHandoffSheet() {
   const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
     entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
   );
-
+  const shell = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
+  const waitsForWork = shell !== null && threadMoveWaitsForWork(shell);
+  const connected = useAtomValue(connectedEnvironmentIdsAtom);
+  const blocked = outboxWaiting || waitsForWork || !connected.includes(environmentId);
+  const { presentation, summary } = useConnectionSummary(environmentId);
+  const hostLabel = presentation?.entry.target.label;
   const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
     impactHaptic();
     setStarting(target);
@@ -68,6 +81,7 @@ export function ThreadHandoffSheet() {
           threadId,
           environmentId: target,
           ...(projectId === undefined ? {} : { projectId }),
+          ...(waitForPrompt ? { waitForPrompt } : {}),
         },
       },
       { reportFailure: false },
@@ -82,15 +96,23 @@ export function ThreadHandoffSheet() {
     setError(failure instanceof Error ? failure.message : mNow(msg("Could not move the thread.")));
   };
 
-  const options = targetsData?.options ?? [];
+  const options = handoffDestinations(
+    targetsData?.options ?? [],
+    connected,
+    hostLabel,
+    waitForPrompt,
+    m,
+  );
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
     needsProject,
-    starting !== null || outboxWaiting,
+    starting !== null || blocked,
     chosen?.projectChoices,
+    undefined,
+    waitForPrompt,
   );
 
   return (
@@ -107,7 +129,21 @@ export function ThreadHandoffSheet() {
             "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
           ),
         )}
+        {waitForPrompt ? ` ${m(msg("It waits there for your next message."))}` : ""}
       </Text>
+      {hostLabel === undefined ? null : (
+        <View layout={{ gap: 4 }}>
+          <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+            {m(msg`Now on ${{ machine: hostLabel }}`)}
+          </Text>
+          <ConnectionSummaryLine {...summary} />
+        </View>
+      )}
+      {waitsForWork ? (
+        <Text fontSize={14} color={theme.secondary}>
+          {m(msg("This thread is still working. Stop it or let it finish, then move it."))}
+        </Text>
+      ) : null}
       {outboxWaiting ? (
         <Text fontSize={14} color={theme.danger}>
           {m(msg("A message is still waiting to send from this device. Send or discard it first."))}
@@ -124,10 +160,8 @@ export function ThreadHandoffSheet() {
       ) : (
         <GroupedSection>
           {options.map((option) => {
-            const disabled =
-              (option.reason !== null && !option.projectSelectionRequired) ||
-              starting !== null ||
-              outboxWaiting;
+            const { movable } = option;
+            const disabled = !movable || starting !== null || blocked;
             const selected = picked === option.environmentId;
             return (
               <Pressable
@@ -155,11 +189,7 @@ export function ThreadHandoffSheet() {
                       ? m(msg`Moving to ${{ machine: option.label }}…`)
                       : option.label}
                   </Text>
-                  {option.reason === null ? null : (
-                    <Text fontSize={12} color={theme.muted}>
-                      {option.reason}
-                    </Text>
-                  )}
+                  <ConnectionSummaryLine {...option.status} />
                 </View>
                 {selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
               </Pressable>
@@ -173,7 +203,7 @@ export function ThreadHandoffSheet() {
           label={project.clone ? m(msg("Add project and move")) : m(msg("Move"))}
           tone="primary"
           fullWidth
-          disabled={starting !== null || outboxWaiting}
+          disabled={starting !== null || blocked}
           onPress={() => {
             if (project.clone) project.clone();
             else void choose(picked, project.projectId);

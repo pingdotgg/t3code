@@ -1086,7 +1086,11 @@ it.live("a thread moved over a limited link stays fenced until its user there ad
       yield* seedThread(a, laptopRepo);
       yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
 
-      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        waitForPrompt: true,
+      });
       if (moved.state !== "departed") return yield* Effect.die("not departed");
       const origin = b.orchestrator
         .getThreadProjection(moved.threadId)
@@ -1094,9 +1098,9 @@ it.live("a thread moved over a limited link stays fenced until its user there ad
       // The box cannot tell that a person accepted the move, so the link's fence holds.
       const arrived = yield* origin;
       // The thread ran in full access on the laptop; here it gets the most its link allows.
-      expect((yield* b.orchestrator.getThreadProjection(moved.threadId)).thread.runtimeMode).toBe(
-        "auto",
-      );
+      const imported = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      expect(imported.thread.runtimeMode).toBe("auto");
+      expect(imported.runs).toHaveLength(0);
       expect(arrived?.access).toBe("auto");
       expect(arrived !== undefined && linkOriginIsFenced(arrived)).toBe(true);
 
@@ -1181,11 +1185,11 @@ it.live("a move refused because the branch diverged releases the source thread",
       yield* git(boxRepo, ["checkout", "--quiet", "main"]);
 
       const failed = yield* a.handoff
-        .start({ threadId, environmentId: box.environmentId })
+        .start({ threadId, environmentId: box.environmentId, waitForPrompt: true })
         .pipe(Effect.flip);
       expect(failed.message).toContain("commits the handed-off work lacks");
       const here = yield* a.orchestrator.getThreadProjection(threadId);
-      expect(here.thread.handoff).toMatchObject({ state: "failed" });
+      expect(here.thread.handoff).toMatchObject({ state: "failed", waitForPrompt: true });
       // Released: the thread takes turns here again.
       yield* a.orchestrator.dispatch({
         type: "message.dispatch",

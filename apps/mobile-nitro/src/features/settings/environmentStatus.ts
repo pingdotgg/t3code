@@ -4,6 +4,7 @@ import {
   type ConnectionDiagnosis,
   connectionRoutes,
   connectionStatusText,
+  type ConnectionSummary,
   type EnvironmentConnectionPresentation,
   type EnvironmentPresentation,
   hasRelayRoute,
@@ -33,6 +34,17 @@ export function phaseColor(theme: Theme, phase: Phase): string {
     case "available":
     case "unsupported":
       return theme.iconMuted;
+  }
+}
+
+export function signalColor(theme: Theme, signal: ConnectionSummary["signal"]): string {
+  switch (signal) {
+    case "connected":
+      return theme.online;
+    case "attention":
+      return theme.warningForeground;
+    case "disconnected":
+      return theme.danger;
   }
 }
 

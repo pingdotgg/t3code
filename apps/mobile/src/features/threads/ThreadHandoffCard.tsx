@@ -218,6 +218,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
                 navigation.navigate("ThreadHandoff", {
                   environmentId: thread.environmentId,
                   threadId: thread.id,
+                  ...(handoff.waitForPrompt ? { waitForPrompt: true } : {}),
                 })
               }
             />

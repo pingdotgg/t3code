@@ -1,4 +1,4 @@
-import { connectionSummary } from "@t3tools/client-runtime/connection";
+import { type ConnectionSummary, connectionSummary } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useMessages } from "gt-react";
 
@@ -33,11 +33,20 @@ function Status({
   const m = useMessages();
   const { diagnosis } = useConnectionDiagnosis(environment);
   const summary = connectionSummary(environment.connection, diagnosis?.headline, m);
+  return <ConnectionSummaryLine {...summary} id={id} dotOnly={dotOnly} />;
+}
+
+export function ConnectionSummaryLine({
+  signal,
+  text,
+  id,
+  dotOnly,
+}: ConnectionSummary & { id?: string | undefined; dotOnly?: boolean }) {
   const dot = (
     <span
       aria-hidden
-      data-connection-signal={summary.signal}
-      className={cn("size-1.5 shrink-0 rounded-full", DOT_CLASS[summary.signal])}
+      data-connection-signal={signal}
+      className={cn("size-1.5 shrink-0 rounded-full", DOT_CLASS[signal])}
     />
   );
   if (dotOnly) return dot;
@@ -47,7 +56,7 @@ function Status({
       className="flex max-w-64 items-baseline gap-1.5 text-wrap text-muted-foreground text-xs"
     >
       <span className="flex h-lh items-center self-start">{dot}</span>
-      <span className="min-w-0">{summary.text}</span>
+      <span className="min-w-0">{text}</span>
     </span>
   );
 }

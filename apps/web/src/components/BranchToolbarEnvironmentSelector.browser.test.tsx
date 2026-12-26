@@ -42,10 +42,10 @@ vi.mock(import("~/state/use-atom-command"), () => ({
 }));
 
 // The row's live status reads the connection runtime this test replaces.
-vi.mock(import("./EnvironmentConnectionStatus"), async (original) => ({
-  ...(await original()),
-  EnvironmentConnectionStatus: () => null,
-}));
+vi.mock(
+  import("./EnvironmentConnectionStatus"),
+  () => ({ EnvironmentConnectionStatus: () => null }) as never,
+);
 
 import "~/index.css";
 import { render } from "../../test/render";

@@ -1,4 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import { handoffDestinations } from "@t3tools/client-runtime/connection";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { threadMoveWaitsForWork } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -18,21 +21,32 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { useThreadShell } from "../../state/entities";
+import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
+import {
+  ConnectionSummaryLine,
+  useConnectionSummary,
+} from "../connection/EnvironmentConnectionStatus";
 
 const TITLE = msg("Continue on another machine");
 
-type HandoffTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+type HandoffTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  /** Opened from the thread's own title: the moved thread waits for the next message. */
+  readonly waitForPrompt?: true;
+};
 
 /**
  * The linked machines a thread can move to. Picking one starts the move and closes the sheet;
  * the thread's own notice shows how it goes.
  */
 export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) {
-  const { environmentId, threadId } = route.params;
+  const { environmentId, threadId, waitForPrompt } = route.params;
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
@@ -46,6 +60,12 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
   const [error, setError] = useState<string | null>(null);
   // A message in the outbox exists only on this device, and a moved thread refuses it.
   const outboxWaiting = useQueuedThreadKeys().has(scopedThreadKey(environmentId, threadId));
+  const shell = useThreadShell({ environmentId, threadId });
+  const waitsForWork = shell !== null && threadMoveWaitsForWork(shell);
+  const connected = useAtomValue(connectedEnvironmentIdsAtom);
+  const blocked = outboxWaiting || waitsForWork || !connected.includes(environmentId);
+  const { presentation, summary } = useConnectionSummary(environmentId);
+  const hostLabel = presentation?.entry.target.label;
   const close = () => navigation.goBack();
 
   const choose = async (target: EnvironmentId, projectId?: ProjectId) => {
@@ -54,7 +74,12 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     setError(null);
     const result = await start({
       environmentId,
-      input: { threadId, environmentId: target, ...(projectId === undefined ? {} : { projectId }) },
+      input: {
+        threadId,
+        environmentId: target,
+        ...(projectId === undefined ? {} : { projectId }),
+        ...(waitForPrompt ? { waitForPrompt } : {}),
+      },
     });
     setStarting(null);
     if (result._tag === "Success") {
@@ -67,15 +92,23 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     setError(failure instanceof Error ? failure.message : gt`Could not move the thread.`);
   };
 
-  const options = targets.data?.options ?? [];
+  const options = handoffDestinations(
+    targets.data?.options ?? [],
+    connected,
+    hostLabel,
+    waitForPrompt,
+    m,
+  );
   const chosen = options.find((option) => option.environmentId === picked);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     { environmentId, threadId },
     picked,
     needsProject,
-    starting !== null || outboxWaiting,
+    starting !== null || blocked,
     chosen?.projectChoices,
+    undefined,
+    waitForPrompt,
   );
   const content = (
     <ScrollView
@@ -89,7 +122,21 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
           The thread moves with its conversation and its code, including commits you have not pushed
           and uncommitted changes. This copy becomes read-only.
         </T>
+        {waitForPrompt ? <> {gt`It waits there for your next message.`}</> : null}
       </Text>
+      {hostLabel === undefined ? null : (
+        <View className="gap-1 pt-2">
+          <Text className="text-base font-t3-medium text-foreground">
+            {gt`Now on ${{ machine: hostLabel }}`}
+          </Text>
+          <ConnectionSummaryLine {...summary} />
+        </View>
+      )}
+      {waitsForWork ? (
+        <Text accessibilityRole="alert" className="pt-2 text-sm text-foreground-secondary">
+          <T>This thread is still working. Stop it or let it finish, then move it.</T>
+        </Text>
+      ) : null}
       {outboxWaiting ? (
         <Text accessibilityRole="alert" className="pt-2 text-sm text-danger-foreground">
           <T>A message is still waiting to send from this device. Send or discard it first.</T>
@@ -105,10 +152,8 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         </Text>
       ) : (
         options.map((option) => {
-          const disabled =
-            (option.reason !== null && !option.projectSelectionRequired) ||
-            starting !== null ||
-            outboxWaiting;
+          const { movable } = option;
+          const disabled = !movable || starting !== null || blocked;
           return (
             <Pressable
               key={option.environmentId}
@@ -126,9 +171,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
                   ? gt`Moving to ${{ machine: option.label }}…`
                   : option.label}
               </Text>
-              {option.reason === null ? null : (
-                <Text className="text-xs text-foreground-muted">{option.reason}</Text>
-              )}
+              <ConnectionSummaryLine {...option.status} />
             </Pressable>
           );
         })
@@ -138,7 +181,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         <Button
           label={project.clone ? gt`Add project and move` : gt`Move`}
           tone="primary"
-          disabled={starting !== null || outboxWaiting}
+          disabled={starting !== null || blocked}
           onPress={() => {
             if (project.clone) project.clone();
             else void choose(picked, project.projectId);

@@ -231,7 +231,7 @@ export function useThreadHandoffBannerItem(
                   size="xs"
                   variant="ghost"
                   onClick={() =>
-                    openThreadHandoffDialog(scopeThreadRef(shell.environmentId, shell.id))
+                    openThreadHandoffDialog(scopeThreadRef(shell.environmentId, shell.id), handoff)
                   }
                 >
                   {gt`Try again`}

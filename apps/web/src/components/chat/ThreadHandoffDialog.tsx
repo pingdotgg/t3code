@@ -1,5 +1,9 @@
+import { handoffDestinations } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
-import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  defaultHandoffTarget,
+  threadMoveWaitsForWork,
+} from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -7,15 +11,21 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { useEnvironmentMachines } from "~/state/environments";
+import { useThreadShell } from "~/state/entities";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentLabel,
+  useEnvironmentMachines,
+} from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DialogWindow } from "../DialogWindow";
+import { ConnectionSummaryLine, EnvironmentConnectionStatus } from "../EnvironmentConnectionStatus";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
 import {
@@ -38,21 +48,30 @@ export function ThreadHandoffDialogHost() {
   const close = () => threadHandoffDialog.close(request);
   return (
     <DialogWindow key={request.id} onWindowClosed={close}>
-      <ThreadHandoffDialog threadRef={request.threadRef} onClose={close} />
+      <ThreadHandoffDialog
+        threadRef={request.threadRef}
+        waitForPrompt={request.options?.waitForPrompt}
+        onClose={close}
+      />
     </DialogWindow>
   );
 }
 
 function ThreadHandoffDialog({
   threadRef,
+  waitForPrompt,
   onClose,
 }: {
   readonly threadRef: ScopedThreadRef;
+  readonly waitForPrompt: true | undefined;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const view = useOwnerWindow();
   const machines = useEnvironmentMachines();
+  const hostLabel = useEnvironmentLabel(threadRef.environmentId);
+  const shell = useThreadShell(threadRef);
+  const waitsForWork = shell !== null && threadMoveWaitsForWork(shell);
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
       environmentId: threadRef.environmentId,
@@ -61,8 +80,18 @@ function ThreadHandoffDialog({
   );
   const start = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
-  const options = targets.data?.options ?? [];
-  const chosen = defaultHandoffTarget(options, picked);
+  const connected = useConnectedEnvironmentIds();
+  const options = handoffDestinations(
+    targets.data?.options ?? [],
+    connected,
+    hostLabel,
+    waitForPrompt,
+    useMessages(),
+  );
+  const chosen =
+    picked === null
+      ? defaultHandoffTarget(options, null)
+      : options.find((option) => option.environmentId === picked && option.movable);
   const needsProject = chosen?.projectSelectionRequired === true;
   const project = useHandoffProject(
     threadRef,
@@ -82,6 +111,7 @@ function ThreadHandoffDialog({
         threadId: threadRef.threadId,
         environmentId: chosen.environmentId,
         ...(projectId === undefined ? {} : { projectId }),
+        ...(waitForPrompt ? { waitForPrompt } : {}),
       },
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -113,9 +143,22 @@ function ThreadHandoffDialog({
               The thread moves with its conversation and its code, including commits you have not
               pushed and uncommitted changes. This copy becomes read-only.
             </T>
+            {waitForPrompt ? <> {gt`It waits there for your next message.`}</> : null}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {hostLabel === null ? null : (
+            <div className="mb-3 flex flex-col gap-0.5 text-sm">
+              <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                <EnvironmentMachineIcon
+                  kind={machines.get(threadRef.environmentId) ?? "server"}
+                  className="size-3.5 shrink-0"
+                />
+                <span className="truncate">{gt`Now on ${{ machine: hostLabel }}`}</span>
+              </span>
+              <EnvironmentConnectionStatus environmentId={threadRef.environmentId} />
+            </div>
+          )}
           {targets.data === null && targets.error === null ? (
             <p className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner size="sm" />
@@ -145,35 +188,37 @@ function ThreadHandoffDialog({
               value={chosen?.environmentId ?? ""}
               onValueChange={(value) => setPicked(value as EnvironmentId)}
             >
-              {options.map((option) => (
-                <label
-                  key={option.environmentId}
-                  className="flex items-start gap-2.5 text-sm has-data-disabled:text-muted-foreground"
-                >
-                  <Radio
-                    className="mt-0.5"
-                    value={option.environmentId}
-                    disabled={option.reason !== null && !option.projectSelectionRequired}
-                  />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                      <EnvironmentMachineIcon
-                        kind={machines.get(option.environmentId) ?? "server"}
-                        className="size-3.5 shrink-0"
-                      />
-                      <span className="truncate">
-                        <Var>{option.label}</Var>
+              {options.map((option) => {
+                const { movable } = option;
+                return (
+                  <label
+                    key={option.environmentId}
+                    className="flex items-start gap-2.5 text-sm has-data-disabled:text-muted-foreground"
+                  >
+                    <Radio className="mt-0.5" value={option.environmentId} disabled={!movable} />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                        <EnvironmentMachineIcon
+                          kind={machines.get(option.environmentId) ?? "server"}
+                          className="size-3.5 shrink-0"
+                        />
+                        <span className="truncate">
+                          <Var>{option.label}</Var>
+                        </span>
                       </span>
+                      <ConnectionSummaryLine {...option.status} />
                     </span>
-                    {option.reason === null ? null : (
-                      <span className="text-muted-foreground text-xs">{option.reason}</span>
-                    )}
-                  </span>
-                </label>
-              ))}
+                  </label>
+                );
+              })}
             </RadioGroup>
           )}
           {project.picker}
+          {waitsForWork ? (
+            <p role="status" className="mt-3 text-muted-foreground text-sm">
+              <T>This thread is still working. Stop it or let it finish, then move it.</T>
+            </p>
+          ) : null}
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>
@@ -186,7 +231,10 @@ function ThreadHandoffDialog({
               else move(project.projectId);
             }}
             disabled={
-              chosen === undefined || (needsProject && !project.projectId && !project.clone)
+              !connected.includes(threadRef.environmentId) ||
+              waitsForWork ||
+              chosen === undefined ||
+              (needsProject && !project.projectId && !project.clone)
             }
           >
             {project.clone

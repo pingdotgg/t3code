@@ -9,7 +9,6 @@ import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
@@ -26,11 +25,9 @@ import {
   setEnvironmentPinned,
 } from "../settings/EnvironmentRows.tsx";
 import {
-  connectionDiagnosis,
-  connectionState,
-  environmentStatusText,
-  phaseColor,
-} from "../settings/environmentStatus.ts";
+  ConnectionSummaryLine,
+  useConnectionSummary,
+} from "../settings/EnvironmentConnectionStatus.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 
 function EnvironmentRow(props: {
@@ -43,19 +40,9 @@ function EnvironmentRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
-  const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
-  const state = connectionState(useAtomValue(environmentCatalog.stateAtom(props.environmentId)));
-  const diagnosis = connectionDiagnosis(presentation, state, m);
+  const { presentation, diagnosis, state, summary } = useConnectionSummary(props.environmentId);
   const connection = presentation?.connection;
-  const status =
-    diagnosis?.headline ??
-    (connection === undefined
-      ? m(msg("Offline"))
-      : // An unsupported client's error is its explanation; other errors show in the details.
-        environmentStatusText(
-          connection.phase === "unsupported" ? connection : { ...connection, error: null },
-          m,
-        ));
+  const status = summary.text;
   return (
     <View>
       <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -90,18 +77,7 @@ function EnvironmentRow(props: {
             >
               {props.title}
             </Text>
-            <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <View
-                layout={{ width: 6, height: 6 }}
-                style={{
-                  background: phaseColor(theme, connection?.phase ?? "offline"),
-                  cornerRadius: 3,
-                }}
-              />
-              <Text fontSize={12} color={theme.muted} numberOfLines={2} layout={{ flexShrink: 1 }}>
-                {status}
-              </Text>
-            </View>
+            <ConnectionSummaryLine {...summary} />
           </View>
           {props.selected ? <Icon name="checkmark" size={16} color={theme.foreground} /> : null}
         </Pressable>
