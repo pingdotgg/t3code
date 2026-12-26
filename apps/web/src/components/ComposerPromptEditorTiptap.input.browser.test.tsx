@@ -1356,3 +1356,22 @@ it.each([
     expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
   },
 );
+
+it("focuses the composer while a voice typing edit is still unread", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  await using screen = await render(
+    <Composer value="hello send" richTextEnabled skills={[]} editorRef={editorRef} />,
+  );
+  const editor = editorIn(screen.container);
+  await act(async () => editorRef.current!.focusAtEnd());
+  const text = editor.view.dom.querySelector("p")!.firstChild!;
+
+  await act(async () => {
+    window.getSelection()!.setBaseAndExtent(text, 5, text, 10);
+    // Voice typing takes a spoken command back out; ProseMirror reads the DOM only after this task.
+    document.execCommand("delete");
+    editorRef.current!.focusAtEnd();
+  });
+
+  await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("hello"));
+});
