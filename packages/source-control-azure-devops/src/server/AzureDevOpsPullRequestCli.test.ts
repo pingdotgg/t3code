@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
+import * as AzureDevOpsMediaFetch from "./azureDevOpsMediaFetch.ts";
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import * as AzureDevOpsPullRequestProvider from "./AzureDevOpsPullRequestProvider.ts";
 
@@ -649,6 +650,37 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
             ]
           : [{ completionOptions }, "auto-complete"],
       );
+    }),
+  );
+});
+
+it.layer(
+  Layer.mergeAll(
+    Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({ execute: mockedExecute }),
+    NodeServices.layer,
+  ),
+)("Azure DevOps attachments", (it) => {
+  it.effect("fetches with az and removes the scratch directory", () =>
+    Effect.gen(function* () {
+      const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47);
+      mockedExecute.mockImplementationOnce(({ cwd, args }) =>
+        Effect.sync(() => {
+          NodeFS.writeFileSync(`${cwd}/${args[args.indexOf("--out-file") + 1]}`, png);
+          return output("");
+        }),
+      );
+      const fetch = yield* AzureDevOpsMediaFetch.make;
+      const response = yield* fetch({
+        url: "https://dev.azure.com/acme/My%20Project/_apis/git/repositories/web/pullRequests/7/attachments/shot%23.png",
+        headers: {},
+      });
+      expect(new Uint8Array(yield* response!.arrayBuffer)).toEqual(png);
+      const [input] = mockedExecute.mock.calls[0]!;
+      const file = input.args[input.args.indexOf("--out-file") + 1]!;
+      expect(file).toMatch(/^t3-azure-media-[^\\/]+\/media$/u);
+      expect(input.args).toContain("fileName=shot%23.png");
+      expect(input.timeoutMs).toBeUndefined();
+      expect(NodeFS.existsSync(`${input.cwd}/${file.split("/")[0]}`)).toBe(false);
     }),
   );
 });

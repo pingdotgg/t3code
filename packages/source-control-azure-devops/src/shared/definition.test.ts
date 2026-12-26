@@ -232,3 +232,23 @@ describe("Azure DevOps issue scope", () => {
     ).toBeNull();
   });
 });
+
+it("canonicalizes Azure DevOps PR attachments and rejects other routes", () => {
+  const route = "_apis/git/repositories/web/pullRequests/42/attachments";
+  const media = (url: string) => definition.mediaUrl?.(new URL(url));
+  const file = `${route}/image%20(1)%23%3F.png`;
+  expect(media(`https://dev.azure.com/ACME/platform/${file}?download=false`)).toEqual({
+    fetchUrl: `https://dev.azure.com/acme/platform/${file}`,
+    fileName: "image (1)#?.png",
+  });
+  expect(media(`https://acme.visualstudio.com/DefaultCollection/platform/${file}`)?.fetchUrl).toBe(
+    `https://acme.visualstudio.com/platform/${file}`,
+  );
+  for (const name of ["", "a/b.png", "a%2Fb.png", "a%5Cb.png", "%2E%2E", "shot%00.png"]) {
+    expect(media(`https://dev.azure.com/acme/platform/${route}/${name}`)).toBeNull();
+  }
+  expect(media(`https://example.com/acme/platform/${file}`)).toBeNull();
+  expect(media(`http://dev.azure.com/acme/platform/${file}`)).toBeNull();
+  expect(media(`https://dev.azure.com:8443/acme/platform/${file}`)).toBeNull();
+  expect(media(`https://dev.azure.com/acme/platform/${file.replace("/42/", "/0/")}`)).toBeNull();
+});
