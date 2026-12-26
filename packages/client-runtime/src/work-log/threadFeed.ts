@@ -34,6 +34,7 @@ import {
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
+  stripBoldMarkers,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -356,6 +357,10 @@ function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
 }
 
+function compactThoughtText(detail = ""): string {
+  return compactWorkEntryText(stripBoldMarkers(detail));
+}
+
 export function formatLiveThoughtPreview(markdown: string): string {
   return compactWorkEntryText(liveThoughtLine(markdown));
 }
@@ -374,10 +379,12 @@ export function workEntryRowLabel(
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
   }
-  if (expanded && entry.itemType === "reasoning")
+  if (entry.itemType === "reasoning") {
+    if (!expanded) return compactThoughtText(entry.detail) || entry.label;
     return entry.toolLifecycleStatus === "inProgress"
       ? resolve(msg("Thinking"))
       : resolve(msg("Thought"));
+  }
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
   const description = workEntryCommandDescription(entry, resolve);
@@ -1238,7 +1245,7 @@ function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, re
   if (activity.workEntry.itemType === "reasoning")
     return expanded
       ? resolve(msg("Thought"))
-      : compactWorkEntryText(activity.workEntry.detail ?? "") || resolve(msg("Thought"));
+      : compactThoughtText(activity.workEntry.detail) || resolve(msg("Thought"));
   const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
   if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
