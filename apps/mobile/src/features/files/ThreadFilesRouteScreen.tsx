@@ -1,4 +1,7 @@
-import { FULL_FILE_TEXT_MAX_BYTES } from "@t3tools/client-runtime/file-preview";
+import {
+  FULL_FILE_TEXT_MAX_BYTES,
+  textFileShareMimeType,
+} from "@t3tools/client-runtime/file-preview";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -907,8 +910,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           resource: assetPreview.resource,
         }
       : undefined;
-  const textFileDelimiter =
-    relativePath === null ? null : filePreviewDelimiter({ name: relativePath });
   // A file shown as text shares its download, so the share sheet gets the whole file whatever
   // its size, including past the full-text cap and what the clipboard can hold.
   const textShareSource: MediaActionsSource | undefined =
@@ -919,13 +920,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     fileContents !== null
       ? {
           name: basename(relativePath),
-          mimeType: isMarkdownPreviewFile(relativePath)
-            ? "text/markdown"
-            : textFileDelimiter === ","
-              ? "text/csv"
-              : textFileDelimiter === "\t"
-                ? "text/tab-separated-values"
-                : "text/plain",
+          mimeType: textFileShareMimeType(relativePath),
           environmentId,
           ...(threadId === null ? {} : { threadId }),
           resource: downloadResource,

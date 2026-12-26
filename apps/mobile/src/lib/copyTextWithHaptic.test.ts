@@ -1,3 +1,4 @@
+import { ANDROID_CLIPBOARD_MAX_CHARS } from "@t3tools/client-runtime/file-preview";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
@@ -26,7 +27,7 @@ vi.mock("expo-haptics", () => ({
 }));
 
 import { subscribeClipboardWriteStart } from "./clipboardWriteObserver";
-import { ANDROID_CLIPBOARD_MAX_CHARS, tryCopyTextWithHaptic } from "./copyTextWithHaptic";
+import { tryCopyTextWithHaptic } from "./copyTextWithHaptic";
 
 describe("copyTextWithHaptic", () => {
   beforeEach(() => {

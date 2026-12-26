@@ -178,6 +178,13 @@ export declare class T3UIKit extends HybridObject {
   shareFile(base64: string, fileName: string): Promise<boolean>;
 
   /**
+   * Downloads `url` natively and opens the system share sheet for it as a file named `fileName`,
+   * so a file of any size is shared without passing through JS. Android offers it as `mimeType`.
+   * Rejects when the download fails or no sheet can open; dismissing the sheet resolves.
+   */
+  shareFileFromURL(url: string, fileName: string, mimeType: string): Promise<void>;
+
+  /**
    * Saves an image or video URL (remote HTTP(S) or local file) to Photos on iOS, or to
    * Pictures/T3 Code or Movies/T3 Code on Android 10+. Shows `toastMessage` on Android when non-empty.
    */

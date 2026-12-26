@@ -1,5 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useGT } from "gt-react-native";
+import { selectableSourceHtml, selectableSourceScript } from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -39,11 +40,7 @@ import {
 } from "./nativeSourceFileAdapter";
 import { SourceText } from "@t3tools/mobile-source-text";
 
-import {
-  boundedSelectableSourceTokens,
-  prepareSourceFileDocument,
-  selectableSourceHtml,
-} from "./source-file-document";
+import { boundedSelectableSourceTokens, prepareSourceFileDocument } from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
 
 const NATIVE_SELECTION_MAX_CHARS = 1024 * 1024;
@@ -402,13 +399,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
         }),
       }}
       originWhitelist={["*"]}
-      // Android pastes copied HTML as styled text with collapsed whitespace, so copy plain text.
-      // Wrapped text reflows once the WebView reaches its final width, so scroll again then.
-      injectedJavaScript={`addEventListener("copy",(event)=>{event.clipboardData.setData("text/plain",getSelection().toString());event.preventDefault();});${
-        targetIndex === null
-          ? ""
-          : `const line=document.getElementById("L${targetIndex + 1}");const reveal=()=>line?.scrollIntoView({block:"center"});reveal();addEventListener("resize",reveal,{once:true});`
-      }true;`}
+      injectedJavaScript={selectableSourceScript(targetIndex)}
       domStorageEnabled={false}
       cacheEnabled={false}
       setSupportMultipleWindows={false}

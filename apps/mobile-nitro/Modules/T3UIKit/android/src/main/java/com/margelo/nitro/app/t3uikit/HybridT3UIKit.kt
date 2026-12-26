@@ -78,6 +78,7 @@ import com.margelo.nitro.renderer.ListScrollActivity
 import com.margelo.nitro.renderer.TextInputColors
 import com.margelo.nitro.renderer.TextInputTheme
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
@@ -86,6 +87,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -633,35 +635,75 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun shareFile(base64: String, fileName: String): Promise<Boolean> =
     Promise.async {
-      val bytes = withContext(Dispatchers.IO) { Base64.decode(base64, Base64.DEFAULT) }
-      val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "shared-file" }
-      val dir = File(AndroidHost.context.cacheDir, "t3code/shared").apply { mkdirs() }
-      val file = File(dir, safeName)
-      withContext(Dispatchers.IO) { file.writeBytes(bytes) }
-      suspendCancellableCoroutine { cont ->
-        mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(false)
-            return@post
+      val file = withContext(Dispatchers.IO) {
+        sharedCacheFile(fileName).apply { writeBytes(Base64.decode(base64, Base64.DEFAULT)) }
+      }
+      val extension = file.extension.lowercase(Locale.ROOT)
+      shareCachedFile(file, MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "*/*")
+    }
+
+  override fun shareFileFromURL(url: String, fileName: String, mimeType: String): Promise<Unit> =
+    Promise.async {
+      val file = withContext(Dispatchers.IO) {
+        sharedCacheFile(fileName).also { file ->
+          runCatching {
+            download(url, "file") { from -> file.outputStream().use { from.copyTo(it) } }
+          }.onFailure {
+            file.parentFile?.deleteRecursively()
+            throw it
           }
-          val ok = runCatching {
-            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-            val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-            val intent = Intent(Intent.ACTION_SEND).apply {
-              type = mime
-              putExtra(Intent.EXTRA_STREAM, uri)
-              putExtra(Intent.EXTRA_SUBJECT, safeName)
-              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            activity.startActivity(Intent.createChooser(intent, safeName))
-            true
-          }.getOrDefault(false)
-          if (cont.isActive) cont.resume(ok)
         }
       }
+      if (!shareCachedFile(file, mimeType)) error("Could not open the share sheet.")
     }
+
+  /**
+   * Where to write a file to share. Each gets a directory of its own, so a later file of the same
+   * name cannot replace one that an earlier share target still reads.
+   */
+  private fun sharedCacheFile(fileName: String): File {
+    val shared = File(AndroidHost.context.cacheDir, "t3code/shared")
+    // A target can still be reading after the chooser closes, so a later share removes the file.
+    val expired = System.currentTimeMillis() - SHARED_FILE_RETENTION_MS
+    shared.listFiles()?.forEach { if (it.lastModified() < expired) it.deleteRecursively() }
+    val directory = File(shared, UUID.randomUUID().toString()).apply { mkdirs() }
+    val safeName = fileName.replace(Regex("[^\\p{L}\\p{M}\\p{N}._ -]"), "_")
+    return File(directory, if (safeName.all { it == '.' || it == ' ' }) "shared-file" else safeName)
+  }
+
+  /** Resolves whether the share sheet opened. */
+  private suspend fun shareCachedFile(file: File, mimeType: String): Boolean =
+    suspendCancellableCoroutine { cont ->
+      mainHandler.post {
+        val opened = runCatching {
+          val activity = AndroidHost.activity
+          val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+          val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          activity.startActivity(Intent.createChooser(intent, file.name))
+        }.isSuccess
+        if (cont.isActive) cont.resume(opened)
+      }
+    }
+
+  private fun <T> download(url: String, kind: String, read: (InputStream) -> T): T {
+    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+      connectTimeout = 15_000
+      readTimeout = 60_000
+      instanceFollowRedirects = true
+    }
+    try {
+      val status = connection.responseCode
+      if (status !in 200..299) error("Could not download the $kind ($status).")
+      return connection.inputStream.use(read)
+    } finally {
+      connection.disconnect()
+    }
+  }
 
   override fun saveToMediaLibrary(
     url: String,
@@ -700,22 +742,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         runCatching {
           val parsed = Uri.parse(url)
           if (parsed.scheme == "http" || parsed.scheme == "https") {
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-              connectTimeout = 15_000
-              readTimeout = 60_000
-              instanceFollowRedirects = true
-            }
-            try {
-              val status = connection.responseCode
-              if (status !in 200..299) {
-                error("Could not download the $kind ($status).")
-              }
-              connection.inputStream.use { from ->
-                val output = resolver.openOutputStream(target) ?: error("Could not write the $kind.")
-                output.use { from.copyTo(it) }
-              }
-            } finally {
-              connection.disconnect()
+            download(url, kind) { from ->
+              val output = resolver.openOutputStream(target) ?: error("Could not write the $kind.")
+              output.use { from.copyTo(it) }
             }
           } else {
             val input = resolver.openInputStream(parsed) ?: error("The $kind is no longer available.")
@@ -1606,6 +1635,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
      */
     @Volatile private var confirmColors: Pair<Int, Int>? = null
     private const val CAPTURE_KEY = "t3_uikit_camera_photo"
+    private const val SHARED_FILE_RETENTION_MS = 24 * 60 * 60_000L
     private var composerCamera: ComposerCamera? = null
     @Volatile private var pendingCapture: PendingCapture? = null
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"

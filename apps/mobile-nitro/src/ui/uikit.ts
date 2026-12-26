@@ -1,10 +1,15 @@
+import { ANDROID_CLIPBOARD_MAX_CHARS } from "@t3tools/client-runtime/file-preview";
 import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
-import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
+import {
+  copyText as copyPlatformText,
+  notifyClipboardWriteStart,
+  t3Platform,
+} from "../platform/native.ts";
 
 let native: T3UIKit | undefined;
 
@@ -349,6 +354,15 @@ export function copyText(text: string): void {
   copyPlatformText(text);
 }
 
+/** {@link copyText} for a whole file; resolves whether the clipboard took all of it. */
+export async function copyFileText(text: string): Promise<boolean> {
+  if (Platform.OS === "android" && text.length > ANDROID_CLIPBOARD_MAX_CHARS) return false;
+  notifyClipboardWriteStart();
+  return t3Platform()
+    .copyText(text, true)
+    .catch(() => false);
+}
+
 /** The system share sheet for a link. */
 export function shareUrl(url: string): void {
   native ??= new T3UIKit();
@@ -364,6 +378,12 @@ export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean>
 export function shareBase64File(base64: string, fileName: string): Promise<boolean> {
   native ??= new T3UIKit();
   return native.shareFile(base64, fileName);
+}
+
+/** See T3UIKit.shareFileFromURL: {@link shareFile} for a file of any size, downloaded natively. */
+export function shareFileFromUrl(url: string, fileName: string, mimeType: string): Promise<void> {
+  native ??= new T3UIKit();
+  return native.shareFileFromURL(url, fileName, mimeType);
 }
 
 /** The system viewer over one cache file: Quick Look on iOS, an app the user picks on Android. */

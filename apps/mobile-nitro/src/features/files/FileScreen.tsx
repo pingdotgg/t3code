@@ -1,3 +1,8 @@
+import {
+  FULL_FILE_TEXT_MAX_BYTES,
+  readFullFileTextResponse,
+  textFileShareMimeType,
+} from "@t3tools/client-runtime/file-preview";
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -22,7 +27,7 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -34,9 +39,14 @@ import {
   useCanUseSplitInspector,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
-import { copyText } from "../../platform/native.ts";
+import { platformFetch } from "../../platform/globals.ts";
+import {
+  copyText,
+  notifyClipboardWriteStart,
+  subscribeClipboardWriteStart,
+} from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -50,7 +60,7 @@ import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
+import { alert, confirmAlert, copyFileText, shareFileFromUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import {
   EMPTY_REVIEW_COMMENT_SELECTION,
@@ -65,6 +75,7 @@ import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
+import { SelectableSourceView } from "./SelectableSourceView.tsx";
 import {
   buildSourceCommentLines,
   sourceLineRowId,
@@ -330,15 +341,23 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const hasRenderedView =
     props.kind === "markdown" || props.kind === "svg" || props.kind === "html" || table !== null;
   const showsSource = !hasRenderedView || !rendered;
+  // `text` is null while the whole file downloads. Each request is its own object, so a download
+  // that ends after the view changed finds another value here and is dropped.
+  const [textSelection, setTextSelection] = useState<{
+    readonly text: string | null;
+    readonly partial?: boolean;
+  } | null>(null);
+  const selectingText = textSelection !== null;
+  const canQuoteLines = showsSource && !selectingText;
   const sourceCommentLines = useMemo(
     () =>
-      file !== null && showsSource
+      file !== null && canQuoteLines
         ? buildSourceCommentLines(splitSourceFileLines(file.contents))
         : [],
-    [file, showsSource],
+    [file, canQuoteLines],
   );
   const selectionScope =
-    file !== null && showsSource
+    file !== null && canQuoteLines
       ? {
           key: JSON.stringify([threadRef.environmentId, threadRef.threadId, `file:${path}`]),
           content: file.contents,
@@ -433,6 +452,104 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         })()
       : null;
 
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // Android's Back ends the selection first, like apps/mobile. UIKit has closed the page by then.
+  useEffect(() => {
+    if (!selectingText || Platform.OS !== "android") return;
+    return navigation.addListener("beforeRemove", (event) => {
+      const { type } = event.data.action;
+      if (type !== "GO_BACK" && type !== "POP") return;
+      event.preventDefault();
+      setTextSelection(null);
+    });
+  }, [selectingText, navigation]);
+  const showRendered = (next: boolean) => {
+    setTextSelection(null);
+    setRendered(next);
+  };
+
+  // Workspace-file URLs serve only previewable types; an attachment download serves any file.
+  const downloadUrl = () =>
+    refreshAssetUrl(threadRef.environmentId, {
+      _tag: "media-file",
+      threadId: threadRef.threadId,
+      path: absolutePath,
+      disposition: "attachment",
+    });
+  const needsDownload = file?.truncated === true && file.byteLength <= FULL_FILE_TEXT_MAX_BYTES;
+  /** The whole text of a file the 1 MB preview cut short; null when it could not all be read. */
+  const downloadText = async (sizeBytes: number) => {
+    try {
+      const url = await downloadUrl();
+      if (url === null) return null;
+      const response = await platformFetch(url, { headers: { "Cache-Control": "no-cache" } });
+      return await readFullFileTextResponse(response, { sizeBytes });
+    } catch {
+      return null;
+    }
+  };
+  const [sharing, setSharing] = useState(false);
+  const saveOrShare = async () => {
+    setSharing(true);
+    const mimeType = props.kind === "svg" ? "image/svg+xml" : textFileShareMimeType(props.title);
+    let shared = false;
+    try {
+      const url = await downloadUrl();
+      if (url !== null) {
+        await shareFileFromUrl(url, props.title, mimeType);
+        shared = true;
+      }
+    } catch {
+      // The alert leaves the cause out: it can name the signed URL.
+    }
+    if (!mounted.current) return;
+    setSharing(false);
+    if (!shared) alert(m(msg("Could not share file")), m(msg("Try again.")));
+  };
+  const copyContents = async (current: NonNullable<typeof file>) => {
+    let text: string | null = current.contents;
+    if (needsDownload) {
+      // A later copy wins over this one's download.
+      notifyClipboardWriteStart();
+      let superseded = false;
+      const unsubscribe = subscribeClipboardWriteStart(() => {
+        superseded = true;
+      });
+      text = await downloadText(current.byteLength);
+      unsubscribe();
+      if (superseded) return;
+    }
+    if (text !== null && (await copyFileText(text))) return;
+    if (!mounted.current) return;
+    if (text === null) {
+      alert(
+        m(msg("Could not copy")),
+        m(msg("The file could not be loaded. Reconnect and try again.")),
+      );
+      return;
+    }
+    const share = await confirmAlert({
+      title: m(msg("Could not copy")),
+      message: m(msg("The clipboard could not take this file. Save or share it instead.")),
+      confirmTitle: m(msg("Save or share")),
+    });
+    if (share && mounted.current) await saveOrShare();
+  };
+  const selectText = async (current: NonNullable<typeof file>) => {
+    const preview = { text: current.contents, partial: current.truncated };
+    if (!needsDownload) return setTextSelection(preview);
+    const request = { text: null };
+    setTextSelection(request);
+    const text = await downloadText(current.byteLength);
+    setTextSelection((shown) => (shown === request ? (text === null ? preview : { text }) : shown));
+  };
+
   const menu: MenuItem[] = [
     ...(hasRenderedView
       ? [
@@ -441,14 +558,14 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             title: m(msg({ context: "file view mode" })`Preview`),
             icon: "eye",
             selected: rendered,
-            onPress: () => setRendered(true),
+            onPress: () => showRendered(true),
           },
           {
             id: "source",
             title: m(msg({ context: "file view mode, raw source text" })`Source`),
             icon: "doc.text",
             selected: !rendered,
-            onPress: () => setRendered(false),
+            onPress: () => showRendered(false),
           },
         ]
       : []),
@@ -468,17 +585,40 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       icon: "doc.on.doc",
       onPress: () => copyText(path),
     },
-    ...(previewsHtml ? urlMenuItems(htmlUrl, m) : []),
     ...(file === null
       ? []
       : [
           {
             id: "copy-contents",
-            title: file.truncated ? m(msg("Copy preview")) : m(msg("Copy contents")),
+            title:
+              file.truncated && !needsDownload ? m(msg("Copy preview")) : m(msg("Copy contents")),
             icon: "doc.on.doc",
-            onPress: () => copyText(file.contents),
+            onPress: () => void copyContents(file),
           },
         ]),
+    ...(file !== null && (showsSource || props.kind === "markdown")
+      ? [
+          {
+            id: "select-text",
+            title: selectingText ? m(msg("Done selecting")) : m(msg("Select text")),
+            icon: "character.cursor.ibeam",
+            onPress: () => (selectingText ? setTextSelection(null) : void selectText(file)),
+          },
+        ]
+      : []),
+    ...(file !== null || previewsHtml
+      ? [
+          {
+            id: "save",
+            title: sharing ? m(msg("Opening share sheet…")) : m(msg("Save or share")),
+            icon: "square.and.arrow.up",
+            disabled: sharing,
+            onPress: () => void saveOrShare(),
+          },
+        ]
+      : []),
+    // Its own share item hands out the signed link; "save" above shares the file.
+    ...(previewsHtml ? urlMenuItems(htmlUrl, m).filter((item) => item.id === "open") : []),
   ];
   const refresh = () => appAtomRegistry.refresh(fileAtom);
 
@@ -494,6 +634,21 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     }
     if (previewsHtml) return <HtmlFilePreview url={htmlUrl} />;
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
+    if (textSelection !== null) {
+      return textSelection.text === null ? (
+        <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />
+      ) : (
+        <SelectableSourceView
+          contents={textSelection.text}
+          wordWrap={wordWrap}
+          {...(textSelection.partial === true
+            ? { notice: m(msg("Preview limited to the first 1 MB of a truncated file.")) }
+            : {})}
+          {...(props.line === undefined ? {} : { initialLine: props.line })}
+          onTerminate={() => setTextSelection(null)}
+        />
+      );
+    }
     if (props.kind === "svg" && rendered) {
       return <SvgFilePreview svg={file.contents} />;
     }
@@ -539,7 +694,10 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   return (
     <View
       layout={{ flex: 1 }}
-      style={{ background: showsSource && file !== null ? theme.codeBackground : theme.screen }}
+      style={{
+        background:
+          (showsSource || selectingText) && file !== null ? theme.codeBackground : theme.screen,
+      }}
     >
       <NavigationBar
         title={{ text: props.title, subtitle: props.subtitle }}
@@ -554,7 +712,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         menu={{ title: m(msg("File actions")), items: menu }}
       />
       {body}
-      {showsSource && activeTarget !== null ? (
+      {canQuoteLines && activeTarget !== null ? (
         <View
           layout={{
             position: "absolute",

@@ -76,6 +76,7 @@ const SYMBOLS: Record<string, string> = {
   "calendar.badge.clock": "IconCalendar",
   camera: "IconCamera",
   car: "IconCar",
+  "character.cursor.ibeam": "IconInputSelection",
   "chart.bar": "IconBarChart",
   "chart.bar.xaxis": "IconBarChart",
   checkmark: "IconCheck",

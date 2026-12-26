@@ -1,14 +1,9 @@
+import { ANDROID_CLIPBOARD_MAX_CHARS } from "@t3tools/client-runtime/file-preview";
 import * as Schema from "effect/Schema";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { Platform } from "react-native";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
-
-/**
- * Android hands a clip to the system in one Binder transaction of at most 1 MiB, with text as
- * UTF-16, so no longer text can arrive. Callers refuse it up front and offer the file instead.
- */
-export const ANDROID_CLIPBOARD_MAX_CHARS = 512 * 1024;
 
 export class CopyTextClipboardWriteError extends Schema.TaggedError<CopyTextClipboardWriteError>()(
   "CopyTextClipboardWriteError",

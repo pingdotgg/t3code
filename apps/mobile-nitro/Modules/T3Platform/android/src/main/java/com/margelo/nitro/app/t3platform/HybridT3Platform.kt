@@ -344,11 +344,19 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       addOnFailureListener { if (cont.isActive) cont.resumeWithException(it) }
     }
 
-  override fun copyText(text: String) {
+  override fun copyText(text: String, verify: Boolean): Promise<Boolean> {
+    // Posted rather than run in a coroutine, so copies land in the order they were made.
+    val copied = Promise<Boolean>()
     mainHandler.post {
-      val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-      manager?.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+      // A clip over the Binder limit throws, and some systems keep only the start of a long one.
+      val kept = runCatching {
+        val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+        !verify || manager.primaryClip?.getItemAt(0)?.text?.toString() == text
+      }
+      copied.resolve(kept.getOrDefault(false))
     }
+    return copied
   }
 
   override fun pastedText(): Promise<String?> =
