@@ -7935,16 +7935,9 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           path.join(home, "settings.json"),
           encodeJsonString({ env: { CLAUDE_CODE_TMPDIR: path.join(home, "tmp") } }),
         );
-        // Claude ignores a project's CLAUDE_CODE_TMPDIR.
-        const project = path.join(home, "project");
-        yield* fileSystem.makeDirectory(path.join(project, ".claude"), { recursive: true });
-        yield* fileSystem.writeFileString(
-          path.join(project, ".claude", "settings.json"),
-          encodeJsonString({ env: { CLAUDE_CODE_TMPDIR: path.join(home, "unused") } }),
-        );
         const h = yield* makeClaudeHarness({
           settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home },
-          runtimePolicy: { cwd: project },
+          environment: { CLAUDE_CODE_TMPDIR: path.join(home, "inherited") },
         });
         yield* h.startTurn("Build it.");
         yield* h.claude.emitAll([

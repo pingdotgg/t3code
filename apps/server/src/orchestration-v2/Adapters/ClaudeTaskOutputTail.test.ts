@@ -29,6 +29,7 @@ describe("tailClaudeTaskOutput", () => {
         const chunks = yield* Queue.unbounded<string>();
         yield* tailClaudeTaskOutput({
           root,
+          fallbackRoots: Effect.succeed([]),
           sessionId: SESSION_ID,
           taskId: TASK_ID,
           stop: yield* Deferred.make<void>(),
@@ -57,6 +58,7 @@ describe("tailClaudeTaskOutput", () => {
         const chunks = yield* Queue.unbounded<string>();
         yield* tailClaudeTaskOutput({
           root,
+          fallbackRoots: Effect.die("settings are read only when the file is missing"),
           sessionId: SESSION_ID,
           taskId: TASK_ID,
           stop: yield* Deferred.make<void>(),

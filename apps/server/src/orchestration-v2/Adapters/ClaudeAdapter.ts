@@ -6602,7 +6602,8 @@ interface ClaudeLiveQueryContext {
   modelLedger: ClaudeModelLedger | undefined;
   // Per process, not per session: a relative temp dir follows the cwd this CLI
   // was launched in, and a later turn's cwd can differ.
-  readonly taskOutputRoot: Effect.Effect<string | undefined>;
+  readonly taskOutputRoot: string | undefined;
+  readonly fallbackTaskOutputRoots: Effect.Effect<ReadonlyArray<string>>;
   // Root messages this process streamed; what it holds beyond the history it resumed.
   readonly emittedMessageUuids: Set<string>;
   transcriptPath: string | undefined;
@@ -7307,35 +7308,44 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       allowMcpRetry: !envSources.some(hasMcpWait),
     };
   });
-  // Claude takes CLAUDE_CODE_TMPDIR from managed settings, --settings, user settings, then the
-  // process environment. It ignores project and local settings for this variable, even when trusted.
-  const resolveTaskOutputRoot = Effect.fn("ClaudeAdapter.resolveTaskOutputRoot")(function* (
+  // Claude writes a task's output under one root only, so these need no precedence. It ignores
+  // project and local settings for CLAUDE_CODE_TMPDIR.
+  const settingsTaskOutputRoots = Effect.fn("ClaudeAdapter.settingsTaskOutputRoots")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
   ) {
-    const readTmpDir = (filePath: string) =>
-      fileSystem.readFileString(filePath).pipe(
-        Effect.map(
-          (raw) => Option.getOrUndefined(decodeClaudeEnvSettings(raw))?.env?.CLAUDE_CODE_TMPDIR,
-        ),
-        Effect.orElseSucceed(() => undefined),
-      );
-    const managed = yield* Effect.forEach(
-      claudeManagedSettingsPaths(path, hostPlatform, adapterOptions.environment),
-      readTmpDir,
-    );
-    const tmpDir = [
-      ...managed,
-      launchArgSettings?.env?.CLAUDE_CODE_TMPDIR,
-      yield* readTmpDir(path.join(homePath, "settings.json")),
-      adapterOptions.environment.CLAUDE_CODE_TMPDIR,
-    ].find((value) => typeof value === "string");
-    return claudeTaskOutputRoot(
-      { ...adapterOptions.environment, CLAUDE_CODE_TMPDIR: tmpDir },
+    const files = [path.join(homePath, "settings.json")];
+    for (const managed of claudeManagedSettingsPaths(
       path,
-      cwd,
       hostPlatform,
+      adapterOptions.environment,
+    )) {
+      const dropIns = path.join(path.dirname(managed), "managed-settings.d");
+      const names = yield* fileSystem
+        .readDirectory(dropIns)
+        .pipe(Effect.orElseSucceed((): string[] => []));
+      files.push(
+        managed,
+        ...names.filter((name) => name.endsWith(".json")).map((name) => path.join(dropIns, name)),
+      );
+    }
+    const contents = yield* Effect.forEach(files, (file) =>
+      fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => undefined)),
     );
+    return [
+      launchArgSettings?.env,
+      ...contents.map((raw) => Option.getOrUndefined(decodeClaudeEnvSettings(raw))?.env),
+    ].flatMap((env) => {
+      const tmpDir = env?.CLAUDE_CODE_TMPDIR;
+      if (typeof tmpDir !== "string") return [];
+      const root = claudeTaskOutputRoot(
+        { ...adapterOptions.environment, CLAUDE_CODE_TMPDIR: tmpDir },
+        path,
+        cwd,
+        hostPlatform,
+      );
+      return root === undefined ? [] : [root];
+    });
   });
   // Claude Code connects Chrome in SDK sessions only when asked at startup. With browser access on
   // and no explicit choice, offer CLAUDE_CODE_ENABLE_CFC=1 as a process default when the machine
@@ -14725,6 +14735,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 tailedCall.backgrounded = true;
               }
               if (
+                liveQuery.taskOutputRoot !== undefined &&
                 message.task_type === "local_bash" &&
                 // Older Claude Code builds omit the flag on foreground calls.
                 message.is_backgrounded !== true &&
@@ -14736,25 +14747,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   nativeItemId: tailedCall.nativeItemId,
                 });
                 const stop = yield* Deferred.make<void>();
-                const fiber = yield* liveQuery.taskOutputRoot.pipe(
-                  Effect.flatMap((root) =>
-                    root === undefined
-                      ? Effect.void
-                      : tailClaudeTaskOutput({
-                          root,
-                          sessionId: message.session_id,
-                          taskId: message.task_id,
-                          stop,
-                          onChunk: (chunk) =>
-                            emitProviderEvent({
-                              type: "command_output.delta",
-                              driver: CLAUDE_PROVIDER,
-                              threadId: tailedCall.threadId,
-                              itemId,
-                              chunk,
-                            }),
-                        }),
-                  ),
+                const fiber = yield* tailClaudeTaskOutput({
+                  root: liveQuery.taskOutputRoot,
+                  fallbackRoots: liveQuery.fallbackTaskOutputRoots,
+                  sessionId: message.session_id,
+                  taskId: message.task_id,
+                  stop,
+                  onChunk: (chunk) =>
+                    emitProviderEvent({
+                      type: "command_output.delta",
+                      driver: CLAUDE_PROVIDER,
+                      threadId: tailedCall.threadId,
+                      itemId,
+                      chunk,
+                    }),
+                }).pipe(
                   Effect.provideService(FileSystem.FileSystem, fileSystem),
                   Effect.provideService(Path.Path, path),
                   Effect.forkIn(sessionScope),
@@ -17265,9 +17272,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ),
             modelLedger: shouldResume ? modelLedgers.get(nativeThreadId) : new Map(),
-            taskOutputRoot: yield* Effect.cached(
-              resolveTaskOutputRoot(resolvedTurnCwd, launchArgSettings),
+            taskOutputRoot: claudeTaskOutputRoot(
+              adapterOptions.environment,
+              path,
+              resolvedTurnCwd,
+              hostPlatform,
             ),
+            fallbackTaskOutputRoots: settingsTaskOutputRoots(resolvedTurnCwd, launchArgSettings),
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
             hasSkillHooks: false,
