@@ -319,6 +319,52 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("keeps events older than the first page of a long change history", () =>
+    Effect.gen(function* () {
+      const relabel = (index: number) => ({
+        id: `h${index}`,
+        author: THEO,
+        created: `2026-07-01T10:00:00.${String(index).padStart(3, "0")}+0000`,
+        items: [{ field: "labels", fromString: "", toString: `label${index}` }],
+      });
+      const oldestFirst = Array.from({ length: 105 }, (_, index) => relabel(index));
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": () =>
+          issue(
+            "ENG-7",
+            {},
+            {
+              // Jira embeds the newest 100 entries, newest first, however many there are.
+              changelog: {
+                startAt: 0,
+                maxResults: 100,
+                total: oldestFirst.length,
+                histories: oldestFirst.toReversed().slice(0, 100),
+              },
+            },
+          ),
+        "GET /rest/api/3/issue/ENG-7/changelog": ({ query }) => {
+          const startAt = Number(query.get("startAt") ?? 0);
+          const maxResults = Math.min(Number(query.get("maxResults") ?? 100), 100);
+          const values = oldestFirst.slice(startAt, startAt + maxResults);
+          return {
+            startAt,
+            maxResults,
+            total: oldestFirst.length,
+            isLast: startAt + values.length >= oldestFirst.length,
+            values,
+          };
+        },
+        "GET /rest/api/3/issue/ENG-7/comment": () => ({ total: 0, comments: [] }),
+      });
+      const api = yield* tracker;
+      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+      expect(new Set(detail.events.map((event) => event.detail))).toEqual(
+        new Set(oldestFirst.map((_, index) => `label${index}`)),
+      );
+    }),
+  );
+
   it.effect("moves an issue by the transition that leads to the named status", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira({
