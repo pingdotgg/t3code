@@ -5,6 +5,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
 import { literalFileLinkLabel } from "./markdownLinks.ts";
+import { ascendingRangeLookup, type MarkdownRange } from "./markdownRanges.ts";
 
 const mathParser = unified()
   .use(remarkParse)
@@ -101,12 +102,35 @@ function isPlainParagraphOrDisplay(text: string) {
 }
 
 function joinDisplayOperators(text: string) {
-  // Join forward so a TeX % comment on the previous line still ends there. Pad
-  // before the operator to keep offsets stable and avoid turning "- x" into a list.
+  // Keep both spaces in \text{a = b} and the offsets of everything after it.
   return text.replace(
-    /^((?:[ \t]*>)*)([ \t]*[=-])([ \t]*(?:\r\n?|\n)\1[ \t]*)(?=\S)/gm,
-    (_, quote: string, operator: string, gap: string) => quote + " ".repeat(gap.length) + operator,
+    /(\r\n?|\n)((?:[ \t]*>)*)([ \t]*[=-])([ \t]*(?:\r\n?|\n)\2[ \t]*)(?=\S)/g,
+    (_, newline: string, quote: string, operator: string, gap: string, offset: number) => {
+      const padding = " ".repeat(gap.length);
+      const previous = text.slice(text.lastIndexOf("\n", offset - 1) + 1, offset);
+      if (!previous.includes("%"))
+        return " ".repeat(newline.length + quote.length) + operator + padding;
+      // End a possible TeX comment, and avoid starting a Markdown list with "- x".
+      return newline + quote + (operator.endsWith("=") ? operator + padding : padding + operator);
+    },
   );
+}
+
+// Masking a real heading underline can turn the indented code after it into prose.
+function originalCodeBlocks(markdown: string) {
+  const ranges: MarkdownRange[] = [];
+  if (/^[ \t>]*(?: {4}|\t)/m.test(markdown)) {
+    const bom = markdown.startsWith("\uFEFF") ? 1 : 0;
+    const visit = (node: Root | Root["children"][number]) => {
+      const start = node.position?.start.offset;
+      const end = node.position?.end.offset;
+      if (node.type === "code" && start !== undefined && end !== undefined) {
+        ranges.push([start + bom, end + bom]);
+      } else if ("children" in node) node.children.forEach(visit);
+    };
+    visit(parseMarkdownWithMath(markdown));
+  }
+  return ascendingRangeLookup(ranges);
 }
 
 export function protectDisplayMathOperators(markdown: string): string {
@@ -124,9 +148,11 @@ export function protectDisplayMathOperators(markdown: string): string {
   // A standalone = or - can end a Setext heading before the parser sees the closing
   // delimiter. Mask just the operator to find closed formulas at their original offsets.
   const probe = markdown.replace(/^([ \t>]*)[=-](?=[ \t]*[\r\n])/gm, "$1x");
+  const inCode = originalCodeBlocks(markdown);
   let result = "";
   let from = 0;
   for (const { start, end } of markdownMathRanges(probe)) {
+    if (inCode(start)) continue;
     if (!markdown.startsWith("$$", start) && !markdown.startsWith("\\[", start)) continue;
     result += markdown.slice(from, start) + joinDisplayOperators(markdown.slice(start, end));
     from = end;
