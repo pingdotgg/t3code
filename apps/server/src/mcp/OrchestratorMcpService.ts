@@ -100,6 +100,7 @@ import {
   selectableProviderOptionChoices,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -125,6 +126,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -1783,6 +1785,7 @@ const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
+  const sql = yield* SqlClient.SqlClient;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -1792,6 +1795,17 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+
+  const listFailure = (error: unknown) =>
+    failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
+  // Candidate counts and shell rows must describe the same page even if a run starts mid-read.
+  const readListSnapshot = (read: ReturnType<OrchestratorMcpServiceShape["listThreads"]>) =>
+    sql
+      .withTransaction(read)
+      .pipe(
+        NodeSqliteClient.readOnly,
+        Effect.catchTags({ SqlError: (error) => Effect.fail(listFailure(error)) }),
+      );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -4227,7 +4241,10 @@ const make = Effect.gen(function* () {
         return { threads: created };
       },
     ),
-    listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
+    listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (
+      scope: McpInvocationScope,
+      input: OrchestratorMcpThreadListInput,
+    ) {
       const { parent } = yield* loadCaller(scope, []);
       const projectId = input.allProjects
         ? null
@@ -4245,8 +4262,6 @@ const make = Effect.gen(function* () {
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);
       }
-      const listFailure = (error: unknown) =>
-        failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
       const archived = input.archived === true;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
@@ -4377,7 +4392,7 @@ const make = Effect.gen(function* () {
         nextCursor: resumeAt < total ? resumeAt : null,
         total,
       } satisfies OrchestratorMcpThreadListResult;
-    }),
+    }, readListSnapshot),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
       const requestedRunLimit =
         input.runLimit ??
@@ -4908,6 +4923,7 @@ export const layer: Layer.Layer<
   | ServerConfig.ServerConfig
   | SecureRandom.SecureRandom
   | Digest.Digest
+  | SqlClient.SqlClient
   | ThreadManagementService.ThreadManagementService
   | ThreadLaunchService.ThreadLaunchService
   | GitVcsDriver.GitVcsDriver
