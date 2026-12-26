@@ -1226,7 +1226,7 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
 
 export interface GitHubHeadWorkflowRuns {
   readonly awaitingApproval: boolean;
-  readonly unfinished: ReadonlyArray<WorkflowRunCheckRead>;
+  readonly checks: ReadonlyArray<WorkflowRunCheckRead>;
 }
 
 type CoreResult = PullRequestCore.Result | PullRequestCoreLegacy.Result;
@@ -1388,6 +1388,12 @@ export const workflowRunIdOf = (url: string | null) =>
 
 // GitHub may omit manual runs from the rollup. A re-run updates the same run ID.
 // Separate dispatches can share a title even when their inputs differ.
+function workflowRunStatus(run: CheckFields, manual: boolean): PullRequestCheckStatus | null {
+  const status = run.status?.toLowerCase();
+  if (UNFINISHED_WORKFLOW_RUN_STATUSES.has(status ?? "")) return "pending";
+  return manual && status === "completed" && run.conclusion ? toCheckStatus(run) : null;
+}
+
 export function decodeWorkflowRunChecksJson(
   raw: string,
 ): Result.Result<ReadonlyArray<WorkflowRunCheckRead>, DecodeFailure> {
@@ -1397,15 +1403,15 @@ export function decodeWorkflowRunChecksJson(
     decoded.success.workflow_runs.flatMap((run) => {
       const manual = run.event === "workflow_dispatch";
       if (manual && !run.head_branch) return [];
-      const pending = UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? "");
-      if (!pending && !(manual && run.status === "completed" && run.conclusion)) return [];
+      const status = workflowRunStatus(run, manual);
+      if (status === null) return [];
       return [
         {
           pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
           id: run.id,
           name: trimmed(run.name) ?? `Workflow run ${run.id}`,
           url: trimmed(run.html_url),
-          status: toCheckStatus(run),
+          status,
           ...(manual && run.head_branch ? { manualBranch: run.head_branch } : {}),
           ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
         },
@@ -1424,27 +1430,32 @@ export function toHeadWorkflowRuns(
   const suites = nodesOf(result.repository?.pullRequest?.commits)[0]?.commit.checkSuites;
   const nodes = nodesOf(suites);
   if (suites == null || nodes.length !== suites.totalCount) return undefined;
-  const unfinished: WorkflowRunCheckRead[] = [];
+  const checks: WorkflowRunCheckRead[] = [];
   let awaitingApproval = false;
-  for (const { status, conclusion, workflowRun: run } of nodes) {
+  for (const { status, conclusion, branch, workflowRun: run } of nodes) {
     if (run === null) return undefined;
     awaitingApproval ||= conclusion === "ACTION_REQUIRED";
-    if (!UNFINISHED_WORKFLOW_RUN_STATUSES.has(status.toLowerCase())) continue;
+    const manual = run.event === "workflow_dispatch";
+    const checkStatus = workflowRunStatus({ status, conclusion }, manual);
+    if (checkStatus === null) continue;
+    if (manual && !branch?.name) return undefined;
     const id = Number(workflowRunIdOf(run.url));
     if (!Number.isSafeInteger(id) || id <= 0) return undefined;
-    unfinished.push({
+    checks.push({
       pullRequestNumbers: [],
       id,
       name: trimmed(run.workflow.name) ?? `Workflow run ${id}`,
       url: run.url,
-      status: "pending",
+      status: checkStatus,
+      ...(manual && branch ? { manualBranch: branch.name } : {}),
       ...(status === "WAITING" ? { waitingNodeId: run.id } : {}),
     });
   }
-  return { awaitingApproval, unfinished };
+  return { awaitingApproval, checks };
 }
 
 export interface GitHubPullRequestChecksRead {
+  readonly localHeadBranch: string | null;
   readonly state: PullRequestState;
   readonly headSha: string;
   readonly checks: ReadonlyArray<PullRequestCheck>;
@@ -1459,11 +1470,12 @@ export function toPullRequestChecksRead(
   const page = toPullRequestCheckContextsPage(result);
   const workflowRuns = toHeadWorkflowRuns(result);
   if (pr == null || page === null || page.nextCursor !== null) return null;
-  // An approval is only told from another pull request's by its branch, which the detail has.
+  // Approval checks need the head repository owner from the detail.
   if (workflowRuns === undefined || workflowRuns.awaitingApproval) return null;
   return {
     state: toState(pr),
     headSha: page.headSha,
+    localHeadBranch: pr.isCrossRepository === false ? pr.headRefName : null,
     checks: pullRequestChecksFromContexts(page.contexts).checks,
     workflowRuns,
   };

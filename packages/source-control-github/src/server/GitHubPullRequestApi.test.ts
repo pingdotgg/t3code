@@ -606,6 +606,8 @@ const checkContextsPage = (
         pullRequest: {
           state: "OPEN",
           headRefOid,
+          headRefName: "feature",
+          isCrossRepository: false,
           commits: {
             nodes: [
               {
@@ -2741,6 +2743,51 @@ layer("GitHubPullRequestApi.layer", (it) => {
         { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH" } },
       ]);
       expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([]);
+    }),
+  );
+
+  it.effect("refreshes manual checks from head suites only on the matching local branch", () =>
+    Effect.gen(function* () {
+      const provider = yield* GitHubPullRequestProvider.make;
+      const suite = (id: number, branch: string, conclusion: string | null) => ({
+        branch: { name: branch },
+        status: conclusion ? "COMPLETED" : "IN_PROGRESS",
+        conclusion,
+        workflowRun: {
+          event: "workflow_dispatch",
+          id: `WFR_${id}`,
+          url: `https://github.com/acme/web/actions/runs/${id}`,
+          workflow: { name: "Scripts Tests" },
+        },
+      });
+      const nodes = [
+        suite(202, "feature", "FAILURE"),
+        suite(203, "other", "SUCCESS"),
+        suite(204, "feature", null),
+      ];
+      for (const isCrossRepository of [false, true]) {
+        route([
+          "query PullRequestCheckContexts",
+          coreResponse({
+            isCrossRepository,
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    statusCheckRollup: null,
+                    checkSuites: { totalCount: nodes.length, nodes },
+                  },
+                },
+              ],
+            },
+          }),
+        ]);
+        const result = yield* provider.getChangeRequestChecks!(pullRequestInput);
+        expect(result.checks.map((check) => check.status)).toEqual(
+          isCrossRepository ? [] : ["failure", "pending"],
+        );
+      }
+      expect(restCallsTo("actions/runs?")).toHaveLength(0);
     }),
   );
 

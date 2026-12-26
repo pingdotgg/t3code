@@ -428,7 +428,7 @@ export const make = Effect.gen(function* () {
           .listWorkflowRunChecks({
             ...input,
             headSha: pullRequest.headSha,
-            runs: pullRequest.workflowRuns?.unfinished,
+            runs: pullRequest.workflowRuns?.checks,
           })
           .pipe(
             Effect.catchIf(
@@ -470,7 +470,11 @@ export const make = Effect.gen(function* () {
     return {
       state: read.state,
       headSha: read.headSha,
-      checks: withWorkflowRunChecks(read.checks, yield* readWorkflowRuns(input, read), null),
+      checks: withWorkflowRunChecks(
+        read.checks,
+        yield* readWorkflowRuns(input, read),
+        read.localHeadBranch,
+      ),
       workflowApprovalsRequired: 0,
     };
   });

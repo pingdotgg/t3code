@@ -430,6 +430,8 @@ query PullRequestCheckContexts(
     pullRequest(number: $number) {
       state
       headRefOid
+      headRefName
+      isCrossRepository
       commits(last: 1) {
         nodes {
           commit {
@@ -440,7 +442,11 @@ query PullRequestCheckContexts(
               nodes {
                 status
                 conclusion
+                branch {
+                  name
+                }
                 workflowRun {
+                  event
                   id
                   url
                   workflow {

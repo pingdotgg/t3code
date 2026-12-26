@@ -460,7 +460,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
         url: "https://github.com/acme/web/actions/runs/203/job/9",
       },
     ]);
-    // Reading the checks alone keeps the same unfinished runs.
+    // Reading the checks alone keeps the same workflow runs.
     const refreshed = yield* provider.getChangeRequestChecks!(input);
     expect(refreshed.checks).toEqual(detail.checks);
   }).pipe(
@@ -473,8 +473,9 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
           Effect.succeed({
             state: "open",
             headSha: openDetail.headSha,
+            localHeadBranch: openDetail.headBranch,
             checks: sameRepositoryChecks,
-            workflowRuns: { awaitingApproval: false, unfinished: [] },
+            workflowRuns: { awaitingApproval: false, checks: [] },
           }),
         // Jobs cover 200 and 201. The queued run and the reviewer hold need their own rows.
         listWorkflowRunChecks: () =>
