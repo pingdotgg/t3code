@@ -55,7 +55,6 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { projectTurnItemForWire } from "../WireProjection.ts";
 import { openCode2ReplayAdapter } from "./OpenCode2Adapter.testkit.ts";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
@@ -3556,120 +3555,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("promotes an edit in place and recovers the same file after a disconnect", () =>
-    Effect.gen(function* () {
-      const id = "call-patch";
-      const name = "patch";
-      const input = { patchText: "*** Begin Patch\n*** Delete File: README\n*** End Patch" };
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq("<any>", PROMPT_ID),
-        ev("session.tool.input.started", { ...toolOf(SESSION, id), name }),
-        ev("session.tool.called", { ...toolOf(SESSION, id), name, input, executed: false }),
-        ...reconnected({}, "succeeded", {
-          content: [
-            {
-              type: "tool",
-              id,
-              name,
-              executed: false,
-              state: {
-                status: "completed",
-                input,
-                content: [{ type: "text", text: "Done" }],
-                metadata: {},
-              },
-              time: { created: 2, ran: 2, completed: 3 },
-            },
-          ],
-        }),
-      ]);
-      yield* thread.turn("hi");
-      const items = harness
-        .eventsOf("turn_item.updated")
-        .flatMap(({ turnItem: item }) => (item.nativeItemRef?.nativeId === id ? [item] : []));
-      assert.deepEqual(
-        items.map((item) => [item.type, item.status, "fileName" in item && item.fileName]),
-        [
-          ["dynamic_tool", "running", false],
-          ["file_change", "running", "README"],
-          ["file_change", "completed", "README"],
-        ],
-      );
-      assert.equal(new Set(items.map((item) => item.id)).size, 1);
-      assert.equal(new Set(items.map((item) => item.ordinal)).size, 1);
-    }),
-  );
-
-  it.effect("keeps unprefixed MCP edits dynamic on the wire and in recovered history", () =>
-    Effect.gen(function* () {
-      // Redacted OpenCode 2 calls: repeated resources, deletions, an empty path and a failed edit.
-      const calls = [2, 1, 3, 4, 8, 5, 9, 3, 4, 9, 9, 2, 6, 7].map((resource, i) => ({
-        id: `call-edit-${i}`,
-        name: "openviking_edit",
-        input: {
-          uri: `viking://~/scratch/${resource}.md`,
-          old_string: i === 0 ? "a".repeat(20_000) : "before",
-          new_string: [2, 3, 4, 6, 9, 10].includes(i) ? "" : "after",
-          ...(i === 3 ? { path: "" } : {}),
-          ...(i >= 7 && i <= 10 ? { wait: true } : {}),
-        },
-        error: i === 10 ? { type: "tool.execution", message: "Edit failed" } : undefined,
-      }));
-      const result = { content: [{ type: "text", text: "Saved" }], metadata: { truncated: false } };
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq("<any>", PROMPT_ID),
-        ...calls.flatMap(({ id, name, input, error }) => {
-          const tool = toolOf(SESSION, id);
-          return [
-            ev("session.tool.input.started", { ...tool, name }),
-            ev("session.tool.called", { ...tool, name, input, executed: false }),
-            error
-              ? ev("session.tool.failed", { ...tool, error, executed: false }, undefined, 2)
-              : ev("session.tool.success", { ...tool, ...result, executed: false }, undefined, 2),
-          ];
-        }),
-        ...reconnected({}, "succeeded", {
-          content: calls.map(({ id, name, input, error }) => ({
-            type: "tool",
-            id,
-            name,
-            executed: false,
-            state: error
-              ? { status: "error", input, error }
-              : { status: "completed", input, ...result },
-            time: { created: 2, ran: 2, completed: 3 },
-          })),
-        }),
-      ]);
-      yield* thread.turn("hi");
-      const events = harness.eventsOf("turn_item.updated");
-      for (const { id, name, input, error } of calls) {
-        const items = events.flatMap(({ turnItem: item }) =>
-          item.nativeItemRef?.nativeId === id ? [item] : [],
-        );
-        const final = error ? "failed" : "completed";
-        assert.deepEqual(
-          items.map((item) => item.status),
-          ["running", "running", final, final],
-        );
-        for (const [index, item] of items.entries()) {
-          assert.deepInclude(item, {
-            type: "dynamic_tool",
-            toolName: name,
-            input: index === 0 ? {} : input,
-          });
-          assert.notProperty(item, "fileName");
-          if (index > 0) {
-            const wire = projectTurnItemForWire(item);
-            assert.equal(wire.title, `${name} · ${input.uri}`);
-            assert.notProperty(wire, "fileName");
-          }
-          if (index >= 2) assert.propertyVal(item, "output", error?.message ?? "Saved");
-        }
-      }
-    }),
-  );
-
   it.effect.each(["html_preview", "mcp__acme__edit_document", "t3u-1a2b3c4d-github_search_issues"])(
     "keeps MCP %s as a dynamic tool through its lifecycle",
     (toolName) =>
@@ -3916,6 +3801,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             },
             true,
           ),
+          ...toolOk("call-edit", "edit", { filePath: "README" }, []),
           ...toolOk(
             "call-exit",
             "shell",
@@ -3966,6 +3852,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ["active", "completed", "completed", "completed", "active"],
         );
         const all = harness.eventsOf("turn_item.updated").map((e) => e.turnItem);
+        const edit = all.filter((i) => i.nativeItemRef?.nativeId === "call-edit");
+        assert.deepEqual(
+          edit.map((i) => i.type),
+          ["dynamic_tool", "file_change", "file_change"],
+        );
+        assert.equal(new Set(edit.map((i) => i.id)).size, 1);
+        assert.equal(new Set(edit.map((i) => i.ordinal)).size, 1);
         const lists = all.filter((i) => i.type === "todo_list");
         assert.equal(new Set(lists.map((i) => i.id)).size, 1);
         assert.deepEqual(

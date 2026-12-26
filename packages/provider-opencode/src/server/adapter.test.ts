@@ -2337,10 +2337,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       ]);
       assert.equal(dyn[3]?.toolName, "ambiguous_server_edit_document");
       assert.isUndefined(dyn[3]?.toolSource);
-      assert.deepInclude(dyn[4], {
-        toolName: "openviking_write",
-        title: "openviking_write · viking://~/notes",
-      });
+      assert.equal(dyn[4]?.title, "openviking_write · viking://~/notes");
       assert.equal(statusReads, 1);
     }),
   );

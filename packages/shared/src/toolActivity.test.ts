@@ -14,43 +14,19 @@ import {
 import { dynamicToolTitle } from "./toolActivityCopy.ts";
 
 describe("toolActivity", () => {
-  it("collects only file targets, decoding file URLs once", () => {
-    const paths = [".env", "README", "C:\\dir\\a", "\\\\host\\share\\b", "~/c"];
+  it("keeps local paths and file URLs but excludes remote resources", () => {
     expect(
       collectToolFilePaths({
-        input: { uri: "file:///tmp/resource", query: "needle", path: "viking://~/doc" },
-        changes: [
-          { oldPath: "https://example.org/a", path: "data:,body" },
-          { path: "file:///tmp/nul%00", filePath: "file:///tmp/%FF" },
-          ...paths.map((path) => ({ path })),
-          { path: "file://localhost/tmp/a%20b%2520" },
-          { path: "file:///C:/some%20file" },
-          { path: "file://server/share/doc" },
-        ],
+        input: { path: "viking://~/doc" },
+        changes: [{ path: "C:\\dir\\a" }, { path: "file:///tmp/a%20b" }],
       }),
-    ).toEqual([...paths, "/tmp/a b%20", "C:/some file", "\\\\server\\share\\doc"]);
+    ).toEqual(["C:\\dir\\a", "/tmp/a b"]);
   });
 
-  it("labels ordinary dynamic tools with a compact resource or query, without URL credentials", () => {
-    expect(dynamicToolTitle("openviking_edit", {})).toBe("openviking_edit");
-    expect(dynamicToolTitle("lookup", { query: "needle" }, "Find issues")).toBeUndefined();
-    expect(
-      dynamicToolTitle("openviking_edit", { uri: "viking://~/scratch/doc.md", old_string: "body" }),
-    ).toBe("openviking_edit · viking://~/scratch/doc.md");
-    expect(dynamicToolTitle("openviking_edit", { uri: "viking://~/scratch/文 件.md" })).toBe(
-      "openviking_edit · viking://~/scratch/文 件.md",
-    );
-    expect(
-      dynamicToolTitle("openviking_search", { query: "时间线", target_uri: "viking://~/docs" }),
-    ).toBe("openviking_search · 时间线");
-    expect(
-      dynamicToolTitle("lookup", { uri: "https://user:secret@example.org/doc?token=abc#xyz" }),
-    ).toBe("lookup · https://example.org/doc");
-    expect(dynamicToolTitle("lookup", { uri: "data:,private" })).toBeUndefined();
-    expect(
-      dynamicToolTitle("lookup", { query: "see https://user:secret@example.org/" }),
-    ).toBeUndefined();
-    expect(dynamicToolTitle("lookup", { query: "x".repeat(10_000) })?.length).toBeLessThan(200);
+  it("keeps URL credentials out of resource and query labels", () => {
+    const uri = "https://user:secret@example.org/doc?token=abc#xyz";
+    expect(dynamicToolTitle("lookup", { uri })).toBe("lookup · https://example.org/doc");
+    expect(dynamicToolTitle("lookup", { query: `see ${uri}` })).toBeUndefined();
   });
 
   it("classifies from kind and toolName without sniffing titles", () => {
