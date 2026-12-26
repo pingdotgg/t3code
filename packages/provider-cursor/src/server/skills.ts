@@ -11,7 +11,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
-  SKILL_MENTION_PATTERN,
+  INSTALLED_SKILL_MENTION_PATTERN,
+  INSTALLED_SKILL_NAME,
   SKILL_TRAILING_BOUNDARY,
 } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
@@ -20,9 +21,9 @@ import { routineSpan } from "@t3tools/shared/routineSpan";
 import { CURSOR_PUBLIC_MARKETPLACE, type CursorEnabledPlugin } from "./enabledPlugins.ts";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-const HAS_SKILL_MENTION_PATTERN = new RegExp(SKILL_MENTION_PATTERN.source, "u");
+const HAS_SKILL_MENTION_PATTERN = new RegExp(INSTALLED_SKILL_MENTION_PATTERN.source, "u");
 const SLASH_SKILL_PATTERN = new RegExp(
-  `(?:^|\\s|${SCRIPT_PUNCTUATION.source})\\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
+  `(?:^|\\s|${SCRIPT_PUNCTUATION.source})\\/(${INSTALLED_SKILL_NAME})${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
 const MAX_SKILL_DEPTH = 10;
@@ -504,7 +505,7 @@ export function rewriteCursorSkillMentions(
   prompt: string,
   skillNames: ReadonlySet<string>,
 ): string {
-  return prompt.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
+  return prompt.replace(INSTALLED_SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
     skillNames.has(name) ? `${prefix}/${name}` : match,
   );
 }

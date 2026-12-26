@@ -1,10 +1,6 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import {
-  SKILL_MENTION_PATTERN,
-  SKILL_MENTION_PREFIX,
-  SKILL_TRAILING_BOUNDARY,
-} from "@t3tools/shared/composerInlineTokens";
+import { INSTALLED_SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -12,28 +8,8 @@ import {
  * https://github.com/anthropics/claude-code/issues/87113
  */
 
-// How a skill the pattern cannot read may start. Not with a digit: `$5` and `$1.5k` are money.
-const LISTED_NAME_START = new RegExp(String.raw`${SKILL_MENTION_PREFIX}[\p{L}\p{So}_]`, "u");
-
-/** Whether the text may name a skill; only the installed names can tell for ones like `$révision`. */
 export function hasClaudeSkillMention(text: string): boolean {
-  return LISTED_NAME_START.test(text) || !text.matchAll(SKILL_MENTION_PATTERN).next().done;
-}
-
-/** `SKILL_MENTION_PATTERN`, or the exact name of an installed skill it cannot read. */
-function skillMentionPattern(names: Iterable<string>): RegExp {
-  const listed = [...names]
-    .filter((name) => {
-      const [mention] = `$${name}`.matchAll(SKILL_MENTION_PATTERN);
-      return mention?.[2] !== name && LISTED_NAME_START.test(`$${name}`) && !/\s/.test(name);
-    })
-    .sort((left, right) => right.length - left.length)
-    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (listed.length === 0) return SKILL_MENTION_PATTERN;
-  return new RegExp(
-    `${SKILL_MENTION_PREFIX}(${listed.join("|")})${SKILL_TRAILING_BOUNDARY}|${SKILL_MENTION_PATTERN.source}`,
-    "gu",
-  );
+  return !text.matchAll(INSTALLED_SKILL_MENTION_PATTERN).next().done;
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -62,10 +38,10 @@ export function planClaudeSkillDispatch(
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
 ): ClaudeSkillDispatch | undefined {
-  const mentions = [...prompt.matchAll(skillMentionPattern(skills.keys()))].flatMap((match) => {
-    const name = match[2] ?? match[4] ?? "";
+  const mentions = [...prompt.matchAll(INSTALLED_SKILL_MENTION_PATTERN)].flatMap((match) => {
+    const name = match[2] ?? "";
     const skill = skills.get(name);
-    const start = (match.index ?? 0) + (match[1] ?? match[3] ?? "").length;
+    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
     if (!skill || start < mentionsFrom) return [];
     return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
   });

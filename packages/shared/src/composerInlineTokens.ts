@@ -53,8 +53,8 @@ export const SKILL_TRAILING_BOUNDARY = String.raw`(?=${SKILL_TRAILING_END}|[${SK
 // Amounts and ranges of them (`$20k`, `$40mn`, `$50-100k`) are money, as in composerTrigger.ts.
 const AMOUNT = String.raw`[0-9][0-9_]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
 // Bold, italic and strikethrough markers may wrap a skill (`**$review**`), as they do a file link.
-export const SKILL_MENTION_PREFIX = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}`;
-const SKILL_MENTION_SOURCE = String.raw`${SKILL_MENTION_PREFIX}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
+const SKILL_MENTION_PREFIX = String.raw`((?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}(?!${AMOUNT}(?:-${AMOUNT})?(?![a-zA-Z0-9_-]|:[a-zA-Z0-9_-]))`;
+const SKILL_MENTION_SOURCE = String.raw`${SKILL_MENTION_PREFIX}(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
 // Keep bare `$name` and `$name:` unchipped at end-of-input while typing.
 const SKILL_TOKEN_REGEX = new RegExp(
   `${SKILL_MENTION_SOURCE}(?!(?::)?$)${SKILL_TRAILING_BOUNDARY}`,
@@ -62,6 +62,17 @@ const SKILL_TOKEN_REGEX = new RegExp(
 );
 export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
+const INSTALLED_NAME_CHAR = String.raw`[\p{L}\p{M}\p{N}\p{So}\u200c\u200d_+#-]`;
+/** A name a skill folder may have, such as `révision` or `next.js-review`. */
+export const INSTALLED_SKILL_NAME = String.raw`(?=(?:[\p{N}_][\p{N}:_-]*)?[\p{L}\p{So}])${INSTALLED_NAME_CHAR}+(?:[.:]+${INSTALLED_NAME_CHAR}+)*`;
+/**
+ * `SKILL_MENTION_PATTERN` for callers that look the name up among the installed skills. It also
+ * reads text such as `$user.name`, so a match alone does not name a skill.
+ */
+export const INSTALLED_SKILL_MENTION_PATTERN = new RegExp(
+  `${SKILL_MENTION_PREFIX}(${INSTALLED_SKILL_NAME})${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.

@@ -30,7 +30,7 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { AgentScope } from "@t3tools/shared/AgentScope";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { INSTALLED_SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -529,7 +529,7 @@ function knownCommand(known: ReadonlyArray<string>, name: string): string | unde
 const expandCommands = Effect.fnUntraced(function* (session: CopilotSessionHandle, text: string) {
   const command = /^\s*\/(\S+)(?:\s+([\s\S]*))?$/u.exec(text);
   const mentioned = new Set(
-    Array.from(text.matchAll(SKILL_MENTION_PATTERN), (match) => match[2] ?? ""),
+    Array.from(text.matchAll(INSTALLED_SKILL_MENTION_PATTERN), (match) => match[2] ?? ""),
   );
   if (command === null && mentioned.size === 0) return text;
   const known = yield* copilotCall("commands.list", () => session.commandNames()).pipe(
