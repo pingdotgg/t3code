@@ -521,7 +521,10 @@ describe("Simlock device host", () => {
       expect((yield* service.open(open)).deviceId).toBe("lease-2");
 
       expect(Option.isNone(yield* service.locateSession({ threadId, deviceId }))).toBe(true);
-      yield* service.close({ threadId, deviceId, shutdown: true });
+      const ambiguous = yield* service
+        .close({ threadId, deviceId, shutdown: true })
+        .pipe(Effect.flip);
+      expect(ambiguous.message).toContain("no shutdown was attempted");
       expect((yield* service.state).sessions).toHaveLength(2);
 
       yield* service.close({ threadId, deviceId: DeviceId.make("lease-2"), shutdown: true });

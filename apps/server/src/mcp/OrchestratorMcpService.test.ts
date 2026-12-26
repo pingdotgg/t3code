@@ -1011,6 +1011,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       const taskId = NodeId.make("node:mcp-next-task");
       let finished = false;
       let firstRun = false;
+      let restarted = false;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         makeThreadProjection(parentThreadId, {
@@ -1031,7 +1032,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           id: RunId.make("run:mcp-next-child"),
           threadId: childThreadId,
           ordinal: 1,
-          status: finished && !firstRun ? "completed" : "running",
+          status: restarted ? "cancelled" : finished && !firstRun ? "completed" : "running",
           // A task's first run is untagged; the child's fork node names the task.
           ...(firstRun ? {} : { delegatedTaskId: taskId }),
         });
@@ -1093,6 +1094,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         pendingRequest = "message";
         const working = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.equal(working.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+
+        // After a server restart nothing runs until that question is answered.
+        restarted = true;
+        const recovered = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.equal(recovered.status, "cancelled");
+        assert.isTrue(recovered.timedOut);
+        assert.notProperty(recovered, "next");
+        restarted = false;
         pendingRequest = null;
 
         firstRun = true;
@@ -1130,6 +1139,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                     run: childRun(),
                     timedOut: !finished || firstRun,
                   }),
+                recoveredQuestionPending: () =>
+                  Effect.succeed(restarted && pendingRequest === "message"),
                 dispatch: () => Effect.succeed(emptyDispatchResult),
               }),
           }),
