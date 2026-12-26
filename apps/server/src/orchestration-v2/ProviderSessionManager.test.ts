@@ -2724,7 +2724,10 @@ const layerTestMcpGateway = McpGateway.layer.pipe(
 );
 
 const layerProviderSwitch = (
-  options: Pick<Parameters<typeof layerTest>[0], "pauseAttachWrite"> = {},
+  options: Pick<
+    Parameters<typeof layerTest>[0],
+    "pauseAttachWrite" | "hasPendingBackgroundWork"
+  > = {},
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -2850,8 +2853,39 @@ it.effect("a provider session that ends during a hand-off leaves no usable MCP c
     yield* manager.detach({ providerSessionId: first.sessionId, threadId });
     assert.isFalse(yield* resolves(original));
     assert.isTrue(yield* mayAct(next, second));
-    assert.isTrue(yield* mayAct(yield* turnOn(first), first));
-  }).pipe(Effect.provide(layerProviderSwitch())),
+    const again = yield* turnOn(first);
+    assert.isTrue(yield* mayAct(again, first));
+
+    // Idle-unloading the thread detaches it too, while other work keeps the shared process.
+    const eventSink = yield* EventSink.EventSinkV2;
+    const providerThread = makeProviderThread({
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      threadId,
+      providerSessionId: first.sessionId,
+      now: yield* DateTime.now,
+    });
+    const runtime = yield* first.open(threadId);
+    yield* runtime.resumeThread({ providerThread });
+    yield* manager.holdForTurnStart(
+      { providerSessionId: first.sessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+      Effect.void,
+    );
+    yield* turnOn(second);
+    assert.isTrue(yield* resolves(again));
+    const eventStore = yield* EventStore.EventStoreV2;
+    const afterSequence = yield* eventStore.latestSequence({ threadId });
+    yield* TestClock.adjust("60 seconds");
+    yield* eventSink.stream({ threadId, afterSequence }).pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "provider-session.detached" &&
+          event.providerInstanceId === first.instanceId,
+      ),
+      Stream.runHead,
+    );
+    assert.isTrue(yield* manager.isLive(first.sessionId));
+    assert.isFalse(yield* resolves(again));
+  }).pipe(Effect.provide(layerProviderSwitch({ hasPendingBackgroundWork: Effect.succeed(true) }))),
 );
 
 it.effect("a hand-off ends an attached provider's MCP credential once its access is narrowed", () =>

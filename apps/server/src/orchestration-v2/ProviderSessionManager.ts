@@ -1152,6 +1152,20 @@ export const layerWithOptions = (
               ),
             );
 
+      const revokeRetainedMcpSession = Effect.fnUntraced(function* (
+        threadId: ThreadId,
+        detachedKey: string,
+      ) {
+        const current = yield* Ref.get(sessions);
+        const credential = current.get(detachedKey)?.mcpCredentialIdByThread.get(threadId);
+        if (credential === undefined || !retainedMcpSessions.has(credential)) return;
+        const others = Array.from(current).flatMap(([key, entry]) =>
+          key === detachedKey ? [] : [entry],
+        );
+        if (isMcpCredentialHeld(threadId, credential, others)) return;
+        yield* clearMcpSession(threadId, credential);
+      });
+
       const subscriberReleaseCleanup = new WeakMap<
         Queue.Queue<ProviderSessionEventSignal, Cause.Done>,
         Effect.Effect<void>
@@ -3069,7 +3083,13 @@ export const layerWithOptions = (
                         ...(detach ? { lastDetachedThreadId: input.threadId } : {}),
                       }),
                     ] as const;
-                  }),
+                  }).pipe(
+                    // A credential kept for another provider's hand-off ends with its attachment.
+                    Effect.tap((detached) =>
+                      detached ? revokeRetainedMcpSession(input.threadId, key) : Effect.void,
+                    ),
+                    Effect.uninterruptible,
+                  ),
                 ),
                 Effect.flatMap((detached) =>
                   detached
