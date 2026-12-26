@@ -654,8 +654,8 @@ export interface ProviderAdapterOpenSessionInput {
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   /** Providers that negotiate suggestions at initialization need the opening turn's eligibility. */
   readonly initialTurnAllowsPromptSuggestions?: boolean;
-  /** Labs flag, read live: emit `prompt_suggestion.updated` after completed turns, where the provider can. */
-  readonly promptSuggestions?: Effect.Effect<boolean>;
+  /** A session can serve multiple threads. Read the current preference for the turn's thread. */
+  readonly promptSuggestions?: (threadId: ThreadId) => Effect.Effect<boolean>;
   /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;

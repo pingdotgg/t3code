@@ -464,7 +464,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       const mcpSession = yield* mcpSessions.read(input.threadId);
       const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
-      const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+      const promptSuggestionsEnabled = input.promptSuggestions ?? (() => Effect.succeed(false));
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -3552,7 +3552,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             "message" | "inlineContextLength" | "appThread" | "threadId" | "runId"
           >,
         ) {
-          if (!(yield* promptSuggestionsEnabled)) return;
+          if (!(yield* promptSuggestionsEnabled(source.threadId))) return;
           const live = yield* request({ type: "get_state" });
           const model = liveModelOf(live);
           if (stateSessionFile(live) !== sessionFile || model === undefined) return;

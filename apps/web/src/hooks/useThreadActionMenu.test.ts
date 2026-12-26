@@ -59,8 +59,10 @@ vi.mock("../state/session", () => ({
   readEnvironmentScopeDenied: (environmentId: string) => !state.granted.has(environmentId),
 }));
 vi.mock("../state/entities", () => ({
-  readEnvironmentServerConfigLoaded: () => true,
-  readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readEnvironmentServerConfig: () => ({
+    environment: { capabilities: { threadPromptSuggestions: true, threadAutoSettleOptOut: true } },
+    settings: { promptSuggestionsEnabled: true },
+  }),
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
@@ -192,16 +194,19 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
-  it.each(["delete"] as const)("%s rechecks after the native menu closes", async (action) => {
-    state.granted.add("secondary");
-    const choice = deferred<ThreadActionMenuId | null>();
-    state.show.mockReturnValue(choice.promise);
-    createMenu().openMenu(position);
-    state.granted.delete("secondary");
-    choice.resolve(action);
-    await state.completed.promise;
-    expect(state.effects).toEqual([]);
-  });
+  it.each(["delete", "prompt-suggestions"] as const)(
+    "%s rechecks after the native menu closes",
+    async (action) => {
+      state.granted.add("secondary");
+      const choice = deferred<ThreadActionMenuId | null>();
+      state.show.mockReturnValue(choice.promise);
+      createMenu().openMenu(position);
+      state.granted.delete("secondary");
+      choice.resolve(action);
+      await state.completed.promise;
+      expect(state.effects).toEqual([]);
+    },
+  );
 });
 
 describe("thread menu settle", () => {

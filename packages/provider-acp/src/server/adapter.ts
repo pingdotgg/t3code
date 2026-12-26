@@ -3092,10 +3092,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
-        const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
-        // Agents read client capabilities once at initialize, so the setting reaches new sessions.
-        const advertisePromptSuggestions =
-          input.initialTurnAllowsPromptSuggestions === true && (yield* promptSuggestionsEnabled);
+        const promptSuggestionsEnabled = input.promptSuggestions ?? (() => Effect.succeed(false));
+        const allowPromptSuggestions = (threadId: ThreadId | null) =>
+          input.initialTurnAllowsPromptSuggestions === true && threadId !== null
+            ? promptSuggestionsEnabled(threadId)
+            : Effect.succeed(false);
         // Late prompt suggestions need the input. Force stop can still need a failed or interrupted turn.
         const lastPromptedTurn = yield* Ref.make<
           | ActiveAcpTurn
@@ -4248,6 +4249,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           runtimeGeneration: number,
           agentRequests: Set<string>,
           mcpContext: AcpMcpContext,
+          advertisePromptSuggestions: boolean,
           resumeSessionId?: string,
           onTermination: AcpAdapterRuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
@@ -9346,13 +9348,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }>,
         ) {
           const turn = yield* Ref.get(lastPromptedTurn);
-          if (
-            turn === null ||
-            turn.nativeThreadId !== sessionId ||
-            !advertisePromptSuggestions ||
-            !canSuggestPrompt(turn.input) ||
-            !(yield* promptSuggestionsEnabled)
-          ) {
+          if (turn === null || turn.nativeThreadId !== sessionId || !canSuggestPrompt(turn.input)) {
             return;
           }
           // Accepting inserts plain text, so only text-only suggestions can be offered.
@@ -9361,7 +9357,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
           // Each update replaces the list, so one with nothing offerable withdraws the last.
           const text =
-            textOnly === undefined
+            textOnly === undefined || !(yield* allowPromptSuggestions(turn.input.threadId))
               ? null
               : offerablePromptSuggestion(
                   turn.input,
@@ -10008,7 +10004,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           openAgentRequests = new Set();
           runtime = yield* flavor
             .makeRuntime(
-              makeRuntimeInput(runtimeGeneration, openAgentRequests, mcpContext, resumeSessionId),
+              makeRuntimeInput(
+                runtimeGeneration,
+                openAgentRequests,
+                mcpContext,
+                yield* allowPromptSuggestions(threadId),
+                resumeSessionId,
+              ),
             )
             .pipe(
               Effect.provideService(Scope.Scope, runtimeScope),
@@ -10085,6 +10087,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   replacementGeneration,
                   replacementAgentRequests,
                   mcpContext,
+                  yield* allowPromptSuggestions(threadId),
                   undefined,
                   handleCandidateTermination,
                 ),

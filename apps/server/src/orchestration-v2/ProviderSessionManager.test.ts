@@ -456,10 +456,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly mcpConfigs?: Ref.Ref<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >;
-    readonly beforeOpen?: (input: {
-      readonly providerSessionId: ProviderSessionId;
-      readonly initialProviderItemIdentityVersion?: 2;
-    }) => Effect.Effect<void>;
+    readonly beforeOpen?: (
+      input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+    ) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
@@ -708,10 +707,9 @@ function layerTest(input: {
   readonly mcpConfigs?: Ref.Ref<
     ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
   >;
-  readonly beforeOpen?: (input: {
-    readonly providerSessionId: ProviderSessionId;
-    readonly initialProviderItemIdentityVersion?: 2;
-  }) => Effect.Effect<void>;
+  readonly beforeOpen?: (
+    input: ProviderAdapter.ProviderAdapterOpenSessionInput,
+  ) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
   readonly pauseAttachWrite?: Parameters<typeof layerPausingAttachEventSink>[0];
@@ -3723,6 +3721,59 @@ it.effect(
         );
       }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
     }),
+);
+
+it.effect("a shared session reads each thread's current prompt suggestion preference", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const opened = yield* Deferred.make<ProviderAdapter.ProviderAdapterOpenSessionInput>();
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("learning");
+      const sibling = ThreadId.make("working");
+      const learning = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+      yield* sink.write({
+        events: [learning, yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now })],
+      });
+      yield* manager.open({
+        threadId,
+        providerSessionId: idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        }),
+        modelSelection,
+        runtimePolicy,
+      });
+      const { promptSuggestions } = yield* Deferred.await(opened);
+      assert.ok(promptSuggestions);
+      assert.isTrue(yield* promptSuggestions(threadId));
+      for (const disabled of [true, false]) {
+        yield* sink.write({
+          events: [
+            {
+              ...learning,
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "thread.metadata-updated",
+              payload: { ...learning.payload, promptSuggestionsDisabled: disabled },
+            },
+          ],
+        });
+        assert.equal(yield* promptSuggestions(threadId), !disabled);
+        assert.isTrue(yield* promptSuggestions(sibling));
+      }
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          serverSettingsLayer: ServerSettings.layerTest({ promptSuggestionsEnabled: true }),
+          beforeOpen: (input) => Deferred.succeed(opened, input).pipe(Effect.asVoid),
+        }),
+      ),
+      Effect.scoped,
+    );
+  }),
 );
 
 it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it submits", () =>

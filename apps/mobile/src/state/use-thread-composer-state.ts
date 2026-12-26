@@ -29,6 +29,7 @@ import {
   announcedRun,
   isDetailBehindShell,
   offeredPromptSuggestion,
+  promptSuggestionsEnabled,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
@@ -534,7 +535,7 @@ export function useThreadComposerState(input: {
   // Older servers decode the missing setting as false, so true also proves the method exists.
   const latestRun = selectedThread?.latestRun ?? null;
   const promptSuggestionQuery = useEnvironmentQuery(
-    selectedThread && latestRun !== null && serverConfig?.settings.promptSuggestionsEnabled === true
+    selectedThread && latestRun !== null && promptSuggestionsEnabled(serverConfig, selectedThread)
       ? orchestrationEnvironment.v2.promptSuggestion({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id },

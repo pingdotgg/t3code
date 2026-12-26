@@ -1,3 +1,4 @@
+import type { EnvironmentServerConfig } from "../connection/presentation.ts";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Run,
@@ -183,6 +184,20 @@ export function nextThreadAnnouncement(
     memory: { ...memory, turnRunId: null, settledRunId: next.runId },
     announcement: outcome,
   };
+}
+
+export function promptSuggestionsEnabled(
+  config: EnvironmentServerConfig | null | undefined,
+  thread: { readonly promptSuggestionsDisabled?: boolean | undefined } | null | undefined,
+) {
+  return config?.settings.promptSuggestionsEnabled === true && !thread?.promptSuggestionsDisabled;
+}
+
+export function canTogglePromptSuggestions(config: EnvironmentServerConfig | null | undefined) {
+  return (
+    config?.environment.capabilities.threadPromptSuggestions === true &&
+    config.settings.promptSuggestionsEnabled
+  );
 }
 
 /**

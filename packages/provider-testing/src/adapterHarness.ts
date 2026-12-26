@@ -401,15 +401,14 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
     ...options.runtimePolicy,
   });
 
+  const { promptSuggestions } = options;
   const session = yield* adapter.openSession({
     threadId: defaultThreadId,
     providerSessionId,
     modelSelection: defaultModelSelection,
     runtimePolicy: defaultRuntimePolicy,
     initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions === true,
-    ...(options.promptSuggestions === undefined
-      ? {}
-      : { promptSuggestions: options.promptSuggestions }),
+    ...(promptSuggestions === undefined ? {} : { promptSuggestions: () => promptSuggestions }),
     ...(options.backgroundCompaction === undefined
       ? {}
       : { backgroundCompaction: options.backgroundCompaction }),

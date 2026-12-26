@@ -111,6 +111,7 @@ function threadDetailToShell(projection: ThreadStructure | null) {
     unsettledAt: thread.unsettledAt,
     activeOrderKey: thread.activeOrderKey,
     autoSettleDisabledAt: thread.autoSettleDisabledAt,
+    promptSuggestionsDisabled: thread.promptSuggestionsDisabled,
     pinnedAt: thread.pinnedAt,
     pinOrderKey: thread.pinOrderKey,
     snoozedUntil: thread.snoozedUntil ?? null,
