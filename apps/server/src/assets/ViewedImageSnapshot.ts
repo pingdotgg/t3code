@@ -34,7 +34,9 @@ const readHostImage = Effect.fn("ViewedImageSnapshot.readHostImage")(function* (
       const file = yield* openMediaFile(canonicalPath);
       if (file === null || file.info.size > BigInt(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)) return null;
       const bytes = yield* readUnchangedMediaFile(canonicalPath, file);
-      return bytes && { bytes, extension, modifiedAtMs: Number(file.info.mtimeMs) };
+      // A copy or a move can keep an old mtime, but not the ctime.
+      const changedAtMs = Math.max(Number(file.info.mtimeMs), Number(file.info.ctimeMs));
+      return bytes && { bytes, extension, changedAtMs };
     }),
   );
 });
@@ -81,7 +83,7 @@ export const snapshotViewedImage = Effect.fn("ViewedImageSnapshot.snapshot")(fun
   const fileIsUnchanged =
     file !== null &&
     input.startedAt !== null &&
-    file.modifiedAtMs <= DateTime.toEpochMillis(input.startedAt);
+    file.changedAtMs <= DateTime.toEpochMillis(input.startedAt);
   const image = fileIsUnchanged ? file : (received ?? file);
   if (image === null || image.bytes.byteLength === 0) return undefined;
 

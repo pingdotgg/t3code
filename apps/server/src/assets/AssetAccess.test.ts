@@ -883,12 +883,9 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-image-" });
         const filePath = path.join(root, "shot.png");
         const threadId = ThreadId.make("thread-1");
-        const writeAt = Effect.fnUntraced(function* (picture: string, millis: number) {
-          const time = DateTime.toDateUtc(DateTime.makeUnsafe(millis));
-          yield* fs.writeFileString(filePath, picture);
-          yield* fs.utimes(filePath, time, time);
-        });
-        const read = (startedAt: number, received?: string) =>
+        const beforeTheWrite = "2000-01-01T00:00:00.000Z";
+        const afterTheWrite = "2100-01-01T00:00:00.000Z";
+        const read = (startedAt: string, received?: string) =>
           snapshotViewedImage({
             threadId,
             viewedPath: "shot.png",
@@ -900,14 +897,16 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
             workspaceRoot: root,
           });
 
-        yield* writeAt("first", 1_000);
-        const first = yield* read(2_000, "first, shrunk for the model");
-        expect(yield* read(3_000)).toBe(first);
-        yield* writeAt("second", 4_000);
-        const second = yield* read(5_000);
+        yield* fs.writeFileString(filePath, "first");
+        const first = yield* read(afterTheWrite, "first, shrunk for the model");
+        expect(yield* read(afterTheWrite)).toBe(first);
+        yield* fs.writeFileString(filePath, "second");
+        const second = yield* read(afterTheWrite);
         // The next command rewrote the file before the server saw this read finish.
-        yield* writeAt("fourth", 7_000);
-        const third = yield* read(6_000, "third");
+        yield* fs.writeFileString(filePath, "fourth");
+        // Its mtime can still be old, as after `cp -p`.
+        yield* fs.utimes(filePath, 0, 0);
+        const third = yield* read(beforeTheWrite, "third");
         yield* fs.remove(filePath);
 
         const served = yield* Effect.forEach([first, second, third], (snapshotId) =>

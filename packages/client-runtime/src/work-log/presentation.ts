@@ -706,12 +706,11 @@ export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
   const images = new Map<string, ViewedImage>();
-  const finishedPaths = new Set(
-    entries.flatMap((entry) => workEntryViewedImage(entry)?.path ?? []),
-  );
+  const finishedPaths = new Set<string>();
   for (const entry of entries) {
     const image = workEntryViewedImage(entry);
     if (image !== null) {
+      finishedPaths.add(image.path);
       const dimensions = image.dimensions ?? images.get(image.key)?.dimensions;
       images.set(image.key, { ...image, ...(dimensions ? { dimensions } : {}) });
       continue;
@@ -721,7 +720,7 @@ export function workEntriesViewedImages(
     if (path === null || finishedPaths.has(path)) continue;
     images.set(path, { key: path, path, pending: true });
   }
-  return [...images.values()];
+  return [...images.values()].filter(({ path, pending }) => !pending || !finishedPaths.has(path));
 }
 
 export interface ViewedImageAsset {
