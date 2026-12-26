@@ -228,13 +228,22 @@ export const MuseDriver: ProviderDriver<
     );
     // Restarts lose the last report. Read it beside the status check, so a slow CLI cannot delay
     // readiness, and space retries: the CLI has no allowance until a session window is first used.
+    // Retries wait until a client needs provider status; a refused one keeps its turn.
     const nextUsageReadAt = yield* Ref.make(0);
+    const mayRetryUsageRead = Effect.map(
+      Effect.all([
+        host.shouldRunBackgroundWork({ type: "provider-status" }),
+        host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
+      ]),
+      ([genericDemand, instanceDemand]) => genericDemand || instanceDemand,
+    );
     yield* snapshot.streamChanges.pipe(
       Stream.runForEach(
         Effect.fnUntraced(function* (provider) {
           if (provider.status !== "ready" || (yield* Ref.get(latestUsage))) return;
           const now = yield* Clock.currentTimeMillis;
-          if (now < (yield* Ref.get(nextUsageReadAt))) return;
+          const readAt = yield* Ref.get(nextUsageReadAt);
+          if (now < readAt || (readAt > 0 && !(yield* mayRetryUsageRead))) return;
           yield* Ref.set(nextUsageReadAt, now + USAGE_RETRY_MS);
           yield* (snapshot.refreshUsage?.() ?? Effect.void).pipe(Effect.ignoreCause({ log: true }));
         }),
@@ -260,7 +269,14 @@ export const MuseDriver: ProviderDriver<
             usagePermit.withPermits(1)(
               Effect.gen(function* () {
                 if (!(yield* storeUsage(report))) return;
-                yield* snapshot.applyUsageLimits({ ...report, complete: true });
+                // A CLI read can store a newer report before this one is applied; end on the newest.
+                let applied: ProviderUsageLimitsReport | undefined;
+                let latest: ProviderUsageLimitsReport | undefined = report;
+                while (latest && latest !== applied) {
+                  yield* snapshot.applyUsageLimits({ ...latest, complete: true });
+                  applied = latest;
+                  latest = yield* Ref.get(latestUsage);
+                }
               }),
             ),
         }),
