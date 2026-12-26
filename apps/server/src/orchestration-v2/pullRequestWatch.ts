@@ -55,13 +55,24 @@ const isFailedCheck = (check: PullRequestCheck) =>
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
-const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
+// A check without a URL could be a run and is saved under its bare name, as older versions saved
+// another app's check too. Reads can omit either, so that one is told apart. No name holds a line
+// break.
+const APP_HOLD = "app\n";
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
 // Older versions saved the bare run URL for both.
-const approvalKey = (check: PullRequestCheck) => {
-  const run = workflowRunOf(check.url);
-  if (run === null) return check.name;
-  return isRunJob(check) ? `${run} ${check.name}` : `${run}/`;
+const runKey = (name: string, url: string) => {
+  const run = workflowRunOf(url);
+  if (run === null) return null;
+  return /\/runs\/\d+\/job/.test(url) ? `${run} ${name}` : `${run}/`;
+};
+// Another app's URL can name a run in its query, so only the path counts.
+const approvalKey = ({ name, url }: PullRequestCheck) =>
+  url === null ? name : (runKey(name, url.replace(/[?#].*/s, "")) ?? `${APP_HOLD}${name}`);
+// A held run lists no jobs yet, and any of them may be required.
+const mayHideJobs = (key: string) => {
+  const run = workflowRunOf(key);
+  return run === null ? !key.startsWith(APP_HOLD) : key === `${run}/`;
 };
 
 const runningReview = Schema.Struct({
@@ -200,6 +211,14 @@ export function evaluatePullRequestWatch(
     }
     failedChecks = failed.map((check) => check.name);
 
+    // Older versions took a run linked in another app's URL for the check's own.
+    if (awaitingApproval.some((key) => /[?#]/.test(key))) {
+      for (const check of checks) {
+        const saved = check.url === null ? null : runKey(check.name, check.url);
+        const at = saved === null ? -1 : awaitingApproval.indexOf(saved);
+        if (at !== -1) awaitingApproval = awaitingApproval.with(at, approvalKey(check));
+      }
+    }
     // Even the first read can find blocked CI. Runs on one head can appear in separate reads.
     const awaitingNow = new Set<string>();
     for (const check of held) {
@@ -208,7 +227,9 @@ export function evaluatePullRequestWatch(
       awaitingNow.add(key);
       // v0.1.17 saved a bare run URL even when it silently recorded the initial hold.
       if (awaitingApproval.includes(workflowRunOf(key) ?? "")) passedEarlier = true;
-      if (!awaitingApproval.includes(key)) newlyAwaiting.push(check);
+      // An older version told of another app's hold under its bare name.
+      const told = key.startsWith(APP_HOLD) ? [key, check.name] : [key];
+      if (!told.some((saved) => awaitingApproval.includes(saved))) newlyAwaiting.push(check);
     }
 
     // Reads can omit a hold. Keep a run's until its jobs show up, and a check's until it has a
@@ -238,7 +259,7 @@ export function evaluatePullRequestWatch(
       ...awaitingApproval.filter((key) => {
         const run = workflowRunOf(key);
         if (awaitingNow.has(key)) return false;
-        if (run === null) return nameUnfinished(key);
+        if (run === null) return nameUnfinished(key.replace(APP_HOLD, ""));
         if (key.startsWith(`${run} `)) return nameUnfinished(key.slice(run.length + 1));
         return !finished.has(run) && !held.some((check) => workflowRunOf(check.url) === run);
       }),
@@ -246,15 +267,24 @@ export function evaluatePullRequestWatch(
   }
   const required = checks.filter((check) => check.required === true);
   // Holds this read shows leave the other checks to pass alone. Required ones wait for a held
-  // workflow run, whose jobs may be required, but not for an optional job.
+  // workflow run, whose jobs may be required, but not for an optional job or another app's check.
+  // Checks can share a hold's key, so one that is required or may be a run keeps the wait.
   const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
-  const apart = checks
-    .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
-    .map(approvalKey);
+  const holdsApart = () => {
+    const waits = new Map<string, boolean>();
+    for (const check of checks) {
+      const key = approvalKey(check);
+      const wait = required.length > 0 && (check.required === true || mayHideJobs(key));
+      waits.set(key, wait || waits.get(key) === true);
+      // Without required checks nothing waits, also not for a bare name an older version saved.
+      if (required.length === 0 && key.startsWith(APP_HOLD)) waits.set(check.name, false);
+    }
+    return awaitingApproval.every((key) => waits.get(key) === false);
+  };
   const passedNow =
     gate.length > 0 &&
-    awaitingApproval.every((key) => apart.includes(key)) &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
+    gate.every((check) => check.status !== "pending" && !isFailedCheck(check)) &&
+    (awaitingApproval.length === 0 || holdsApart());
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.

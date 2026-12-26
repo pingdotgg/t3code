@@ -435,30 +435,103 @@ describe("evaluatePullRequestWatch", () => {
       ]);
     }
 
-    // An optional hold, or its job after approval, leaves the required checks to pass alone.
+    // An optional hold, or its check after approval, leaves the required checks to pass alone.
+    // Another app's check is no workflow run, even when its URL links to one.
     const required = { ...check("test", "success"), required: true };
-    for (const status of ["action-required", "pending"] as const) {
-      const optional = { checks: [required, check("lint", "pending"), { ...deploy, status }] };
-      const passed = evaluatePullRequestWatch(running.next, detail(optional), noRemarks);
-      assert.deepEqual(passed.changes[0], { kind: "checks-passed", count: 1, required: true });
-      // The same required checks are not told twice when the owed check goes away.
-      const gone = detail({ checks: [required, deploy] });
-      assert.deepEqual(evaluatePullRequestWatch(passed.next, gone, noRemarks).changes, []);
-      // The deploy stays owed through a read that misses it.
-      const missed = evaluatePullRequestWatch(
-        passed.next,
-        detail({ checks: [required] }),
+    const waiting = { ...required, status: "pending" as const };
+    const app = check("snapshots", "action-required");
+    const linked = { ...app, url: `${app.url}?source=${run(9)}` };
+    for (const hold of [deploy, app, linked]) {
+      const before = evaluatePullRequestWatch(
+        watch(),
+        detail({ checks: [waiting, hold] }),
         noRemarks,
       );
-      const deployed = detail({ checks: [required, { ...deploy, status: "success" }] });
-      assert.deepEqual(missed.changes, []);
-      assert.deepEqual(evaluatePullRequestWatch(missed.next, deployed, noRemarks).changes, [
-        { kind: "checks-passed", count: 2, required: false },
-      ]);
+      for (const status of ["action-required", "pending"] as const) {
+        const optional = { checks: [required, check("lint", "pending"), { ...hold, status }] };
+        const passed = evaluatePullRequestWatch(before.next, detail(optional), noRemarks);
+        assert.deepEqual(passed.changes[0], { kind: "checks-passed", count: 1, required: true });
+        // The same required checks are not told twice when the owed check goes away.
+        const gone = detail({ checks: [required, hold] });
+        assert.deepEqual(evaluatePullRequestWatch(passed.next, gone, noRemarks).changes, []);
+        // The hold stays owed through a read that misses it.
+        const missed = evaluatePullRequestWatch(
+          passed.next,
+          detail({ checks: [required] }),
+          noRemarks,
+        );
+        const finished = detail({ checks: [required, { ...hold, status: "success" }] });
+        assert.deepEqual(missed.changes, []);
+        assert.deepEqual(evaluatePullRequestWatch(missed.next, finished, noRemarks).changes, [
+          { kind: "checks-passed", count: 2, required: false },
+        ]);
+      }
+      // A required hold still blocks, also when an optional check shares its name.
+      const gated = [required, { ...hold, required: true }];
+      for (const checks of [gated, [...gated, { ...hold, status: "pending" as const }]]) {
+        const blocked = evaluatePullRequestWatch(before.next, detail({ checks }), noRemarks);
+        assert.deepEqual(blocked.changes, []);
+        assert.isFalse(blocked.next.passed);
+      }
     }
-    const gated = detail({ checks: [required, { ...deploy, required: true }] });
-    const blocked = evaluatePullRequestWatch(alone.next, gated, noRemarks);
-    assert.deepEqual(blocked.changes, []);
+
+    // An older version saved a run linked in another app's URL as the check's own run or job.
+    for (const [link, saved] of [
+      [run(9), `${app.url}?source=${run(9)}/`],
+      [`${run(9)}/job/4`, `${app.url}?source=${run(9)} snapshots`],
+    ] as const) {
+      const hold = { ...app, url: `${app.url}?source=${link}` };
+      const before = watch({
+        headSha: "aaaaaaaaaa",
+        checksPending: true,
+        awaitingApproval: [saved],
+      });
+      const same = evaluatePullRequestWatch(before, detail({ checks: [waiting, hold] }), noRemarks);
+      assert.deepEqual(same.changes, []);
+      const passed = evaluatePullRequestWatch(
+        same.next,
+        detail({ checks: [required, hold] }),
+        noRemarks,
+      );
+      assert.deepEqual(passed.changes[0], { kind: "checks-passed", count: 1, required: true });
+    }
+
+    // A hold without a URL may be a workflow run, whatever else carries its name, also in a read
+    // that misses it. An older version saved another app's hold under the same bare name.
+    const workflow = { ...check("CI", "action-required"), url: null };
+    const named = [check("CI", "pending"), workflow];
+    const unlisted = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [waiting, ...named] }),
+      noRemarks,
+    );
+    for (const checks of [
+      named,
+      [check("CI", "pending"), { ...workflow, status: "pending" as const }],
+      [check("CI", "pending")],
+      [check("CI", "action-required")],
+    ]) {
+      const blocked = evaluatePullRequestWatch(
+        unlisted.next,
+        detail({ checks: [required, ...checks] }),
+        noRemarks,
+      );
+      assert.deepEqual(blocked.changes, []);
+      assert.isFalse(blocked.next.passed);
+    }
+
+    // An approved job that has finished does not wait for a same-named job held in another run.
+    const again = { ...deploy, url: `${run(3)}/job/2` };
+    const twice = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [waiting, deploy, again] }),
+      noRemarks,
+    );
+    const approved = detail({ checks: [required, { ...deploy, status: "success" }, again] });
+    assert.deepEqual(evaluatePullRequestWatch(twice.next, approved, noRemarks).changes, [
+      { kind: "checks-passed", count: 1, required: true },
+      { kind: "checks-awaiting-approval", checks: [again] },
+    ]);
   });
 
   it("tells of each held job in one workflow run, and keeps a hold that a read misses", () => {
