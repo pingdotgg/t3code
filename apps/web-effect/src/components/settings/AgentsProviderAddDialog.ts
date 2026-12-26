@@ -298,13 +298,14 @@ const ChatGptAccountDialog = (
                           readOnly: !canManage,
                           autoStart: true,
                           allowExistingCli: false,
+                          headerOffersUpdate: false,
                         },
                         onEmit: (event) =>
                           event._tag === "CancelledSignIn" ? Msg.PressedCancelAdd() : undefined,
                       })
                     : Settings.Row(h, {
-                        title: m(msg("Codex runtime")),
-                        description: m(msg("Preparing managed setup.")),
+                        title: m(msg("ChatGPT account")),
+                        description: m(msg("Preparing sign-in.")),
                       }),
                 )
             : h.form

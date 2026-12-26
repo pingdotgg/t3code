@@ -1408,6 +1408,7 @@ const Editor = (
             readOnly: false,
             autoStart: false,
             allowExistingCli: true,
+            headerOffersUpdate: view.version.run !== null,
           },
           onEmit: (event) =>
             event._tag === "RequestedExistingCli"

@@ -55,9 +55,12 @@ const idle = (instanceId: string): ProviderAuthState => ({
  */
 export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) => {
   const states = new Map<string, ProviderAuthState>();
+  const removed = new Set<string>();
   const withMethods = (state: ProviderAuthState): ProviderAuthState => {
     const methods = options.methods?.[state.instanceId];
-    return methods === undefined ? state : { ...state, methods };
+    return methods === undefined
+      ? state
+      : { ...state, methods: methods.filter((method) => !removed.has(method.id)) };
   };
   const stateOf = (instanceId: string) => states.get(instanceId) ?? withMethods(idle(instanceId));
   const stream = subscription(ctx.host, WS_METHODS.providerAuthSubscribe, ({ instanceId }) => [
@@ -114,6 +117,14 @@ export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) =
     host.pushServerConfig({ version: 1, type: "providerStatuses", payload: { providers } });
     return set(idle(instanceId));
   });
+  const removals = answer(
+    ctx.host,
+    WS_METHODS.providerAuthRemoveMethod,
+    ({ instanceId, methodId }) => {
+      removed.add(methodId);
+      return set(stateOf(instanceId));
+    },
+  );
   const responses = answer(ctx.host, WS_METHODS.providerAuthRespond, ({ instanceId }) =>
     signedIn(instanceId),
   );
@@ -152,7 +163,7 @@ export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) =
       { phase: "finished" as const, profile: transferredProfile(options.chatGptAccount) },
     ];
   });
-  return { starts, logouts, responses, completions, imports, handoffs, current: stateOf };
+  return { starts, logouts, removals, responses, completions, imports, handoffs, current: stateOf };
 };
 
 export type FakeProviderAuth = ReturnType<typeof install>;

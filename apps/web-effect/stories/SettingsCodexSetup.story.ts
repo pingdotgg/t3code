@@ -89,8 +89,9 @@ it.effect(
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Continue with ChatGPT" }));
       yield* play
-        .expect(Locator.text("Finish signing in in your browser.", { exact: false }))
+        .expect(Locator.text("Waiting for you to finish in your browser…", { exact: false }))
         .toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Cancel sign-in" })).toExist();
       assert.strictEqual(server.providerInstall.starts.length, 1);
       assert.deepStrictEqual(yield* openedTabs, [chatGptPage.url]);
       // This computer's server gets the callback itself; the paste fallback stays folded.
@@ -110,7 +111,7 @@ it.effect("a remote environment shows the paste-back fallback unfolded", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(HtmlLocator.role("button", { name: "Continue with ChatGPT" }));
-    yield* play.expect(Locator.text("Open ChatGPT sign-in", { exact: false })).toExist();
+    yield* play.expect(HtmlLocator.role("link", { name: "Open sign-in page" })).toExist();
     yield* play.expect(redirectField).toExist();
   }).pipe(Effect.provide(codexApp({ primary: codexHost() }))),
 );
@@ -185,7 +186,8 @@ it.effect("a remote environment signs in on the local primary one and imports th
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const servers = yield* PlayServers;
     yield* play.click(HtmlLocator.role("button", { name: "Continue with ChatGPT" }));
-    yield* play.expect(Locator.text("Signed in as me@example.com.", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Signed in as me@example.com", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Signed in to Codex", { exact: false })).toExist();
     assert.deepStrictEqual(yield* openedTabs, [chatGptPage.url]);
     assert.strictEqual(servers.get(REMOTE).providerAuth.imports.length, 1);
     // The handoff's sign-in has no paste-back field of its own.
@@ -213,6 +215,113 @@ it.effect("a remote environment signs in on the local primary one and imports th
             }),
           },
         ],
+      }),
+    ),
+  ),
+);
+
+const signedInCodex = {
+  ...signedOutCodex,
+  installed: true,
+  version: "0.60.0",
+  status: "ready" as const,
+  auth: { status: "authenticated" as const, email: "me@example.com" },
+};
+
+const savedProfile = {
+  id: "chatgpt-profile:work",
+  name: "work@example.com",
+  description: null,
+  type: "agent" as const,
+  canRemove: true,
+  accountEmail: "work@example.com",
+};
+
+const signedInApp = codexApp({
+  primary: codexHost({
+    origin: LOOPBACK,
+    serverConfig: { providers: [replay, signedInCodex], settings: managedCodex },
+    providerAuth: {
+      interactions: { [INSTANCE]: chatGptPage },
+      methods: { [INSTANCE]: [savedProfile] },
+    },
+  }),
+});
+
+const manageAccount = HtmlLocator.role("button", { name: "Manage account" });
+const confirmDialog = HtmlLocator.role("alertdialog");
+
+it.effect("signing out of Codex asks first, then says it signed out, as apps/web (#65586)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const auth = (yield* PlayServers).primary.providerAuth;
+    yield* play.click(manageAccount);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Sign out" }));
+    yield* play
+      .expect(Locator.inside(confirmDialog, Locator.text("Sign out of Codex?", { exact: false })))
+      .toExist();
+    yield* play.click(
+      Locator.inside(confirmDialog, HtmlLocator.role("button", { name: "Cancel" })),
+    );
+    assert.lengthOf(auth.logouts, 0);
+
+    yield* play.click(manageAccount);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Sign out" }));
+    yield* play.click(
+      Locator.inside(confirmDialog, HtmlLocator.role("button", { name: "Sign out" })),
+    );
+    yield* play.expect(Locator.text("Signed out of Codex", { exact: false })).toExist();
+    assert.lengthOf(auth.logouts, 1);
+  }).pipe(Effect.provide(signedInApp)),
+);
+
+it.effect(
+  "Switch account picks a saved ChatGPT account, and removing one asks first, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const auth = (yield* PlayServers).primary.providerAuth;
+      yield* play.click(manageAccount);
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Switch account" }));
+      yield* play.expect(Locator.text("Switch ChatGPT account", { exact: false })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Remove connection" }));
+      yield* play
+        .expect(
+          Locator.inside(
+            confirmDialog,
+            Locator.text("Remove the connection to work@example.com?", { exact: false }),
+          ),
+        )
+        .toExist();
+      assert.lengthOf(auth.removals, 0);
+      yield* play.click(
+        Locator.inside(confirmDialog, HtmlLocator.role("button", { name: "Remove connection" })),
+      );
+      yield* play.expect(HtmlLocator.role("radio", { name: /work@example\.com/ })).toBeAbsent();
+      assert.deepStrictEqual(
+        auth.removals.map((removal) => removal.methodId),
+        ["chatgpt-profile:work"],
+      );
+    }).pipe(Effect.provide(signedInApp)),
+);
+
+it.effect("Codex says Preparing sign-in… until it can sign in, as apps/web (#65586)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Preparing sign-in…", { exact: false })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Continue with ChatGPT" })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      codexApp({
+        primary: codexHost({
+          serverConfig: {
+            providers: [
+              replay,
+              { ...signedOutCodex, setup: { canInstall: true, canAuthenticate: false } },
+            ],
+            settings: managedCodex,
+          },
+        }),
       }),
     ),
   ),
