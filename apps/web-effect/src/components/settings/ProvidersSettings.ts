@@ -59,7 +59,8 @@ import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { formatRelativeTime } from "../../lib/time.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
+import { providerRuntimeState } from "@t3tools/client-runtime/provider-install";
 
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { projectAgentsEnvironment } from "../../services/SettingsAgentsApi.ts";
@@ -478,6 +479,25 @@ class RunProviderInstall extends Command.Service<RunProviderInstall>()(
   );
 }
 
+class RemoveProviderInstallation extends Command.Service<RemoveProviderInstallation>()(
+  "settings/ProvidersSettings/RemoveProviderInstallation",
+  {
+    args: { instanceId: ProviderInstanceId },
+    success: AgentsInstallState,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SettingsAgentsApi.SettingsAgentsApi,
+      (api) =>
+        ({ instanceId }) =>
+          api.removeProviderInstallation(instanceId),
+    ),
+  );
+}
+
 class PrepareAcpAgent extends Command.Service<PrepareAcpAgent>()(
   "settings/ProvidersSettings/PrepareAcpAgent",
   {
@@ -577,7 +597,7 @@ const providerSettingsOf = (
 const rowOf = (environment: AgentsEnvironment | null, instanceId: ProviderInstanceId) =>
   environment === null
     ? undefined
-    : buildProviderRows(environment).find((row) => row.instanceId === instanceId);
+    : buildProviderRows(environment, instanceId).find((row) => row.instanceId === instanceId);
 
 /** Leaves the wizard's current driver draft aside and loads `driver`'s, as apps/web keeps one per driver. */
 const switchAddDriver = (model: ProvidersSettingsModel, driver: string) => {
@@ -1185,6 +1205,84 @@ const ManualCommand = (
       }),
     );
 
+type ProgramAction = "reinstall" | "remove-runtime";
+
+/**
+ * apps/web's useProviderProgramActions: what can be done to a program that already works, for
+ * the provider's own menu. Managed Codex installs with its sign-in, and the others only where the
+ * server offers it.
+ */
+const programActionsOf = (
+  m: M,
+  row: AgentsProviderRow,
+  pushed: ServerProvider | undefined,
+  model: ProvidersSettingsModel,
+  enabled: boolean,
+  headerOffersUpdate: boolean,
+): ReadonlyArray<{
+  readonly value: ProgramAction;
+  readonly label: string;
+  readonly disabled: boolean;
+}> => {
+  const state = model.install[row.instanceId];
+  if (
+    pushed?.setup === undefined ||
+    state === undefined ||
+    (row.driver === "codex" && configValue(row.instance.config, "setupMode") === "managed") ||
+    (row.driver !== "antigravity" && pushed.setup.canInstall !== true)
+  ) {
+    return [];
+  }
+  const binaryPath = configValue(row.instance.config, "binaryPath");
+  const runtime = providerRuntimeState(
+    pushed,
+    {
+      driver: pushed.driver,
+      phase: state.phase,
+      operationId: state.operationId,
+      downloadedBytes: state.downloadedBytes,
+      totalBytes: state.totalBytes,
+      version: state.version ?? null,
+      installedVersion: state.installedVersion,
+      canRemove: state.canRemove === true,
+      message: state.message,
+    },
+    {
+      name: row.driverLabel,
+      enabled,
+      customBinary: typeof binaryPath === "string" && binaryPath.trim() !== "",
+      managedRuntime: row.driver === "antigravity",
+    },
+    new Intl.NumberFormat(localeOf(m), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+    m,
+  );
+  const offer =
+    runtime.install !== null &&
+    (enabled || runtime.installed) &&
+    !(runtime.install.isUpdate && headerOffersUpdate)
+      ? runtime.install
+      : null;
+  const auth = model.auth[row.instanceId];
+  const disabled =
+    model.removingRuntime === row.instanceId ||
+    model.installWatching === row.instanceId ||
+    (auth !== undefined && AUTH_ACTIVE.has(auth.phase));
+  return [
+    ...(offer !== null && runtime.installed && !offer.isUpdate && !runtime.failed
+      ? [{ value: "reinstall" as const, label: offer.label, disabled }]
+      : []),
+    ...(runtime.canRemove
+      ? [
+          {
+            value: "remove-runtime" as const,
+            label: m(msg("Remove downloaded runtime")),
+            disabled,
+          },
+        ]
+      : []),
+  ];
+};
+
 /** apps/web's ProviderInstanceDetail header: the name, how it is doing, its menu and switch. */
 const DetailHeader = (
   h: H,
@@ -1197,9 +1295,11 @@ const DetailHeader = (
     readonly menuOpen: boolean;
     readonly projectOverride: ProjectOverride | undefined;
     readonly inheritanceOpen: boolean;
+    readonly programActions: ReturnType<typeof programActionsOf>;
   },
 ) => {
   const override = options.projectOverride;
+  const programActions = options.programActions;
   const email = row.live?.authEmail?.trim();
   const removal = row.isDefault ? (row.isDirty ? "reset" : null) : "remove";
   return h.header.class("flex items-center gap-3 px-3 sm:px-4").children(
@@ -1235,18 +1335,25 @@ const DetailHeader = (
         ),
     ),
     h.div.class("flex shrink-0 items-center gap-2").children(
-      removal === null
+      removal === null && programActions.length === 0
         ? null
         : Menu.Root(h, {
             key: `provider-actions-${row.instanceId}`,
             props: {
               open: options.menuOpen,
               items: [
-                {
-                  value: removal,
-                  label:
-                    removal === "remove" ? m(msg("Remove provider")) : m(msg("Reset to defaults")),
-                },
+                ...programActions,
+                ...(removal === null
+                  ? []
+                  : [
+                      {
+                        value: removal,
+                        label:
+                          removal === "remove"
+                            ? m(msg("Remove provider"))
+                            : m(msg("Reset to defaults")),
+                      },
+                    ]),
               ],
               side: "bottom",
               align: "end",
@@ -1254,10 +1361,16 @@ const DetailHeader = (
             onEmit: Menu.events(h, {
               onOpen: () => Msg.ToggledActionsMenu({ instanceId: row.instanceId }),
               onClose: () => Msg.ToggledActionsMenu({ instanceId: null }),
-              onPick: () =>
-                removal === "remove"
-                  ? Msg.PressedDelete({ instanceId: row.instanceId })
-                  : Msg.PressedReset({ instanceId: row.instanceId }),
+              onPick: (value) =>
+                value === "reinstall"
+                  ? Msg.PressedInstall({ instanceId: row.instanceId })
+                  : value === "remove-runtime"
+                    ? Msg.PressedRemoveRuntime({ instanceId: row.instanceId })
+                    : value === "remove"
+                      ? Msg.PressedDelete({ instanceId: row.instanceId })
+                      : value === "reset"
+                        ? Msg.PressedReset({ instanceId: row.instanceId })
+                        : undefined,
             }),
             view: (menu) =>
               h.div.class("contents").children(
@@ -1274,9 +1387,24 @@ const DetailHeader = (
                       .children(LucideIcon(h, EllipsisVertical)),
                 }),
                 Menu.Popup(h, menu).children(
-                  Menu.Item(h, menu, { value: removal, variant: "destructive" }).children(
-                    removal === "remove" ? m(msg("Remove provider")) : m(msg("Reset to defaults")),
+                  programActions.map((action) =>
+                    Menu.Item(h, menu, {
+                      value: action.value,
+                      variant: action.value === "remove-runtime" ? "destructive" : "default",
+                    })
+                      .key(action.value)
+                      .children(action.label),
                   ),
+                  programActions.length > 0 && removal !== null ? Menu.Separator(h, menu) : null,
+                  removal === null
+                    ? null
+                    : Menu.Item(h, menu, { value: removal, variant: "destructive" })
+                        .key(removal)
+                        .children(
+                          removal === "remove"
+                            ? m(msg("Remove provider"))
+                            : m(msg("Reset to defaults")),
+                        ),
                 ),
               ),
           }),
@@ -1645,6 +1773,14 @@ const Editor = (
       menuOpen: model.actionsOpen === row.instanceId,
       projectOverride,
       inheritanceOpen: model.overrideInheritanceOpen,
+      programActions: programActionsOf(
+        m,
+        row,
+        pushed,
+        model,
+        view.enabled,
+        view.version.run !== null,
+      ),
     }),
     projectOverride
       ? h.div.class("space-y-3 px-3 sm:px-4").children(
@@ -1808,6 +1944,8 @@ export const restoreProvidersSettings = (
   updating: [],
   updatingAll: false,
   confirmSignOut: null,
+  confirmRemoveRuntime: null,
+  removingRuntime: null,
   actionsOpen: null,
   saveMarks: {},
 });
@@ -1844,6 +1982,26 @@ const ProvidersSettingsDefinition = Html.component({
   },
   restore: restoreProvidersSettings,
 });
+
+/** The open provider when the server can set its program up, and any install still running. */
+const installWatchedIds = (
+  model: ProvidersSettingsModel,
+  environment: AgentsEnvironment | null,
+): ReadonlyArray<ProviderInstanceId> => {
+  const rows = environment === null ? [] : buildProviderRows(environment, model.selectedInstanceId);
+  const open =
+    rows.find((row) => row.instanceId === model.selectedInstanceId) ??
+    (model.selectedInstanceId === null ? rows[0] : undefined);
+  const watched =
+    open?.live !== undefined &&
+    (open.driver === "antigravity" || open.live.canInstall) &&
+    !(open.driver === "codex" && configValue(open.instance.config, "setupMode") === "managed")
+      ? [open.instanceId]
+      : [];
+  return model.installWatching === null || watched.includes(model.installWatching)
+    ? watched
+    : [...watched, model.installWatching];
+};
 
 /** Runs `next` with the row for `instanceId`, or leaves the Model alone when it is gone. */
 const withRow = <
@@ -1884,6 +2042,7 @@ export const ProvidersSettingsLayers = [
   RunProviderAuth.layer,
   RunProviderAuthStep.layer,
   RunProviderInstall.layer,
+  RemoveProviderInstallation.layer,
   SaveAgentsSettings.layer,
   SaveServerSettings.layer,
   PrepareAcpAgent.layer,
@@ -1943,6 +2102,8 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     customModelEdit: null,
     modelFilter: "",
     overrideInheritanceOpen: false,
+    confirmRemoveRuntime: null,
+    removingRuntime: null,
     nowMs: 0,
     manualRefresh: null,
   }),
@@ -2666,6 +2827,69 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         installWatching: (watching) =>
           INSTALL_RUNNING.has(state.phase) || watching !== instanceId ? watching : null,
       }),
+    PressedRemoveRuntime: ($, { instanceId }) => {
+      const environment = environmentOf($.queries);
+      if (environment === null) return $.model;
+      return $.evolve({
+        actionsOpen: null,
+        confirmRemoveRuntime: ConfirmDialog.opened(
+          {
+            title: messagesFor($.reads.i18n.locale)(
+              msg`Remove the downloaded Antigravity runtime from ${{ environment: environment.environmentLabel }}? Google sign-in and thread history are kept.`,
+            ),
+            confirmLabel: messagesFor($.reads.i18n.locale)(msg("Remove")),
+            destructive: true,
+          },
+          { instanceId },
+        ),
+      });
+    },
+    CancelledRemoveRuntime: ($) =>
+      $.evolve({ confirmRemoveRuntime: (confirm) => ConfirmDialog.closed(confirm) }),
+    ConfirmedRemoveRuntime: ($) => {
+      const confirm = $.model.confirmRemoveRuntime;
+      if (confirm === null || !confirm.open) return $.model;
+      const { instanceId } = confirm.subject;
+      return $.evolve({
+        confirmRemoveRuntime: ConfirmDialog.closed(confirm),
+        removingRuntime: instanceId,
+      }).run(
+        RemoveProviderInstallation.make({ instanceId }).pipe(
+          Command.match({
+            onSuccess: (state) => Msg.CompletedRemoveRuntime({ instanceId, state, error: null }),
+            onFailure: (error: SettingsAgentsApi.SettingsAgentsError) =>
+              Msg.CompletedRemoveRuntime({
+                instanceId,
+                state: null,
+                error: SettingsAgentsApi.settingsAgentsErrorText(error),
+              }),
+          }),
+        ),
+      );
+    },
+    CompletedRemoveRuntime: ($, { instanceId, state, error }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve({
+        removingRuntime: null,
+        install: (install) => (state === null ? install : { ...install, [instanceId]: state }),
+      }).send(
+        Toast.Owner,
+        Toast.add(
+          error === null
+            ? {
+                id: `provider-remove-runtime:${instanceId}`,
+                variant: "success",
+                title: m(msg("Removed the downloaded runtime")),
+              }
+            : {
+                id: `provider-remove-runtime:${instanceId}`,
+                variant: "error",
+                title: m(msg("Could not remove the downloaded runtime")),
+                description: error,
+              },
+        ),
+      );
+    },
     ChangedCodexSetupMode: ($, { instanceId, mode }) =>
       withRow($, instanceId, (row) =>
         $.run(
@@ -2999,20 +3223,20 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
             ),
           ),
         ),
-    model.installWatching === null
-      ? null
-      : Subscription.make(
-          `provider-install:${model.installWatching}`,
-          Stream.unwrap(
-            Effect.map(SettingsAgentsApi.SettingsAgentsApi, (api) => {
-              const instanceId = model.installWatching!;
-              return api.providerInstallUpdates(instanceId).pipe(
-                Stream.map((state) => Msg.ReceivedInstallState({ instanceId, state })),
-                Stream.catch(() => Stream.empty),
-              );
-            }),
+    // apps/web's providerInstallState query: the open provider's program, and any install running.
+    ...installWatchedIds(model, environmentOf(queries)).map((instanceId) =>
+      Subscription.make(
+        `provider-install:${instanceId}`,
+        Stream.unwrap(
+          Effect.map(SettingsAgentsApi.SettingsAgentsApi, (api) =>
+            api.providerInstallUpdates(instanceId).pipe(
+              Stream.map((state) => Msg.ReceivedInstallState({ instanceId, state })),
+              Stream.catch(() => Stream.empty),
+            ),
           ),
         ),
+      ),
+    ),
   ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
@@ -3155,6 +3379,13 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         model.error === null
           ? null
           : AgentsBanner(h, { tone: "error", text: model.error, onDismiss: Msg.DismissedBanner() }),
+        ConfirmDialog.Root(h, {
+          key: "provider-remove-runtime",
+          m,
+          state: model.confirmRemoveRuntime,
+          onConfirm: Msg.ConfirmedRemoveRuntime(),
+          onCancel: Msg.CancelledRemoveRuntime(),
+        }),
         ConfirmDialog.Root(h, {
           key: "provider-sign-out",
           m,

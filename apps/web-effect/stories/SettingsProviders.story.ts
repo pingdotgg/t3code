@@ -689,3 +689,54 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a provider's menu reinstalls a working program and removes the runtime T3 Code downloaded, after asking, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for Antigravity" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Reinstall Antigravity" }));
+      yield* play.expect(HtmlLocator.role("menu")).toHaveCount(0);
+      assert.strictEqual(server.providerInstall.starts.length, 1);
+
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for Antigravity" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Remove downloaded runtime" }));
+      yield* play
+        .expect(
+          Locator.text(
+            "Remove the downloaded Antigravity runtime from Local? Google sign-in and thread history are kept.",
+            { exact: false },
+          ),
+        )
+        .toExist();
+      assert.strictEqual(server.providerInstall.removals.length, 0);
+      yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
+      yield* play.expect(Locator.text("Removed the downloaded runtime")).toExist();
+      assert.strictEqual(server.providerInstall.removals.length, 1);
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for Antigravity" }));
+      yield* play
+        .expect(HtmlLocator.role("menuitem", { name: "Remove downloaded runtime" }))
+        .toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        providersApp(
+          `/settings/providers?environmentId=${PRIMARY_ENVIRONMENT_ID}&instanceId=antigravity`,
+          {
+            providerInstall: { downloaded: ["antigravity"] },
+            serverConfig: {
+              providers: [
+                codex,
+                provider({
+                  instanceId: "antigravity",
+                  displayName: "Antigravity",
+                  setup: { canInstall: true, canAuthenticate: true },
+                }),
+              ],
+            },
+          },
+        ),
+      ),
+    ),
+);

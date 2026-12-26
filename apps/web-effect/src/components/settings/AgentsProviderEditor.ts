@@ -1253,6 +1253,8 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
     row.live.status === "warning" &&
     row.live.authStatus === "unknown";
   const canInstall = row.live?.canInstall === true && !usesCustomBinary && !checking;
+  // apps/web's ProviderInstallationRow: a working program's reinstall waits in the provider's menu.
+  if (installed && !running && state?.phase !== "failed") return null;
   // Antigravity can also download a runtime T3 Code manages, next to a CLI on PATH. The vendor
   // scripts (Claude Code, and Codex outside ChatGPT account mode) stop at an installed CLI.
   const offersInstall =

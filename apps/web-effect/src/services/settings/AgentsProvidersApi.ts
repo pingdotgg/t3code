@@ -64,6 +64,7 @@ const PROVIDERS_REQUEST_LABELS = {
   providerInstallUpdates: msg("Could not read install state"),
   startProviderInstall: msg("Install failed"),
   cancelProviderInstall: msg("Could not cancel install"),
+  removeProviderInstallation: msg("Could not remove the downloaded runtime"),
   searchAcpRegistry: msg("Could not search the ACP Registry"),
   prepareAcpAgent: msg("Could not prepare the agent"),
   uninstallAcpManagedBinary: msg("Managed binary cleanup failed"),
@@ -94,6 +95,7 @@ export class AgentsProvidersRequestError extends Schema.TaggedError<AgentsProvid
       "providerInstallUpdates",
       "startProviderInstall",
       "cancelProviderInstall",
+      "removeProviderInstallation",
       "searchAcpRegistry",
       "prepareAcpAgent",
       "uninstallAcpManagedBinary",
@@ -194,6 +196,10 @@ export interface AgentsProvidersApi {
     readonly instanceId: ProviderInstanceId;
     readonly operationId: string;
   }) => Effect.Effect<AgentsInstallState, AgentsProvidersError>;
+  /** Removes the copy T3 Code downloaded itself, as apps/web's removeProviderInstallation. */
+  readonly removeProviderInstallation: (
+    instanceId: ProviderInstanceId,
+  ) => Effect.Effect<AgentsInstallState, AgentsProvidersError>;
   readonly searchAcpRegistry: (
     query: string,
   ) => Effect.Effect<ReadonlyArray<AgentsAcpAgent>, AgentsProvidersError>;
@@ -498,6 +504,12 @@ export const make = Effect.gen(function* () {
           instanceId,
           operationId,
         }).pipe(Effect.map(projectInstallState)),
+      ),
+    removeProviderInstallation: (instanceId) =>
+      call("removeProviderInstallation", (client) =>
+        client[WS_METHODS.providerInstallRemove]({ instanceId }).pipe(
+          Effect.map(projectInstallState),
+        ),
       ),
     searchAcpRegistry: (query) =>
       call("searchAcpRegistry", (client) =>

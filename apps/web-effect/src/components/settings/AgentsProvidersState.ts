@@ -134,6 +134,9 @@ export const ProvidersSettingsModel = Schema.Struct({
   confirmSignOut: ConfirmDialog.State(
     Schema.Struct({ instanceId: ProviderInstanceId, name: Schema.String }),
   ),
+  /** apps/web asks before removing the runtime T3 Code downloaded. */
+  confirmRemoveRuntime: ConfirmDialog.State(Schema.Struct({ instanceId: ProviderInstanceId })),
+  removingRuntime: Schema.NullOr(ProviderInstanceId),
   variableDraft: Schema.NullOr(VariableDraft),
   customModelDraft: Schema.NullOr(CustomModelDraft),
   /** The saved custom model open in apps/web's CustomModelEditor (name and composer options). */
@@ -278,6 +281,14 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   CompletedInstall: { ...Instance, state: Schema.NullOr(AgentsInstallState), ...NullableError },
   ReceivedInstallState: { ...Instance, state: AgentsInstallState },
   ChangedCodexSetupMode: { ...Instance, mode: Schema.String },
+  PressedRemoveRuntime: Instance,
+  CancelledRemoveRuntime: {},
+  ConfirmedRemoveRuntime: {},
+  CompletedRemoveRuntime: {
+    ...Instance,
+    state: Schema.NullOr(AgentsInstallState),
+    ...NullableError,
+  },
   /** Null resets the project to the device setting. */
   ChangedProjectOverride: { ...Instance, enabled: Schema.NullOr(Schema.Boolean) },
   ToggledOverrideInheritance: { open: Schema.Boolean },
