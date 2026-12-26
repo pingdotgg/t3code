@@ -249,6 +249,37 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect("[#31290] starts each queued message in the permission mode it was sent with", () => {
+    const story = Story.make({ name: "queue-send-time-modes" });
+    const t1 = Thread.ref("queue-send-time-modes");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.when(Thread.queue(t1, "supervised")),
+      Story.when(Thread.setRuntimeMode(t1, "full-access")),
+      Story.when(Thread.queue(t1, "unsupervised")),
+
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.startTurn, {
+        threadId: t1,
+        text: "supervised",
+        runtimeMode: "approval-required",
+      }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.startTurn, {
+        threadId: t1,
+        text: "unsupervised",
+        runtimeMode: "full-access",
+      }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "completed", "completed"]),
+    );
+  });
+
   it.effect("edits, re-targets provider/model, and removes queued runs", () => {
     const story = Story.make({
       name: "queue-edit-remove",

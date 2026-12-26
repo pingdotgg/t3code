@@ -89,6 +89,20 @@ export function isUnreadSteer(item: OrchestrationV2TurnItem) {
   );
 }
 
+/** A message the server or a provider sent on its own, for which nobody picked modes. */
+export function isAutomaticWake(
+  message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource"> & {
+    readonly notification?: unknown;
+    readonly delegatedCompletion?: unknown;
+  },
+): boolean {
+  return (
+    message.delegatedCompletion !== undefined ||
+    message.notification !== undefined ||
+    (message.createdBy === "agent" && message.creationSource === "provider")
+  );
+}
+
 export function isBufferedProviderNotification(
   message: Pick<
     OrchestrationV2ConversationMessage,

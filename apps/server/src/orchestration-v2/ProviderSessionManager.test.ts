@@ -3139,6 +3139,60 @@ it.effect.each([
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("reopens a session that cannot switch modes, but never ends its background work", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const working = yield* Ref.make(true);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("thread-changed-runtime-mode");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const supervised = {
+        ...input,
+        runtimePolicy: { ...runtimePolicy, runtimeMode: "approval-required" as const },
+      };
+      const original = yield* manager.open(input);
+      const busy = yield* manager.open(supervised).pipe(Effect.flip);
+      assert.instanceOf(busy, ProviderSessionManager.ProviderSessionOpenError);
+      assert.strictEqual(yield* manager.open(input), original);
+
+      yield* Ref.set(working, false);
+      const replacement = yield* manager.open(supervised);
+      assert.notStrictEqual(replacement, original);
+      assert.strictEqual(yield* manager.open(supervised), replacement);
+      assert.deepEqual(yield* manager.fixedModes(providerSessionId, threadId), {
+        runtimeMode: "approval-required",
+        interactionMode: runtimePolicy.interactionMode,
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          capabilities: {
+            ...ExclusiveCapabilities,
+            sessions: {
+              ...ExclusiveCapabilities.sessions,
+              supportsRuntimeModeSwitchInSession: false,
+            },
+          },
+          runtime: { hasPendingBackgroundWork: Ref.get(working) },
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect.each(["missing", "file"] as const)(
   "rejects a %s workspace before opening a provider session",
   (workspaceState) =>

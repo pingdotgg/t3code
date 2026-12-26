@@ -1,7 +1,10 @@
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2AppThread,
+  type OrchestrationV2RunAttempt,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isRuntimeModeAbove, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
@@ -87,6 +90,22 @@ export function providerRuntimeMode(
     ? runtimeMode
     : "approval-required";
 }
+
+/**
+ * The modes an attempt's turn runs in: those its message was queued with, else the thread's. A
+ * policy added while the message waited can forbid its mode; the thread's, which the user can still
+ * lower, applies then.
+ */
+export const attemptModes = (
+  thread: Pick<OrchestrationV2AppThread, "runtimeMode" | "interactionMode">,
+  attempt: Pick<OrchestrationV2RunAttempt, "requestedModes"> | undefined,
+  maxRuntimeMode: RuntimeMode | undefined,
+) => {
+  const requested = attempt?.requestedModes;
+  return requested === undefined || isRuntimeModeAbove(requested.runtimeMode, maxRuntimeMode)
+    ? { runtimeMode: thread.runtimeMode, interactionMode: thread.interactionMode }
+    : requested;
+};
 
 const refuseAboveCeiling = (
   managedPolicy: ServerSettings.ServerSettingsService["Service"]["managedPolicy"],

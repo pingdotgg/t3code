@@ -221,6 +221,7 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import {
+  isAutomaticWake,
   isBufferedProviderNotification,
   isLaunchCompletion,
   isUnreadSteer,
@@ -279,7 +280,11 @@ import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
-import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import {
+  attemptModes,
+  isRuntimePolicyAboveCeilingError,
+  RuntimePolicyV2,
+} from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -9951,6 +9956,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
+    // A restarted run, or a promoted steer its turn never read, continues a message that already
+    // waited in the queue, so it keeps the modes that message was sent with.
+    const sentRunId =
+      command.restartContinuationOfRunId ??
+      (command.steerFollowUpOfRunId === undefined
+        ? undefined
+        : projection.runs.findLast(
+            (sent) =>
+              sent.id !== command.steerFollowUpOfRunId && sent.userMessageId === command.messageId,
+          )?.id);
+    const sentModes =
+      sentRunId === undefined
+        ? undefined
+        : projection.attempts.findLast(
+            (candidate) => candidate.runId === sentRunId && candidate.requestedModes !== undefined,
+          )?.requestedModes;
     const deferred = rewindStarts.get(command.threadId);
     const deferredRun =
       deferred === undefined || command.restartContinuationOfRunId !== undefined
@@ -10254,6 +10275,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "pending",
         startedAt: null,
         completedAt: null,
+        // Nobody picked a mode for an automatic wake, so it runs in the thread's current one.
+        ...(sentModes === undefined &&
+        isAutomaticWake({ ...command, delegatedCompletion, notification })
+          ? {}
+          : {
+              requestedModes: sentModes ?? {
+                runtimeMode: projection.thread.runtimeMode,
+                interactionMode: projection.thread.interactionMode,
+              },
+            }),
       };
       const rootNode: OrchestrationV2ExecutionNode = {
         id: rootNodeId,
@@ -10723,6 +10754,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "pending",
         startedAt: null,
         completedAt: null,
+        ...(sentModes === undefined ? {} : { requestedModes: sentModes }),
       };
       const rootNode: OrchestrationV2ExecutionNode = {
         id: rootNodeId,
@@ -11609,6 +11641,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: "pending",
       startedAt: null,
       completedAt: null,
+      ...(sentModes === undefined ? {} : { requestedModes: sentModes }),
     };
     const rootNode: OrchestrationV2ExecutionNode = {
       id: rootNodeId,
@@ -15256,6 +15289,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: "Automatic completion deliveries cannot be edited.",
       });
+    }
+    if ((yield* DispatchModeLimit) !== undefined) {
+      // The new text runs in the modes the message was sent with, which can exceed the thread's. A
+      // wake runs in its session's, which an earlier queued run can still raise.
+      const { attempts } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["attempts"], {
+          attemptIds: queuedRun.activeAttemptId === null ? [] : [queuedRun.activeAttemptId],
+        })
+        .pipe(mapDispatchError(command));
+      yield* refuseAboveDispatchModeLimit(
+        command,
+        command.threadId,
+        isAutomaticWake(queuedMessage)
+          ? {
+              runtimeMode: runtimeModeCeiling?.maxRuntimeMode ?? "full-access",
+              interactionMode: "default",
+            }
+          : attemptModes(projection.thread, attempts[0], runtimeModeCeiling?.maxRuntimeMode),
+      );
     }
     // The agent text and the shown text of a guest message must stay the guest's words.
     if (queuedMessage.context?.guest !== undefined) {
