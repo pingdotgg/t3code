@@ -72,7 +72,7 @@ const QUICK_CONNECTION_PROBE_TIMEOUT = "3 seconds";
 // check can hang with the socket. A replacement is cheaper than the wait.
 const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 // A probe still unanswered this long checks the host with a fresh request. If
-// the host answers while the socket stays silent, the socket is dead.
+// the host answers while the socket stays silent, a replacement connects beside it.
 const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 // A socket that died while the app was suspended gives no close event, and
 // waiting for its probe to time out costs seconds. A resume whose probe
@@ -1131,12 +1131,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
 
   const supervisorScope = yield* Scope.Scope;
-  // Set while a resume probe is unanswered, or once a better route connected. The next
-  // attempt adopts it unless the live socket answers first or the loop parks.
+  // Set while a resume probe is unanswered or the socket is silent, or once a better route
+  // connected. The next attempt adopts it unless the live socket answers first or the loop parks.
   let replacement: PendingReplacement | undefined;
   // The replacement connected before the live socket answered, so the session
   // on screen stays until the next attempt publishes its successor.
   let replacementReady = false;
+  // The host answered while the live socket stayed silent. Unless that socket ends
+  // blocked, it is replaced, even while the network reports offline.
+  let judgedSilent = false;
   // Progress is not published before adoption, so the live session stays the one on screen.
   const connectBeside = Effect.fnUntraced(function* (
     lease: ConnectedLease,
@@ -1159,10 +1162,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const connectReplacement = Effect.fnUntraced(function* (
     lease: ConnectedLease,
     { setup, progress }: Omit<PendingReplacement, "fiber">,
-    leftNetwork: boolean,
+    checkHostFirst: boolean,
   ) {
-    // On another network the old address is often gone, so there the checks only cost time.
-    if (!leftNetwork) {
+    if (checkHostFirst) {
       yield* Effect.raceAll(
         Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
           Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
@@ -1436,9 +1438,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const isForegroundProbe = (next: ConnectedLeaseSignal) =>
     next._tag === "Wakeup" && next.reason === "application-active";
 
-  // Ends "silent" when the host answers a fresh request while the socket
+  // Ends "SocketAlive" at the next frame. The session only counts frames, so a host check slower than
+  // the probe deadline would otherwise hide one until after the socket is replaced.
+  const awaitFrame = Effect.fnUntraced(function* (lease: ConnectedLease, framesBefore: number) {
+    while ((yield* lease.session.inboundFrames) === framesBefore) {
+      yield* Effect.sleep(FRAME_CHECK_EVERY);
+    }
+    return { _tag: "SocketAlive" } as const;
+  });
+
+  // Ends "SocketSilent" when the host answers a fresh request while the socket
   // delivers nothing, as when iOS kills a suspended socket without a close
-  // event, and "alive" once the socket delivers a frame. A slow or
+  // event, and "SocketAlive" once the socket delivers a frame. A slow or
   // unreachable host never ends it.
   const awaitSilentSocket = Effect.fn("EnvironmentSupervisor.awaitSilentSocket")(function* (
     lease: ConnectedLease,
@@ -1455,16 +1466,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // Frames that queued while the app was suspended have drained by now, so
     // a later frame shows the path still works.
     const framesBefore = yield* lease.session.inboundFrames;
-    const socketSilent = lease.session.inboundFrames.pipe(
-      Effect.map((frames) => frames === framesBefore),
-    );
-    // The session only counts frames, so a host check slower than the probe
-    // deadline would otherwise hide a frame until after the socket is replaced.
-    const frameArrives = Effect.sleep(FRAME_CHECK_EVERY).pipe(
-      Effect.andThen(socketSilent),
-      Effect.repeat({ while: (silent) => silent }),
-      Effect.as("alive" as const),
-    );
     const hostAnswersWhileSilent = Effect.gen(function* () {
       // A radio still waking up or a stale pooled connection can fail one check.
       let checkedAt = yield* Clock.monotonicTimeNanos;
@@ -1482,9 +1483,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         const remaining = silentAfter - (answeredAt - startedAt);
         if (remaining > 0n) yield* Effect.sleep(Duration.nanos(remaining));
       }
-      return (yield* socketSilent) ? ("silent" as const) : ("alive" as const);
+      return (yield* lease.session.inboundFrames) === framesBefore
+        ? ({ _tag: "SocketSilent", framesBefore } as const)
+        : ({ _tag: "SocketAlive" } as const);
     });
-    return yield* Effect.race(hostAnswersWhileSilent, frameArrives);
+    return yield* Effect.race(hostAnswersWhileSilent, awaitFrame(lease, framesBefore));
   });
 
   // Returning to the app, an explicit retry, and the network reporting offline
@@ -1545,7 +1548,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // healthy, so the first miss asks again and only the follow-up's miss
       // replaces the session.
       let toleratesMiss = isForegroundProbe(next);
-      let silentSocket: Fiber.Fiber<"silent" | "alive"> | undefined;
+      let silentSocket:
+        | Fiber.Fiber<Effect.Success<ReturnType<typeof awaitSilentSocket>>>
+        | undefined;
       // A signal during a running check, such as a network change that kills
       // the socket, needs a fresh check only if the running one sees a frame.
       let recheck = false;
@@ -1573,9 +1578,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (replacementDue !== undefined) yield* Fiber.interrupt(replacementDue);
         replacementDue = undefined;
         // A better route connected meanwhile and takes over instead.
-        if (replacement !== undefined || (yield* restsWhileClosed)) return;
+        if (yield* restsWhileClosed) return;
+        const exit = replacement?.fiber.pollUnsafe();
+        if (replacement !== undefined && (!judgedSilent || exit === undefined || Exit.isSuccess(exit))) return;
         const reports = yield* makeReplacementReports;
-        const fiber = yield* connectReplacement(lease, reports, leftNetwork).pipe(
+        const fiber = yield* connectReplacement(lease, reports, !leftNetwork && !judgedSilent).pipe(
           Effect.forkIn(supervisorScope),
         );
         replacement = { fiber, ...reports };
@@ -1607,13 +1614,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           Effect.sleep(Duration.nanos(remaining > 0n ? remaining : 0n)).pipe(
             Effect.as({ _tag: "TimedOut" as const }),
           ),
-          (silentSocket ? Fiber.join(silentSocket) : Effect.never).pipe(
-            Effect.map((check) =>
-              check === "silent"
-                ? { _tag: "SocketSilent" as const }
-                : { _tag: "SocketAlive" as const },
-            ),
-          ),
+          silentSocket ? Fiber.join(silentSocket) : Effect.never,
           (replacementDue ? Fiber.join(replacementDue) : Effect.never).pipe(
             Effect.as({ _tag: "ReplacementDue" as const }),
           ),
@@ -1646,6 +1647,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
         if (probeEvent._tag === "SocketAlive") {
           silentSocket = undefined;
+          judgedSilent = false;
           if (replacementDue !== undefined) {
             yield* Fiber.interrupt(replacementDue);
             replacementDue = undefined;
@@ -1661,10 +1663,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           continue;
         }
         if (probeEvent._tag === "SocketSilent") {
-          // The host is reachable, so replace the socket at once, even while
-          // the network reports offline.
-          yield* stopSilentSocketCheck;
-          return true;
+          // The data on screen is stale after a long suspension, so do not wait for the socket.
+          if (longResume) return true;
+          // It may only be slow, so it stays until its replacement connects, and keeps the
+          // session if it delivers a frame first.
+          judgedSilent = true;
+          silentSocket = yield* Effect.forkChild(awaitFrame(lease, probeEvent.framesBefore));
+          yield* startReplacement;
+          continue;
         }
         if (probeEvent._tag === "TimedOut") {
           if (toleratesMiss) {
@@ -1688,6 +1694,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent._tag === "ProbeCompleted") {
           if (silentSocket) yield* Fiber.interrupt(silentSocket);
           if (Exit.isSuccess(probeEvent.exit)) {
+            judgedSilent = false;
             yield* Ref.set(probeUnanswered, false);
             yield* cancelLosingReplacement;
             if (resuming) yield* confirmResume;
@@ -1944,6 +1951,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* requestBetterRouteCheck(connectedLease);
     }
 
+    judgedSilent = false;
     const connectedExit = yield* Effect.raceFirst(
       connectedLease.session.closed.pipe(
         Effect.mapError((error): TracedAttemptFailure => ({
@@ -1957,7 +1965,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           attemptSpan: active.attemptSpan,
         })),
       ),
-    ).pipe(Effect.exit);
+    ).pipe(
+      Effect.catchIf(
+        (failure) => judgedSilent && failure.error._tag !== "ConnectionBlockedError",
+        () => Effect.succeed(true),
+      ),
+      Effect.exit,
+    );
     const connectedForMs = (yield* Clock.currentTimeMillis) - connectedAt;
     const stable = connectedForMs >= BACKOFF_RESET_AFTER_MS;
     if (Exit.isSuccess(connectedExit)) {
