@@ -12,6 +12,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -537,28 +538,56 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     },
     Effect.orElseSucceed(() => null),
   );
+  const withLocal = (current: ProviderInstallState, local: CodexExecutable) =>
+    ({
+      ...current,
+      phase: "succeeded",
+      source: "local",
+      operationId: null,
+      installedVersion: local.version,
+      executablePath: local.executablePath,
+      downloadedBytes: 0,
+      totalBytes: null,
+      message: null,
+    }) satisfies ProviderInstallState;
   const resolve = Effect.fn("CodexInstallation.resolve")(function* () {
     const local = yield* resolveLocal();
-    return local ?? (yield* resolveManaged());
+    if (local === null) {
+      const managed = yield* Effect.exit(resolveManaged());
+      const executable = Exit.isSuccess(managed) ? managed.value : null;
+      // The user's own Codex is gone, so the state follows what runs instead of it.
+      if ((yield* SubscriptionRef.get(state)).source === "local") {
+        const kept = yield* keptInstall(executable?.version ?? null);
+        yield* SubscriptionRef.updateSome(state, (current) =>
+          isRunning(current) || current.source !== "local"
+            ? Option.none()
+            : Option.some({
+                ...current,
+                ...offer(kept),
+                phase: executable === null ? "idle" : "succeeded",
+                source: executable === null ? null : "managed",
+                installedVersion: executable?.version ?? null,
+                executablePath: executable?.executablePath ?? null,
+              } satisfies ProviderInstallState),
+        );
+      }
+      return yield* managed;
+    }
+    // The user's own Codex can be updated or installed at any time, and is what runs from now on.
+    yield* SubscriptionRef.updateSome(state, (current) =>
+      isRunning(current) ||
+      (current.source === "local" &&
+        current.installedVersion === local.version &&
+        current.executablePath === local.executablePath)
+        ? Option.none()
+        : Option.some(withLocal(current, local)),
+    );
+    return local;
   });
   const reuseLocal = Effect.fn("CodexInstallation.reuseLocal")(function* () {
     const local = yield* resolveLocal();
     if (!local) return false;
-    yield* SubscriptionRef.update(
-      state,
-      (current) =>
-        ({
-          ...current,
-          phase: "succeeded",
-          source: "local",
-          operationId: null,
-          installedVersion: local.version,
-          executablePath: local.executablePath,
-          downloadedBytes: 0,
-          totalBytes: null,
-          message: null,
-        }) satisfies ProviderInstallState,
-    );
+    yield* SubscriptionRef.update(state, (current) => withLocal(current, local));
     return true;
   });
   const withValidationTimeout = Effect.timeoutOrElse({
