@@ -481,6 +481,8 @@ type AcpPromptOutcomeCheck = (
 export interface AcpApprovalPresentation {
   readonly requestKind?: ProviderRequestKind;
   readonly prompt?: string;
+  /** The MCP server or app the request acts on, shown beside the card's heading. */
+  readonly appName?: string;
 }
 
 export interface AcpAdapterFlavor {
@@ -8726,6 +8728,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             requestId,
             requestKind,
             ...(prompt === undefined ? {} : { prompt }),
+            ...(presentation?.appName === undefined ? {} : { appName: presentation.appName }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
