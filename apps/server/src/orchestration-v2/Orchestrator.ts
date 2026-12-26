@@ -9959,8 +9959,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
+    // A delegated result would fail on the same limit and replace the run that Resume at reset
+    // targets. A delegated child still takes it, or its own parent would wait on it until then.
+    const limitResetAt =
+      delegatedCompletion !== undefined &&
+      pendingMergeBackTransfers.length === 0 && // cannot be queued
+      projection.thread.lineage.relationshipToParent !== "subagent" &&
+      latestRun?.providerInstanceId === modelSelection.instanceId
+        ? usageLimitRecoveryResetAt(latestRun, projection.runs, projection.turnItems)
+        : null;
+    const limitedRun =
+      latestRun !== null &&
+      limitResetAt !== null &&
+      Date.parse(limitResetAt) > DateTime.toEpochMillis(yield* DateTime.now)
+        ? latestRun
+        : undefined;
+    const queueBehindRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitedRun;
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
@@ -10208,6 +10224,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
+        // Released once a later run completes or the user sends a message.
+        queueBehindRun === limitedRun ||
         stoppedFollowUp ||
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&
