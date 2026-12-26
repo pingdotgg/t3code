@@ -1560,10 +1560,16 @@ export const make = Effect.gen(function* () {
           return Effect.void;
         }
         const error = new DesktopUpdateEventHandlingError({ event: "update-downloaded", cause });
-        return logUpdaterWarning(error.message, {
-          errorTag: error._tag,
-          cause: describeUpdateErrorCause(error.cause),
-          event: error.event,
+        return Effect.gen(function* () {
+          const state = yield* Ref.get(updateStateRef);
+          if (state.status === "downloading") {
+            yield* setState(reduceDesktopUpdateStateOnDownloadFailure(state, error.message));
+          }
+          yield* logUpdaterWarning(error.message, {
+            errorTag: error._tag,
+            cause: describeUpdateErrorCause(error.cause),
+            event: error.event,
+          });
         });
       }),
     );
