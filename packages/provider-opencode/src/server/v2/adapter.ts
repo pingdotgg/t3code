@@ -334,6 +334,8 @@ interface ThreadState {
   rules: ReadonlyArray<Rule> | undefined;
   policy: RulesPolicy;
   readonly grants: Array<Rule>;
+  /** Session approvals of T3's own tools; these must follow the T3 server's `ask` rule. */
+  readonly t3Grants: Array<Rule>;
   readonly calls: Map<string, SubagentCall>;
   /** When a stored thread was loaded; T3 does not track children created before it. */
   loadedAt?: DateTime.Utc;
@@ -465,7 +467,7 @@ const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId
  */
 const mcpRules = (
   policy: RulesPolicy,
-  grants: ReadonlyArray<Rule>,
+  t3Grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userMcpServers: ReadonlyArray<string>,
   staleUserMcpServers: ReadonlyArray<string>,
@@ -481,7 +483,7 @@ const mcpRules = (
               ...McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS.map((tool) =>
                 rule(`${mcpServerName}_${tool}`, "allow"),
               ),
-              ...grants.filter((grant) => grant.action.startsWith(`${mcpServerName}_`)),
+              ...t3Grants,
             ]),
       ]),
   // Registrations are shared per directory, so another thread's user servers
@@ -517,6 +519,7 @@ const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
+  t3Grants: ReadonlyArray<Rule>,
   mcpServerName: string | null,
   userTools: UserToolRules,
 ): ReadonlyArray<Rule> => [
@@ -540,7 +543,7 @@ const sessionRules = (
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
-  ...mcpRules(policy, grants, mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
+  ...mcpRules(policy, t3Grants, mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
   ...(userTools.denyNativeBrowser ? [rule("browser", "deny")] : []),
   ...(userTools.denyNativeScheduler ? nativeSchedulerDenials : []),
   // Skills the user switched off follow every allow, including saved grants.
@@ -1183,6 +1186,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       rules: undefined,
       policy: input.runtimePolicy,
       grants: [],
+      t3Grants: [],
       calls: new Map(),
       subagent,
       wakes: [],
@@ -5248,7 +5252,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const rulesFor = Effect.fnUntraced(function* (
-      thread: Pick<ThreadState, "directory" | "agent" | "grants">,
+      thread: Pick<ThreadState, "directory" | "agent" | "grants" | "t3Grants">,
       policy: RulesPolicy,
       appThreadId: string | null,
       registered: ReadonlyArray<{ readonly name: string }> = [],
@@ -5272,7 +5276,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return sessionRules(
         policy,
         paths,
-        policy.runtimeMode === "full-access" && !plan ? [] : thread.grants,
+        policy.runtimeMode === "full-access" ? [] : thread.grants,
+        thread.t3Grants,
         appThreadId === null ? null : yield* mcpServerNameFor(appThreadId),
         {
           // An external server may be that desktop app, so its browser stays.
@@ -6392,7 +6397,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const directory = threadInput.runtimePolicy.cwd ?? host.paths.cwd;
           const policy = threadInput.runtimePolicy;
           const permissions = yield* rulesFor(
-            { directory, agent: "build", grants: [] },
+            { directory, agent: "build", grants: [], t3Grants: [] },
             policy,
             threadInput.threadId,
           );
@@ -7109,13 +7114,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             (decision === "acceptForSession" || decision === "acceptAlways")
           ) {
             const state = asker;
+            const grants = native.action.startsWith("t3-code-") ? state.t3Grants : state.grants;
             for (const resource of native.save) {
               if (
-                !state.grants.some(
+                !grants.some(
                   (grant) => grant.action === native.action && grant.resource === resource,
                 )
               ) {
-                state.grants.push({ action: native.action, resource, effect: "allow" });
+                grants.push({ action: native.action, resource, effect: "allow" });
               }
             }
             yield* writeRules(state, rootOf(state).policy).pipe(Effect.ignore({ log: true }));

@@ -2275,7 +2275,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           rule("shell", "*", "ask"),
           rule("edit", "*", "allow"),
           rule("external_directory", "*", "ask"),
-          rule(externalToolAction, "*", "allow"),
           ...buildPaths,
           ...restrictedExternalMcpRules.slice(0, -1),
           rule(externalToolAction, "*", "allow"),
