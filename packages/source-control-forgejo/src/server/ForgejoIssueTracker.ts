@@ -15,7 +15,7 @@ import {
   type IssueInvolvement,
   type IssueLinkedPullRequest,
   type IssueViewerPermissions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   IssueTrackerError,

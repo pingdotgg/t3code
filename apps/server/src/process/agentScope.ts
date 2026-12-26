@@ -11,8 +11,10 @@ import {
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -20,6 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as MacProcessEnvironment from "./macProcessEnvironment.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 import { type WindowsKillJob, windowsKillJob } from "./windowsJob.ts";
 
@@ -110,6 +113,10 @@ const HOLD_SCRIPT = [
 ].join("\n");
 // SD_MESSAGE_UNIT_OOMD_KILL, which the user manager logs for a unit systemd-oomd killed.
 const OOMD_KILL_MESSAGE_ID = "d989611b15e44c9dbf31e3c81256e4ed";
+// The desktop app and the service launcher SIGKILL the server 5 s after asking it to quit.
+const SHUTDOWN_STOP_GRACE = "2 seconds";
+// Past TimeoutStopSec, when systemd has killed whatever ignored the stop.
+const STOPPED_UNIT_RETENTION = "15 seconds";
 const STOP_RETRY_INTERVAL = "5 seconds";
 const STOP_RETRY_ATTEMPTS = 5;
 const STOPPING_POLL_INTERVAL = "100 millis";
@@ -150,26 +157,204 @@ function makeWindows(): AgentScopeShape {
   };
 }
 
+// macOS has no scope or job to hold a process tree. A launch is marked with this variable
+// instead: its descendants inherit it, and keep it once launchd adopts them.
+const MAC_UNIT_VARIABLE = "T3CODE_AGENT_SCOPE_UNIT";
+// One pass serves every agent that ended meanwhile, after their jobs had time to end themselves.
+const MAC_REAP_DELAY = "2 seconds";
+const MAC_TERMINATE_GRACE = "2 seconds";
+const MAC_READ_CHUNK = 64;
+
+/**
+ * Whether an executable is an app the user sees, as opposed to a job. A runtime in a framework's
+ * helper bundle is a job: `Python3.framework/…/Python.app/Contents/MacOS/Python`, also under
+ * `Xcode.app`.
+ */
+export function isMacApp(executable: string): boolean {
+  return /\.app\/Contents\/MacOS\/[^/]+$/i.test(executable) && !/\.framework\//i.test(executable);
+}
+
+type MacProcessTable = ReadonlyMap<number, { readonly ppid: number; readonly startedAt: number }>;
+
+/** Parses the C-locale, UTC output of `ps -o pid=,ppid=,lstart=`. */
+function parseMacProcessTable(table: string): MacProcessTable {
+  const rows = new Map<number, { readonly ppid: number; readonly startedAt: number }>();
+  for (const line of table.split("\n")) {
+    const [pid, ppid, ...started] = line.trim().split(/\s+/);
+    const startedAt = Date.parse(`${started.join(" ")} GMT`);
+    if (!Number.isNaN(startedAt)) rows.set(Number(pid), { ppid: Number(ppid), startedAt });
+  }
+  return rows;
+}
+
+/** A process and its ancestors, up to the one launchd runs. */
+function macLineage(table: MacProcessTable, pid: number): ReadonlyArray<number> {
+  const lineage = [pid];
+  for (;;) {
+    const parent = table.get(lineage.at(-1)!)?.ppid;
+    if (parent === undefined || parent === 1 || !table.has(parent) || lineage.includes(parent))
+      return lineage;
+    lineage.push(parent);
+  }
+}
+
+/**
+ * The processes of every tree whose root launchd runs and that started since `since`. What an
+ * ended agent left is among them: launchd adopts it, and it is younger than the agent.
+ */
+export function macTreesStartedSince(table: MacProcessTable, since: number): ReadonlyArray<number> {
+  return [...table.keys()].filter((pid) => {
+    const root = table.get(macLineage(table, pid).at(-1)!)!;
+    return root.ppid === 1 && root.startedAt >= since;
+  });
+}
+
+/**
+ * The marked processes to stop, with the children they started. An app the agent opened stays,
+ * with everything under it, even when a job launched it and still waits for it. So does a process
+ * whose executable, or an ancestor's, cannot be read.
+ */
+export function selectMacJobs(
+  table: MacProcessTable,
+  marked: ReadonlyArray<number>,
+  executables: ReadonlyMap<number, string>,
+): ReadonlyArray<number> {
+  const isJob = (pid: number) => {
+    const executable = executables.get(pid);
+    return executable !== undefined && !isMacApp(executable);
+  };
+  const jobs = new Set(marked.filter((pid) => macLineage(table, pid).every(isJob)));
+  // SIP hides the environment of Apple's own tools, such as a `/bin/sleep` a job waits on.
+  const children = Map.groupBy(table, ([, row]) => row.ppid);
+  for (const parent of jobs) {
+    for (const [pid] of children.get(parent) ?? []) if (isJob(pid)) jobs.add(pid);
+  }
+  return [...jobs];
+}
+
+const makeMac = Effect.gen(function* () {
+  const clock = yield* Clock.Clock;
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const layerScope = yield* Effect.scope;
+  const roots = new Map<number, AgentProcess>();
+  /** When each running unit was launched, then when each ended unit was, until the next pass. */
+  const launched = new Map<string, number>();
+  const ended = new Map<string, number>();
+  let passScheduled = false;
+
+  // Each read is a synchronous sysctl, so a long list is read in parts between other work.
+  const readLaunches = (pids: ReadonlyArray<number>) =>
+    Effect.forEach(Arr.chunksOf(pids, MAC_READ_CHUNK), (chunk) =>
+      MacProcessEnvironment.readMacProcessLaunches(chunk, MAC_UNIT_VARIABLE).pipe(
+        Effect.tap(() => Effect.yieldNow),
+      ),
+    ).pipe(Effect.map((parts) => new Map(parts.flatMap((part) => [...part]))));
+
+  const signal = (pids: ReadonlyArray<number>, name: NodeJS.Signals) => {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, name);
+      } catch {}
+    }
+  };
+
+  const listProcesses = runner
+    .run({
+      command: "/bin/ps",
+      args: ["-x", "-o", "pid=,ppid=,lstart="],
+      env: { LC_ALL: "C", TZ: "UTC0" },
+      timeout: "5 seconds",
+    })
+    .pipe(
+      Effect.map((listed) => (listed.code === 0 ? parseMacProcessTable(listed.stdout) : undefined)),
+      Effect.orElseSucceed(() => undefined),
+    );
+
+  const reap = Effect.fn("agentScope.reapMacJobs")(function* (
+    units: ReadonlyMap<string, number>,
+    grace = true,
+  ) {
+    if (units.size === 0) return;
+    const table = yield* listProcesses;
+    if (table === undefined) return;
+    // `lstart` has whole seconds.
+    const since = Math.min(...units.values()) - 1000;
+    const candidates = macTreesStartedSince(table, since).filter((pid) => pid !== process.pid);
+    const launches = yield* readLaunches(candidates);
+    const marked = candidates.filter((pid) => units.has(launches.get(pid)?.value ?? ""));
+    if (marked.length === 0) return;
+    const jobs = selectMacJobs(
+      table,
+      marked,
+      new Map([...launches].map(([pid, launch]) => [pid, launch.executable])),
+    );
+    if (jobs.length === 0) return;
+
+    yield* Effect.logInfo("Stopping processes an agent left running", {
+      units: [...units.keys()],
+      pids: jobs,
+    });
+    signal(jobs, "SIGTERM");
+    if (!grace) return;
+    yield* Effect.sleep(MAC_TERMINATE_GRACE);
+    // A pid may be another process by now: only one that started before the pass is the same.
+    const remaining = yield* listProcesses;
+    signal(
+      jobs.filter((pid) => remaining?.get(pid)?.startedAt === table.get(pid)?.startedAt),
+      "SIGKILL",
+    );
+  });
+
+  const takeEnded = () => {
+    passScheduled = false;
+    const units = new Map(ended);
+    ended.clear();
+    return units;
+  };
+  // Agents the server closes while it shuts down have no later pass. Shutdown does not wait
+  // for their jobs to end.
+  yield* Effect.addFinalizer(() => reap(takeEnded(), false));
+
+  return {
+    ...AgentScope.defaultValue(),
+    processes: {
+      roots,
+      register(pid, agent, threadId) {
+        const entry = { agent, threadId, registeredAt: clock.currentTimeMillisUnsafe() };
+        roots.set(pid, entry);
+        return () => {
+          if (roots.get(pid) === entry) roots.delete(pid);
+        };
+      },
+    },
+    wrap: ({ command, args, name }) =>
+      Effect.sync(() => {
+        // Only the ACP runtime launches with `env`; nothing else would carry the marker.
+        if (name !== "acp") return { command, args };
+        const unit = `t3code-${name}-${NodeCrypto.randomUUID()}.launch`;
+        launched.set(unit, clock.currentTimeMillisUnsafe());
+        return { command, args, unit, env: { [MAC_UNIT_VARIABLE]: unit } };
+      }),
+    // Returns at once: closing a session never waits for the process table.
+    stop: Effect.fn("AgentScope.stop")(function* (unit) {
+      const launchedAt = launched.get(unit);
+      if (launchedAt === undefined) return;
+      launched.delete(unit);
+      ended.set(unit, launchedAt);
+      if (passScheduled) return;
+      passScheduled = true;
+      yield* Effect.sleep(MAC_REAP_DELAY).pipe(
+        Effect.andThen(Effect.uninterruptible(Effect.suspend(() => reap(takeEnded())))),
+        Effect.forkIn(layerScope),
+      );
+    }),
+  } satisfies AgentScopeShape;
+});
+
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32") return makeWindows();
-  if (platform === "darwin") {
-    const clock = yield* Clock.Clock;
-    const roots = new Map<number, AgentProcess>();
-    return {
-      ...AgentScope.defaultValue(),
-      processes: {
-        roots,
-        register(pid, agent, threadId) {
-          const entry = { agent, threadId, registeredAt: clock.currentTimeMillisUnsafe() };
-          roots.set(pid, entry);
-          return () => {
-            if (roots.get(pid) === entry) roots.delete(pid);
-          };
-        },
-      },
-    } satisfies AgentScopeShape;
-  }
+  if (platform === "darwin") return yield* makeMac;
   if (platform !== "linux") return AgentScope.defaultValue();
 
   const runner = yield* ProcessRunner.ProcessRunner;
@@ -239,109 +424,152 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  const systemd = yield* Effect.cached(
-    Effect.gen(function* () {
-      const runtimeDir = hostEnvironment.XDG_RUNTIME_DIR;
-      if (runtimeDir === undefined || runtimeDir.length === 0) {
-        yield* Effect.logInfo("Agent scopes are off: XDG_RUNTIME_DIR is not set");
-        return undefined;
-      }
-      const systemdRun = yield* resolve("systemd-run", hostEnvironment);
-      const systemctl = yield* resolve("systemctl", hostEnvironment);
-      if (systemdRun === null || systemctl === null) {
-        yield* Effect.logInfo("Agent scopes are off: systemd-run or systemctl not found");
-        return undefined;
-      }
-      yield* stopLeftoverAgents(systemctl);
-      const probe = (options: ReadonlyArray<string>) =>
-        run(systemdRun, [
-          "--user",
-          "--scope",
-          "--quiet",
-          "--collect",
-          `--slice=${AGENT_SLICE}`,
-          ...options,
-          "--",
-          "true",
-        ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
-      // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
-      const supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
-      if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
-        yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
-        return undefined;
-      }
-      const setProperties = Effect.fn("agentScope.setProperties")(function* (
-        slice: string,
-        properties: ReadonlyArray<string>,
-      ) {
-        const result = yield* run(systemctl, [
-          "--user",
-          "set-property",
-          "--runtime",
-          slice,
-          ...properties,
-        ]);
-        if (result._tag === "Some" && result.value.code === 0) return true;
-        yield* Effect.logWarning("Could not set resource limits on an agents slice", {
-          slice,
-          properties,
-          stderr: result._tag === "Some" ? result.value.stderr.trim() : undefined,
-        });
-        return false;
-      });
-      // VMs and containers can resize RAM live, so each launch re-checks the total
-      // the limits came from. A failed update is retried by the next launch.
-      // An unreadable meminfo keeps the throttle, as before swap was checked.
-      const readHasSwap = fileSystem.readFileString("/proc/meminfo").pipe(
-        Effect.map((text) => /^SwapTotal:\s*0 kB$/m.exec(text) === null),
-        Effect.orElseSucceed(() => true),
-      );
-      let appliedTotal: number | undefined;
-      let appliedHasSwap: boolean | undefined;
-      const memoryLimitsLock = yield* Semaphore.make(1);
-      const applyMemoryLimits = memoryLimitsLock.withPermits(1)(
-        Effect.gen(function* () {
-          const total = totalMemoryBytes();
-          const hasSwap = yield* readHasSwap;
-          if (total === appliedTotal && hasSwap === appliedHasSwap) return;
-          const limits = agentSliceMemoryLimits(total, hasSwap);
-          const applied = yield* setProperties(AGENT_SLICE, [
-            `MemoryHigh=${limits.high}`,
-            `MemoryMax=${limits.max}`,
-          ]);
-          if (!applied) return;
-          if (appliedTotal !== undefined) {
-            yield* Effect.logInfo("Agent memory limits follow a memory change", {
-              slice: AGENT_SLICE,
-              previousTotal: appliedTotal,
-              total,
-              ...limits,
-            });
-          }
-          appliedTotal = total;
-          appliedHasSwap = hasSwap;
-        }),
-      );
-      yield* applyMemoryLimits;
-      yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
-      yield* Effect.logInfo("Agent scopes are on", {
-        slice: AGENT_SLICE,
-        ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
-        oomPolicy: supportsOomPolicy,
-      });
-      return {
-        systemdRun,
-        systemctl,
-        runtimeDir,
-        supportsOomPolicy,
-        applyMemoryLimits,
-      };
-    }),
-  );
+  const findSystemd = Effect.fn("agentScope.findSystemd")(function* () {
+    const runtimeDir = hostEnvironment.XDG_RUNTIME_DIR;
+    if (runtimeDir === undefined || runtimeDir.length === 0) {
+      yield* Effect.logInfo("Agent scopes are off: XDG_RUNTIME_DIR is not set");
+      return undefined;
+    }
+    const systemdRun = yield* resolve("systemd-run", hostEnvironment);
+    const systemctl = yield* resolve("systemctl", hostEnvironment);
+    if (systemdRun === null || systemctl === null) {
+      yield* Effect.logInfo("Agent scopes are off: systemd-run or systemctl not found");
+      return undefined;
+    }
+    return { systemdRun, systemctl, runtimeDir };
+  });
 
+  const setUpScopes = Effect.fn("agentScope.setUpScopes")(function* ({
+    systemdRun,
+    systemctl,
+    runtimeDir,
+  }: {
+    readonly systemdRun: string;
+    readonly systemctl: string;
+    readonly runtimeDir: string;
+  }) {
+    const probe = (options: ReadonlyArray<string>) =>
+      run(systemdRun, [
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        `--slice=${AGENT_SLICE}`,
+        ...options,
+        "--",
+        "true",
+      ]).pipe(Effect.map((result) => result._tag === "Some" && result.value.code === 0));
+    // Scopes take OOMPolicy from systemd 253; older managers still get scopes.
+    const supportsOomPolicy = yield* probe([...SCOPE_OPTIONS, "--property=OOMPolicy=stop"]);
+    if (!supportsOomPolicy && !(yield* probe(SCOPE_OPTIONS))) {
+      yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
+      return undefined;
+    }
+    const setProperties = Effect.fn("agentScope.setProperties")(function* (
+      slice: string,
+      properties: ReadonlyArray<string>,
+    ) {
+      const result = yield* run(systemctl, [
+        "--user",
+        "set-property",
+        "--runtime",
+        slice,
+        ...properties,
+      ]);
+      if (result._tag === "Some" && result.value.code === 0) return true;
+      yield* Effect.logWarning("Could not set resource limits on an agents slice", {
+        slice,
+        properties,
+        stderr: result._tag === "Some" ? result.value.stderr.trim() : undefined,
+      });
+      return false;
+    });
+    // VMs and containers can resize RAM live, so each launch re-checks the total
+    // the limits came from. A failed update is retried by the next launch.
+    // An unreadable meminfo keeps the throttle, as before swap was checked.
+    const readHasSwap = fileSystem.readFileString("/proc/meminfo").pipe(
+      Effect.map((text) => /^SwapTotal:\s*0 kB$/m.exec(text) === null),
+      Effect.orElseSucceed(() => true),
+    );
+    let appliedTotal: number | undefined;
+    let appliedHasSwap: boolean | undefined;
+    const memoryLimitsLock = yield* Semaphore.make(1);
+    const applyMemoryLimits = memoryLimitsLock.withPermits(1)(
+      Effect.gen(function* () {
+        const total = totalMemoryBytes();
+        const hasSwap = yield* readHasSwap;
+        if (total === appliedTotal && hasSwap === appliedHasSwap) return;
+        const limits = agentSliceMemoryLimits(total, hasSwap);
+        const applied = yield* setProperties(AGENT_SLICE, [
+          `MemoryHigh=${limits.high}`,
+          `MemoryMax=${limits.max}`,
+        ]);
+        if (!applied) return;
+        if (appliedTotal !== undefined) {
+          yield* Effect.logInfo("Agent memory limits follow a memory change", {
+            slice: AGENT_SLICE,
+            previousTotal: appliedTotal,
+            total,
+            ...limits,
+          });
+        }
+        appliedTotal = total;
+        appliedHasSwap = hasSwap;
+      }),
+    );
+    yield* Effect.all(
+      [applyMemoryLimits, setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES)],
+      { concurrency: 2, discard: true },
+    );
+    yield* Effect.logInfo("Agent scopes are on", {
+      slice: AGENT_SLICE,
+      ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
+      oomPolicy: supportsOomPolicy,
+    });
+    return {
+      systemdRun,
+      systemctl,
+      runtimeDir,
+      supportsOomPolicy,
+      applyMemoryLimits,
+    };
+  });
+
+  const found = yield* findSystemd();
   // Layer acquisition is the startup barrier: recovery must not terminalize or
   // continue old runs while a previous server's providers can still execute.
-  yield* systemd;
+  if (found !== undefined) yield* stopLeftoverAgents(found.systemctl);
+  // Only launches and readings need the rest, so they wait for it instead of startup.
+  // The layer owns the fiber: an interrupted waiter leaves it running for the others.
+  const systemd =
+    found === undefined
+      ? Effect.undefined
+      : Fiber.join(yield* setUpScopes(found).pipe(Effect.forkIn(layerScope)));
+
+  // By unit, not by slice: another server sharing this home has its agents in the slice too.
+  const launchedUnits = new Set<string>();
+  const stopLaunchedAgents = Effect.fn("agentScope.stopLaunchedAgents")(function* (
+    systemctl: string,
+  ) {
+    if (launchedUnits.size === 0) return;
+    const units = [...launchedUnits];
+    const stopped = yield* runner
+      .run({
+        command: systemctl,
+        args: ["--user", "stop", ...units],
+        timeout: SHUTDOWN_STOP_GRACE,
+      })
+      .pipe(Effect.option);
+    if (stopped._tag === "Some") return;
+    yield* run(systemctl, ["--user", "kill", "--signal=SIGKILL", ...units]);
+  });
+  if (found !== undefined) {
+    // Its own fiber: a finalizer is uninterruptible, so timeouts could not end a wait in it, and
+    // making it interruptible would cancel it at once when a signal interrupted the server.
+    yield* Effect.addFinalizer(() =>
+      stopLaunchedAgents(found.systemctl).pipe(Effect.forkDetach, Effect.flatMap(Fiber.await)),
+    );
+  }
 
   // `shared` scopes serve other threads too: tracked only for OOM diagnosis on old systemd.
   interface TrackedScope {
@@ -563,13 +791,23 @@ export const make = Effect.gen(function* () {
     if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return;
     const scope = yield* systemd;
     if (scope === undefined) return;
-    if (yield* stopExited(scope, unit, options)) return;
+    const forgetLaunched = Effect.sync(() => launchedUnits.delete(unit)).pipe(
+      Effect.delay(STOPPED_UNIT_RETENTION),
+      Effect.forkIn(layerScope),
+    );
+    if (yield* stopExited(scope, unit, options)) {
+      yield* forgetLaunched;
+      return;
+    }
     yield* Effect.logWarning("Could not stop an exited agent's scope; retrying", { unit });
     // Nothing else ends the holder before the next server start.
     yield* Effect.gen(function* () {
       for (let attempt = 0; attempt < STOP_RETRY_ATTEMPTS; attempt++) {
         yield* Effect.sleep(STOP_RETRY_INTERVAL);
-        if (yield* stopExited(scope, unit, options)) return;
+        if (yield* stopExited(scope, unit, options)) {
+          yield* forgetLaunched;
+          return;
+        }
       }
       yield* Effect.logWarning("Gave up stopping an exited agent's scope", { unit });
     }).pipe(Effect.forkIn(layerScope));
@@ -669,6 +907,7 @@ export const make = Effect.gen(function* () {
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
       yield* scope.applyMemoryLimits;
       const unit = unitName(name, "scope");
+      if (survivesRestart !== true) launchedUnits.add(unit);
       // An agent outlives a tool's OOM kill. Terminals and preview browsers have no agent to spare.
       const continuing = scope.supportsOomPolicy && (shared === true || threadId !== undefined);
       // A continuing shared scope cannot attribute a tool's OOM to one thread.

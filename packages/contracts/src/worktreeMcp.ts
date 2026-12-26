@@ -21,12 +21,6 @@ export const WorktreeMcpHandoffInput = Schema.Struct({
       description: "Default true.",
     }),
   ),
-  continuationPrompt: Schema.optional(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
-      description:
-        "Instructions for the next turn. Omit to continue the current task in the worktree.",
-    }),
-  ),
 });
 export type WorktreeMcpHandoffInput = typeof WorktreeMcpHandoffInput.Type;
 

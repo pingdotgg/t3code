@@ -3,7 +3,8 @@
 This package is the browser adapter for the same official `libghostty-vt` C ABI used by Android.
 It is intentionally not an xterm compatibility layer.
 
-- `runtime.ts` owns the singleton WebAssembly instance and runtime ABI layouts.
+- `runtime.ts` compiles the WebAssembly modules once and gives each terminal its own instance.
+  WebAssembly memory never shrinks, so only dropping the instance frees a closed terminal.
 - `vendor/ghostty-write-pty.wasm` is a tiny callback trampoline for terminal-generated PTY replies.
 - `core.ts` owns per-terminal Ghostty handles and translates the C ABI into render snapshots.
 - `renderer.ts` batches backgrounds and style runs into a Canvas 2D frame.

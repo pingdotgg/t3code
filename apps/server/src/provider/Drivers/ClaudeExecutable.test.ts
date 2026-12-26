@@ -224,4 +224,25 @@ describe("claudeProgramReader", () => {
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("sees an update that replaces the installed file at the same path", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const bin = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
+        const program = NodePath.join(bin, "claude.exe");
+        NodeFS.writeFileSync(program, "1.0.0", { mode: 0o755 });
+        const readProgram = yield* claudeProgramReader(program, {});
+        const startedFrom = yield* readProgram;
+        expect(startedFrom).toBeDefined();
+        expect(claudeProgramWasReplaced(startedFrom, yield* readProgram)).toBe(false);
+
+        // The Windows installer renames the running exe aside, then moves a copy into its place.
+        NodeFS.writeFileSync(`${program}.new`, "1.0.1 update", { mode: 0o755 });
+        NodeFS.renameSync(program, `${program}.old`);
+        NodeFS.renameSync(`${program}.new`, program);
+        expect(claudeProgramWasReplaced(startedFrom, yield* readProgram)).toBe(true);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

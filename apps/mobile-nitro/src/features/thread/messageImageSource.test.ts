@@ -1,4 +1,5 @@
-import { EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET, ThreadId } from "@t3tools/contracts";
+import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
@@ -150,6 +151,7 @@ describe("resolveMessageMedia", () => {
       kind: "file-link",
       href: "https://example.com/clip.MP3?token=1#t=2",
       label: "clip.MP3",
+      audio: { name: "clip.MP3", source: { uri: "https://example.com/clip.MP3?token=1#t=2" } },
     });
     expect(
       resolveMessageMedia(
@@ -162,6 +164,21 @@ describe("resolveMessageMedia", () => {
       kind: "file-link",
       href: "https://example.com/clip.wav",
       label: "Clip",
+      audio: { name: "clip.wav", source: { uri: "https://example.com/clip.wav" } },
+    });
+    // A saved Codex Sound clip: a thread attachment the message embeds by its host path.
+    const clip = "/Users/julius/.t3/attachments/thread-1/impact.wav";
+    expect(resolveMessageMedia(clip, "Impact", baseContext)).toEqual({
+      kind: "file-link",
+      href: clip,
+      label: "Impact",
+      audio: {
+        name: "impact.wav",
+        source: {
+          resource: { _tag: "media-file", threadId: baseContext.threadId, path: clip },
+          srcFragment: "",
+        },
+      },
     });
   });
 

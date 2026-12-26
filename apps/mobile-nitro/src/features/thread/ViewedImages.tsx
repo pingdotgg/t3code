@@ -3,7 +3,8 @@ import {
   resolveViewedImageAsset,
   type ViewedImage as ViewedImageEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { fileBasename } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -129,11 +130,12 @@ export function ViewedImages(props: {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { environmentId, threadId } = props.threadRef;
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(props.threadRef));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(props.threadRef));
-  const project = useAtomValue(
-    projectAtomOrNone(environmentId, thread?.projection.thread.projectId),
+  const projectId = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(props.threadRef),
+    (thread) => thread?.projection.thread.projectId,
   );
+  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(props.threadRef));
+  const project = useAtomValue(projectAtomOrNone(environmentId, projectId));
   const workspaceRoot = worktreePath ?? project?.workspaceRoot ?? null;
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
   const resolved = props.images.map((entry) => ({

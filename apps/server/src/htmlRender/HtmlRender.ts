@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
@@ -32,8 +32,8 @@ import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { openMediaFile } from "../assets/MediaFile.ts";
-import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
-import { createAttachmentId } from "../attachmentStore.ts";
+import { extractedTextPath, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import { createAttachmentId, removeAttachmentFiles } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
@@ -548,6 +548,12 @@ const MAX_PREVIEW_WIDTH = 1_600;
 const MAX_CONCURRENT_BROWSERS = 2;
 const MEASURE_TIMEOUT = "6 seconds";
 
+// Measure the desktop width last so a slow text read cannot delay another page load.
+const MEASURE_WIDTHS = [
+  ...HTML_RENDER_MEASURE_WIDTHS.filter((width) => width !== HTML_RENDER_COLUMN_WIDTH),
+  HTML_RENDER_COLUMN_WIDTH,
+];
+
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
   htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
 );
@@ -598,26 +604,31 @@ const make = Effect.gen(function* () {
     function* (html: string) {
       const executable = yield* previewBrowser.installed;
       if (Option.isNone(executable)) return undefined;
-      const heights = yield* launching(executable.value, (noSandbox) =>
-        HeadlessChrome.measureHtmlHeights({
+      const heights: Array<readonly [number, number]> = [];
+      const text = yield* launching(executable.value, (noSandbox) =>
+        HeadlessChrome.measureHtmlRender({
           executable: executable.value,
           noSandbox,
           html,
-          widths: HTML_RENDER_MEASURE_WIDTHS,
+          widths: MEASURE_WIDTHS,
+          onHeight: (width, height) => heights.push([width, height]),
           urlFragment: MEASURE_FRAGMENT,
         }).pipe(Effect.provideContext(services)),
       ).pipe(
         Effect.timeoutOrElse({
           duration: MEASURE_TIMEOUT,
-          orElse: () =>
-            Effect.fail(
+          orElse: () => {
+            // All widths can be ready while the optional text reply is still in flight.
+            if (heights.length === MEASURE_WIDTHS.length) return Effect.succeed("");
+            return Effect.fail(
               new HeadlessChrome.HtmlRenderBrowserError({
                 reason: `measuring took longer than ${MEASURE_TIMEOUT}`,
               }),
-            ),
+            );
+          },
         }),
       );
-      return heights.toSorted(([left], [right]) => left - right);
+      return { heights: heights.toSorted(([left], [right]) => left - right), text };
     },
     Effect.catch((cause) =>
       Effect.logWarning("Could not measure an HTML render; publishing it without heights.", {
@@ -735,10 +746,22 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.uninterruptible,
       Effect.andThen(measure(html)),
-      Effect.andThen((heights) => {
+      Effect.tap((measured) =>
+        measured?.text
+          ? fileSystem.writeFileString(extractedTextPath(filePath), measured.text).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not save HTML render text for Find.", {
+                  attachmentId,
+                  cause,
+                }),
+              ),
+            )
+          : Effect.void,
+      ),
+      Effect.andThen((measured) => {
         const reference: HtmlRenderReference = {
           ...baseReference,
-          ...(heights === undefined ? {} : { heights }),
+          ...(measured === undefined ? {} : { heights: measured.heights }),
         };
         return mcpSessions
           .recordHtmlRender(
@@ -757,7 +780,7 @@ const make = Effect.gen(function* () {
       Effect.onError(() =>
         Effect.all(
           [
-            fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
+            removeAttachmentFiles(fileSystem, filePath).pipe(Effect.ignore),
             mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
           ],
           { discard: true },

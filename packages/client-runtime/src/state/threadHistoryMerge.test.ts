@@ -3,7 +3,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 

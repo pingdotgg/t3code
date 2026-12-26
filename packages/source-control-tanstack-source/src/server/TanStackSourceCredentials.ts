@@ -1,8 +1,8 @@
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   requireSettingsSecretLiteral,
-  type ServerSettings,
   type SettingsSecretUnresolvedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";

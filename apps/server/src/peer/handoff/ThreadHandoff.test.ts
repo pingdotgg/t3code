@@ -1,4 +1,4 @@
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -6,17 +6,19 @@ import {
   EnvironmentId,
   EventId,
   NodeId,
-  linkOriginIsFenced,
   MessageId,
-  OrchestratorMcpFailure,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  linkOriginIsFenced,
   OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
-  type Project,
-  type TaskFolder,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -29,7 +31,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -169,6 +171,27 @@ const seedProjects = (projects: ReadonlyArray<Project>) =>
             updatedAt: project.updatedAt,
           },
         }),
+      );
+      yield* Effect.forEach(
+        projects.filter((project) => project.archivedAt != null),
+        (project, index) =>
+          store.apply({
+            sequence: projects.length + index + 1,
+            eventId: EventId.make(`archive-project:${project.id}`),
+            aggregateKind: "project",
+            aggregateId: project.id,
+            occurredAt: project.updatedAt,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.meta-updated",
+            payload: {
+              projectId: project.id,
+              archivedAt: project.archivedAt,
+              updatedAt: project.updatedAt,
+            },
+          }),
       );
     }),
   ).pipe(Layer.provide(ProjectStore.layer));
@@ -505,6 +528,31 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
       ),
   );
 
+it.live("picks the only active project there when another clone is archived", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo, origin, forgeUrl } = yield* makeRepos;
+      const oldRepo = path.join(root, "old");
+      yield* git(root, ["clone", "--quiet", origin, oldRepo]);
+      yield* git(oldRepo, ["remote", "set-url", "origin", forgeUrl]);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const active = projectAt("project:box", boxRepo);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        active,
+        { ...projectAt("project:old", oldRepo), title: "old", archivedAt: active.updatedAt },
+      ]);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+
+      expect((yield* a.handoff.options(threadId)).options).toMatchObject([
+        { environmentId: box.environmentId, projectId: active.id, reason: null },
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("finishes the original thread move after disconnecting during packaging", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -569,6 +617,13 @@ it.live.each([
         const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
+        yield* a.orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("command:pin:laptop-login"),
+          threadId,
+          orderKey: "gm",
+        });
+        const { pinnedAt } = (yield* a.orchestrator.getThreadProjection(threadId)).thread;
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -612,6 +667,8 @@ it.live.each([
         // On the box: the thread, its history, its first run with that context.
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
+        expect(pinnedAt).toBeDefined();
+        expect(there.thread).toMatchObject({ pinnedAt, pinOrderKey: "gm" });
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
@@ -1131,7 +1188,7 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
       const refused = yield* a.handoff
         .start({ threadId, environmentId: box.environmentId })
         .pipe(Effect.flip);
-      expect(refused.message).toContain("limited link");
+      expect(refused.message).toContain("started over a limited link");
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
 
       yield* a.orchestrator.dispatch({

@@ -1,5 +1,5 @@
-import type { ProjectReadFileResult } from "@t3tools/contracts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 

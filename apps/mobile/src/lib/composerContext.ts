@@ -12,16 +12,16 @@ import {
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
 } from "@t3tools/shared/assistantCitations";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
-  type ComposerContextRecord,
   OrchestrationMessageContext,
-  type ServerProviderSkill,
+  type ComposerContextRecord,
   type EnvironmentContextRecord,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -32,6 +32,7 @@ import {
 import {
   collectComposerInlineTokens,
   composerMathRanges,
+  excludeOverlappingRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
@@ -173,24 +174,14 @@ export function composerContextEditorTokens(
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
   const secrets = pastedSecretReferenceFiles(text);
-  const inlineTokens = tokens.filter(
-    (token) =>
-      // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
-      (token.type !== "skill" || knownSkills.has(token.value)) &&
-      !references.some((ref) => token.start < ref.end && token.end > ref.start) &&
-      !citations.some((ref) => token.start < ref.end && token.end > ref.start) &&
-      !secrets.some((ref) => token.start < ref.end && token.end > ref.start),
+  const links = [...references, ...citations, ...secrets];
+  const inlineTokens = excludeOverlappingRanges(
+    // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
+    tokens.filter((token) => token.type !== "skill" || knownSkills.has(token.value)),
+    links,
   );
-  const taken = [
-    ...inlineTokens,
-    ...references,
-    ...citations,
-    ...secrets,
-    ...composerMathRanges(text, markdownMathRanges),
-  ];
-  const models = modelTokens.filter(
-    (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
-  );
+  const taken = [...inlineTokens, ...links, ...composerMathRanges(text, markdownMathRanges)];
+  const models = excludeOverlappingRanges(modelTokens, taken);
   return [
     ...inlineTokens,
     ...references.map((ref) => ({

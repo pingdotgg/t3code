@@ -6,11 +6,13 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+} from "@t3tools/contracts/filesystem";
+import type {
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -21,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
@@ -41,6 +44,7 @@ const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
+const decodeBase64 = Schema.decodeUnknownSync(Schema.Uint8ArrayFromBase64);
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {
@@ -193,6 +197,72 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
     return bytesRead === 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
   } catch {
     return false;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readStart(handle: NodeFSP.FileHandle, length: number): Promise<Buffer> {
+  const buffer = Buffer.alloc(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(buffer, offset, length - offset, offset);
+    if (bytesRead <= 0) break;
+    offset += bytesRead;
+  }
+  return buffer.subarray(0, offset);
+}
+
+async function restoreStart(
+  handle: NodeFSP.FileHandle,
+  size: number,
+  start: string | Buffer,
+): Promise<void> {
+  // First, so that the space the failed write took is free again.
+  await handle.truncate(size);
+  let bytes = Buffer.from(start);
+  // Reading a file as text decoded its BOM away.
+  if (typeof start === "string" && bytes.length < size) bytes = Buffer.from(UTF8_BOM + start);
+  let offset = 0;
+  while (offset < bytes.length) {
+    offset += (await handle.write(bytes, offset, bytes.length - offset, offset)).bytesWritten;
+  }
+}
+
+// Writes in place: a full disk still takes a save that does not grow the file, and hard links and
+// permissions stay. `compared` is the text just read from the file, which saves reading it again.
+async function replaceContents(
+  filePath: string,
+  contents: string | Uint8Array,
+  compared: ProjectReadFileResult | null,
+): Promise<void> {
+  const handle = await NodeFSP.open(
+    filePath,
+    // No O_TRUNC: a write that fails partway has to leave the old text.
+    // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
+    NodeFS.constants.O_RDWR | NodeFS.constants.O_CREAT | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const { size } = await handle.stat();
+    const length = Buffer.byteLength(contents);
+    const overwritten =
+      compared?.byteLength === size
+        ? compared.contents
+        : await readStart(handle, Math.min(size, length));
+    try {
+      await NodeFSP.writeFile(handle, contents);
+      if (size > length) await handle.truncate(length);
+    } catch (error) {
+      // A copy-on-write file system can need free space for this too.
+      await restoreStart(handle, size, overwritten).catch((restoreError) => {
+        throw new AggregateError(
+          [error, restoreError],
+          "The write failed and the old text could not be put back, so the file may hold part of the new text.",
+          { cause: error },
+        );
+      });
+      throw error;
+    }
   } finally {
     await handle.close();
   }
@@ -534,12 +604,17 @@ export const make = Effect.gen(function* () {
               relativePath: input.relativePath,
               resolvedPath: realTargetPath,
             });
-          if (fileBytes.includes(0)) return yield* binaryFileError();
+          const base64 = input.encoding === "base64";
+          if (!base64 && fileBytes.includes(0)) return yield* binaryFileError();
           // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
           const contents = yield* Effect.try({
             try: () =>
-              new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
+              base64
+                ? fileBytes.toString("base64")
+                : new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, {
+                    stream: truncated,
+                  }),
             catch: binaryFileError,
           });
           return {
@@ -675,35 +750,33 @@ export const make = Effect.gen(function* () {
   const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (
     input: ProjectWriteFileInput,
     target: { readonly relativePath: string; readonly realTargetPath: string },
+    replacesFile: boolean,
   ) {
     const realTargetPath = target.realTargetPath;
-    const replacesFile = yield* fileSystem
-      .exists(realTargetPath)
-      .pipe(Effect.orElseSucceed(() => false));
+    const base64 = input.encoding === "base64";
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
+      !base64 &&
       replacesFile &&
       !input.contents.startsWith(UTF8_BOM) &&
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
+    let compared: ProjectReadFileResult | null = null;
     if (input.ifRevisions !== undefined) {
       // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
       const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
-      const expected = yield* readTarget(
+      compared = yield* readTarget(
         { ...input, allowMissing: true },
         { ...target, outsideRoot: false },
         SAVE_COMPARE_MAX_BYTES,
-      ).pipe(
-        Effect.map(
-          (disk: ProjectReadFileResult) =>
-            disk.exists !== false &&
-            !disk.truncated &&
-            accepted.includes(fileContentRevision(disk.contents)),
-        ),
-        Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
-      );
-      if (!expected) {
+      ).pipe(Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }));
+      if (
+        compared === null ||
+        compared.exists === false ||
+        compared.truncated ||
+        !accepted.includes(fileContentRevision(compared.contents))
+      ) {
         return yield* new WorkspaceFileChangedError({
           workspaceRoot: input.cwd,
           relativePath: input.relativePath,
@@ -726,15 +799,11 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* Effect.tryPromise({
-      // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
       try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
-          flag:
-            NodeFS.constants.O_WRONLY |
-            NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
-            (NodeFS.constants.O_NOFOLLOW ?? 0),
-        }),
+        base64
+          ? // `compared` holds base64 text here, not what is in the file.
+            replaceContents(realTargetPath, decodeBase64(input.contents), null)
+          : replaceContents(realTargetPath, contents, compared),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -755,14 +824,28 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  // One at a time per file: two saves made from the same text must not both replace it.
+  // One at a time per file: two saves made from the same text must not both replace it. Hard links
+  // are one file under several paths, so those saves also take turns on the inode. The path lock
+  // always comes first, so the two cannot deadlock.
   const writeLocks = yield* KeyedLock.make<string>();
+  const inodeLocks = yield* KeyedLock.make<string>();
+  const saveTarget = Effect.fn("WorkspaceFileSystem.saveTarget")(function* (
+    input: ProjectWriteFileInput,
+    target: { readonly relativePath: string; readonly realTargetPath: string },
+  ) {
+    const info = yield* fileSystem.stat(target.realTargetPath).pipe(Effect.option);
+    const write = writeTarget(input, target, Option.isSome(info));
+    if (Option.isNone(info)) return yield* write;
+    const { dev, ino, nlink } = info.value;
+    if (Option.isNone(ino) || Option.getOrElse(nlink, () => 1n) <= 1n) return yield* write;
+    return yield* inodeLocks.withLock(`${dev}:${ino.value}`, write);
+  });
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
-    const save = writeLocks.withLock(target.realTargetPath, writeTarget(input, target));
+    const save = writeLocks.withLock(target.realTargetPath, saveTarget(input, target));
     // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
     // write starts, its interrupt still stops the save.
     return yield* Effect.uninterruptibleMask((restore) =>

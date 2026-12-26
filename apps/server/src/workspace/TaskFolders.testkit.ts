@@ -1,10 +1,8 @@
-import {
-  type ManagedPolicyDocument,
-  type OrchestrationV2ThreadShell,
-  ProjectId,
-  type ProjectTrackedFolder,
-  type TaskFolderError,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
+import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -39,6 +37,11 @@ export interface TaskFoldersTestState {
   onBranchListing?: Effect.Effect<void>;
   /** Runs before each worktree checkout reaches Git, in the fiber that asked. */
   onCreateWorktree?: (cwd: string) => Effect.Effect<void>;
+  /**
+   * Set when the test writes a new checkout's index: the background refresh otherwise takes
+   * index.lock at some later moment, and a Git command that meets it fails.
+   */
+  refreshIndexBeforeReturning?: boolean;
   /** Runs before each layout command starts, while it holds the project's turn. */
   onLayoutCommand?: Effect.Effect<void>;
   /** Runs in place of forgetting a task folder's record. */
@@ -60,7 +63,12 @@ export const layerTaskFoldersWithGit = (
         ...workflow,
         createWorktree: (input, options) =>
           (state.onCreateWorktree?.(input.cwd) ?? Effect.void).pipe(
-            Effect.andThen(workflow.createWorktree(input, options)),
+            Effect.andThen(
+              workflow.createWorktree(input, {
+                ...options,
+                ...(state.refreshIndexBeforeReturning ? { refreshIndexBeforeReturning: true } : {}),
+              }),
+            ),
           ),
         listLocalBranchNames: (cwd) =>
           workflow

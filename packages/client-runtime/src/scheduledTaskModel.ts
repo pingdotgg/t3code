@@ -1,72 +1,47 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveReportedProviderEnabled,
-  type ManagedPolicySummary,
-  type ModelSelection,
-  type ProjectId,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+  findProviderModel,
+  firstListedModel,
+  isModelHidden,
+  isProviderRunnable,
+  type ModelListSource,
+} from "@t3tools/shared/listedModels";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@t3tools/shared/projectSettings";
 
-export type ScheduledTaskModelSource = {
-  readonly settings: ServerSettings;
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly managedPolicy?: ManagedPolicySummary | undefined;
-};
-
-/** A saved selection can name a model by an alias, such as Antigravity's default. */
-function findModel(provider: ServerProvider, model: string) {
-  return (
-    provider.models.find((candidate) => candidate.slug === model) ??
-    provider.models.find((candidate) => candidate.aliases?.includes(model))
-  );
-}
+export type ScheduledTaskModelSource = ModelListSource;
 
 /**
  * The model a new scheduled task starts on: the project's default, then the environment's, then
- * the first model the picker lists (its default first). Each must be one the task can run.
+ * the first model the picker lists (its default first). Each must be one the task can run and
+ * the picker lists; a hidden default falls back within its own provider first.
  */
 export function scheduledTaskDefaultModel(
   source: ScheduledTaskModelSource | null,
   project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
 ): ModelSelection | null {
   if (!source) return null;
-  const { settings, providers, managedPolicy } = source;
+  const { settings, providers } = source;
   const projectId = project?.id ?? null;
-  const runnable = (provider: ServerProvider) =>
-    (!isProviderDriverKind(provider.driver) ||
-      isManagedDriverAllowed(managedPolicy, provider.driver)) &&
-    resolveReportedProviderEnabled(settings, projectId, provider) &&
-    provider.installed &&
-    provider.auth.status !== "unauthenticated" &&
-    provider.availability !== "unavailable";
 
   const configured = resolveProjectSettings(settings, projectId, project).settings
     .defaultModelSelection;
+  let hiddenDefaultInstanceId: ModelSelection["instanceId"] | null = null;
   for (const selection of [configured, settings.defaultModelSelection]) {
     if (!selection) continue;
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-    if (!provider || !runnable(provider)) continue;
-    const model = findModel(provider, selection.model);
+    if (!provider || !isProviderRunnable(source, projectId, provider)) continue;
+    const model = findProviderModel(provider, selection.model);
     if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
+    if (isModelHidden(settings, provider, selection.model)) {
+      hiddenDefaultInstanceId ??= provider.instanceId;
+      continue;
+    }
     return normalizeSelectionOptions(selection, provider.driver, model?.capabilities);
   }
-
-  const listed = providers.filter(runnable).flatMap((provider) => {
-    const preferences = settings.providerModelPreferences?.[provider.instanceId];
-    const hidden = new Set(preferences?.hiddenModels ?? []);
-    const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
-    return provider.models
-      .filter((model) => !model.isLegacy && (model.isCustom || !hidden.has(model.slug)))
-      .sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity))
-      .map((model) => ({ instanceId: provider.instanceId, model }));
-  });
-  const fallback = listed.find(({ model }) => model.isDefault) ?? listed[0];
-  return fallback ? { instanceId: fallback.instanceId, model: fallback.model.slug } : null;
+  return firstListedModel(source, projectId, hiddenDefaultInstanceId);
 }

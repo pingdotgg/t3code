@@ -1,4 +1,4 @@
-import type { ToolActivityIcon, ToolActivitySource } from "@t3tools/contracts";
+import type { ToolActivityIcon, ToolActivitySource } from "@t3tools/contracts/providerRuntime";
 import {
   isT3McpServerName,
   resolveT3McpToolDefinition,

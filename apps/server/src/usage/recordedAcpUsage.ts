@@ -1,4 +1,4 @@
-import { UsageReadError } from "@t3tools/contracts";
+import { UsageReadError } from "@t3tools/contracts/usage";
 import type { ProviderUsageReader, UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

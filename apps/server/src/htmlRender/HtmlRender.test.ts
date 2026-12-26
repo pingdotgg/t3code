@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plain local servers stand in for LAN services.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -544,7 +545,7 @@ describe("HtmlRender", () => {
     }),
   );
 
-  it.live("fills console format strings as Chrome's console does", (ctx) =>
+  it.live("words console messages as Chrome's console does", (ctx) =>
     Effect.gen(function* () {
       const executable = (yield* HostProcess.Environment)[TEST_BROWSER_ENV];
       if (!executable) return ctx.skip(`Set ${TEST_BROWSER_ENV} to run this test.`);
@@ -559,6 +560,7 @@ describe("HtmlRender", () => {
             console.log("100% done %s");
             console.log("%s: %d", "%s", "item", 42);
             console.dir("literal %c", { depth: null });
+            console.assert(false, "total is %d", 3);
           </script>`,
         });
 
@@ -569,6 +571,7 @@ describe("HtmlRender", () => {
           "100% done %s",
           "item: 42",
           "literal %c Object",
+          "Assertion failed: total is 3",
         ]);
       }).pipe(Effect.provide(layerHtmlRender(executable)));
     }),

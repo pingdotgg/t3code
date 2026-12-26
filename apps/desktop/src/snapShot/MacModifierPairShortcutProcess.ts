@@ -2,7 +2,7 @@
 
 import * as NodeChildProcess from "node:child_process";
 
-import type { SnapShotModifier } from "@t3tools/contracts";
+import type { SnapShotModifier } from "@t3tools/contracts/settings";
 
 import { JXA_STDIN_ARGS, sendJxaScript } from "../electron/MacJxa.ts";
 import pollerScript from "./modifierPair.jxa.js?raw";

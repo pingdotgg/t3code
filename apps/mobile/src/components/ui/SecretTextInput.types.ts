@@ -10,6 +10,8 @@ export interface SecretTextInputProps {
   /** Receives the field's current text, so a submit never uses a stale render of it. */
   readonly onSubmitEditing: (value: string) => void;
   readonly editable: boolean;
+  /** Hides masked text on iOS, which offers to save a masked field that leaves with text in it. */
+  readonly saving?: boolean;
   /** False shows the text with no eye toggle, for a value such as an email. Defaults to true. */
   readonly secret?: boolean;
   /** Drops the box, for a field inside a list row. */
