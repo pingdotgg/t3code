@@ -464,6 +464,91 @@ describe("server browser element refs", () => {
     await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
   });
 
+  const serveFrames = () =>
+    page.route("http://app.test/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const body =
+        path === "/"
+          ? `<button onclick="this.textContent = 'done'">go</button><iframe src="/shown"></iframe><iframe id="ad" hidden src="/ad"></iframe>`
+          : path === "/login"
+            ? `<input type="password" value="hunter2-in-a-frame"><button>inner</button>`
+            : "<button>inner</button>";
+      return route.fulfill({ contentType: "text/html", body });
+    });
+  /** Runs `change` in the page after the first value read and before each tree read. */
+  const duringCapture = (change: (step: number) => string) => {
+    const readTree = page.ariaSnapshot.bind(page);
+    let trees = 0;
+    page.ariaSnapshot = async (options) => {
+      await page.evaluate(change(++trees));
+      return readTree(options);
+    };
+    return () => trees;
+  };
+  const loadFrame = (source: string) =>
+    page.evaluate(`new Promise((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.hidden = ${source.startsWith("/ad")};
+      frame.src = ${JSON.stringify(source)};
+      frame.addEventListener("load", () => resolve());
+      document.body.append(frame);
+    })`);
+
+  it("snapshots through history updates and hidden iframes that come and go, keeping refs", async () => {
+    await serveFrames();
+    await page.goto("http://app.test/");
+    const trees = duringCapture(
+      (step) => `new Promise((resolve) => {
+        history.replaceState({}, "", "/?step=${step}");
+        const ad = document.querySelector("#ad");
+        ad.addEventListener("load", () => resolve(), { once: true });
+        ad.src = "/ad?${step}";
+        const short = document.createElement("iframe");
+        short.hidden = true;
+        document.body.append(short);
+        short.remove();
+      })`,
+    );
+    const { accessibilityTree } = await takeSnapshot();
+    expect(trees()).toBe(1);
+    expect(accessibilityTree).toContain('button "inner"');
+    await page.evaluate(`history.pushState({}, "", "/?later")`);
+    await loadFrame("/ad?later");
+    await ServerBrowserPage.click(page, { locator: buttonLocator(accessibilityTree, "go") });
+    expect(await page.getByRole("button", { name: "done" }).count()).toBe(1);
+  });
+
+  it("reads iframes that share a URL in one pass", async () => {
+    await page.setContent(
+      `<iframe srcdoc="<button>one</button>"></iframe><iframe srcdoc="<button>two</button>"></iframe>`,
+    );
+    await page.frameLocator("iframe").last().getByRole("button").waitFor();
+    const trees = duringCapture(() => "0");
+    expect((await takeSnapshot()).accessibilityTree).toMatch(/button "one"[^]*button "two"/);
+    expect(trees()).toBe(1);
+  });
+
+  it.each([
+    ["navigates", () => page.frames()[1]!.goto("http://app.test/login")],
+    ["appears", () => loadFrame("/login")],
+  ])(
+    "retakes the tree when a shown iframe %s mid-capture, hiding its values",
+    async (_, change) => {
+      await serveFrames();
+      await page.goto("http://app.test/");
+      const readTree = page.ariaSnapshot.bind(page);
+      let trees = 0;
+      page.ariaSnapshot = async (options) => {
+        if (++trees === 1) await change();
+        return readTree(options);
+      };
+      const { accessibilityTree } = await takeSnapshot();
+      expect(trees).toBe(2);
+      expect(accessibilityTree).toContain("••••••••");
+      expect(accessibilityTree).not.toContain("hunter2");
+    },
+  );
+
   it("does not allow native refs to bypass generation validation", async () => {
     await page.setContent("<button>continue</button>");
     await takeSnapshot();

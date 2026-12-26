@@ -120,7 +120,11 @@ const withActionabilityReason = (message: string, cause: Error) => {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TARGET_COUNT_MS = 250;
 
-const pageRefs = new WeakMap<Page, { generation: string; refs: Map<string, string> }>();
+/** Refs inside iframes are kept apart: a child frame's navigation revokes them and no others. */
+const pageRefs = new WeakMap<
+  Page,
+  { generation: string; refs: Map<string, string>; frameRefs: Map<string, string> }
+>();
 // A compact runtime namespace prevents old refs from aliasing after a server restart.
 const refNamespace = NodeCrypto.randomUUID().slice(0, 8);
 let snapshotSequence = 0;
@@ -132,16 +136,42 @@ export const invalidateRefs = (page: Page) => {
   if (state) {
     state.generation = nextRefGeneration();
     state.refs.clear();
+    state.frameRefs.clear();
   }
 };
 
-const refsFor = (page: Page) => {
+/** Counts each child frame's navigations and detachment, so a capture can tell which frames moved. */
+const frameChanges = new WeakMap<Frame, number>();
+const watchedSessions = new WeakSet<CDPSession>();
+
+const refsFor = async (page: Page, cdp: CDPSession) => {
   let state = pageRefs.get(page);
   if (!state) {
-    state = { generation: nextRefGeneration(), refs: new Map<string, string>() };
+    const { frameRefs } = (state = {
+      generation: nextRefGeneration(),
+      refs: new Map<string, string>(),
+      frameRefs: new Map<string, string>(),
+    });
     pageRefs.set(page, state);
-    page.on("framenavigated", () => invalidateRefs(page));
-    page.on("framedetached", () => invalidateRefs(page));
+    // Playwright reports history updates as navigations too, so the main document is watched
+    // over CDP below.
+    const frameChanged = (frame: Frame) => {
+      if (frame === page.mainFrame()) return;
+      frameChanges.set(frame, (frameChanges.get(frame) ?? 0) + 1);
+      frameRefs.clear();
+    };
+    page.on("framenavigated", frameChanged);
+    page.on("framedetached", frameChanged);
+  }
+  if (!watchedSessions.has(cdp)) {
+    await cdp.send("Page.enable");
+    if (!watchedSessions.has(cdp)) {
+      watchedSessions.add(cdp);
+      // Sent for a new document only, never for pushState, replaceState or a hash change.
+      cdp.on("Page.frameNavigated", ({ frame }) => {
+        if (!frame.parentId) invalidateRefs(page);
+      });
+    }
   }
   return state;
 };
@@ -158,7 +188,9 @@ const targetLocator = (
   );
   if (/(?:^|>>)\s*\*?aria-ref\s*=/.test(engines)) {
     const ref = /^\s*aria-ref\s*=\s*(\S+)\s*$/.exec(selector)?.[1];
-    const nativeRef = ref === undefined ? undefined : pageRefs.get(page)?.refs.get(ref);
+    const state = pageRefs.get(page);
+    const nativeRef =
+      ref === undefined ? undefined : (state?.refs.get(ref) ?? state?.frameRefs.get(ref));
     if (nativeRef === undefined) {
       throw new ServerBrowserOperationError({
         tag: "PreviewAutomationInvalidSelectorError",
@@ -319,9 +351,14 @@ const answered = <A>(promise: Promise<A>, limitMs = FRAME_ANSWER_MS) => {
   return Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
 };
 
-/** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
+/**
+ * Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. A reader
+ * answers per document, its own frame's first. A missing main-frame read fails; any other
+ * missing read is undefined, and `capture` decides whether that frame mattered.
+ */
 const openReaders = async (page: Page, cdp: CDPSession) => {
   const frames = page.frames();
+  const changes = new Map(frames.map((frame) => [frame, frameChanges.get(frame) ?? 0]));
   const owners = new Map<Frame, CDPSession | null | undefined>(
     await Promise.all(
       frames.map(async (frame) => {
@@ -346,42 +383,62 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
     return parent ? ownerOf(parent) : null;
   };
   const sessionReader = (frame: Frame, session: CDPSession) => {
-    const owned = frames.filter((each) => ownerOf(each) === session);
+    const owned = [frame, ...frames.filter((each) => each !== frame && ownerOf(each) === session)];
     const open = async () => {
       const { frameTree } = await session.send("Page.getFrameTree");
-      const ids = (node: typeof frameTree): Array<string> => [
-        node.frame.id,
-        ...(node.childFrames ?? []).flatMap(ids),
-      ];
-      // A frame Playwright knows but this session doesn't would go unread.
-      if (ids(frameTree).length !== owned.length) throw pageChanged();
+      // Pairs each document with the frame Playwright knows it by, so a document that goes
+      // unread costs its own frame only. A child is paired when its URL is the only such one
+      // among its siblings on both sides; any other stays unpaired, and its frame unknown.
+      const documents: Array<{ readonly frameId: string; readonly frame: Frame | undefined }> = [];
+      const pair = (node: typeof frameTree, match: Frame | undefined) => {
+        documents.push({ frameId: node.frame.id, frame: match });
+        const children = node.childFrames ?? [];
+        const urls = children.map((child) => child.frame.url + (child.frame.urlFragment ?? ""));
+        if (children.length === 0) return;
+        const known = match?.childFrames().filter((child) => owned.includes(child)) ?? [];
+        children.forEach((child, i) => {
+          const found = known.filter((each) => each.url() === urls[i]);
+          pair(
+            child,
+            urls.indexOf(urls[i]!) === urls.lastIndexOf(urls[i]!) && found.length === 1
+              ? found[0]
+              : undefined,
+          );
+        });
+      };
+      pair(frameTree, frame);
       return Promise.all(
-        ids(frameTree).map(async (frameId) => {
-          const world = await session.send("Page.createIsolatedWorld", {
-            frameId,
-            worldName: "t3-preview",
-          });
-          return world.executionContextId;
+        documents.map(async ({ frameId, frame }, i) => {
+          const world = session
+            .send("Page.createIsolatedWorld", { frameId, worldName: "t3-preview" })
+            .then(({ executionContextId }) => executionContextId);
+          // A child frame may be gone already; its world is destroyed with its document.
+          return { frame, contextId: await (i === 0 ? world : world.catch(() => undefined)) };
         }),
       );
     };
     let contexts: ReturnType<typeof open> | undefined;
     const read = async () => {
-      const values = (contexts ??= open()).then((ids) =>
+      const values = (contexts ??= open()).then((documents) =>
         Promise.all(
-          ids.map(async (contextId) => {
-            const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
-              contextId,
-              expression: DOTTED_SCRIPT,
-              returnByValue: true,
-            });
-            if (exceptionDetails) throw pageChanged();
-            return result.value as Array<string>;
+          documents.map(async ({ frame, contextId }, i) => {
+            if (contextId === undefined) return { frame, values: undefined };
+            const value = session
+              .send("Runtime.evaluate", {
+                contextId,
+                expression: DOTTED_SCRIPT,
+                returnByValue: true,
+              })
+              .then(({ result, exceptionDetails }) => {
+                if (exceptionDetails) throw pageChanged();
+                return result.value as Array<string>;
+              });
+            return { frame, values: await (i === 0 ? value : value.catch(() => undefined)) };
           }),
         ),
       );
       try {
-        return (await values).flat();
+        return await values;
       } catch (cause) {
         // The frame may have moved to another process; the next snapshot opens a new session.
         if (session !== cdp) {
@@ -398,24 +455,31 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
     ...frames.flatMap((frame) => {
       const owner = owners.get(frame);
       if (owner) return owner === cdp ? [] : [sessionReader(frame, owner)];
-      const own = () => frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>;
+      const own = async () => [
+        { frame, values: (await frame.evaluate(DOTTED_SCRIPT)) as Array<string> },
+      ];
       return ownerOf(frame) === null ? [{ frames: [frame], read: own }] : [];
     }),
   ];
+  /** Whether the frame was here at the start and has neither navigated nor detached since. */
+  const kept = (frame: Frame) => changes.get(frame) === (frameChanges.get(frame) ?? 0);
   return {
     readers,
-    read: async (before?: ReadonlyArray<unknown>) => {
+    kept,
+    /** Whether frames came or went, or a child frame navigated, since the readers opened. */
+    moved: () => {
       const now = page.frames();
-      if (now.length !== frames.length || now.some((frame, i) => frame !== frames[i])) {
-        throw pageChanged();
-      }
-      return Promise.all(
+      return (
+        now.length !== frames.length || now.some((frame, i) => frame !== frames[i] || !kept(frame))
+      );
+    },
+    read: (before?: ReadonlyArray<unknown>) =>
+      Promise.all(
         readers.map((reader, i) => {
           if (i === 0) return reader.read().catch(() => Promise.reject(pageChanged()));
           return before && !before[i] ? undefined : answered(reader.read());
         }),
-      );
-    },
+      ),
   };
 };
 
@@ -850,10 +914,12 @@ const capture = async (
   // A late metrics reply must not begin a capture after viewers have resumed.
   if (Date.now() >= deadline) throw snapshotTimedOut();
   const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / (viewport.width * renderScale));
-  const state = refsFor(input.page);
+  const state = await track("frames", () => refsFor(input.page, input.cdp));
   invalidateRefs(input.page);
   const generation = state.generation;
-  const { readers, read } = await track("frames", () => openReaders(input.page, input.cdp));
+  const { readers, read, kept, moved } = await track("frames", () =>
+    openReaders(input.page, input.cdp),
+  );
   const before = await track("frames", () => read());
   // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
   const pageAndScreenshot = Promise.all([
@@ -895,20 +961,41 @@ const capture = async (
     track("frames", () => withViewportBoxes(input.page, tree)),
   ]);
   // A value that changed meanwhile may be in the tree under neither reading.
-  if (after.some((values, i) => values && JSON.stringify(values) !== JSON.stringify(before[i])))
-    throw pageChanged();
-  const dotted = dottedPattern(after.flatMap((values) => values ?? []));
-  // Unread frames can expose values only if their content appears in the tree.
+  const known = new Set<Frame>();
+  after.forEach((documents, i) => {
+    const read = documents?.map(({ values }, j) => {
+      const earlier = before[i]?.[j]?.values;
+      if (values && earlier && JSON.stringify(values) !== JSON.stringify(earlier)) {
+        throw pageChanged();
+      }
+      return values !== undefined && earlier !== undefined;
+    });
+    if (!documents || !read) return;
+    // A frame's values are known when its document was read both times and it stayed in place
+    // meanwhile. As many documents read as frames leaves none out, whichever is whose.
+    const { frames } = readers[i]!;
+    const whole = read.length === frames.length && read.every(Boolean);
+    const settled = whole ? frames : documents.flatMap(({ frame }, j) => (read[j] && frame) || []);
+    for (const frame of settled) if (kept(frame)) known.add(frame);
+  });
+  const dotted = dottedPattern(
+    after.flatMap((documents) => documents?.flatMap(({ values }) => values ?? []) ?? []),
+  );
   const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
+  // Other frames can expose values only if their content appears in the tree, which a hidden
+  // frame's never does: one that is silent, or that comes and goes, costs the page nothing.
+  const unknown =
+    moved() || readers.some((reader) => reader.frames.some((each) => !known.has(each)));
   const filled = /^\s*- iframe (?:\[active\] )?\[ref=(\S+?)\].*:$/gm;
-  for (const [, ref] of unread.length ? tree.matchAll(filled) : []) {
+  for (const [, ref] of unknown ? tree.matchAll(filled) : []) {
     const iframe = await track("frames", () =>
       input.page.locator(`aria-ref=${ref}`).elementHandle({ timeout: 2_000 }),
     );
     if (!iframe) throw pageChanged();
     const frame = await track("frames", () => iframe.contentFrame());
     void iframe.dispose().catch(Function.constVoid);
-    if (frame && unread.includes(frame)) throw frameUnanswered();
+    if (frame && known.has(frame)) continue;
+    throw frame && unread.includes(frame) && kept(frame) ? frameUnanswered() : pageChanged();
   }
   const [page, { full, data }] = await pageAndScreenshot;
   if (state.generation !== generation) throw pageChanged();
@@ -920,7 +1007,7 @@ const capture = async (
     .slice(0, MAX_VISIBLE_TEXT_LENGTH)
     .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
       const ref = `t3-${generation}-${nativeRef}`;
-      state.refs.set(ref, nativeRef);
+      (nativeRef.startsWith("f") ? state.frameRefs : state.refs).set(ref, nativeRef);
       return `[ref=${ref}]`;
     });
   return {
