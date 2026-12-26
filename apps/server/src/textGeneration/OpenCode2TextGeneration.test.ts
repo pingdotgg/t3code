@@ -196,4 +196,66 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       assert.match(failure.detail, /usage limit/i);
     }),
   );
+
+  it.effect("does not call an overloaded model service a usage limit", () =>
+    Effect.gen(function* () {
+      const started = OPENCODE2_TITLE_GENERATION.findIndex(
+        (entry) => "label" in entry && entry.label === "session.execution.started",
+      );
+      const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
+      const server = yield* OpenCode2AdapterTestkit.replayServer({
+        provider: "opencode",
+        protocol: OpenCode2AdapterTestkit.OPENCODE2_HTTP_PROTOCOL,
+        version: "2.0.18",
+        scenario: "opencode2_title_generation_overloaded",
+        entries: [
+          ...OPENCODE2_TITLE_GENERATION.slice(0, started + 1),
+          {
+            type: "emit_inbound",
+            frame: {
+              type: "sdk.event",
+              event: {
+                id: "evt_0f137a9ce001qLIAQz6psEXDM4",
+                created: 1790753352142,
+                type: "session.execution.failed",
+                data: {
+                  sessionID: sessionId,
+                  error: {
+                    type: "provider.rate-limit",
+                    message: "The inference service is overloaded. Please try again later.",
+                    status: 429,
+                    response: { body: JSON.stringify({ error: { type: "server_error" } }) },
+                  },
+                },
+                durable: { aggregateID: sessionId, seq: 3, version: 1 },
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { type: "session.remove", input: { sessionID: sessionId } },
+          },
+          {
+            type: "emit_inbound",
+            frame: { type: "sdk.response", operation: "session.remove", data: null },
+          },
+          { type: "runtime_exit", status: "success" },
+        ],
+      });
+      const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
+        Effect.provideService(OpenCode2Server.OpenCode2Server, server),
+      );
+      const failure = yield* textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "fix the login redirect loop after oauth",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("opencode"),
+            model: "opencode/big-pickle",
+          },
+        })
+        .pipe(Effect.flip);
+      assert.notMatch(failure.detail, /limit/i);
+    }),
+  );
 });
