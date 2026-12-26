@@ -125,6 +125,9 @@ export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
 }
 
+type DetailRead = PullRequestDetail &
+  Pick<ProviderChangeRequestDetail, "unfinishedRunsUnavailable">;
+
 type PullRequestReading = Pick<
   PullRequestSummary,
   "state" | "isDraft" | "updatedAt" | "observedAt"
@@ -284,7 +287,7 @@ export class PullRequestService extends Context.Service<
     readonly withSharedProjectReads: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    readonly detail: (input: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
+    readonly detail: (input: PullRequestRef) => Effect.Effect<DetailRead, PullRequestError>;
     readonly preview: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
@@ -2519,7 +2522,7 @@ const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
+          Effect.map(([{ value: changeRequest, observedAt }, viewer]): DetailRead => ({
             provider: project.api.kind,
             capabilities: project.api.capabilities,
             projectId: project.project.id,
@@ -2580,6 +2583,7 @@ const make = Effect.gen(function* () {
             ...(changeRequest.maintainerCanModify === undefined
               ? {}
               : { maintainerCanModify: changeRequest.maintainerCanModify }),
+            ...(changeRequest.unfinishedRunsUnavailable && { unfinishedRunsUnavailable: true }),
             ...(changeRequest.workflowApprovalsRequired === undefined
               ? {}
               : { workflowApprovalsRequired: changeRequest.workflowApprovalsRequired }),
@@ -3668,7 +3672,7 @@ const make = Effect.gen(function* () {
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
   const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(DETAIL_CACHE_CAPACITY);
-  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_CACHE_CAPACITY);
+  const lastGoodDetail = makeLastGoodRead<DetailRead>(DETAIL_CACHE_CAPACITY);
 
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;

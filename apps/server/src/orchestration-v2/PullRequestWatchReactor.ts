@@ -894,9 +894,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       detailAt: now,
       fingerprint: group.fingerprint,
       inFlight: unsettled || running,
-      // A placeholder stands for a failed read, so it must not put off the next one.
+      // An incomplete read cannot rule out a workflow that has yet to start its jobs.
       onlyPending:
-        unsettled || detail.checks.some((check) => check.placeholder) ? null : pendingChecks,
+        unsettled ||
+        detail.unfinishedRunsUnavailable ||
+        detail.checks.some((check) => check.placeholder)
+          ? null
+          : pendingChecks,
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),
