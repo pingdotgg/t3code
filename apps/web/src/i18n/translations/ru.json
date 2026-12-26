@@ -12071,7 +12071,7 @@
   "7e38a051215de2e7": "Начинает с локальной ветки как есть, без более новых коммитов из удалённого репозитория.",
   "16c4d5f3c37666d0": "Сбросить «Начинать с удалённой ветки» к значению по умолчанию",
   "d013fecdabd3c75f": "По умолчанию начинать новые рабочие деревья с удалённой ветки",
-  "afb5ddf93a39064d": "On Windows and Linux, prepares a new thread’s worktree while you type, and deletes it after five minutes if you don’t send. On a Mac, copies new worktrees from a cached checkout, which is deleted when you turn this off.",
+  "a2644f316dfaf302": "On a Mac, copies new worktrees from a cache, deleted when you turn this off. On Windows and Linux, prepares one while you type, deleted if you don’t send.",
   "f679a90b37c71003": "Создание",
   "c7dc5fc7033b8b8f": "Ветки",
   "91cc78b8513ee55c": [["domains"], " и ", ["last"]],
