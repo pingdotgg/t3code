@@ -836,3 +836,26 @@ index d1fa4d5d79ba70b6cd990b0ac9df5206fe55b58d..8762624a075174f5d9f35224cf091596
      }
    },
    "publishConfig": {
+diff --git a/dist/search/SearchHighlighter.js b/dist/search/SearchHighlighter.js
+index 22d85aa225..b71def2f2a 100644
+--- a/dist/search/SearchHighlighter.js
++++ b/dist/search/SearchHighlighter.js
+@@ -9,2 +9,3 @@ var SearchHighlighter = class SearchHighlighter {
+ 	currentRange;
++	paintCost = 0;
+ 	constructor(highlights) {
+@@ -43,2 +44,3 @@ var SearchHighlighter = class SearchHighlighter {
+ 		this.ranges.length = 0;
++		this.paintCost = 0;
+ 		this.currentRange = void 0;
+@@ -59,2 +61,10 @@ var SearchHighlighter = class SearchHighlighter {
+ 	paintLine(row, matches) {
++		// Chromium's work per highlight grows with the length of an unwrapped line: 300 on 100,000
++		// characters take 0.4 s, and thousands hang the window. Then only the current one is painted.
++		if (row.closest("[data-overflow=scroll]") != null) {
++			// Lines of 1,000 characters or more are not tokenized: their first element is the whole line.
++			const cost = matches.length * (row.firstElementChild ?? row).textContent.length;
++			if (this.paintCost + cost > 1e7) matches = matches.filter((match) => match.current);
++			else this.paintCost += cost;
++		}
+ 		const document = row.ownerDocument;
