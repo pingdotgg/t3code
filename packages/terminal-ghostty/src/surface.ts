@@ -541,6 +541,17 @@ export function terminalWheelDeltaRows(
   return { rows, remainder: total - rows };
 }
 
+const WHEEL_NOTCH_DELTA = 120;
+
+// Browsers count a mouse wheel notch as 120 in the legacy wheelDelta, whatever its pixel delta.
+// Chromium divides that by page zoom and truncates it (99 for one notch at 120%).
+function terminalWheelNotches(event: WheelEvent, zoomFactor: number): number {
+  const { wheelDeltaY = 0 } = event as WheelEvent & { readonly wheelDeltaY?: number };
+  const notchDelta = WHEEL_NOTCH_DELTA / zoomFactor;
+  const notches = Math.round(wheelDeltaY / notchDelta);
+  return Math.abs(wheelDeltaY - notches * notchDelta) < 1.5 ? -notches : 0;
+}
+
 // Ramp from 1 to 15 rows per autoscroll tick over the first 50px past the edge, as xterm.js does.
 const SELECTION_AUTOSCROLL_RAMP_PX = 50;
 const SELECTION_AUTOSCROLL_MAX_ROWS = 15;
@@ -2228,7 +2239,13 @@ export class GhosttyTerminalSurface {
     event.preventDefault();
     const target = this.wheelScrollTarget(event);
     const remainder = target === this.wheelTarget ? this.wheelRemainder : 0;
-    const delta = terminalWheelDeltaRows(event, this.metrics.height, this.rows, remainder);
+    // Programs that track the mouse expect one report per notch, not one per row it would scroll.
+    const notches =
+      target === "mouse" ? terminalWheelNotches(event, this.host.windowZoomFactor()) : 0;
+    const delta =
+      notches === 0
+        ? terminalWheelDeltaRows(event, this.metrics.height, this.rows, remainder)
+        : { rows: notches, remainder };
     this.wheelTarget = target;
     this.wheelRemainder = delta.remainder;
     this.scrollRows(delta.rows, event, target);

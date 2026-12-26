@@ -268,6 +268,8 @@
   "42ea98e35c9634c1": ["Każdy host ", ["provider"], " jest wyłączony."],
   "b614bcadc63db44f": ["Brak uwierzytelnienia na tym serwerze. Zaloguj się narzędziem ", ["tool"], " na hoście serwera albo zapisz tutaj token."],
   "98ab3de98919a4ea": ["Nie udało się zweryfikować ", ["provider"], ". ", ["detail"]],
+  "89070b90c828c15d": [["changeRequest"], " #", ["number"], " – już scalono"],
+  "2241e48a05295b69": [["changeRequest"], " #", ["number"], " – już zamknięto"],
   "449bdf8b5897d197": [["count", "plural", { "few": ["Przekazano ", ["count"], " zadania"], "many": ["Przekazano ", ["count"], " zadań"], "one": ["Przekazano ", ["count"], " zadanie"], "other": ["Przekazano ", ["count"], " zadań"] }]],
   "a0ab6f156dfbd7cf": [["count", "plural", { "few": ["Próbowano przekazać ", ["count"], " zadania"], "many": ["Próbowano przekazać ", ["count"], " zadań"], "one": ["Próbowano przekazać ", ["count"], " zadanie"], "other": ["Próbowano przekazać ", ["count"], " zadań"] }]],
   "0e1af1cb6d4044af": [["count", "plural", { "few": ["Zażądano przerwań dla ", ["count"], " wątków"], "many": ["Zażądano przerwań dla ", ["count"], " wątków"], "one": ["Zażądano przerwań dla ", ["count"], " wątku"], "other": ["Zażądano przerwań dla ", ["count"], " wątków"] }]],
@@ -403,7 +405,20 @@
     ["count", "plural", { "few": ["Próbowano odrzucić ", ["count"], " oczekujące załączniki"], "many": ["Próbowano odrzucić ", ["count"], " oczekujących załączników"], "one": ["Próbowano odrzucić ", ["count"], " oczekujący załącznik"], "other": ["Próbowano odrzucić ", ["count"], " oczekujących załączników"] }]
   ],
   "d5bd9f385954e282": [["count", "plural", { "few": ["Obserwowano ", ["count"], " pull requesty"], "many": ["Obserwowano ", ["count"], " pull requestów"], "one": ["Obserwowano ", ["count"], " pull request"], "other": ["Obserwowano ", ["count"], " pull requestów"] }]],
+  "c0d96bfefa386713": [
+    [
+      "watching",
+      "plural",
+      {
+        "one": ["Obserwowano ", ["watching"], " pull request, nie obserwowano ", ["unwatched"]],
+        "few": ["Obserwowano ", ["watching"], " pull requesty, nie obserwowano ", ["unwatched"]],
+        "many": ["Obserwowano ", ["watching"], " pull requestów, nie obserwowano ", ["unwatched"]],
+        "other": ["Obserwowano ", ["watching"], " pull requestów, nie obserwowano ", ["unwatched"]]
+      }
+    ]
+  ],
   "48a25443db00cfd3": [["count", "plural", { "few": ["Próbowano obserwować ", ["count"], " pull requesty"], "many": ["Próbowano obserwować ", ["count"], " pull requestów"], "one": ["Próbowano obserwować ", ["count"], " pull request"], "other": ["Próbowano obserwować ", ["count"], " pull requestów"] }]],
+  "47941cb21442b684": [["count", "plural", { "one": ["Nie obserwowano ", ["count"], " pull requesta"], "few": ["Nie obserwowano ", ["count"], " pull requestów"], "many": ["Nie obserwowano ", ["count"], " pull requestów"], "other": ["Nie obserwowano ", ["count"], " pull requestów"] }]],
   "ad84e1d9c7551773": [["count", "plural", { "few": ["Zakończono obserwację ", ["count"], " pull requestów"], "many": ["Zakończono obserwację ", ["count"], " pull requestów"], "one": ["Zakończono obserwację ", ["count"], " pull requesta"], "other": ["Zakończono obserwację ", ["count"], " pull requestów"] }]],
   "b0207a2c1cec365b": [
     [
@@ -5257,8 +5272,6 @@
   "89a68ae66d9266dc": "Ta aplikacja nie ma adresu, pod którym inny komputer może się z nią połączyć. Podaj jej adres https lub Tailscale.",
   "890d9af4a3637219": ["Ta aplikacja nie ma adresu dla ", { "i": 1, "v": "v" }, " osiągalnego z innego komputera. Podaj jej adres https lub Tailscale."],
   "7ebb23e6bf9b19e8": "Kod parowania",
-  "e8235ebb43ad7228": "Utwórz link parowania na komputerze: Ustawienia → Udostępnianie i dostęp → Autoryzowani klienci → Utwórz link parowania, a potem wklej tutaj jego kod.",
-  "328711cef53afae8": ["Utwórz link parowania na ", { "i": 1, "v": "v" }, ": Ustawienia → Udostępnianie i dostęp → Autoryzowani klienci → Utwórz link parowania, a potem wklej tutaj jego kod."],
   "b45e9badadee2740": ["To środowisko jest już powiązane z ", { "i": 1, "v": "v" }, ". Agent może użyć tego powiązania w obecnej formie; zmień jego dostęp w Ustawienia → Środowiska."],
   "000b0df227182d39": "Inny adres…",
   "02a9a9ff42e37247": "powiązane środowisko",
@@ -9797,7 +9810,7 @@
   "54aec45464f14415": [["count", "plural", { "few": [0, " komputery pozostają jednokierunkowe."], "many": [0, " komputerów pozostaje jednokierunkowych."], "one": [0, " komputer pozostaje jednokierunkowy."], "other": [0, " komputerów pozostaje jednokierunkowych."] }]],
   "d0b7b6ce548dcd16": [["count", "plural", { "few": ["Powiąż ", 0, " komputery"], "many": ["Powiąż ", 0, " komputerów"], "one": ["Powiąż ", 0, " komputer"], "other": ["Powiąż ", 0, " komputerów"] }]],
   "8e3378b526d615f4": "Powiąż kilka…",
-  "b550d04490078bda": "Agenci tutaj będą wtedy mogli uruchamiać wątki na każdym wybranym komputerze, wysyłać wiadomości i czekać na nie. Każdy pojawi się w sekcji Autoryzowani klienci w Udostępnianiu i dostępie tamtego komputera, gdzie można to unieważnić.",
+  "5a7a9cc6bf56f8b1": "Agenci tutaj będą wtedy mogli uruchamiać wątki na każdym wybranym komputerze, wysyłać wiadomości i czekać na nie. Każdy pojawi się w sekcji Klienci w Udostępnianiu i dostępie tamtego komputera, gdzie można to unieważnić.",
   "e1c2c3bd84d7bcd7": "Ta aplikacja nie jest połączona z żadnym z wybranych komputerów.",
   "c2553b323479499a": "Ta aplikacja nie zna innych komputerów. Najpierw dodaj je w sekcji Środowiska.",
   "18b1d4d42b945b34": "Komputery",
@@ -9821,7 +9834,7 @@
   "17acf807aa38a29a": ["Odwołaj \"T3 Code · …\" w Udostępnianiu i dostępie ", ["label"], "'s, aby tam też zakończyć sesję."],
   "135dc50eb50cd920": "Nie udało się zapomnieć powiązania",
   "130e51beb6cf5aad": "Powiąż środowisko",
-  "122c3e355699e69d": "Agenci tutaj będą wtedy mogli uruchamiać wątki tam, wysyłać wiadomości i czekać na nie. Pojawi się w sekcji Autoryzowani klienci w Udostępnianiu i dostępie tamtego środowiska, gdzie można to unieważnić.",
+  "f9f76d8292350d09": "Agenci tutaj będą wtedy mogli uruchamiać wątki tam, wysyłać wiadomości i czekać na nie. Pojawi się w sekcji Klienci w Udostępnianiu i dostępie tamtego środowiska, gdzie można to unieważnić.",
   "dc9a0b68d101e904": "Już powiązane. Ponowne powiązanie odnawia go z wybranym dostępem.",
   "9920fdb274a59504": "Preferuj",
   "ca272a649715dd4d": "Normalnie",
@@ -13642,6 +13655,8 @@
   "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
   "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "fa895ba7c209a3e5": ["Twoja sesja na ", { "i": 1, "v": "v" }, " nie może tworzyć kodów parowania."],
+  "0f50fb9f56cfb67d": "Utwórz link parowania na komputerze: Ustawienia → Udostępnianie i dostęp → Klienci → Utwórz link parowania, a potem wklej tutaj jego kod.",
+  "2dda864ac26b7a41": ["Utwórz link parowania na ", { "i": 1, "v": "v" }, ": Ustawienia → Udostępnianie i dostęp → Klienci → Utwórz link parowania, a potem wklej tutaj jego kod."],
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",

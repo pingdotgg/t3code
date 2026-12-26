@@ -33,6 +33,7 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -64,6 +65,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { makeThread, runEvent, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -4782,18 +4784,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
                 (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
             ),
           ),
-        getShellSnapshot: (options) => {
+        readShellSnapshot: (options) => {
           const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
           shellRequests.push(threadIds);
           const requested = shells.filter((thread) => threadIds.includes(thread.id));
           // As the store does, archived shells come back in `archivedThreads`.
-          return Effect.succeed({
-            ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
-            archivedThreads:
-              options?.location === "active"
-                ? []
-                : requested.filter((thread) => thread.archivedAt !== null),
-          });
+          return Effect.succeed(
+            Effect.succeed({
+              ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
+              archivedThreads:
+                options?.location === "active"
+                  ? []
+                  : requested.filter((thread) => thread.archivedAt !== null),
+            }),
+          );
         },
       }),
     wrapProjects: (real) =>
@@ -4925,10 +4929,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         ThreadManagementService.ThreadManagementService.of({
           ...real,
           listProjectThreads: () => Effect.succeed(threads),
-          getShellSnapshot: (options) =>
+          readShellSnapshot: (options) =>
             Effect.succeed(
-              makeShellSnapshot(
-                threads.filter((thread) => options?.threadIds?.includes(thread.id) ?? true),
+              Effect.succeed(
+                makeShellSnapshot(
+                  threads.filter((thread) => options?.threadIds?.includes(thread.id) ?? true),
+                ),
               ),
             ),
         }),
@@ -4980,6 +4986,111 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     }).pipe(Effect.provide(service)),
   );
 
+  it.effect("never holds every thread's shell at once to fill a page of finished threads", () => {
+    const projectId = ProjectId.make("project:many-finished");
+    const threadCount = 1_200;
+    const requestSizes: Array<number> = [];
+    const recorded = layerOrchestratorMcp({
+      wrapThreads: (real) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...real,
+          readShellSnapshot: (options) => {
+            requestSizes.push(options?.threadIds?.length ?? Number.POSITIVE_INFINITY);
+            return real.readShellSnapshot(options);
+          },
+        }),
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      for (let index = 0; index < threadCount; index += 1) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:many-finished-${index}`),
+          threadId: ThreadId.make(`thread:many-finished-${index}`),
+          projectId,
+          title: `Thread ${index}`,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "system",
+          creationSource: "server",
+        });
+      }
+      const listed = yield* mcp.listThreads(client, {
+        allProjects: true,
+        statuses: ["failed", "interrupted", "cancelled"],
+        limit: 12,
+      });
+      assert.deepStrictEqual([listed.threads, listed.total], [[], 0]);
+      assert.isBelow(Math.max(0, ...requestSizes), threadCount);
+    }).pipe(Effect.provide(recorded));
+  });
+
+  it.effect("a finished-only page keeps its status when a new run starts during the read", () => {
+    const listed = Deferred.makeUnsafe<void>();
+    const resume = Deferred.makeUnsafe<void>();
+    const service = layerOrchestratorMcp({
+      wrapThreads: (real) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...real,
+          listProjectThreads: (query) =>
+            real
+              .listProjectThreads(query)
+              .pipe(
+                Effect.tap(Deferred.succeed(listed, undefined)),
+                Effect.tap(Deferred.await(resume)),
+              ),
+        }),
+    });
+    return Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:changing-status");
+      const title = "Changing status mid-page";
+      yield* store.apply(
+        threadCreatedEvent("list:created", { ...makeThread(threadId, EPOCH), title }),
+      );
+      const start = (ordinal: number, status: "completed" | "running") =>
+        store.apply(
+          runEvent(
+            `list:run:${ordinal}`,
+            "run.created",
+            makeRun({
+              id: RunId.make(`run:changing-status:${ordinal}`),
+              ordinal,
+              status,
+              threadId,
+              startedAt: EPOCH,
+              completedAt: status === "completed" ? EPOCH : null,
+            }),
+          ),
+        );
+      yield* start(1, "completed");
+      const read = mcp.listThreads(client, {
+        allProjects: true,
+        titleContains: title,
+        statuses: ["completed"],
+        limit: 1,
+      });
+      const first = yield* Effect.forkChild(read);
+      yield* Deferred.await(listed);
+      const writer = yield* start(2, "running").pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust(0);
+      yield* Deferred.succeed(resume, undefined);
+      const page = yield* Fiber.join(first);
+      yield* Fiber.join(writer);
+      assert.deepStrictEqual(
+        page.threads.map((thread) => thread.status),
+        ["completed"],
+      );
+      assert.equal(page.total, 1);
+      assert.equal((yield* read).total, 0);
+    }).pipe(Effect.provide(service));
+  });
+
   it.effect("keeps a page within the result budget and resumes at the thread left out", () => {
     // One page by `limit`, so only the size cap can split it.
     const threads = Array.from({ length: 100 }, (_, index) =>
@@ -4992,10 +5103,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         ThreadManagementService.ThreadManagementService.of({
           ...real,
           listActiveThreadPage: activePage(threads),
-          getShellSnapshot: (options) => {
+          readShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? [];
             return Effect.succeed(
-              makeShellSnapshot(withShells.filter((thread) => threadIds.includes(thread.id))),
+              Effect.succeed(
+                makeShellSnapshot(withShells.filter((thread) => threadIds.includes(thread.id))),
+              ),
             );
           },
         }),
@@ -5042,10 +5155,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
           ThreadManagementService.ThreadManagementService.of({
             ...real,
             listActiveThreadPage: activePage(threads),
-            getShellSnapshot: (options) => {
+            readShellSnapshot: (options) => {
               const threadIds = options?.threadIds ?? [];
               return Effect.succeed(
-                makeShellSnapshot(threads.filter((thread) => threadIds.includes(thread.id))),
+                Effect.succeed(
+                  makeShellSnapshot(threads.filter((thread) => threadIds.includes(thread.id))),
+                ),
               );
             },
           }),
@@ -5078,10 +5193,13 @@ describe("OrchestratorMcpService thread stop", () => {
   };
 
   // A provider whose turns run until they are interrupted.
-  const liveAdapter = (cwd: string): ProviderAdapter.ProviderAdapter["Service"] => ({
+  const liveAdapter = (
+    cwd: string,
+    capabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities,
+  ): ProviderAdapter.ProviderAdapter["Service"] => ({
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+    getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -5098,7 +5216,7 @@ describe("OrchestratorMcpService thread stop", () => {
             status: "ready",
             cwd,
             model: modelSelection.model,
-            capabilities: CodexProviderCapabilities,
+            capabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -5372,7 +5490,16 @@ describe("OrchestratorMcpService thread stop", () => {
       const cwd = yield* checkpointWorkspace("mcp-thread-send-reused-key");
       const layerTest = layerIsolatedMcpEnvironment({
         name: "mcp-thread-send-reused-key",
-        adapters: [liveAdapter(cwd)],
+        adapters: [
+          liveAdapter(cwd, {
+            ...CodexProviderCapabilities,
+            turns: {
+              ...CodexProviderCapabilities.turns,
+              supportsActiveSteering: false,
+              supportsSteeringByInterruptRestart: true,
+            },
+          }),
+        ],
       });
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5421,6 +5548,23 @@ describe("OrchestratorMcpService thread stop", () => {
           clientRequestId: "k1",
         });
         assert.equal(first.delivery, "queued");
+        assert.include(
+          first.next ?? "",
+          JSON.stringify({ action: "promote_to_steer", threadId, queuedRunId: first.runId }),
+        );
+        // What that call does here: a turn that could only be restarted keeps running.
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        assert.isFalse(
+          yield* threads.steerQueuedRun({
+            threadId,
+            commandId: CommandId.make("promote:k1"),
+            queuedRunId: RunId.make(first.runId),
+          }),
+        );
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).runs.map((run) => run.status),
+          ["running", "queued"],
+        );
         yield* orchestrator.dispatch({
           type: "queued-run.edit",
           commandId: CommandId.make("edit:k1"),

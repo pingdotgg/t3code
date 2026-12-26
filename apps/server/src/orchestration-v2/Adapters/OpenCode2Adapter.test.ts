@@ -2372,6 +2372,70 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps waiting on a command that a steer moved while the connection was lost", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          ...steerSeq(STEER_ID, "follow up"),
+          ev("session.tool.input.started", { ...toolOf(SESSION, "call-shell"), name: "shell" }),
+          ev("session.tool.called", {
+            ...toolOf(SESSION, "call-shell"),
+            name: "shell",
+            input: { command: "sleep 600" },
+            executed: false,
+          }),
+          ev("session.tool.progress", {
+            ...toolOf(SESSION, "call-shell"),
+            metadata: { shellID: "sh_1" },
+          }),
+          ...req("session.background", { sessionID: SESSION }),
+          // The connection drops before session.tool.success arrives.
+          ...reconnected(
+            { [SESSION]: { type: "running" } },
+            undefined,
+            {
+              id: "msg_assistant",
+              finish: undefined,
+              content: [
+                {
+                  type: "tool",
+                  id: "call-shell",
+                  name: "shell",
+                  executed: false,
+                  state: {
+                    status: "completed",
+                    input: { command: "sleep 600" },
+                    content: [{ type: "text", text: "Moved to the background" }],
+                    metadata: { shellID: "sh_1", status: "running" },
+                  },
+                  time: { created: 2, ran: 2, completed: 2 },
+                },
+              ],
+            },
+            [],
+            [
+              ...req("shell.list", "<any>", dirResp([shellInfo("sh_1")])),
+              ...req("shell.get", { id: "sh_1" }, dirResp(shellInfo("sh_1"))),
+              ...shellOut("", 0),
+            ],
+          ),
+          ...openRequests(),
+          delivered(STEER_ID),
+          execOk(),
+        ],
+        { version: "2.2.1" },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, [
+        { taskId: "sh_1", kind: "command", description: "sleep 600", awaited: true },
+      ]);
+    }),
+  );
+
   it.effect.each(["report", "stop"] as const)(
     "keeps a background script without a shell alive after its turn until %s",
     (end) =>

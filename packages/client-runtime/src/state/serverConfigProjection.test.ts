@@ -384,6 +384,14 @@ describe("applyServerConfigProjection discoveryUpdated", () => {
     expect(afterClear.shellRevealInFileManager).toBeUndefined();
     expect(afterClear.shellRevealInFileManagerKind).toBeUndefined();
     expect(afterClear.directEndpoints).toBe(afterEndpoints.directEndpoints);
+
+    const refusedUpdates = [{ targetVersion: "1.1.0", reason: "old launcher" }];
+    const withRefusal = applyServerConfigProjection(withEndpoints, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: { refusedUpdates },
+    });
+    expect(Option.getOrThrow(withRefusal).config).toEqual({ ...afterEndpoints, refusedUpdates });
   });
 });
 
