@@ -2920,7 +2920,12 @@ const make = Effect.gen(function* () {
                           }),
                     ),
                     Effect.mapError(toPullRequestError("runAction")),
-                    observeRead,
+                    // Stamped once the host has applied the action: a link read while it was
+                    // still being applied would otherwise count as the later reading.
+                    Effect.zipWith(Clock.currentTimeMillis, (value, observedAt) => ({
+                      value,
+                      observedAt,
+                    })),
                     Effect.map(({ value, observedAt }) => ({
                       repository:
                         project.repositoryKey !== null

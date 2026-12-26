@@ -9,6 +9,9 @@ import {
   pullRequestRefreshMatchesListStats,
   pullRequestRefreshMatchesRef,
   pullRequestRefreshMatchesStack,
+  reconcileThreadPullRequestSnapshots,
+  recordPullRequestObservation,
+  withNewerPullRequestDraft,
 } from "./pullRequests.ts";
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
@@ -595,5 +598,79 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
   );
   expect(pullRequestRefreshMatchesListStats(coldAzureMutation, { refs: [otherOrgLegacyRef] })).toBe(
     false,
+  );
+});
+
+// Azure DevOps reports an open pull request's creation date, so every reading carries one date.
+const sameDate = "2026-09-10T00:00:00.000Z";
+const savedLink = (isDraft: boolean, syncedAt: string) => ({
+  host: "dev.azure.com",
+  repository: "acme/web/widget",
+  number: 42,
+  url: "https://dev.azure.com/acme/web/_git/widget/pullrequest/42",
+  source: "manual" as const,
+  linkedAt: sameDate,
+  stack: null,
+  snapshot: {
+    state: "open" as const,
+    title: "Improve widget",
+    headBranch: "improve-widget",
+    baseBranch: "main",
+    isDraft,
+    updatedAt: sameDate,
+    syncedAt,
+  },
+});
+const answered = (isDraft: boolean, observedAt?: number) => ({
+  state: "open" as const,
+  title: "Improve widget",
+  updatedAt: sameDate,
+  isDraft,
+  ...(observedAt === undefined ? {} : { observedAt }),
+});
+
+it("orders a saved link against a same-dated host answer by when each was read", () => {
+  const readAt = Date.parse("2026-09-10T00:10:00.000Z");
+  const published = [savedLink(false, "2026-09-10T00:10:00.000Z")];
+  // The draft answer was read before the host published it and the server saved that.
+  expect(reconcileThreadPullRequestSnapshots(published, () => answered(true, readAt - 1))).toBe(
+    published,
+  );
+
+  const draft = [savedLink(true, "2026-09-10T00:10:00.000Z")];
+  expect(
+    reconcileThreadPullRequestSnapshots(draft, () => answered(false, readAt + 1))[0]?.snapshot
+      ?.isDraft,
+  ).toBe(false);
+  // An older server stamps no read time: its answer arrived after the link and still wins.
+  expect(
+    reconcileThreadPullRequestSnapshots(draft, () => answered(false))[0]?.snapshot?.isDraft,
+  ).toBe(false);
+});
+
+it("keeps the newest answer per pull request, and its draft flag when a reply omits it", () => {
+  const held = recordPullRequestObservation(new Map(), "pr", answered(false, 200), 2);
+  expect(recordPullRequestObservation(held, "pr", answered(true, 100), 2)).toBe(held);
+
+  const { isDraft: _omitted, ...reply } = answered(false, 300);
+  expect(recordPullRequestObservation(held, "pr", reply, 2).get("pr")).toEqual(
+    answered(false, 300),
+  );
+
+  const full = recordPullRequestObservation(held, "second", answered(true, 1), 2);
+  expect([...recordPullRequestObservation(full, "third", answered(true, 1), 2).keys()]).toEqual([
+    "second",
+    "third",
+  ]);
+});
+
+it("takes the draft flag of a later reading of the same open pull request, and no other", () => {
+  const stored = answered(true, 100);
+  expect(withNewerPullRequestDraft(stored, answered(false, 200)).isDraft).toBe(false);
+  expect(withNewerPullRequestDraft(stored, answered(false, 50))).toBe(stored);
+  // Readings an older server left unstamped cannot be ordered.
+  expect(withNewerPullRequestDraft(stored, answered(false))).toBe(stored);
+  expect(withNewerPullRequestDraft(stored, { ...answered(false, 200), state: "closed" })).toBe(
+    stored,
   );
 });

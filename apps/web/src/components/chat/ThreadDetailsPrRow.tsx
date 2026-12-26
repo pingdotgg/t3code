@@ -1,4 +1,5 @@
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
+import { withNewerPullRequestDraft } from "@t3tools/client-runtime/state/pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
@@ -10,7 +11,7 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -92,6 +93,7 @@ const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown
 export function ThreadDetailsPrRow({
   environmentId,
   pr,
+  summary = null,
   number,
   reference: linkedReference,
   status,
@@ -104,6 +106,8 @@ export function ThreadDetailsPrRow({
 }: {
   environmentId: EnvironmentId;
   pr: ThreadPr;
+  /** What the thread already knows of this pull request, which can be newer than a stored detail. */
+  summary?: PullRequestSummary | null;
   number: number;
   reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
   status: PrStatusIndicator | null;
@@ -149,7 +153,9 @@ export function ThreadDetailsPrRow({
   const checksSettledEmpty = useEnvironmentQuerySelector(checksAtom, isSettledWithoutChecks);
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
-  const detail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
+  const resolvedDetail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
+  const detail =
+    resolvedDetail === null ? null : withNewerPullRequestDraft(resolvedDetail, summary);
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;

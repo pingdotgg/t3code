@@ -66,6 +66,7 @@ import {
   newestDisplayedPullRequestSummary,
   rememberPullRequestListAnswer,
   restorePullRequestList,
+  threadPullRequestLinkToSummary,
   usePullRequestList,
   useSharedPullRequestSummary,
 } from "./pullRequests";
@@ -109,6 +110,40 @@ describe("pull request summary cache", () => {
     });
     expect(newestPullRequestObservation(held, stale)).toBe(held);
     expect(newestPullRequestObservation(held, { ...held, observedAt: 900 })).toBe(held);
+  });
+
+  it("orders a thread's saved link against a same-dated host answer by read time", () => {
+    // Azure DevOps reports an open pull request's creation date, so both readings carry one date.
+    const saved = threadPullRequestLinkToSummary(
+      {
+        host: "github.com",
+        repository: "acme/widget",
+        number: 7,
+        url: "https://github.com/acme/widget/pull/7",
+        source: "manual",
+        linkedAt: "2026-09-10T00:00:00Z",
+        stack: null,
+        snapshot: {
+          title: "Improve widget",
+          state: "open",
+          isDraft: false,
+          headBranch: "improve-widget",
+          baseBranch: "main",
+          updatedAt: "2026-09-10T00:00:00Z",
+          syncedAt: "2026-09-10T00:10:00.000Z",
+        },
+      },
+      ProjectId.make("pull-request-cache-test"),
+    );
+    const readAt = Date.parse("2026-09-10T00:10:00.000Z");
+    const draftBefore = summary({ isDraft: true, observedAt: readAt - 1 });
+    const draftAfter = summary({ isDraft: true, observedAt: readAt + 1 });
+    // An older server stamps no read time, and its answer then still wins as the later arrival.
+    const draftUnstamped = summary({ isDraft: true });
+
+    expect(newestPullRequestSummary(saved, draftBefore)).toBe(saved);
+    expect(newestPullRequestSummary(saved, draftAfter)).toBe(draftAfter);
+    expect(newestPullRequestSummary(saved, draftUnstamped)).toBe(draftUnstamped);
   });
 
   it("keeps known status when a newer snapshot omits it, and clears it when told to", () => {

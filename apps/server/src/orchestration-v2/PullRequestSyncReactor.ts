@@ -673,7 +673,15 @@ export const make = Effect.gen(function* () {
           repository: link.repository,
           number: link.number,
           ...(url !== null && { url }),
-          snapshot: { ...fields, syncedAt: nowIso },
+          // Clients order this snapshot against their own host answers by read time, so it is
+          // dated when the host was read, which a cache or a slow sweep puts well off the start.
+          snapshot: {
+            ...fields,
+            syncedAt:
+              summary.observedAt === undefined
+                ? nowIso
+                : DateTime.formatIso(DateTime.makeUnsafe(summary.observedAt)),
+          },
           stack: nextStack,
         });
       }

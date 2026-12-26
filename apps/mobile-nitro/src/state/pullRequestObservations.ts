@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  comparePullRequestSummaries,
   type ObservedPullRequestStatus,
   reconcileThreadPullRequestSnapshots,
+  recordPullRequestObservation,
 } from "@t3tools/client-runtime/state/pull-requests";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -40,22 +40,9 @@ export function observePullRequestSummary(
   const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
   if (link === undefined) return;
   const key = observationKey(environmentId, link);
-  const { state, isDraft, title, updatedAt } = summary;
-  registry.update(pullRequestObservationsAtom, (current) => {
-    const previous = current.get(key);
-    // A late answer read before a merge must not reopen it.
-    if (previous !== undefined && comparePullRequestSummaries(previous, summary) < 0) {
-      return current;
-    }
-    const next = new Map(current);
-    next.delete(key);
-    next.set(key, { state, isDraft, title, updatedAt });
-    for (const oldest of next.keys()) {
-      if (next.size <= MAX_OBSERVATIONS) break;
-      next.delete(oldest);
-    }
-    return next;
-  });
+  registry.update(pullRequestObservationsAtom, (current) =>
+    recordPullRequestObservation(current, key, summary, MAX_OBSERVATIONS),
+  );
 }
 
 // Returns `links` itself when nothing applies, so callers keep their identity checks.

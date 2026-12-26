@@ -478,6 +478,25 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("dates a snapshot by when the host was read, not when the sweep began", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeHarness({
+        threads: [makeSyncThread("one", { pullRequests: [makeLink(42)] })],
+        summary: (input) =>
+          Effect.succeed(makeSummary(input, { observedAt: Date.parse(NOW) + 30_000 })),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* startAndSweep(fixture);
+
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.syncCommands)).map((command) => command.snapshot.syncedAt),
+          ["2026-08-28T12:00:30.000Z"],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("dispatches nothing when the host snapshot is unchanged", () =>
     Effect.gen(function* () {
       const fixture = yield* makeHarness({

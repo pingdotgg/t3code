@@ -490,7 +490,11 @@ function samePullRequest(reader: PullRequestRef, acted: PullRequestRef) {
 
 type PullRequestStatusOrder = Pick<PullRequestSummary, "state" | "updatedAt" | "observedAt">;
 
-/** Positive when `incoming` is the newer answer: merged is final, then the host's date, then arrival. */
+/**
+ * Positive when `incoming` is the newer reading: merged is final, then the host's date, then the
+ * server's read time. Some hosts never move the date of an open pull request (Azure DevOps reports
+ * its creation date), so the read time is all that orders a draft against its published state.
+ */
 export function comparePullRequestSummaries(
   current: PullRequestStatusOrder,
   incoming: PullRequestStatusOrder,
@@ -499,8 +503,9 @@ export function comparePullRequestSummaries(
   if (merged !== 0) return merged;
   const updated = Date.parse(incoming.updatedAt) - Date.parse(current.updatedAt);
   if (updated !== 0) return updated;
-  if (current.observedAt === undefined && incoming.observedAt === undefined) return 0;
-  return (incoming.observedAt ?? -Infinity) - (current.observedAt ?? -Infinity);
+  // Older servers stamp no read time. Such a reading ties, and callers fall back to arrival order.
+  if (current.observedAt === undefined || incoming.observedAt === undefined) return 0;
+  return incoming.observedAt - current.observedAt;
 }
 
 export function newestPullRequestSummary(
@@ -514,8 +519,43 @@ export function newestPullRequestSummary(
 
 export type ObservedPullRequestStatus = Pick<
   PullRequestSummary,
-  "state" | "isDraft" | "title" | "updatedAt"
+  "state" | "isDraft" | "title" | "updatedAt" | "observedAt"
 >;
+
+/**
+ * `observations` with a host answer recorded under `key`, holding at most `limit` pull requests
+ * with the least recently answered dropped first. An answer older than the one held changes nothing.
+ */
+export function recordPullRequestObservation(
+  observations: ReadonlyMap<string, ObservedPullRequestStatus>,
+  key: string,
+  { state, isDraft, title, updatedAt, observedAt }: ObservedPullRequestStatus,
+  limit: number,
+): ReadonlyMap<string, ObservedPullRequestStatus> {
+  const previous = observations.get(key);
+  // A late answer read before a merge must not reopen it.
+  if (
+    previous !== undefined &&
+    comparePullRequestSummaries(previous, { state, updatedAt, observedAt }) < 0
+  )
+    return observations;
+  // An action's reply can leave the draft flag out, which says nothing about it.
+  const draft = isDraft ?? previous?.isDraft;
+  const next = new Map(observations);
+  next.delete(key);
+  next.set(key, {
+    state,
+    title,
+    updatedAt,
+    ...(draft === undefined ? {} : { isDraft: draft }),
+    ...(observedAt === undefined ? {} : { observedAt }),
+  });
+  for (const oldest of next.keys()) {
+    if (next.size <= limit) break;
+    next.delete(oldest);
+  }
+  return next;
+}
 
 /**
  * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
@@ -534,6 +574,7 @@ export function reconcileThreadPullRequestSnapshots(
     const saved = {
       state: snapshot.state,
       updatedAt: snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
+      observedAt: Date.parse(snapshot.syncedAt),
     };
     if (comparePullRequestSummaries(saved, answer) < 0) return link;
     const isDraft = answer.isDraft ?? snapshot.isDraft;
@@ -556,6 +597,28 @@ export function reconcileThreadPullRequestSnapshots(
     };
   });
   return changed ? next : links;
+}
+
+/**
+ * `shown` with the draft flag of `known` when that is the later reading of the same open pull
+ * request. Readings that cannot be ordered leave `shown` as it is.
+ */
+export function withNewerPullRequestDraft<
+  T extends PullRequestStatusOrder & { readonly isDraft?: boolean | undefined },
+>(
+  shown: T,
+  known: (PullRequestStatusOrder & { readonly isDraft?: boolean | undefined }) | null,
+): T {
+  if (
+    known === null ||
+    known.isDraft === undefined ||
+    known.isDraft === shown.isDraft ||
+    known.state !== "open" ||
+    shown.state !== "open" ||
+    comparePullRequestSummaries(shown, known) <= 0
+  )
+    return shown;
+  return { ...shown, isDraft: known.isDraft };
 }
 
 export function applyPullRequestSummaryEdits(

@@ -94,6 +94,8 @@ export const filesViewedReadsKey = (target: {
 export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRuntime, {
   actionReply: (target, reply, registry) =>
     Effect.sync(() => {
+      // The reply carries the action's own time, so a link saved before it does not outrank it.
+      observePullRequestSummary(registry, target.environmentId, reply);
       for (const atom of registry.getNodes().keys()) {
         const listing =
           typeof atom === "string" ? undefined : pullRequestListPagesTargets.get(atom);

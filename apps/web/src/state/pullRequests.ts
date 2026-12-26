@@ -179,8 +179,7 @@ export function newestPullRequestObservation(
   let order = comparePullRequestSummaries(current.summary, incoming.summary);
   if (
     order === 0 &&
-    current.summary.observedAt === undefined &&
-    incoming.summary.observedAt === undefined
+    (current.summary.observedAt === undefined || incoming.summary.observedAt === undefined)
   ) {
     order = incoming.observedAt - current.observedAt;
   }
@@ -538,6 +537,16 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
         return summary === null ? current : { ...current, metadata: { summary, observedAt } };
       });
     }),
+  // The reply carries the action's own time, so a link saved before it does not outrank it.
+  actionReply: ({ environmentId, input }, reply, registry) =>
+    Effect.map(Clock.currentTimeMillis, (observedAt) =>
+      observePullRequestSummary(
+        registry,
+        checkoutObservationKey(registry, environmentId, input),
+        reply,
+        observedAt,
+      ),
+    ),
   filesViewed: (target, answer) =>
     Effect.sync(() => {
       for (const listener of filesViewedAnswerListeners.get(filesViewedAnswerKey(target)) ?? [])
@@ -628,6 +637,8 @@ export function threadPullRequestLinkToSummary(
     url: link.url,
     // Undated links supply fallback fields and can still establish a final merged state.
     updatedAt: link.snapshot.updatedAt ?? UNDATED_PULL_REQUEST_UPDATED_AT,
+    // The server's read time orders the link against host answers that carry the same date.
+    observedAt: Date.parse(link.snapshot.syncedAt),
   };
 }
 
