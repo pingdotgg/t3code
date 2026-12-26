@@ -115,6 +115,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
+import { isHoldingTypedAddress } from "./preview/typedAddress";
 import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -491,7 +492,7 @@ function RightPanelEmptyState(props: {
   // The panel's own window: a thread pop-out's panel must not take the main window's keys.
   const view = useOwnerWindow();
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!props.open) return;
+    if (!props.open || isHoldingTypedAddress(view)) return;
     const action = surfaceShortcutActionForKey(availableActions, event);
     if (!action) return;
     if (view.document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;

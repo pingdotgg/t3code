@@ -22,6 +22,7 @@ import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
+import { takeTypedAddress } from "./typedAddress";
 
 interface Props {
   url: string;
@@ -87,7 +88,10 @@ export function PreviewChromeRow({
 
   const submit = (event?: FormEvent | KeyboardEvent) => {
     event?.preventDefault();
-    const next = draft.trim();
+    submitAddress(draft);
+  };
+  const submitAddress = (address: string) => {
+    const next = address.trim();
     if (next.length === 0) return;
     onSubmit(next);
     inputRef.current?.blur();
@@ -166,9 +170,15 @@ export function PreviewChromeRow({
                   ref={inputRef}
                   value={inputFocused ? draft : url}
                   onChange={(event) => setDraft(event.target.value)}
-                  onFocus={() => {
-                    setDraft(url);
+                  onFocus={(event) => {
                     setInputFocused(true);
+                    const typed = takeTypedAddress(event.currentTarget.ownerDocument.defaultView);
+                    if (typed) {
+                      setDraft(typed.text);
+                      if (typed.submitted) queueMicrotask(() => submitAddress(typed.text));
+                      return;
+                    }
+                    setDraft(url);
                     queueMicrotask(() => inputRef.current?.select());
                   }}
                   onBlur={() => {

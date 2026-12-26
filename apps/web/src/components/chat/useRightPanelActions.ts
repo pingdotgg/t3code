@@ -37,6 +37,7 @@ import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/w
 import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
+import { holdTypedAddress } from "../preview/typedAddress";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { subscribePreviewAction } from "../preview/previewActionBus";
@@ -47,6 +48,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { openDeviceSetupDialog } from "./ChatOverlayHosts";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { TYPE_TO_FOCUS_EDITABLE_SELECTOR } from "./composerFocusRedirect";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 interface RightPanelActionsInput {
   readonly activeThreadRef: ScopedThreadRef | null;
@@ -86,22 +88,37 @@ export function needsDeviceSetup(
 
 /**
  * An empty panel selects its first browser tab as soon as the server announces it, which unmounts
- * the launcher before `openBrowser` can request focus. Requests it then, unless the user moved on.
+ * the launcher before `openBrowser` can request focus. Requests it then, unless the user moved on,
+ * and keeps what they type until the address bar has it. Call the result once the open settles.
  */
-function focusFirstBrowserTab(threadRef: ScopedThreadRef, doc: Document): () => void {
+function focusFirstBrowserTab(threadRef: ScopedThreadRef, view: Window): () => void {
+  const doc = view.document;
   const origin = doc.activeElement;
-  const stop = useRightPanelStore.subscribe(({ byThreadKey }) => {
-    if (selectActiveRightPanelSurface(byThreadKey, threadRef)?.kind !== "preview") return;
-    stop();
+  const isWaiting = () => {
     const focused = doc.activeElement;
-    if (
+    return (
       focused === origin ||
       focused === doc.body ||
-      focused?.closest('[data-workspace-area="panel"]')
-    )
-      requestWorkspaceFocus({ area: "panel" }, doc);
+      Boolean(focused?.closest('[data-workspace-area="panel"]'))
+    );
+  };
+  // Shortcuts also open the tab from the message box, which keeps its own typing.
+  const stopHolding = origin?.closest(TYPE_TO_FOCUS_EDITABLE_SELECTOR)
+    ? undefined
+    : holdTypedAddress(view, isWaiting);
+  let opened = false;
+  const stop = useRightPanelStore.subscribe(({ byThreadKey }) => {
+    if (selectActiveRightPanelSurface(byThreadKey, threadRef)?.kind !== "preview") return;
+    opened = true;
+    stop();
+    if (isWaiting()) requestWorkspaceFocus({ area: "panel" }, doc);
+    // As long as the focus request lasts.
+    if (stopHolding) setTimeout(stopHolding, 2000);
   });
-  return stop;
+  return () => {
+    stop();
+    if (!opened) stopHolding?.();
+  };
 }
 
 /**
@@ -157,7 +174,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!activeThreadRef || !canOperatePreview) return;
     const stopWaitingForTab =
       rightPanelOpen && activeRightPanelSurface === null
-        ? focusFirstBrowserTab(activeThreadRef, view.document)
+        ? focusFirstBrowserTab(activeThreadRef, view)
         : undefined;
     void addBrowserSurface({
       threadRef: activeThreadRef,
