@@ -198,6 +198,27 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("replaces a silent socket that closes while the network reports offline", () => {
+    const box = Story.Host.define("env-silent-close", {
+      label: "Workstation",
+      httpBaseUrl: "http://192.168.1.20:3773",
+    });
+    return Story.make({ name: "silent-socket-closes-while-offline", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.setEndpoint(box, { suppressPong: true, socketOpenDelay: "6 seconds" }),
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Story.Network.setStatus("offline"),
+      Story.advance("1 second"),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Story.Host.configure(box, "closes the silent socket", (host) =>
+        host.sockets[0]?.serverClose(1012),
+      ),
+      Connection.stepUntil(box, { step: "1 second", maxSteps: 10, connected: true }),
+      Story.Client.expectConnected(box, { generation: 2 }),
+    );
+  });
+
   it.effect(
     "switches from silent LAN HTTP origin to answering tailnet route on checkHttpOrigin",
     () => {
@@ -766,8 +787,17 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("2 seconds"),
         Story.Client.expectConnected(mobileBox, { generation: 1 }),
 
+        // A stalled socket that answers before its replacement connects keeps the session.
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok", delay: "4 seconds" }),
+        Connection.setEndpoint(mobileBox, { socketOpenDelay: "10 seconds" }),
+        Connection.sendPendingRpc(mobileBox),
+        Story.advance("5 seconds"),
+        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+        Story.advance("12 seconds"),
+        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+
         // Foreground silent-socket stall detection replaces socket under 15s on an unanswered RPC without restoring pongs/probes.
-        Connection.setEndpoint(mobileBox, { suppressPong: true }),
+        Connection.setEndpoint(mobileBox, { socketOpenDelay: null, suppressPong: true }),
         Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
         Connection.sendPendingRpc(mobileBox),
         Story.advance("4 seconds"),
