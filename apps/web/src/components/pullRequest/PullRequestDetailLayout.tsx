@@ -56,7 +56,7 @@ export function PullRequestDetailHeaderBody({
     <div className="col-span-2 mt-1 min-w-0 px-4 pb-4">
       {title}
       <div className="mt-2 flex min-h-5 min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        <PullRequestMetaLine className="min-w-0 whitespace-nowrap">
+        <PullRequestMetaLine className="max-w-2/3 shrink-0 whitespace-nowrap only:max-w-full">
           {author}
           {updated}
         </PullRequestMetaLine>
