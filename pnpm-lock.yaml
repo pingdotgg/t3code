@@ -347,6 +347,7 @@ overrides:
   alchemy: 2.0.0-beta.88
   expo-audio: 58.0.12
   expo-camera: 58.0.14
+  expo-document-picker: 58.0.5
   expo-image-manipulator: 58.0.16
   expo-network: 58.0.5
   '@clerk/expo-native-components': 1.1.3
@@ -469,6 +470,7 @@ patchedDependencies:
   electron-updater@6.8.9: 1155dbd933faab74ff909296e2f5c7fcddd1aa1d150c42683260e7502a3e9293
   expo-audio@58.0.12: ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2
   expo-camera@58.0.14: 1764985677bc2215652889506d6505cfed4b3d83b706ce69456cf9865c261c1b
+  expo-document-picker@58.0.5: b2fbdb3c261f81a1e292b9dbf514ba1d14c1bf223a51b3c27aee1cf94a211399
   expo-image-manipulator@58.0.16: f287251b6a1a6977d3caf5e65cfb48c4660637f812dbc0ecf2b5e44b46082b66
   expo-modules-core@58.1.0: 664c5922b030643a22ce05bb70f7b24565a100a9fdb3881f8693affbe0ba3d99
   expo-network@58.0.5: 159c2d760d1cd5102e95df51c20600111e7a72096ef0daea8215d50cae48bd98
@@ -794,8 +796,8 @@ importers:
         specifier: ~58.0.5
         version: 58.0.5(861052346dfdd1a6f487b21362f64eab)
       expo-document-picker:
-        specifier: ~58.0.5
-        version: 58.0.5(861052346dfdd1a6f487b21362f64eab)
+        specifier: 58.0.5
+        version: 58.0.5(patch_hash=b2fbdb3c261f81a1e292b9dbf514ba1d14c1bf223a51b3c27aee1cf94a211399)(861052346dfdd1a6f487b21362f64eab)
       expo-file-system:
         specifier: ~58.0.14
         version: 58.0.14(861052346dfdd1a6f487b21362f64eab)
@@ -24266,7 +24268,7 @@ snapshots:
       - react-native-webview
       - react-native-worklets
 
-  expo-document-picker@58.0.5(861052346dfdd1a6f487b21362f64eab):
+  expo-document-picker@58.0.5(patch_hash=b2fbdb3c261f81a1e292b9dbf514ba1d14c1bf223a51b3c27aee1cf94a211399)(861052346dfdd1a6f487b21362f64eab):
     dependencies:
       expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
     transitivePeerDependencies:
