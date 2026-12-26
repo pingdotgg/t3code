@@ -118,13 +118,15 @@ export function ThreadDetailsUsage({
     ...windows.map((window) => ({
       key: `${window.kind}:${window.id}`,
       window,
+      accountKey: undefined,
       accountLabel: undefined,
       driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
     })),
     ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
   ];
   const groups = Object.entries(
-    Arr.groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
+    // A quota label can change on refresh or be shared by several accounts.
+    Arr.groupBy(rows, ({ driver, accountKey }) => JSON.stringify([driver, accountKey])),
   ).map(([key, group]) => {
     const limits = group.map(({ key, window }) => ({
       key,
@@ -139,7 +141,9 @@ export function ThreadDetailsUsage({
           driver !== "claudeAgent" ||
           reading.window.id === "seven_day"),
     );
-    return { key, group, limits, weeklyLimits };
+    // Read existing collapse preferences until the user toggles the account by ID.
+    const labelKey = JSON.stringify([driver, accountLabel]);
+    return { key, labelKey, group, limits, weeklyLimits };
   });
   const [saved, setCollapsed] = useLocalStorage(
     `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
@@ -150,7 +154,7 @@ export function ThreadDetailsUsage({
     if (!isLegacyCollapsed(value)) return value;
     // The old array implicitly marked every other visible group as open.
     return Object.fromEntries([
-      ...groups.map(({ key }) => [key, false] as const),
+      ...groups.map(({ labelKey }) => [labelKey, false] as const),
       ...value.map((key) => [key, true] as const),
     ]);
   }
@@ -187,7 +191,7 @@ export function ThreadDetailsUsage({
             opensUsage
           />
         ) : null}
-        {groups.map(({ key, group, limits, weeklyLimits }) => {
+        {groups.map(({ key, labelKey, group, limits, weeklyLimits }) => {
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
@@ -200,7 +204,7 @@ export function ThreadDetailsUsage({
           return (
             <Collapsible
               key={key}
-              open={!(collapsed[key] ?? Boolean(weekly))}
+              open={!(collapsed[key] ?? collapsed[labelKey] ?? Boolean(weekly))}
               onOpenChange={(open) =>
                 setCollapsed((current) => ({ ...collapsedGroups(current), [key]: !open }))
               }
