@@ -948,6 +948,17 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       }
       if (name === ".early-adopted") yield* git(folder, ["switch", "-c", "mine"]);
       if (file) yield* writeTextFile(folder, file, "keep\n");
+      if (name === ".early-paused") {
+        yield* git(folder, [
+          "-c",
+          "sequence.editor=echo break >",
+          "rebase",
+          "--autostash",
+          "-i",
+          "HEAD",
+        ]);
+        assert.equal(yield* git(folder, ["status", "--porcelain"]), "");
+      }
       if (name === ".early-committed") {
         yield* git(folder, ["add", "."]);
         yield* git(folder, ["commit", "-m", "Keep"]);
@@ -958,6 +969,7 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     });
     yield* TestClock.setTime(NodeFS.statSync(cwd).mtimeMs);
     const abandoned = yield* leftover(".early-abandoned", 2);
+    const paused = yield* leftover(".early-paused", 2, "README.md");
     yield* writeTextFile(cwd, ".git/info/exclude", "ignored.txt\n");
     const kept = [
       yield* leftover(".early-unreferenced", 2),
@@ -995,6 +1007,9 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     );
     yield* Fiber.join(used.fiber);
     assert.isFalse(NodeFS.existsSync(abandoned));
+    assert.isTrue(NodeFS.existsSync(paused));
+    yield* git(paused, ["rebase", "--abort"]);
+    assert.equal(NodeFS.readFileSync(NodePath.join(paused, "README.md"), "utf8"), "keep\n");
     assert.deepEqual(
       kept.filter((folder) => !NodeFS.existsSync(folder)),
       [],
