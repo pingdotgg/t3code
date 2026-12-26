@@ -9393,7 +9393,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ) {
           const resume = Effect.acquireUseRelease(
             Effect.sync(() => nativeResumesInFlight++),
-            () => client.raw.request("thread/resume", { threadId, ...params }),
+            () =>
+              client.raw.request("thread/resume", {
+                threadId,
+                ...params,
+                // Naming the provider makes Codex refuse a thread saved on another one, which has no
+                // credentials here and would 401 every turn. The turn then recovers in a new thread.
+                ...(resolvedRuntime === undefined
+                  ? {}
+                  : { modelProvider: resolvedRuntime.modelProvider }),
+              }),
             () =>
               Effect.suspend(() => {
                 nativeResumesInFlight--;
