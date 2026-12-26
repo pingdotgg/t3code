@@ -131,7 +131,7 @@ import {
   exitCodeBlockOnTrailingBlankLines,
   indentCodeBlock,
   indentedNewlineInCodeBlock,
-  pairCodeFencesBetween,
+  pairPastedCodeFence,
   selectionInOneCodeBlock,
 } from "@t3tools/client-runtime/composer-editor/code-block";
 import {
@@ -1704,7 +1704,6 @@ function ComposerPromptEditorTiptapInner(
               $paste.node(-1),
             )
           : undefined;
-      const firstPasted = $paste.index(0);
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
@@ -1765,10 +1764,7 @@ function ComposerPromptEditorTiptapInner(
             .run();
         },
       );
-      const paired =
-        richText &&
-        /`{3}|~{3}/.test(text) &&
-        pairCodeFencesBetween(view.state, firstPasted, view.state.selection.$from.index(0));
+      const paired = pairPastedCodeFence(view.state);
       if (paired) {
         view.dispatch(paired);
         // Prose pasted below the closer puts the caret at its end, where Enter sends as usual.

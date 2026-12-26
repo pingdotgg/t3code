@@ -463,7 +463,7 @@ function codeBlockSource(
   // yet. Below another fence line it may belong to a nested sample, so that stays code.
   if (
     isClosingFence(lines.at(-1)!, fence) &&
-    !lines.slice(0, -1).some((line) => /^\s*(?:`{3}|~{3})/.test(line))
+    lines.findIndex((line) => /^\s*(?:`{3}|~{3})/.test(line)) === lines.length - 1
   ) {
     return { open: `${fence}${language}\n`, content, close: "" };
   }

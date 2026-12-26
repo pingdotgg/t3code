@@ -9,7 +9,7 @@ import {
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
   indentedNewlineInCodeBlock,
-  pairCodeFencesBetween,
+  pairPastedCodeFence,
 } from "@t3tools/client-runtime/composer-editor/code-block";
 import StarterKit from "@tiptap/starter-kit";
 
@@ -216,13 +216,25 @@ describe("convertCodeFenceOnEnter", () => {
     },
   );
 
+  it("starts a new block below an earlier one that was pasted without its closing fence", () => {
+    const editor = literalEditor(["now the log:", "```"], 1);
+    const pasted = buildTiptapContent("```ts\nconst a = 1;", () => null, { blocks: true });
+    editor.commands.insertContentAt(0, pasted);
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr));
+    editor.view.dispatch(editor.state.tr.insertText("log"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "```ts\nconst a = 1;\n```\nnow the log:\n```\nlog\n```",
+    );
+  });
+
   it("keeps the prose pasted below a closing fence", () => {
     // The paste parser reads the pasted closer as an opening fence that holds the prose.
     const editor = literalEditor(["```", "code"], 1);
     const pasted = buildTiptapContent("```\nprose\nmore", () => null, { blocks: true });
     editor.commands.insertContentAt(editor.state.doc.content.size, pasted);
-    const pairing = pairCodeFencesBetween(editor.state, 2, 2);
-    editor.view.dispatch(pairing!);
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.view.dispatch(pairPastedCodeFence(editor.state)!);
     expect(editor.state.doc.childCount).toBe(3);
     expect(serializeEditorDoc(editor.state.doc).value).toBe("```\ncode\n```\nprose\nmore");
   });

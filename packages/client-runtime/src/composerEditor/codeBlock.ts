@@ -206,15 +206,12 @@ function serializeBlocks(doc: ProseMirrorNode, first: number, end: number): stri
 }
 
 /**
- * Pairs the literal fence lines among the top-level blocks in document order and returns the first
- * pair `wanted` accepts. Lists and quotes cannot hold fences, and a finished code block ends the
- * search for a partner. A block the parser left unclosed counts as an opening fence, or as the
- * closing one when a fence is already open, as after pasting a closer with prose below it.
+ * Pairs the literal fence lines among the top-level blocks in document order and returns the pair
+ * that block `caret` is part of. Lists and quotes cannot hold fences, and a code block ends the
+ * search for a partner. The exception is a fence line the paste parser just made into an unclosed
+ * block, which holds the caret or is still empty: it can be either end.
  */
-function findFencePair(
-  doc: ProseMirrorNode,
-  wanted: (opener: number, closer: number) => boolean,
-): FencePair | null {
+function findFencePair(doc: ProseMirrorNode, caret: number): FencePair | null {
   let open: { fence: string; language: string; index: number; from: number; body: string } | null =
     null;
   let from = 0;
@@ -223,8 +220,9 @@ function findFencePair(
     const to = from + node.nodeSize;
     const { fence, language, close } = node.attrs;
     const unclosed = node.type.name === "codeBlock" && !close;
+    const pasted = unclosed && (index === caret || (open !== null && node.content.size === 0));
     let line: string | null = null;
-    if (unclosed) line = `${fence}${language}`;
+    if (pasted) line = `${fence}${language}`;
     // Only a fence line is worth serializing.
     else if (
       node.type.name === "paragraph" &&
@@ -233,7 +231,7 @@ function findFencePair(
       line = serializeBlocks(doc, index, index + 1);
     }
     if (open && line !== null && isClosingFence(line, open.fence)) {
-      if (wanted(open.index, index)) {
+      if (open.index === caret || index === caret) {
         const between = index > open.index + 1 ? serializeBlocks(doc, open.index + 1, index) : null;
         const code = [open.body || null, between].filter((part) => part !== null).join("\n");
         return {
@@ -246,11 +244,11 @@ function findFencePair(
           code,
           // As in `exitCodeBlockOnClosingFence`, a single empty line lives in the closer.
           close: between === "" && !open.body ? `\n\n${line}` : `\n${line}`,
-          rest: unclosed && node.content.size > 0 ? node.textContent.split("\n") : [],
+          rest: pasted && node.content.size > 0 ? node.textContent.split("\n") : [],
         };
       }
       open = null;
-    } else if (unclosed) {
+    } else if (pasted && index === caret) {
       open = { fence, language, index, from, body: node.textContent };
     } else if (node.type.name === "codeBlock") {
       open = null;
@@ -258,6 +256,7 @@ function findFencePair(
       const opening = parseOpeningFence(line);
       if (opening) open = { ...opening, index, from, body: "" };
     }
+    if (index >= caret && open?.index !== caret) return null;
     from = to;
   }
   return null;
@@ -296,14 +295,16 @@ function pairingTransaction(
   return transaction.scrollIntoView();
 }
 
-/** Pairs any fence lines that blocks `first` to `last` complete, as after a paste. */
-export function pairCodeFencesBetween(
-  state: EditorState,
-  first: number,
-  last: number,
-): Transaction | null {
-  const touched = (index: number) => index >= first && index <= last;
-  const pair = findFencePair(state.doc, (opener, closer) => touched(opener) || touched(closer));
+/**
+ * Pairs the fence line a paste ended in or above its last lines. The parser made that line an
+ * unclosed code block and left the caret in it, so any other paste stops at once.
+ */
+export function pairPastedCodeFence(state: EditorState): Transaction | null {
+  const { $from } = state.selection;
+  if ($from.depth !== 1 || $from.parent.type.name !== "codeBlock" || $from.parent.attrs.close) {
+    return null;
+  }
+  const pair = findFencePair(state.doc, $from.index(0));
   return pair ? pairingTransaction(state, pair, "keep") : null;
 }
 
@@ -321,7 +322,7 @@ export function convertCodeFenceOnEnter(
   if (!opening || !codeBlock) return false;
   // A closing fence line parses as an opening one too.
   const caret = $from.index(0);
-  const pair = findFencePair(state.doc, (opener, closer) => opener === caret || closer === caret);
+  const pair = findFencePair(state.doc, caret);
   if (pair) {
     dispatch?.(pairingTransaction(state, pair, pair.closer === caret ? "after" : "inside"));
     return true;
