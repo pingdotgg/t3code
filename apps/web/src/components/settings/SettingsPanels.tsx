@@ -1720,43 +1720,48 @@ function TimelineMinimapItemsRow() {
         )
       }
       control={
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-full justify-between sm:w-40"
-                aria-label={gt`Timeline minimap: ${{ enabled }} of ${{ total }} on`}
-              />
-            }
-          >
-            <T>
-              <Var>{enabled}</Var> of <Var>{total}</Var> on
-            </T>
-            <ChevronDownIcon aria-hidden />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            {TIMELINE_MINIMAP_MESSAGE_KINDS.map((kind) => (
-              <MenuCheckboxItem
-                key={kind}
-                indicatorPlacement="end"
-                checked={visibility[kind]}
-                onCheckedChange={(checked) =>
-                  void updateClientSettings({
-                    timelineMinimapItems: setTimelineMinimapItem(
-                      getClientSettings().timelineMinimapItems,
-                      kind,
-                      checked,
-                    ),
-                  })
-                }
-              >
-                {messages(TIMELINE_MINIMAP_KIND_LABELS[kind])}
-              </MenuCheckboxItem>
-            ))}
-          </MenuPopup>
-        </Menu>
+        <div className="grid w-full sm:w-40">
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={gt`Timeline minimap: ${{ enabled }} of ${{ total }} on`}
+                />
+              }
+            >
+              <span className="flex w-full items-center justify-between gap-1.5">
+                <span>
+                  <T>
+                    <Var>{enabled}</Var> of <Var>{total}</Var> on
+                  </T>
+                </span>
+                <ChevronDownIcon aria-hidden />
+              </span>
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {TIMELINE_MINIMAP_MESSAGE_KINDS.map((kind) => (
+                <MenuCheckboxItem
+                  key={kind}
+                  indicatorPlacement="end"
+                  checked={visibility[kind]}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({
+                      timelineMinimapItems: setTimelineMinimapItem(
+                        getClientSettings().timelineMinimapItems,
+                        kind,
+                        checked,
+                      ),
+                    })
+                  }
+                >
+                  {messages(TIMELINE_MINIMAP_KIND_LABELS[kind])}
+                </MenuCheckboxItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        </div>
       }
     />
   );
