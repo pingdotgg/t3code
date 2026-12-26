@@ -21,10 +21,12 @@ import {
   pairingLinksDeniedNote,
   otherClientsTargets,
   sessionRevocationCopy,
+  unlistedLinkRow,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  type AccessPairingLink,
   isConnectClientSession,
   revokesConnectDevices,
 } from "@t3tools/client-runtime/environment-access";
@@ -146,10 +148,18 @@ export function AccessClientsSettings(props: {
   const access = useAccessClients(props.environmentId);
   const { environments, rows } = access;
   const [openKey, setOpenKey] = useState<string | null>(null);
-  // A link opens for sharing as soon as the environment lists it.
+  // A link opens for sharing as soon as the environment lists it, or at once where it can't.
   const [sharedLinkId, setSharedLinkId] = useState<string | null>(null);
-  const newestLinkId = props.sharing?.newestLinkId ?? null;
-  const newest = rows.find(({ kind, link }) => kind === "link" && link?.id === newestLinkId);
+  const [revokedLinkId, setRevokedLinkId] = useState<string | null>(null);
+  const newestLink = props.sharing?.newestLink ?? null;
+  const newestLinkId = newestLink?.id ?? null;
+  const newestIn = environments.find(({ environmentId }) => environmentId === props.environmentId);
+  const unlisted =
+    newestLink === null || newestIn === undefined || newestLinkId === revokedLinkId
+      ? undefined
+      : unlistedLinkRow(newestIn, newestLink, access.nowMs, m);
+  const newest =
+    unlisted ?? rows.find(({ kind, link }) => kind === "link" && link?.id === newestLinkId);
   if (newest !== undefined && newestLinkId !== sharedLinkId) {
     setSharedLinkId(newestLinkId);
     setOpenKey(newest.key);
@@ -276,8 +286,9 @@ export function AccessClientsSettings(props: {
             <ClientDetails
               key={openKey}
               clientKey={openKey}
-              access={access}
+              access={unlisted === undefined ? access : { ...access, rows: [...rows, unlisted] }}
               sharing={props.sharing}
+              onLinkRevoked={setRevokedLinkId}
               onClose={() => setOpenKey(null)}
             />
           )}
@@ -487,7 +498,7 @@ function LinkTimeLeft(props: {
 }
 
 export interface PairingLinkSharing {
-  readonly newestLinkId: string | null;
+  readonly newestLink: AccessPairingLink | null;
   /** The codes of links created on this page, which the server never shows again. */
   readonly credentials: ReadonlyMap<string, string>;
   /** Whether this page is served by the environment the links pair with. */
@@ -502,6 +513,7 @@ const NO_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 function LinkDetails(props: {
   readonly row: AccessClientRow;
   readonly sharing: PairingLinkSharing | undefined;
+  readonly onRevoked: (id: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -521,7 +533,8 @@ function LinkDetails(props: {
       { reportFailure: false },
     );
     setRevokingId(null);
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success") return props.onRevoked(id);
+    if (isAtomCommandInterrupted(result)) return;
     toastManager.add(
       stackedThreadToast({
         type: "error",
@@ -545,7 +558,7 @@ function LinkDetails(props: {
             pairingLink={row.link}
             mayBeUsed={environment.read !== "ready"}
             credential={sharing?.credentials.get(row.link.id)}
-            defaultShareOpen={sharing?.newestLinkId === row.link.id}
+            defaultShareOpen={sharing?.newestLink?.id === row.link.id}
             servedByEnvironment={sharing?.servedByEnvironment ?? false}
             endpointUrl={sharing?.endpointUrl}
             endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
@@ -564,6 +577,7 @@ function ClientDetails(props: {
   readonly clientKey: string;
   readonly access: ReturnType<typeof useAccessClients>;
   readonly sharing: PairingLinkSharing | undefined;
+  readonly onLinkRevoked: (id: string) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -612,7 +626,9 @@ function ClientDetails(props: {
     );
   }
 
-  if (row.kind === "link") return <LinkDetails row={row} sharing={props.sharing} />;
+  if (row.kind === "link") {
+    return <LinkDetails row={row} sharing={props.sharing} onRevoked={props.onLinkRevoked} />;
+  }
 
   const signsBackIn = row.places.some(
     ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),

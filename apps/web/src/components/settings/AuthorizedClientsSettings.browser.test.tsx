@@ -143,7 +143,13 @@ describe("AccessClientsSettings", () => {
           onOpenRequest={() => {}}
           onCreateLink={() => {}}
           sharing={{
-            newestLinkId: "link-1",
+            newestLink: {
+              id: "link-1",
+              scopes: [...AuthStandardClientScopes],
+              subject: "one-time-token",
+              createdAt: "2026-01-01T00:00:00.000Z",
+              expiresAt: "2999-01-01T00:00:00.000Z",
+            },
             credentials: new Map([["link-1", "PAIRCODE"]]),
             servedByEnvironment: false,
             endpointUrl: "http://192.168.1.5:3773",

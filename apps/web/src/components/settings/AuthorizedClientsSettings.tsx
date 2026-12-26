@@ -505,7 +505,11 @@ type CreatePairingLinkProps = {
   readonly initiallyOpen?: boolean;
   environmentId: EnvironmentId;
   /** `watched`: the dialog that made it stayed open, so nothing else is on screen by now. */
-  onPairingLinkCreated: (result: AuthPairingCredentialResult, watched: boolean) => void;
+  onPairingLinkCreated: (
+    result: AuthPairingCredentialResult,
+    scopes: ReadonlyArray<AuthGrantScope>,
+    watched: boolean,
+  ) => void;
   delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
 };
 
@@ -559,7 +563,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
     });
     if (result._tag === "Success") {
       const watched = dialogSession === pairingDialogSessionRef.current;
-      onPairingLinkCreated(result.value, watched);
+      onPairingLinkCreated(result.value, selectedScopes, watched);
       if (watched) handlePairingDialogOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

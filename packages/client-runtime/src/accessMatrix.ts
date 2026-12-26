@@ -494,25 +494,11 @@ export function buildAccessClientRows(
       });
     }
     for (const link of openLinks(environment, nowMs)) {
-      const left = openLinkLeft(Date.parse(link.expiresAt) - serverNow(environment, nowMs));
-      const open = resolve(msg("Pairing link open"));
-      links.push({
-        key: linkRowKey(environment.environmentId, link.id),
-        kind: "link",
-        name: link.label ?? resolve(msg("Pairing link")),
-        detail: open,
-        note: { tone: "muted", text: single ? open : `${open} · ${resolve(left)}` },
-        count: single ? left : environment.label,
-        link,
-        deviceType: "unknown",
-        machine: null,
-        proofKey: null,
-        places: [{ environment, sessions: [], approved: null }],
-        states: statesOf((column) =>
-          column === environment ? { kind: "time", now: false, text: left } : undefined,
+      links.push(
+        linkRow(environment, link, single, nowMs, resolve, (state) =>
+          statesOf((column) => (column === environment ? state : undefined)),
         ),
-        added: new Set([environment.environmentId]),
-      });
+      );
     }
   }
 
@@ -586,6 +572,48 @@ export function buildAccessClientRows(
       left.name.localeCompare(right.name) ||
       left.key.localeCompare(right.key),
   );
+}
+
+function linkRow(
+  environment: AccessEnvironment,
+  link: AccessPairingLink,
+  single: boolean,
+  nowMs: number,
+  resolve: M,
+  statesWith: (state: MatrixState) => AccessClientRow["states"],
+): AccessClientRow {
+  const left = openLinkLeft(Date.parse(link.expiresAt) - serverNow(environment, nowMs));
+  const open = resolve(msg("Pairing link open"));
+  return {
+    key: linkRowKey(environment.environmentId, link.id),
+    kind: "link",
+    name: link.label ?? resolve(msg("Pairing link")),
+    detail: open,
+    note: { tone: "muted", text: single ? open : `${open} · ${resolve(left)}` },
+    count: single ? left : environment.label,
+    link,
+    deviceType: "unknown",
+    machine: null,
+    proofKey: null,
+    places: [{ environment, sessions: [], approved: null }],
+    states: statesWith({ kind: "time", now: false, text: left }),
+    added: new Set([environment.environmentId]),
+  };
+}
+
+/**
+ * The row of a link this client just made, where it may not list links and so never gets one from
+ * `buildAccessClientRows`. Undefined where the list tells, and once the link has expired.
+ */
+export function unlistedLinkRow(
+  environment: AccessEnvironment,
+  link: AccessPairingLink,
+  nowMs: number,
+  resolve: M,
+): AccessClientRow | undefined {
+  return environment.read === "denied" && Date.parse(link.expiresAt) > serverNow(environment, nowMs)
+    ? linkRow(environment, link, true, nowMs, resolve, () => new Map())
+    : undefined;
 }
 
 /**
