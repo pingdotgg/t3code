@@ -7,6 +7,19 @@ import {
   isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
 
+const OFFICE_DOCUMENT_TYPES = new Map([
+  [".doc", "application/msword"],
+  [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  [".xls", "application/vnd.ms-excel"],
+  [".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  [".ppt", "application/vnd.ms-powerpoint"],
+  [".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+]);
+
+export function officeDocumentMimeType(path: string): string | null {
+  return OFFICE_DOCUMENT_TYPES.get(path.slice(path.lastIndexOf(".")).toLowerCase()) ?? null;
+}
+
 export function filePreviewResponseSize(
   response: Pick<Response, "ok" | "status" | "headers">,
 ): number | undefined {

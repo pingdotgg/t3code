@@ -54,6 +54,22 @@ describe("resolveMarkdownMediaPreview", () => {
     expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true })).toBeNull();
   });
 
+  it.each([
+    ["/projects/Design%20brief.docx", "/projects/Design brief.docx"],
+    ["Budget.XLSX", "/repo/Budget.XLSX"],
+  ])("requests a native document download for %s", (href, path) => {
+    const resource = {
+      _tag: "media-file",
+      threadId: input.threadId,
+      path,
+      disposition: "attachment",
+    };
+    expect(resolveMarkdownMediaPreview(href, input)).toMatchObject({
+      kind: "document",
+      source: { resource, actionsSource: { resource } },
+    });
+  });
+
   it.each(["src/main.ts", "report.csv", "LICENSE"])(
     "routes text and table links and embeds to the file screen: %s",
     (name) => {
