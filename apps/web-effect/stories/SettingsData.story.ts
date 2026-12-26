@@ -461,3 +461,18 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "switching on a retention rule and clicking away saves its first age and keeps it on, as apps/web (#65049)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const rule = HtmlLocator.role("switch", { name: "Delete old browser artifacts" });
+      yield* play.click(rule);
+      yield* play.expect(HtmlLocator.label("Delete old browser artifacts in days")).toBeFocused();
+      yield* play.click(Locator.text("Delete saved browser captures", { exact: false }));
+      yield* play.expect(rule).toBeChecked();
+      assert.strictEqual(host.serverConfig.settings.storageCleanup.browserArtifactsAfterDays, 8);
+    }).pipe(Effect.provide(settingsApp("/settings/maintenance"))),
+);

@@ -4,6 +4,7 @@ import * as Html from "effect/ui/html/Html";
 import { ChevronRight } from "lucide";
 
 import { Collapsible, LucideIcon, NumberField, Switch } from "../../ui/index.ts";
+import { focusedActiveElement } from "../../lib/ownerWindow.ts";
 import { msg, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
@@ -32,7 +33,7 @@ export const DataRetentionControl = <M>(
     readonly onToggle: (enabled: boolean) => M;
     readonly onUpdate: (value: number | null) => M;
     readonly onCommit: (value: number | null) => M;
-    /** Focus left the row. An age the user never touched stays unsaved, so the draft drops. */
+    /** Focus left a saved rule's row, or Escape in one being switched on: the draft drops. */
     readonly onLeave: () => M;
     /** Escape in a saved rule's edited age: the draft drops and the age field is focused again. */
     readonly onEscape: () => M;
@@ -40,7 +41,7 @@ export const DataRetentionControl = <M>(
 ) => {
   const on = options.value !== null || options.draft !== undefined;
   // apps/web: saving an age can start a cleanup sweep, so a rule being switched on holds its
-  // age (stepped or typed) until Enter or focus leaves the row; an untouched draft drops.
+  // age, untouched, stepped or typed, until Enter or focus leaves the row.
   const enabling = options.value === null && options.draft !== undefined;
   // A held age stays while its text reads as no number.
   const update = (value: number | null) =>
@@ -48,11 +49,15 @@ export const DataRetentionControl = <M>(
   const leave = () =>
     options.draft === undefined
       ? undefined
-      : enabling && options.draft !== RETENTION_DRAFT_DAYS
-        ? options.onCommit(options.draft)
-        : options.onLeave();
+      : !enabling
+        ? options.onLeave()
+        : // Another window taking focus leaves the field active, and is not a choice of the shown age.
+          options.draft === RETENTION_DRAFT_DAYS && retentionRowHasFocus(options.key)
+          ? undefined
+          : options.onCommit(options.draft);
   return h.div
     .class("flex items-center gap-3")
+    .attr("data-retention-row", options.key)
     .on("focusout", ({ within }) => (within ? undefined : leave()))
     .on(
       "keydown",
@@ -116,6 +121,10 @@ export const DataRetentionControl = <M>(
       }),
     );
 };
+
+const retentionRowHasFocus = (key: string) =>
+  typeof document !== "undefined" &&
+  focusedActiveElement()?.closest(`[data-retention-row="${key}"]`) != null;
 
 /** A committed day count within apps/web's retention bounds. */
 export const clampRetentionDays = (days: number, minimum = 1) =>
