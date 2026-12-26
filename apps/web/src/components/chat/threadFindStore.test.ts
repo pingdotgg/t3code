@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   attachThreadFindTimeline,
+  closeSidebarThreadFinds,
   closeThreadFind,
   closeThreadFindIn,
   findForMessageMatch,
@@ -97,6 +98,22 @@ describe("thread find store", () => {
     expect(useThreadFindStore.getState().threadKey).toBeNull();
   });
 
+  it("closes a sidebar result's find with its search until the user takes it over", () => {
+    const openFromSidebar = () => openThreadFindOnQuery(threadKey, { query: "result" }, true);
+    for (const [takeOver, query] of [
+      [() => {}, ""],
+      [() => openThreadFind(threadKey), "result"],
+      [() => setThreadFindQuery(threadKey, "edited"), "edited"],
+      [() => openThreadFindOnQuery(threadKey, { query: "palette" }), "palette"],
+    ] as const) {
+      setup();
+      openFromSidebar();
+      takeOver();
+      closeSidebarThreadFinds();
+      expect(useThreadFindStore.getState().query).toBe(query);
+    }
+  });
+
   it("gives a thread in its own window a find the main window's leaves alone", () => {
     setup();
     const popoutWindow = {} as Window;
@@ -118,6 +135,12 @@ describe("thread find store", () => {
       query: "popout",
       focusRequestId: 1,
     });
+
+    openThreadFindOnQuery(popoutKey, { query: "result" }, true);
+    closeSidebarThreadFinds();
+    expect(useThreadFindStore.getState().query).toBe("main");
+    expect(threadFindStoreOf(popoutWindow).getState().threadKey).toBeNull();
+    openThreadFindOnQuery(popoutKey, { query: "popout" });
 
     // The route is the main window's, so leaving its thread closes its find only.
     retainThreadFindForRoute({ modalPage: false, threadRef: null });
