@@ -436,18 +436,45 @@ export const make = Effect.gen(function* () {
       },
     ),
     createRepository: Effect.fn("GitLabSourceControlProvider.createRepository")(function* (input) {
-      if (input.expectedHost && (yield* publishHost(input)) !== input.expectedHost) {
-        const detail =
-          "The GitLab destination could not be confirmed. Reopen the publish dialog and try again.";
-        return yield* new SourceControlProviderError({
+      const refuse = (detail: string) =>
+        new SourceControlProviderError({
           provider: discovery.kind,
           operation: "createRepository",
           cwd: input.cwd,
           detail,
           cause: { userFacingDetail: detail },
         });
+      const address = GitLabCli.parseRepositoryLookup(input.repository);
+      // Without a group, GitLab would create the project in the account's own namespace.
+      if (
+        /^https?:\/\//i.test(input.repository.trim()) &&
+        (address.host === null || !address.projectPath.includes("/"))
+      ) {
+        return yield* refuse("The address does not name a GitLab project. Enter group/project.");
       }
-      return yield* gitlab.createRepository(input).pipe(
+      if (
+        address.host !== null &&
+        input.expectedHost &&
+        address.host !== GitLabCli.hostOf(input.expectedHost)
+      ) {
+        return yield* refuse(
+          `The address is on ${address.host}, but this publishes to ${input.expectedHost}. Enter group/project to publish there.`,
+        );
+      }
+      if (input.expectedHost && (yield* publishHost(input)) !== input.expectedHost) {
+        return yield* refuse(
+          "The GitLab destination could not be confirmed. Reopen the publish dialog and try again.",
+        );
+      }
+      const target =
+        address.host === null
+          ? input
+          : {
+              ...input,
+              repository: address.projectPath,
+              expectedHost: input.expectedHost ?? address.host,
+            };
+      return yield* gitlab.createRepository(target).pipe(
         Effect.mapError(
           (error) =>
             new SourceControlProviderError({

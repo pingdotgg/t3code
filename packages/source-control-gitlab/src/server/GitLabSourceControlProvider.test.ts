@@ -345,3 +345,59 @@ it.effect(
       assert.isNull(yield* provider.publishHost!({ cwd }));
     }),
 );
+
+it.effect("publishes to the group and project a pasted GitLab address names", () =>
+  Effect.gen(function* () {
+    const api: string[][] = [];
+    const host = TestSourceControlHost.layer({
+      process: {
+        run: ({ args }) => {
+          api.push([...args]);
+          return Effect.succeed(
+            processOutput(
+              JSON.stringify({
+                id: 1,
+                path_with_namespace: "platform/api",
+                web_url: "https://gitlab.com/platform/api",
+                http_url_to_repo: "https://gitlab.com/platform/api.git",
+                ssh_url_to_repo: "git@gitlab.com:platform/api.git",
+              }),
+            ),
+          );
+        },
+      },
+    });
+    const provider = yield* GitLabSourceControlProvider.make.pipe(
+      Effect.provide(
+        GitLabCli.layer.pipe(Layer.provideMerge(host), Layer.provide(NodeServices.layer)),
+      ),
+    );
+    yield* provider.createRepository({
+      cwd: "/repo",
+      repository: "https://gitlab.com/platform/api",
+      visibility: "private",
+    });
+    assert.include(api[0] ?? [], "namespaces/platform");
+    assert.include(api[1] ?? [], "path=api");
+    assert.include(api[0] ?? [], "gitlab.com");
+    assert.include(api[1] ?? [], "gitlab.com");
+    const otherHost = yield* Effect.flip(
+      provider.createRepository({
+        cwd: "/repo",
+        repository: "https://gitlab.example.test/platform/api",
+        visibility: "private",
+        expectedHost: "gitlab.com",
+      }),
+    );
+    assert.include(otherHost.message, "gitlab.example.test");
+    const groupOnly = yield* Effect.flip(
+      provider.createRepository({
+        cwd: "/repo",
+        repository: "https://gitlab.com/platform",
+        visibility: "private",
+      }),
+    );
+    assert.include(groupOnly.message, "Enter group/project");
+    assert.strictEqual(api.length, 2);
+  }),
+);

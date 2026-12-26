@@ -466,7 +466,7 @@ function parseRepositoryPath(repository: string): {
   return { namespacePath, projectPath };
 }
 
-function parseRepositoryLookup(repository: string): {
+export function parseRepositoryLookup(repository: string): {
   readonly host: string | null;
   readonly projectPath: string;
 } {
