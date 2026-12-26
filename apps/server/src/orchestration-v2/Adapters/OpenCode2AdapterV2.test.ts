@@ -834,7 +834,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           code: error.type,
           message: error.message,
           retryable: true,
-          ...(resetAt === undefined ? {} : { resetAt }),
         },
       });
       const ended = seen.find((event) => event.type === "turn.terminal");
