@@ -486,14 +486,21 @@ function refineWithSpec(input: {
 function refineAsWrittenFirst(input: Parameters<typeof refineWithSpec>[0]) {
   const { sshHostName, ...context } = input.context;
   const asWritten = refineWithSpec({ ...input, context });
-  return sshHostName === undefined || input.spec.type !== "cli"
-    ? asWritten
-    : asWritten.pipe(
-        Effect.filterOrElse(
-          (provider) => provider !== null,
-          () => refineWithSpec(input),
+  if (sshHostName === undefined || input.spec.type !== "cli") return asWritten;
+  const resolved = refineWithSpec(input);
+  return asWritten.pipe(
+    Effect.matchEffect({
+      // Finding nothing on the server does not answer for the name that failed.
+      onFailure: (error) =>
+        resolved.pipe(
+          Effect.filterOrFail(
+            (provider) => provider !== null,
+            () => error,
+          ),
         ),
-      );
+      onSuccess: (provider) => (provider === null ? resolved : Effect.succeed(provider)),
+    }),
+  );
 }
 
 export const refineUnknownRemoteProvider = Effect.fn("refineUnknownRemoteProvider")(

@@ -281,6 +281,37 @@ it.effect("keeps a glab login held under the name an SSH alias shares", () =>
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath), Effect.provide(layerGitLab)),
 );
 
+it.effect("looks past a broken glab login held under an SSH alias", () =>
+  Effect.gen(function* () {
+    const { discovery } = yield* gitLabDriver.make;
+    let loggedInTo = "elsewhere.example.com";
+    const registry = yield* makeRegistry({
+      remotes: [{ name: "origin", url: "git@gitlab-work:group/project.git" }],
+      discovery: [discovery],
+      run: ({ command, args }) =>
+        Effect.succeed(
+          command === "ssh"
+            ? sshConfig
+            : args.at(-1) === "gitlab-work"
+              ? TestSourceControlHost.processOutput(
+                  "gitlab-work\n  x gitlab-work: API call failed\n",
+                )
+              : glabStatus(args, loggedInTo),
+        ),
+    });
+
+    const unanswered = yield* registry.resolveHandle({ cwd: "/repo" });
+    assert.strictEqual(unanswered.context?.provider.kind, "unknown");
+
+    // The broken login might have claimed the host, so its answer is not kept.
+    loggedInTo = "gitlab.example.com";
+    yield* TestClock.adjust("1 minute");
+    const { context } = yield* registry.resolveHandle({ cwd: "/repo" });
+    assert.strictEqual(context?.provider.baseUrl, "https://gitlab.example.com");
+    assert.strictEqual(context?.provider.kind, "gitlab");
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath), Effect.provide(layerGitLab)),
+);
+
 it.effect("asks only the host that claims a remote to place it", () =>
   Effect.gen(function* () {
     const asked: Array<string> = [];
