@@ -287,7 +287,7 @@ interface ThreadState {
   turn: ActiveTurn | null;
   wake: CopilotWake | null;
   /** Work T3 gave up on is still winding down; its output belongs to no run. */
-  discarding: boolean;
+  discarding: "reply" | "reply-and-idle" | null;
   readonly droppedSteers: Set<string>;
   readonly agents: Map<string, CopilotSubagent>;
   /** Copilot can give a finished agent more work under the same id. */
@@ -502,6 +502,14 @@ const sessionConfigKey = ({ cwd, trusted, extraRoots, systemMessage, mcp, user }
 
 const modelKey = (selection: ModelSelection, inference: CopilotSessionOptions["inference"]) =>
   JSON.stringify([copilotModel(selection), inference, copilotAutoTier(selection)]);
+
+/** What follows `/compact`, or undefined for any other message. */
+function compactInstructions(message: ProviderAdapter.ProviderAdapterTurnMessage) {
+  // With files it is an ordinary prompt, as it is for the server.
+  if (message.attachments.length > 0) return undefined;
+  const match = /^\s*\/compact(?:\s+([\s\S]*))?$/iu.exec(message.text);
+  return match === null ? undefined : (match[1]?.trim() ?? "");
+}
 
 /** Copilot also accepts a name in another case, and a plugin's skill without the plugin. */
 function knownCommand(known: ReadonlyArray<string>, name: string): string | undefined {
@@ -1581,7 +1589,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         );
         if (settled || session === null) return;
         // Copilot reports no end when only a request was held, so nothing would lift this again.
-        if (wake.held.some((held) => held.type === "event")) state.discarding = true;
+        if (wake.held.some((held) => held.type === "event")) state.discarding = "reply-and-idle";
         yield* copilotCall("abort", () => session.abort()).pipe(
           Effect.ignore({ log: true }),
           Effect.forkIn(scope),
@@ -1704,12 +1712,20 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         if (event.agentId !== undefined) {
           return yield* handleAgentEvent(state, event.agentId, event);
         }
-        const clientTurnId = event.type === "user.message" ? event.data.clientTurnId : undefined;
+        const message = event.type === "user.message" ? event.data : undefined;
+        const clientTurnId = message?.clientTurnId;
         if (clientTurnId !== undefined && state.droppedSteers.delete(clientTurnId)) {
-          // T3 has already sent this message again, as a turn of its own.
-          const { session } = state;
-          state.discarding = true;
-          if (session !== null && state.turn === null) {
+          const { session, turn } = state;
+          if (turn?.prompted && !turn.compacting) {
+            if (message?.delivery !== "idle" && message?.delivery !== "queued") return;
+            // Copilot can drain the queue after the answer and emit just one idle for both.
+            if (message.delivery === "queued" && turn.lane.lastMessage !== null) {
+              state.discarding = "reply";
+              return;
+            }
+          }
+          state.discarding = "reply-and-idle";
+          if (session !== null && turn === null) {
             yield* copilotCall("abort", () => session.abort()).pipe(Effect.ignore({ log: true }));
           }
           return;
@@ -1726,8 +1742,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         if (state.discarding) {
           const ownPrompt = clientTurnId !== undefined && clientTurnId === state.turn?.nativeTurnId;
-          if (ownPrompt || event.type === "assistant.idle") state.discarding = false;
-          if (!ownPrompt) return;
+          const sharedIdle = event.type === "assistant.idle" && state.discarding === "reply";
+          if (ownPrompt || event.type === "assistant.idle") state.discarding = null;
+          if (!ownPrompt && !sharedIdle) return;
         }
         if (state.turn !== null) return yield* handleTurnEvent(state, state.turn, event);
         const problem = state.wake === null ? sideProblem(event) : undefined;
@@ -2469,7 +2486,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             policy: input.runtimePolicy,
             turn: null,
             wake: null,
-            discarding: false,
+            discarding: null,
             droppedSteers: new Set(),
             agents: new Map(),
             finishedAgents: new Map(),
@@ -2561,7 +2578,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
       const beginTurn = Effect.fnUntraced(function* (
         turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-        compacting: boolean,
+        compactOnly: boolean,
       ) {
         const state = yield* register(turnInput.providerThread, turnInput.threadId, true);
         if (state.turn !== null) {
@@ -2572,6 +2589,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         const session = yield* load(state, turnInput.modelSelection, turnInput.runtimePolicy);
         const { message } = turnInput;
+        const instructions = turnInput.resume === true ? undefined : compactInstructions(message);
+        const compacting = compactOnly || instructions !== undefined;
         const adopts =
           !compacting && message.createdBy === "agent" && message.creationSource === "provider";
         yield* applySettings(state, session, turnInput.modelSelection, turnInput.runtimePolicy);
@@ -2658,7 +2677,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           yield* projection.emitNotice(turn.lane, id, message);
         }
         if (compacting) {
-          yield* copilotCall("history.compact", () => session.compact()).pipe(
+          yield* copilotCall("history.compact", () =>
+            session.compact(instructions || undefined),
+          ).pipe(
             Effect.match({
               onFailure: (cause) => ({ failure: callFailure(cause) }),
               onSuccess: (success) =>
@@ -2907,7 +2928,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   session == null ||
                   turn.providerTurnId !== steer.providerTurnId ||
                   turn.interrupted ||
-                  turn.compacting
+                  turn.compacting ||
+                  // Declined, it runs as a turn of its own once this one ends.
+                  compactInstructions(steer.message) !== undefined
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                     driver: COPILOT_PROVIDER,

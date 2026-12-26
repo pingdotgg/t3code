@@ -52,6 +52,9 @@ const GENERATED_FILES = new Set([
 const GENERATED_NAME =
   /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
+// The schema state Entity Framework and Drizzle Kit write beside each migration.
+const MIGRATION_SNAPSHOT_PATH =
+  /ContextModelSnapshot\.cs$|(^|\/)meta\/(?:\d{4,}_snapshot|_journal)\.json$|(^|\/)\d{14}_[^/]+\/snapshot\.json$/;
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|fakes?)\.go$)/i;
 // Verify and ApprovalTests snapshots. Case-sensitive: `Order.Approved.cs` is a C# partial class.
@@ -78,7 +81,7 @@ const TEST_NAME =
   /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
-const CLASS_TEST_NAME = /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)|Tests?\.mm)$/;
+const CLASS_TEST_NAME = /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|vb|php|swift|m)|Tests?\.mm)$/;
 const CPP_FILE = /\.(cc|cpp|cxx|mm|h|hpp)$/i;
 const CPP_UNITTEST_NAME = /_unittests?\.[^.]+$/i;
 // `SVGTests.cpp` can be product code, so a C++ class name counts only inside a folder such as
@@ -103,6 +106,9 @@ const TEST_DIRS = new Set([
 
 // .NET keeps tests in a project beside the code, such as `Shop.Tests/` or `Shop.Api.IntegrationTests/`.
 const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
+
+// Xcode names a test target's folder after its app, such as `ShopTests/` or `ShopUITests/`.
+const XCODE_TEST_PATH = /[^/]Tests\/.*\.(?:swift|mm?|h|plist)$/;
 
 const DOCS_NAME =
   /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
@@ -160,9 +166,12 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(TEST_DIRS) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     GRADLE_TEST_PATH.test(path) ||
+    XCODE_TEST_PATH.test(path) ||
     isCppTest(name, dirs)
   )
     return "tests";
+  // After mocks and tests, so a snapshot in a fixture folder stays test support.
+  if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
   if (
     (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name)) &&
     !NOT_DOCS_NAME.test(name) &&
