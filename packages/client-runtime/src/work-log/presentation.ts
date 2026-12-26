@@ -1208,18 +1208,25 @@ export function stripBoldMarkers(text: string): string {
     if (isPathSeparator(prev) || isPathSeparator(next)) pathRuns.push(index);
     // A backslash escapes the asterisk after it.
     if (prev === "\\" || (prev === "/" && isPathSeparator(next))) continue;
-    // Adjacent powers like `2**3+4**5` would otherwise pair across `3+4`.
-    if (match[0] === "**" && /[\w)\]}]/.test(prev) && /\d/.test(next)) continue;
     const leftFlanking =
       !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
     const rightFlanking =
       !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
     const opener = openers.at(-1);
+    // Prefer a later closer for a power in `**Check x**2**`, but close `**HTTP**2` normally.
+    if (opener?.certain && /\d/.test(next)) {
+      const operand = /(?:[\d)\]}]|\W\w)$/.test(text.slice(opener.end, index));
+      const later = text.indexOf("**", end);
+      const limit = codeSpans[codeSpan]?.[0] ?? text.length;
+      if (operand && later >= 0 && later < limit && !isBlank(text[later - 1]!)) continue;
+    }
     if (opener && rightFlanking) {
       const inner = text.slice(opener.end, index);
       const certain = opener.certain || (!leftFlanking && prev !== "/");
       const aroundPath = opener.path && prev === "/" && !inner.includes("*");
-      if (certain || !/\s/.test(inner) || aroundPath) {
+      // Avoid pairing the two powers in `2**3+4**5` across `3+4`.
+      const powers = /^\d/.test(inner) && /\d/.test(next);
+      if (certain || (!powers && !/\s/.test(inner)) || aroundPath) {
         if (!certain && aroundPath) pathPairs.push(opener.index, index);
         else removed.add(opener.index).add(index);
         openers.pop();
