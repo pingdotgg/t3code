@@ -1911,6 +1911,33 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("background fetches share one hook file and never run a changed one", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const fetchBehindRemote = Effect.gen(function* () {
+        const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        yield* driver.statusDetailsRemote(cwd);
+        const tracking = yield* git(cwd, ["rev-parse", `refs/remotes/origin/${initialBranch}`]);
+        assert.equal(tracking, remoteHead);
+        const hooks = NodeFS.globSync(`${stateDir}/fetch-hooks/*/*`);
+        assert.lengthOf(hooks, 1);
+        return hooks[0]!;
+      });
+
+      const hook = yield* fetchBehindRemote;
+      const contents = NodeFS.readFileSync(hook, "utf8");
+      const { ino } = NodeFS.statSync(hook);
+      yield* fetchBehindRemote;
+      assert.equal(NodeFS.statSync(hook).ino, ino);
+
+      NodeFS.writeFileSync(hook, `#!/bin/sh\ntouch '${stateDir}/ran'\n`);
+      yield* fetchBehindRemote;
+      assert.isFalse(NodeFS.existsSync(`${stateDir}/ran`));
+      assert.equal(NodeFS.readFileSync(hook, "utf8"), contents);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
