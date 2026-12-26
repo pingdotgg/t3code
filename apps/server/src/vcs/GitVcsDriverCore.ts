@@ -3425,7 +3425,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const currentBranch = needsCurrentBranch
       ? yield* readLiveCurrentBranch("GitVcsDriver.review.currentBranch", cwd, repository)
       : null;
-    return { worktreeRoot: repository.worktreeRoot, currentBranch };
+    return { worktreeRoot: repository.worktreeRoot, gitDir: repository.gitDir, currentBranch };
   });
 
   const defaultBranchCache = yield* Cache.makeWith(
@@ -7626,43 +7626,46 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     knownIndexPath: string | undefined,
     isolated: boolean,
     gitConfigArgs: ReadonlyArray<string>,
+    /** Where the cached checkout layout puts the index. Git's own answer confirms it. */
+    layoutIndexPath?: string,
   ) {
-    const [stagedDeletionsStdout, indexValue] = yield* Effect.all(
-      [
-        isolated
-          ? Effect.succeed("")
-          : runGitStdoutWithOptions(
-              "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.stagedDeletions",
-              cwd,
-              [
-                ...gitConfigArgs,
-                "diff",
-                "--cached",
-                "--no-renames",
-                "--name-only",
-                "--diff-filter=D",
-                "-z",
-                "HEAD",
-                "--",
-              ],
-              { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
-            ),
-        isolated || knownIndexPath !== undefined
-          ? Effect.succeed(knownIndexPath ?? "")
-          : runGitStdout("GitVcsDriver.readUnifiedWorkingTreeReviewDiff.indexPath", cwd, [
-              "rev-parse",
-              "--git-path",
-              "index",
-            ]),
-      ],
-      { concurrency: 2 },
+    // Both reads run beside the work below, which needs neither of them to start.
+    const stagedDeletions = yield* (
+      isolated
+        ? Effect.succeed("")
+        : runGitStdoutWithOptions(
+            "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.stagedDeletions",
+            cwd,
+            [
+              ...gitConfigArgs,
+              "diff",
+              "--cached",
+              "--no-renames",
+              "--name-only",
+              "--diff-filter=D",
+              "-z",
+              "HEAD",
+              "--",
+            ],
+            { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+          )
+    ).pipe(
+      Effect.map((stdout) => new Set(stdout.split("\0").filter(Boolean))),
+      Effect.forkScoped,
     );
-    const stagedDeletions = new Set(stagedDeletionsStdout.split("\0").filter(Boolean));
-    // Staged deletions never enter the index, so their worktree copies must not spend the budget.
+    const gitIndexPath = yield* (
+      isolated || knownIndexPath !== undefined
+        ? Effect.succeed(knownIndexPath ?? "")
+        : runGitStdout("GitVcsDriver.readUnifiedWorkingTreeReviewDiff.indexPath", cwd, [
+            "rev-parse",
+            "--git-path",
+            "index",
+          ]).pipe(Effect.map((stdout) => path.resolve(cwd, stdout.replace(/\n$/, ""))))
+    ).pipe(Effect.forkScoped);
     // A nested repository (listed with a trailing slash) with no commits cannot be indexed:
     // Git before 2.53 fails the add, and later versions accept it and then fail every diff.
     const candidates = yield* Effect.filter(
-      untrackedPaths.filter((relativePath) => !stagedDeletions.has(relativePath)),
+      untrackedPaths,
       (relativePath) =>
         relativePath.endsWith("/")
           ? executeGit(
@@ -7691,24 +7694,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { concurrency: 16 },
     );
     const sizes = stats.filter((stat) => stat !== null);
-    // Smallest first, so which files fit does not depend on how their names sort.
-    const pathsToAdd: string[] = [];
-    let bytes = 0;
-    for (const { relativePath, size } of sizes.toSorted((left, right) => left.size - right.size)) {
-      bytes += size;
-      if (bytes > REVIEW_UNTRACKED_MAX_BYTES) break;
-      pathsToAdd.push(relativePath);
-    }
-    const omitted = pathsToAdd.length < sizes.length;
+    // Staged deletions never enter the index, so their worktree copies must not spend the budget.
+    const select = (deleted: ReadonlySet<string>) => {
+      const kept = sizes.filter(({ relativePath }) => !deleted.has(relativePath));
+      // Smallest first, so which files fit does not depend on how their names sort.
+      const pathsToAdd: string[] = [];
+      let bytes = 0;
+      for (const { relativePath, size } of kept.toSorted((left, right) => left.size - right.size)) {
+        bytes += size;
+        if (bytes > REVIEW_UNTRACKED_MAX_BYTES) break;
+        pathsToAdd.push(relativePath);
+      }
+      return { pathsToAdd, omitted: pathsToAdd.length < kept.length };
+    };
+    // When every listed file fits, staged deletions cannot change which of the others are added,
+    // so the add does not wait for that read. A listed one is taken out of the index afterwards.
+    const everyListed = select(new Set());
+    const addsEveryListed = everyListed.pathsToAdd.length > 0 && !everyListed.omitted;
+    const { pathsToAdd, omitted } = addsEveryListed
+      ? everyListed
+      : select(yield* Fiber.join(stagedDeletions));
     if (pathsToAdd.length === 0 || (omitted && !allowPartial)) return { env: undefined, omitted };
 
     const prefix = `t3code-review-index-${process.pid}-`;
-    // The pathspec excludes every other entry, so an index holding only the added paths diffs
-    // the same as a copy of the real one. Git reads the missing file as an empty index.
-    const tempIndexPath = isolated
-      ? path.join(yield* fileSystem.makeTempDirectoryScoped({ prefix }), "index")
-      : yield* fileSystem.makeTempFileScoped({ prefix });
-    const env = { GIT_INDEX_FILE: tempIndexPath } satisfies NodeJS.ProcessEnv;
     const tempIndexConfig = [
       ...gitConfigArgs,
       "-c",
@@ -7716,58 +7724,98 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "-c",
       "splitIndex.sharedIndexExpire=never",
     ];
-    let refresh: Fiber.Fiber<void> | undefined;
-    if (!isolated) {
-      const indexPath = knownIndexPath ?? path.resolve(cwd, indexValue.replace(/\n$/, ""));
-      const exists = yield* fileSystem.exists(indexPath);
-      const stamp = exists ? ((yield* readReviewIndexStamp(cwd, indexPath))?.key ?? null) : null;
-      const copy = reviewIndexCopies.get(indexPath);
-      const copiedRefreshed =
-        copy !== undefined &&
-        copy.stamp === stamp &&
-        (yield* copyIndexFile(path.join(copy.directory, "index"), tempIndexPath).pipe(
-          Effect.isSuccess,
+    const addSparse = yield* gitAtLeast(cwd, 34);
+    const build = Effect.fnUntraced(function* (indexPath: string | undefined) {
+      // The pathspec excludes every other entry, so an index holding only the added paths diffs
+      // the same as a copy of the real one. Git reads the missing file as an empty index.
+      const tempIndexPath = isolated
+        ? path.join(yield* fileSystem.makeTempDirectoryScoped({ prefix }), "index")
+        : yield* fileSystem.makeTempFileScoped({ prefix });
+      const env = { GIT_INDEX_FILE: tempIndexPath } satisfies NodeJS.ProcessEnv;
+      let refresh: Fiber.Fiber<void> | undefined;
+      if (indexPath !== undefined) {
+        const exists = yield* fileSystem.exists(indexPath);
+        const stamp = exists ? ((yield* readReviewIndexStamp(cwd, indexPath))?.key ?? null) : null;
+        const copy = reviewIndexCopies.get(indexPath);
+        const copiedRefreshed =
+          copy !== undefined &&
+          copy.stamp === stamp &&
+          (yield* copyIndexFile(path.join(copy.directory, "index"), tempIndexPath).pipe(
+            Effect.isSuccess,
+          ));
+        if (exists && !copiedRefreshed) {
+          yield* copyIndexFile(indexPath, tempIndexPath);
+        } else if (!exists) {
+          yield* executeGit(
+            "GitVcsDriver.review.emptyIndex",
+            cwd,
+            [...gitConfigArgs, "read-tree", "--empty"],
+            { env },
+          );
+        }
+        if (!copiedRefreshed && stamp !== null) {
+          // Runs beside the rest of this read for the reads after it, and ends with this read.
+          refresh = yield* refreshReviewIndexCopy(cwd, indexPath, stamp).pipe(Effect.forkScoped);
+        }
+      }
+      // With core.splitIndex=false this add also writes a standalone index, even from a split copy.
+      const added = yield* executeGit(
+        "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
+        cwd,
+        [
+          ...tempIndexConfig,
+          // Avoid redundant tracked-entry pathspec matching in this disposable index.
+          "-c",
+          "core.preloadIndex=false",
+          // Sparse checkout refuses to add untracked files outside the cone (Git 2.34+), failing the
+          // whole review. Turning sparse checkout off instead corrupts a sparse index's directory entries.
+          ...(addSparse ? [] : ["-c", "core.sparseCheckout=false"]),
+          "--literal-pathspecs",
+          "add",
+          ...(addSparse ? ["--sparse"] : []),
+          "--intent-to-add",
+          "--pathspec-from-file=-",
+          "--pathspec-file-nul",
+        ],
+        { env, stdin: `${pathsToAdd.join("\0")}\0`, allowNonZeroExit: true },
+      );
+      // One listed path that vanished or became ignored since ls-files fails the whole add.
+      return added.exitCode === 0 ? { env, refresh } : undefined;
+    });
+    const viaLayout = !isolated && knownIndexPath === undefined && layoutIndexPath !== undefined;
+    let built = viaLayout
+      ? yield* build(layoutIndexPath).pipe(
+          Effect.catchTags({ PlatformError: () => Effect.succeed(null) }),
+        )
+      : yield* build(isolated ? undefined : (knownIndexPath ?? (yield* Fiber.join(gitIndexPath))));
+    if (viaLayout) {
+      // The cached layout outlives a moved Git directory, so the index Git names decides.
+      const actual = yield* Fiber.join(gitIndexPath);
+      const same =
+        actual === layoutIndexPath ||
+        (yield* Effect.all([
+          fileSystem.realPath(actual),
+          fileSystem.realPath(layoutIndexPath),
+        ]).pipe(
+          Effect.map(([left, right]) => left === right),
+          Effect.orElseSucceed(() => false),
         ));
-      if (exists && !copiedRefreshed) {
-        yield* copyIndexFile(indexPath, tempIndexPath);
-      } else if (!exists) {
+      if (built === null || !same) built = yield* build(actual);
+    }
+    if (!built) return { unavailable: "Untracked files changed while they were being counted." };
+    const { env, refresh } = built;
+    if (addsEveryListed) {
+      const deleted = yield* Fiber.join(stagedDeletions);
+      const staged = pathsToAdd.filter((relativePath) => deleted.has(relativePath));
+      if (staged.length === pathsToAdd.length) return { env: undefined, omitted };
+      if (staged.length > 0) {
         yield* executeGit(
-          "GitVcsDriver.review.emptyIndex",
+          "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.dropStagedDeletions",
           cwd,
-          [...gitConfigArgs, "read-tree", "--empty"],
-          { env },
+          [...tempIndexConfig, "update-index", "--force-remove", "-z", "--stdin"],
+          { env, stdin: `${staged.join("\0")}\0` },
         );
       }
-      if (!copiedRefreshed && stamp !== null) {
-        // Runs beside the rest of this read for the reads after it, and ends with this read.
-        refresh = yield* refreshReviewIndexCopy(cwd, indexPath, stamp).pipe(Effect.forkScoped);
-      }
-    }
-    const addSparse = yield* gitAtLeast(cwd, 34);
-    // With core.splitIndex=false this add also writes a standalone index, even from a split copy.
-    const added = yield* executeGit(
-      "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
-      cwd,
-      [
-        ...tempIndexConfig,
-        // Avoid redundant tracked-entry pathspec matching in this disposable index.
-        "-c",
-        "core.preloadIndex=false",
-        // Sparse checkout refuses to add untracked files outside the cone (Git 2.34+), failing the
-        // whole review. Turning sparse checkout off instead corrupts a sparse index's directory entries.
-        ...(addSparse ? [] : ["-c", "core.sparseCheckout=false"]),
-        "--literal-pathspecs",
-        "add",
-        ...(addSparse ? ["--sparse"] : []),
-        "--intent-to-add",
-        "--pathspec-from-file=-",
-        "--pathspec-file-nul",
-      ],
-      { env, stdin: `${pathsToAdd.join("\0")}\0`, allowNonZeroExit: true },
-    );
-    // One listed path that vanished or became ignored since ls-files fails the whole add.
-    if (added.exitCode !== 0) {
-      return { unavailable: "Untracked files changed while they were being counted." };
     }
     return { env, omitted, refresh };
   });
@@ -7827,6 +7875,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     gitConfigArgs: ReadonlyArray<string> = [],
     /** What `pathArgs` name, when all of it is already listed as untracked. */
     listed?: ReadonlyArray<string>,
+    layoutIndexPath?: string,
   ) {
     // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
     // real index entry.
@@ -7855,6 +7904,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       knownIndexPath,
       isolated,
       gitConfigArgs,
+      layoutIndexPath,
     ).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -7879,6 +7929,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pathArgs: ReadonlyArray<string>,
     onlyPath: string | undefined,
     listed: ReadonlyArray<string> | undefined,
+    gitDir: string | null,
   ) =>
     prepareUntrackedReviewIndexOrReason(
       cwd,
@@ -7888,6 +7939,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       undefined,
       undefined,
       listed,
+      gitDir === null ? undefined : path.join(gitDir, "index"),
     ).pipe(Effect.map((result) => ("unavailable" in result ? null : result)));
 
   const resolveReviewMergeBase = Effect.fn("resolveReviewMergeBase")(function* (
@@ -8257,7 +8309,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     {
       readonly key: string;
       readonly expiresAt: number;
-      readonly repository: { readonly worktreeRoot: string; readonly currentBranch: string | null };
+      readonly repository: {
+        readonly worktreeRoot: string;
+        readonly gitDir: string | null;
+        readonly currentBranch: string | null;
+      };
       readonly review: { readonly baseRef: string | null; readonly mergeBase: string | null };
       readonly dirty: ReviewTrackedDiff;
       readonly base: ReviewTrackedDiff;
@@ -9489,6 +9545,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               pathArgs,
               group.length === 1 ? group[0]?.path : undefined,
               untracked,
+              repository.gitDir,
             );
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
       const complete = index !== null && !index.omitted;

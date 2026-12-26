@@ -5652,6 +5652,75 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("adds untracked files without waiting for the staged-deletion read", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["rm", "--cached", "README.md"]);
+        yield* writeTextFile(cwd, "notes.txt", "new\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const addStarted = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+            if (args.includes("--intent-to-add")) yield* Deferred.succeed(addStarted, undefined);
+            const handle = yield* delegate.spawn(command);
+            if (!args.includes("--diff-filter=D")) return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(Effect.tap(() => Deferred.await(addStarted))),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree");
+        // README.md is still on disk, so it is listed as untracked and has to stay deleted.
+        assert.deepStrictEqual(
+          source?.files?.map((file) => [file.path, file.changeType]),
+          [
+            ["README.md", "deleted"],
+            ["notes.txt", "new"],
+          ],
+        );
+
+        yield* (yield* FileSystem.FileSystem).remove(NodePath.join(cwd, "notes.txt"));
+        const onlyDeletion = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        assert.deepStrictEqual(
+          onlyDeletion.sources
+            .find((candidate) => candidate.kind === "working-tree")
+            ?.files?.map((file) => [file.path, file.changeType]),
+          [["README.md", "deleted"]],
+        );
+      }),
+    );
+
+    it.effect("reads the index Git names after the Git directory moved", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "notes.txt", "new\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const paths = (preview: ReviewDiffPreviewResult) =>
+          preview.sources
+            .find((candidate) => candidate.kind === "working-tree")
+            ?.files?.map((file) => [file.path, file.changeType]);
+        assert.deepStrictEqual(paths(yield* driver.getReviewDiffPreview({ cwd })), [
+          ["notes.txt", "new"],
+        ]);
+
+        // The checkout layout stays cached, and its Git directory no longer holds an index.
+        yield* git(cwd, ["init", "--separate-git-dir", yield* makeTmpDir()]);
+        assert.deepStrictEqual(paths(yield* driver.getReviewDiffPreview({ cwd })), [
+          ["notes.txt", "new"],
+        ]);
+      }),
+    );
+
     it.effect("counts no lines in a PDF whose first 8 KB has no NUL byte", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
