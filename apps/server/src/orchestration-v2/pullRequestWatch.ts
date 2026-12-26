@@ -129,7 +129,8 @@ function isRoutineVercelUpdate(body: string): boolean {
     if (
       cells.length !== 4 ||
       !/^!\[(Ready|Building|Skipped|Ignored)\]\(\S+\) \[\1\]\(\S+\)$/.test(deployment!) ||
-      (actions !== "" && !/^\[Preview\]\(\S+\)$/.test(actions!))
+      (actions !== "" &&
+        !actions!.split(", ").every((action) => /^\[(Preview|v0)\]\(\S+\)$/.test(action)))
     ) {
       return false;
     }

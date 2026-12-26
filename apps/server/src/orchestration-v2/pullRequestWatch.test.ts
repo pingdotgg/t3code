@@ -896,8 +896,12 @@ describe("evaluatePullRequestWatch", () => {
   });
 
   it("skips routine Vercel deployments but reports a failure edited into the same table", () => {
-    const deployment = (status: string) =>
-      `| app | ![${status}](https://vercel.com/static/status/icon.svg) [${status}](https://vercel.com/app) |  | now |`;
+    const deployment = (status: string, actions = "") =>
+      `| app | ![${status}](https://vercel.com/static/status/icon.svg) [${status}](https://vercel.com/app) | ${actions} | now |`;
+    const ready = deployment(
+      "Ready",
+      "[Preview](https://app.vercel.app), [v0](https://v0.app/app)",
+    );
     const summary: PullRequestComment = {
       ...remark(
         "vercel",
@@ -907,7 +911,7 @@ The latest updates on your projects. Learn more about [Vercel for GitHub](https:
 
 | Project | Deployment | Actions | Updated |
 | :--- | :----- | :------ | :------ |
-${deployment("Ready")}
+${ready}
 ${deployment("Skipped")}`,
       ),
       kind: "issue-comment",
@@ -920,7 +924,7 @@ ${deployment("Skipped")}`,
 
     const failed = {
       ...summary,
-      body: summary.body.replace(deployment("Ready"), deployment("Error")),
+      body: summary.body.replace(ready, deployment("Error")),
       editedAt: "2026-10-02T12:06:00Z",
     };
     const report = evaluatePullRequestWatch(first.next, detail(), [failed]);
