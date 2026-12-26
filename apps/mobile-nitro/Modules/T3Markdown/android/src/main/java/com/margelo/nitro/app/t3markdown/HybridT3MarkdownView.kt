@@ -44,6 +44,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.text.StaticLayout
 import android.view.accessibility.AccessibilityNodeInfo
 import com.margelo.nitro.app.t3highlights.T3HighlightsNative
@@ -77,11 +78,20 @@ private constructor(
 ) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState {
   private var dirty = false
   private var showsPlaceholder = false
+  @Volatile private var pendingMath: RenderedDocument? = null
+  // A document's images can exceed imageBitmapCache, so the next render takes them from here.
+  private var shownImages: Map<String, Bitmap> = emptyMap()
   private var onLinkPressListener: Callback<(url: String) -> Unit>? = null
   private var onLinkMenuActionListener: Callback<(url: String, id: String) -> Unit>? = null
   private var onImagePressListener: Callback<(url: String) -> Unit>? = null
   private var onLayoutInvalidatedListener: Callback<() -> Unit>? = null
   private var onTaskListItemPressListener: Callback<(index: Double, checked: Boolean, text: String) -> Unit>? = null
+
+  // One per view, not per render, so an image still loading lists the view once however often it renders.
+  // It holds the view weakly: a slow download must not keep it alive.
+  private val onImageLoaded: () -> Unit = WeakReference(this).let { view ->
+    { mainHandler.post { view.get()?.onImageBitmapLoaded() } }
+  }
 
   override var markdown: String = ""
     set(value) {
@@ -117,8 +127,27 @@ private constructor(
   // The document already measures to its content when offered more width than it needs.
   override var hugsContent: Boolean = false
 
-  // This renderer never typesets math, so the source already shows.
   override var literalMath: Boolean = false
+    set(value) {
+      if (field == value) return
+      field = value
+      dirty = true
+    }
+
+  override var mathScrollKey: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      container.callbacks.mathScrollKey = value
+      dirty = true
+    }
+
+  override var mathJson: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      dirty = true
+    }
 
   override var preserveSoftBreaks: Boolean = false
     set(value) {
@@ -162,12 +191,12 @@ private constructor(
 
   override fun setOnBlockSlotsLayout(listener: Callback<(layoutJson: String) -> Unit>?) = Unit
 
-  override fun prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) {
+  override fun prewarm(markdown: String, styleJson: String, linksJson: String, width: Double, mathJson: String) {
     if (markdown.isEmpty()) return
     val metrics = AndroidHost.context.resources.displayMetrics
     val density = metrics.density
     val widthPx = if (width > 0 && width.isFinite()) ceil(width.toFloat() * density).toInt().coerceAtLeast(1) else 0
-    val key = cacheKey(styleJson, linksJson, density, false, markdown)
+    val key = cacheKey(styleJson, linksJson, density, false, mathJson, markdown)
     val cached = renderedCache.get(key)
     if (
       cached != null &&
@@ -180,17 +209,18 @@ private constructor(
       try {
         val style = parseStyle(styleJson)
         val links = parseLinkVariants(linksJson)
-        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, null)
+        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, mathJson, emptyMap(), null)
         val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
         val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
         for (segment in document.segments) {
           when (segment) {
             is TextSegment -> if (widthPx > 0 && segment.blockImages.isEmpty() && segment.text.isNotEmpty()) {
               val segWidth = (widthPx - segment.quoteDepth * quoteIndent).coerceAtLeast(1)
-              segment.layoutFor(segWidth, textSizePx, style.bodyColor, style.linkColor, density, exact = false)
+              segment.layoutFor(segWidth, textSizePx, style, density, exact = false)
             }
             is CodeSegment -> segment.layout
             is TableSegment -> segment.grid
+            is MathSegment -> Unit
           }
         }
       } catch (_: Throwable) {}
@@ -260,21 +290,43 @@ private constructor(
     val selfRef = WeakReference(this)
     val timed = Log.isLoggable(LOG_TAG, Log.DEBUG)
     val started = if (timed) System.nanoTime() else 0L
-    val rendered = renderCached(shownMarkdown(), styleJson, linksJson, style, links, density, preserveSoftBreaks) {
-      mainHandler.post {
-        val host = selfRef.get() ?: return@post
-        host.onImageBitmapLoaded()
+    val formulas = if (literalMath) "" else mathJson
+    val source = shownMarkdown()
+    val styleKey = styleJson
+    val linksKey = linksJson
+    val softBreaks = preserveSoftBreaks
+    val onImageLoaded = this.onImageLoaded
+    val rendered = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, shownImages, onImageLoaded)
+    val built = if (timed) System.nanoTime() else 0L
+    pendingMath = rendered.takeIf { it.needsMath }
+    bindDocument(rendered, style, keepUnchanged)
+    if (rendered.needsMath) {
+      // A streaming update or recycled row can supersede this render at either queue boundary.
+      prewarmExecutor.execute {
+        if (selfRef.get()?.pendingMath !== rendered) return@execute
+        val ready = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, rendered.images, onImageLoaded)
+        mainHandler.post {
+          val host = selfRef.get() ?: return@post
+          if (host.pendingMath !== rendered) return@post
+          host.pendingMath = null
+          host.bindDocument(ready, style, false)
+          host.nativeState.invalidateLayout()
+          host.onLayoutInvalidatedListener?.callAndForget()
+        }
       }
     }
-    val built = if (timed) System.nanoTime() else 0L
-    showsPlaceholder = rendered.missingImages
-    container.setDocument(rendered, style, keepUnchanged)
-    nativeState.layoutNode.markDirty()
     if (timed) {
       // `adb shell setprop log.tag.T3Markdown DEBUG` turns this on; measuring is logged apart.
       val now = System.nanoTime()
       Log.d(LOG_TAG, "bind chars=${markdown.length} render=${(built - started) / 1000}us set=${(now - built) / 1000}us")
     }
+  }
+
+  private fun bindDocument(document: RenderedDocument, style: MarkdownStyle, keepUnchanged: Boolean) {
+    showsPlaceholder = document.missingImages
+    shownImages = document.images
+    container.setDocument(document, style, keepUnchanged)
+    nativeState.layoutNode.markDirty()
   }
 
   // Every view waiting for the image is told. Only one that still shows a placeholder draws again:
@@ -311,14 +363,14 @@ private constructor(
   companion object : HybridT3MarkdownViewSpec.Companion {
     private val mainHandler = Handler(Looper.getMainLooper())
     private const val LOG_TAG = "T3Markdown"
-    private val EMPTY_DOCUMENT = RenderedDocument(emptyList(), false)
+    private val EMPTY_DOCUMENT = RenderedDocument(emptyList(), false, emptyMap())
     private val styleCache = LruCache<String, MarkdownStyle>(16)
     private val linkVariantCache = LruCache<String, DocumentLinks>(64)
     private val renderedCache = LruCache<String, RenderedDocument>(128)
     private val imageBitmapCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
       override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
-    private val pendingImageWaiters = ConcurrentHashMap<String, MutableList<() -> Unit>>()
+    private val pendingImageWaiters = ConcurrentHashMap<String, MutableSet<() -> Unit>>()
     private val imageHttpClient = OkHttpClient()
     private val imageExecutor = Executors.newFixedThreadPool(3) { r ->
       Thread(r, "t3-md-image").apply { isDaemon = true }
@@ -346,15 +398,15 @@ private constructor(
       return HybridT3MarkdownView(container, ViewState(container, measure))
     }
 
-    // The same text renders differently with its soft breaks kept, so that is part of the key.
     private fun cacheKey(
       styleJson: String,
       linksJson: String,
       density: Float,
       softBreaks: Boolean,
+      mathJson: String,
       markdown: String,
     ): String =
-      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:$markdown"
+      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:${mathJson.hashCode()}:$markdown"
 
     private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
 
@@ -490,6 +542,9 @@ private constructor(
           bodyFontSize = obj.optDouble("paragraphFontSize", 16.0).toFloat(),
           bodyLineHeight = obj.optDouble("paragraphLineHeight", 23.0).toFloat(),
           bodyColor = bodyColor,
+          mathFontSize = obj.optDouble("mathFontSize", 18.0).toFloat(),
+          mathBackground = parseCssColor(obj.optString("mathBackgroundColor")) ?: codeBg,
+          mathPadding = obj.optDouble("mathPadding", 12.0).toFloat(),
           strongColor = strongColor,
           linkColor = linkColor,
           linkUnderline = obj.optBoolean("linkUnderline", false),
@@ -529,6 +584,7 @@ private constructor(
           tableCellPaddingV = obj.optDouble("tableCellPaddingVertical", 7.0).toFloat(),
           imageMaxHeight = obj.optDouble("imageMaxHeight", 480.0).toFloat(),
           inlineImageSize = obj.optDouble("inlineImageSize", 20.0).toFloat(),
+          copyMarkdownLabel = labels?.optString("copyAsMarkdown").orEmpty().ifEmpty { "Copy as Markdown" },
           copyLabel = labels?.optString("copy").orEmpty().ifEmpty { "Copy" },
           copiedLabel = labels?.optString("copied").orEmpty().ifEmpty { "Copied" },
         )
@@ -570,15 +626,20 @@ private constructor(
       links: DocumentLinks,
       density: Float,
       softBreaks: Boolean,
+      mathJson: String,
+      shownImages: Map<String, Bitmap>,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
       if (markdown.isEmpty()) return EMPTY_DOCUMENT
-      val key = cacheKey(styleJson, linksJson, density, softBreaks, markdown)
+      val key = cacheKey(styleJson, linksJson, density, softBreaks, mathJson, markdown)
       // A render with placeholders is not reused by a view that can wait for the images: it renders
       // again, which asks for them (another view of the same text may be the one waiting so far).
       renderedCache.get(key)?.let { if (!it.missingImages || onImageLoaded == null) return it }
-      val built = renderMarkdown(markdown, style, links, density, softBreaks, onImageLoaded)
-      renderedCache.put(key, built)
+      val built = renderMarkdown(markdown, style, links, density, softBreaks, mathJson, shownImages, onImageLoaded)
+      // The cache keeps documents after their views are gone, so it takes none that outweighs imageBitmapCache.
+      if (!built.needsMath && built.images.values.sumOf { it.byteCount } <= imageBitmapCache.maxSize()) {
+        renderedCache.put(key, built)
+      }
       return built
     }
 
@@ -592,7 +653,7 @@ private constructor(
           existing.add(onLoaded)
           shouldFetch = false
         } else {
-          pendingImageWaiters[url] = mutableListOf(onLoaded)
+          pendingImageWaiters[url] = mutableSetOf(onLoaded)
           shouldFetch = true
         }
       }
@@ -601,7 +662,7 @@ private constructor(
           val bmp = decodeImageFromUrl(url)
           if (bmp != null) imageBitmapCache.put(url, bmp)
           val waiters = synchronized(pendingImageWaiters) {
-            pendingImageWaiters.remove(url) ?: emptyList()
+            pendingImageWaiters.remove(url) ?: emptySet()
           }
           if (bmp != null) {
             for (cb in waiters) cb()
@@ -694,6 +755,7 @@ private constructor(
         "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
         // 16: bare URL
         "|(https?://[^\\s<>()]+)" +
+        "|<(?i:br)\\s*/?>" +
         // 17: a character reference
         "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 
@@ -720,7 +782,7 @@ private constructor(
       "le" to "\u2264", "ge" to "\u2265", "ne" to "\u2260", "check" to "\u2713",
     )
 
-    private fun decodeEntity(name: String): String? {
+    internal fun decodeEntity(name: String): String? {
       if (!name.startsWith("#")) return ENTITIES[name]
       val hex = name.length > 1 && (name[1] == 'x' || name[1] == 'X')
       val codePoint = (if (hex) name.substring(2).toIntOrNull(16) else name.substring(1).toIntOrNull()) ?: return null
@@ -751,6 +813,8 @@ private constructor(
       val density: Float,
       /** `preserveSoftBreaks`: a paragraph's line breaks are drawn as typed. */
       val softBreaks: Boolean,
+      val math: MarkdownMath?,
+      val shownImages: Map<String, Bitmap>,
       val onImageLoaded: (() -> Unit)?,
       /** Link reference definitions by their label, lower case with single spaces. */
       val references: Map<String, String>,
@@ -758,6 +822,7 @@ private constructor(
       val lineHeightPx = ceil(style.bodyLineHeight * density).toInt()
       var taskCount = 0
       var missingImages = false
+      val images = HashMap<String, Bitmap>()
 
       /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
       val linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
@@ -783,7 +848,8 @@ private constructor(
 
     private val WHITESPACE_RE = Regex("\\s+")
 
-    private fun fenceOpening(trimmed: String): Boolean = trimmed.startsWith("```") || trimmed.startsWith("~~~")
+    private fun fenceOpening(trimmed: String): Boolean =
+      trimmed.startsWith("~~~") || (trimmed.startsWith("```") && '`' !in trimmed.trimStart('`'))
 
     /** The document's `[label]: destination` lines outside fenced code, which draw nothing themselves. */
     /** `lines` without the markers of the quotes they are in, as the blocks inside a quote see them. */
@@ -901,7 +967,8 @@ private constructor(
               image.leadingPx = margin
             }
           }
-          emit(TextSegment(SpannedString(sb), blockImages))
+          val hasMath = context.math?.expand(sb) == true
+          emit(TextSegment(SpannedString(sb), blockImages, hasMath))
         }
         pendingTop = carriedTop
         pendingBars = carriedBars
@@ -919,14 +986,17 @@ private constructor(
       links: DocumentLinks,
       density: Float,
       softBreaks: Boolean,
+      mathJson: String,
+      shownImages: Map<String, Bitmap>,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
-      val lines = raw.replace("\r\n", "\n").split("\n")
+      val math = if (mathJson.isEmpty()) null else MarkdownMath(raw, mathJson, style)
+      val lines = (math?.markdown ?: raw).replace("\r\n", "\n").split("\n")
       val references = if (raw.contains("]:")) collectReferences(lines) else emptyMap()
-      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, onImageLoaded, references))
+      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, math, shownImages, onImageLoaded, references))
       renderBlocks(out, lines, 0)
       out.flushText()
-      return RenderedDocument(out.segments, out.context.missingImages)
+      return RenderedDocument(out.segments, out.context.missingImages, out.context.images, math?.needsLayout == true)
     }
 
     /**
@@ -976,12 +1046,12 @@ private constructor(
     }
 
     /** 1 or 2 when the paragraph that starts at `start` ends in a setext underline, else 0. */
-    private fun setextLevel(lines: List<String>, start: Int): Int {
+    private fun setextLevel(lines: List<String>, start: Int, math: MarkdownMath?): Int {
       var index = start + 1
       while (index < lines.size) {
         val line = lines[index]
         val trimmed = line.trim()
-        if (trimmed.isEmpty()) return 0
+        if (trimmed.isEmpty() || math?.isDisplay(trimmed) == true) return 0
         if ((trimmed[0] == '=' || trimmed[0] == '-') && SETEXT_RE.matches(line)) {
           return if (trimmed[0] == '=') 1 else 2
         }
@@ -990,8 +1060,6 @@ private constructor(
       }
       return 0
     }
-
-    private fun isIndentedCode(line: String): Boolean = line.startsWith("    ") || line.startsWith("\t")
 
     private fun codeSegment(code: String, langHint: String, quoteDepth: Int, context: RenderContext): CodeSegment {
       val style = context.style
@@ -1026,6 +1094,10 @@ private constructor(
       var first = true
       var afterList = false
       var i = 0
+
+      // List continuations can be indented like code. The shared parser never marks math inside code.
+      fun isIndentedCode(line: String) =
+        (line.startsWith("    ") || line.startsWith("\t")) && context.math?.containsFormula(line) != true
 
       // The margins between this block and the one before it in these lines, or -1 for the first.
       fun nextGap(marginTop: Float, marginAfter: Float): Int {
@@ -1068,6 +1140,15 @@ private constructor(
           continue
         }
 
+        val formula = context.math?.block(trimmed)
+        if (formula != null) {
+          beginView()
+          out.emit(MathSegment(formula, quoteDepth))
+          afterList = false
+          i++
+          continue
+        }
+
         // Fenced code block
         if (fenceOpening(trimmed)) {
           val fenceChar = trimmed[0]
@@ -1079,15 +1160,19 @@ private constructor(
           // CommonMark: a closing fence has no info string and is at least as long as the opener.
           fun isClosingFence(candidate: String) =
             candidate.length >= fenceLength && candidate.all { it == fenceChar }
-          while (i < lines.size && !isClosingFence(lines[i].trim())) {
-            // A fence inside a list item is indented with it; its code is not.
+          while (i < lines.size) {
             val codeLine = lines[i]
+            if (isClosingFence(codeLine.trim())) {
+              i++
+              break
+            }
+            if (context.math?.containsFormula(codeLine) == true) break
+            // A fence inside a list item is indented with it; its code is not.
             var drop = 0
             while (drop < fenceIndent && drop < codeLine.length && codeLine[drop] == ' ') drop++
             codeLines.add(codeLine.substring(drop))
             i++
           }
-          if (i < lines.size) i++
           beginView()
           out.emit(codeSegment(codeLines.joinToString("\n"), langHint, quoteDepth, context))
           afterList = false
@@ -1181,6 +1266,7 @@ private constructor(
               appendInline(text, cell, context, false)
               text.setSpan(StyleSpan(Typeface.BOLD), 0, text.length, EXCLUSIVE)
               setBaseColor(text, 0, text.length, style.strongColor)
+              context.math?.expand(text)
               SpannedString(text)
             },
           )
@@ -1190,13 +1276,16 @@ private constructor(
               splitTableRow(lines[i].trim()).map { cell ->
                 val text = SpannableStringBuilder()
                 appendInline(text, cell, context, false)
+                context.math?.expand(text)
                 SpannedString(text)
               },
             )
             i++
           }
           beginView()
-          out.emit(TableSegment(lines.subList(tableStart, i).joinToString("\n"), rows, columns, quoteDepth, style, density))
+          val tableSource = lines.subList(tableStart, i).joinToString("\n")
+          val source = context.math?.restore(tableSource) ?: tableSource
+          out.emit(TableSegment(source, rows, columns, quoteDepth, style, density))
           afterList = false
           continue
         }
@@ -1265,7 +1354,7 @@ private constructor(
               if (task != null) {
                 TaskCheckboxSpan(
                   context.taskCount++,
-                  body.trim(),
+                  (context.math?.restore(body) ?: body).trim(),
                   checked,
                   style.taskCheckedColor,
                   style.taskBorderColor,
@@ -1312,7 +1401,7 @@ private constructor(
 
         // Paragraph: its lines run on, unless one ends in a hard break (two spaces or a backslash).
         // One that ends in a line of `=` or `-` is a heading.
-        val setext = setextLevel(lines, i)
+        val setext = setextLevel(lines, i, context.math)
         beginText(if (setext > 0) BLOCK_MARGIN_DP else 0f)
         afterList = false
         val paraStart = sb.length
@@ -1324,6 +1413,7 @@ private constructor(
             i++
             break
           }
+          if (context.math?.block(curTrim) != null) break
           if (curTrim.isEmpty() || startsBlock(curTrim) || UL_RE.matches(cur) || OL_RE.matches(cur)) {
             break
           }
@@ -1332,13 +1422,19 @@ private constructor(
           val continues = next != null &&
             next.isNotBlank() &&
             !startsBlock(next.trim()) &&
+            context.math?.block(next.trim()) == null &&
             !UL_RE.matches(next) &&
             !OL_RE.matches(next)
           val drawn = markdownLine(cur, continues)
           hardBreak = drawn.hardBreak
           // An image that is all there is to its paragraph fills the line; beside text it is an icon.
           val alone = sb.length == paraStart && !continues
-          appendInline(sb, drawn.text, context, alone)
+          if (continues && (drawn.text == "\\[" || drawn.text == "\\(")) {
+            // A standalone TeX opener may still be waiting for its closing line.
+            sb.append(drawn.text)
+          } else {
+            appendInline(sb, drawn.text, context, alone)
+          }
           i++
         }
         if (sb.length > paraStart) {
@@ -1668,8 +1764,9 @@ private constructor(
           }
           imgUrl != null -> {
             // One wait per image and render, however often the document shows it.
-            val bitmap = requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
-            if (bitmap == null) context.missingImages = true
+            val bitmap = context.shownImages[imgUrl]
+              ?: requestImage(imgUrl, if (context.awaited.add(imgUrl)) context.onImageLoaded else null)
+            if (bitmap == null) context.missingImages = true else context.images[imgUrl] = bitmap
             sb.append("\uFFFC")
             sb.setSpan(
               MarkdownImageSpan(
@@ -1716,6 +1813,7 @@ private constructor(
             if (cleaned.length < bareUrl.length) sb.append(bareUrl, cleaned.length, bareUrl.length)
           }
           entity != null -> sb.append(decodeEntity(entity) ?: match.value)
+          match.value.startsWith("<br", ignoreCase = true) -> sb.append('\n')
         }
         cursor = match.range.last + 1
       }
@@ -1956,6 +2054,9 @@ internal data class MarkdownStyle(
   val bodyFontSize: Float = 16f,
   val bodyLineHeight: Float = 23f,
   val bodyColor: Int = 0xFF18181B.toInt(),
+  val mathFontSize: Float = 18f,
+  val mathBackground: Int = 0xFFF4F4F5.toInt(),
+  val mathPadding: Float = 12f,
   val strongColor: Int = 0xFF09090B.toInt(),
   val linkColor: Int = 0xFF2563EB.toInt(),
   val linkUnderline: Boolean = false,
@@ -1989,6 +2090,7 @@ internal data class MarkdownStyle(
   val imageMaxHeight: Float = 480f,
   val inlineImageSize: Float = 20f,
   val copyLabel: String = "Copy",
+  val copyMarkdownLabel: String = "Copy as Markdown",
   val copiedLabel: String = "Copied",
 ) {
   companion object {
@@ -2418,11 +2520,16 @@ private class SimpleLineHeightSpan(private val targetHeight: Int) : LineHeightSp
 }
 
 /** One run of a document's text. */
-internal class MarkdownTextView(context: Context) : View(context) {
+internal class MarkdownTextView(context: Context) : ViewGroup(context) {
+  init {
+    setWillNotDraw(false)
+  }
+
   private var callbacks: MarkdownCallbacks? = null
   private var segment: TextSegment? = null
   private var boundStyle: MarkdownStyle? = null
-  private var renderedLayout: StaticLayout? = null
+  var renderedLayout: StaticLayout? = null
+    private set
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
   private var downX = 0f
   private var downY = 0f
@@ -2449,9 +2556,9 @@ internal class MarkdownTextView(context: Context) : View(context) {
       callbacks?.onLinkLongClick?.invoke(url, this, downX, downY)
     } else if (pressingText) {
       pressingText = false
-      val pressed = segment ?: return@Runnable
+      if (segment == null) return@Runnable
       val style = boundStyle ?: return@Runnable
-      callbacks?.onTextLongClick?.invoke(this, pressed, style, downX, downY)
+      callbacks?.onTextLongClick?.invoke(this, style, downX, downY)
     }
   }
 
@@ -2471,6 +2578,7 @@ internal class MarkdownTextView(context: Context) : View(context) {
     segment = null
     boundStyle = null
     renderedLayout = null
+    removeAllViewsInLayout()
   }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -2486,9 +2594,35 @@ internal class MarkdownTextView(context: Context) : View(context) {
     val exact = mode == MeasureSpec.EXACTLY
     val metrics = resources.displayMetrics
     val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
-    val built = seg.layoutFor(available, textSizePx, style.bodyColor, style.linkColor, metrics.density, exact)
+    val built = seg.layoutFor(available, textSizePx, style, metrics.density, exact)
     renderedLayout = built
     setMeasuredDimension(seg.measuredWidthFor(built, exact, available), built.height)
+  }
+
+  override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+    val layout = renderedLayout
+    val text = layout?.text as? Spanned
+    val style = boundStyle
+    var used = 0
+    if (segment?.hasMath == true && layout != null && text != null && style != null) {
+      for (span in text.getSpans(0, text.length, FormulaSpan::class.java)) {
+        if (span.viewport == 0) continue
+        val line = layout.getLineForOffset(text.getSpanStart(span))
+        val left = if (layout.getParagraphDirection(line) < 0) 0 else (width - span.viewport).coerceAtLeast(0)
+        val top = layout.getLineBaseline(line) - span.overlayHeight
+        val child = getChildAt(used) as? MathBlockView ?: MathBlockView(context).also {
+          addViewInLayout(it, used, generateDefaultLayoutParams(), true)
+        }
+        child.bind(span.formula, style, callbacks?.mathScrollKey.orEmpty(), span.overlaySize)
+        child.measure(
+          MeasureSpec.makeMeasureSpec(span.viewport, MeasureSpec.EXACTLY),
+          MeasureSpec.makeMeasureSpec(span.overlayHeight, MeasureSpec.EXACTLY),
+        )
+        child.layout(left, top, left + span.viewport, top + span.overlayHeight)
+        used++
+      }
+    }
+    if (childCount > used) removeViewsInLayout(used, childCount - used)
   }
 
   override fun onDraw(canvas: Canvas) {
