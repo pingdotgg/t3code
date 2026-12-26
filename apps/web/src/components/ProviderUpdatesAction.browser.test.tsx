@@ -184,7 +184,10 @@ it("provider updates and checks exclude connections without a confirmed manageme
     await check();
   });
   expect(toast).toHaveBeenCalledWith(
-    expect.objectContaining({ title: "Could not check provider updates" }),
+    expect.objectContaining({
+      title: "Could not check provider updates",
+      data: expect.objectContaining({ copyText: "Writable: offline" }),
+    }),
   );
 
   await act(() => {
