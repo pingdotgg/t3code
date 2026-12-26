@@ -2581,19 +2581,19 @@ function renderFeedEntry(
     const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
     return (
       <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
-        {entry.images.map(({ path, pending, dimensions }) => (
-          <View key={path} style={{ width: thumbnailWidth }}>
-            {pending ? (
+        {entry.images.map((image) => (
+          <View key={image.key} style={{ width: thumbnailWidth }}>
+            {image.pending ? (
               // The running Read may not have written the file yet, so hold its frame unrequested.
               <ThreadMarkdownImageView
                 uri={null}
-                sourceKey={path}
+                sourceKey={image.path}
                 unavailable={false}
                 alt={null}
                 onPressPreview={props.onPressPreview}
               />
             ) : (
-              props.renderViewedImage(path, dimensions, thumbnailWidth)
+              props.renderViewedImage(image, thumbnailWidth)
             )}
           </View>
         ))}
@@ -4514,17 +4514,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     );
   };
-  const renderViewedImage: ViewedImageRenderer = (
-    path,
-    storedSize,
-    availableWidth = contentWidth,
-  ) => {
-    const viewedImage = resolveViewedImageAsset(path, {
+  const renderViewedImage: ViewedImageRenderer = (image, availableWidth = contentWidth) => {
+    const viewedImage = resolveViewedImageAsset(image, {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
     });
     const media = viewedImage
-      ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(path), {
+      ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(image.path), {
           environmentId: props.environmentId,
           threadId: props.threadId,
           workspaceRoot: props.workspaceRoot,
@@ -4538,7 +4534,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           environmentId={props.environmentId}
           resource={viewedImage.resource}
           alt={viewedImage.alt}
-          storedSize={storedSize}
+          storedSize={image.dimensions}
           srcFragment={viewedImage.srcFragment}
           actionsSource={
             actionsSource && "resource" in actionsSource

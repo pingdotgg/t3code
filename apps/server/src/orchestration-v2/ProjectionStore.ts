@@ -10532,11 +10532,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       from: number,
       through: number,
     ) {
-      // Every rendered page and MCP app sets inline_work_output. A stopped recording does not, but
-      // its result is a few short fields. Other tool outputs, gigabytes in a long thread, stay unread.
+      // Every rendered page, MCP app and viewed image sets inline_work_output. A stopped recording
+      // does not, but its result is a few short fields. Other tool outputs, gigabytes in a long
+      // thread, stay unread.
       const hasRenderMarker = sql`CASE
         WHEN item.inline_work_output = 1 THEN item.payload_json LIKE '%htmlRender%'
           OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
+          OR item.payload_json LIKE '%"viewedImageSnapshotId"%'
           OR item.payload_json LIKE '%preview_recording_stop%'
         WHEN octet_length(item.payload_json) <= 65536
           THEN item.payload_json LIKE '%preview_recording_stop%'
@@ -10581,10 +10583,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           yield* visitPayloadPages(keys, (_key, payload) =>
             Effect.sync(() => {
               if (payload === undefined) return;
-              const { toolName, output } = parseEncodedPayload(payload);
+              const { toolName, output, viewedImageSnapshotId } = parseEncodedPayload(payload);
               renders.push(
                 ...threadHtmlRenderAttachmentIds(threadId, [
-                  { toolName: typeof toolName === "string" ? toolName : null, output },
+                  {
+                    toolName: typeof toolName === "string" ? toolName : null,
+                    output,
+                    ...(typeof viewedImageSnapshotId === "string" ? { viewedImageSnapshotId } : {}),
+                  },
                 ]),
               );
             }),

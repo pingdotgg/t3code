@@ -3,6 +3,7 @@ import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgr
 import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
+import * as ViewedImageSnapshots from "./assets/ViewedImageSnapshots.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
@@ -970,7 +971,13 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(
-    Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
+    Layer.mergeAll(
+      AssetSigner.layer,
+      EnvironmentKeys.layer,
+      WorkspacePreviewRevisions.layer,
+      // The same instance RunExecutionService copies with, by layer memoization.
+      ViewedImageSnapshots.layer,
+    ),
   ),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(

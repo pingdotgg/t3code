@@ -68,6 +68,7 @@ import {
   realPathWithoutNativeResolver,
   type OpenMediaFile,
 } from "./MediaFile.ts";
+import * as ViewedImageSnapshots from "./ViewedImageSnapshots.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -641,6 +642,31 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
+      const { snapshotId } = input.resource;
+      const snapshotPath =
+        snapshotId === undefined
+          ? null
+          : yield* (yield* ViewedImageSnapshots.ViewedImageSnapshots).resolve(
+              snapshotId,
+              input.resource.path,
+            );
+      if (snapshotId !== undefined && snapshotPath !== null) {
+        fileName = `${path.parse(input.resource.path).name}${path.extname(snapshotPath)}`;
+        claims = {
+          version: 1,
+          kind: "attachment",
+          attachmentId: snapshotId,
+          fileName,
+          ...(input.resource.disposition === "attachment" ? { download: true } : {}),
+          expiresAt,
+        };
+        imageDimensions = yield* fileSystem.realPath(snapshotPath).pipe(
+          Effect.flatMap(readImageDimensionsFromHeader),
+          Effect.orElseSucceed(() => null),
+        );
+        fileRevision = snapshotId;
+        break;
+      }
       let requestedPath = expandHomePath(
         yield* toHostDrivePath(input.resource.path),
         yield* HostProcess.HomeDirectory,

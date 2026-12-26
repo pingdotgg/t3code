@@ -2529,6 +2529,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
       /** Read when the tool finished, so clients reserve the image's space before it loads. */
       viewedImageDimensions: Schema.optional(AssetImageDimensions),
+      /** Attachment id of the picture as the tool saw it; the file at the path can change later. */
+      viewedImageSnapshotId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
       input: Schema.Unknown,
       output: Schema.optional(Schema.Unknown),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */

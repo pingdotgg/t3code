@@ -9,7 +9,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
-import { HEADER_IMAGE_EXTENSIONS, readImageDimensionsFromHeader } from "./MediaFile.ts";
+import {
+  HEADER_IMAGE_EXTENSIONS,
+  openMediaFile,
+  readImageDimensionsFromHeader,
+  readImageDimensionsFromOpenFile,
+} from "./MediaFile.ts";
 
 // Later images in a reply that embeds more size themselves as their asset URLs arrive.
 const MESSAGE_MEDIA_SIZES_MAX = 32;
@@ -27,14 +32,25 @@ const readHostImageSize = Effect.fn("MessageMediaSizes.readHostImageSize")(funct
   );
 });
 
-/** The pixel size of the image a tool opened, from the path the tool reported. */
-export const readViewedImageSize = Effect.fn("MessageMediaSizes.readViewedImageSize")(function* (
+/**
+ * The image a tool opened, from the path the tool reported: its pixel size, and its file kept open
+ * for the caller's scope, null when it cannot be opened.
+ */
+export const openViewedImage = Effect.fn("MessageMediaSizes.openViewedImage")(function* (
   viewedPath: string,
   workspaceRoot: string,
 ) {
   // The clients' own rule. It refuses network paths, which Windows would sign in to.
   const source = classifyMarkdownImageSource(viewedImageMarkdownSource(viewedPath), workspaceRoot);
-  return source._tag === "WorkspaceFile" ? yield* readHostImageSize(source.path) : null;
+  if (source._tag !== "WorkspaceFile") return null;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const hostPath = yield* toHostDrivePath(source.path);
+  const canonicalPath = yield* fileSystem
+    .realPath(hostPath)
+    .pipe(Effect.orElseSucceed(() => hostPath));
+  const file = yield* openMediaFile(canonicalPath).pipe(Effect.orElseSucceed(() => null));
+  const dimensions = file && (yield* readImageDimensionsFromOpenFile(canonicalPath, file));
+  return { canonicalPath, file, dimensions };
 });
 
 /**

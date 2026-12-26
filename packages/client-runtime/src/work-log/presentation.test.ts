@@ -15,6 +15,7 @@ import {
   type WorkLogPresentationEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
+  resolveViewedImageAsset,
   workEntriesViewedImages,
 } from "./presentation.js";
 
@@ -241,15 +242,62 @@ describe("workEntriesViewedImages", () => {
         read("again", "/repo/a.png", "inProgress"),
       ]),
     ).toEqual([
-      { path: "/repo/a.png", pending: false },
-      { path: "/repo/b.png", pending: true },
+      { key: "/repo/a.png", path: "/repo/a.png", pending: false },
+      { key: "/repo/b.png", path: "/repo/b.png", pending: true },
     ]);
     expect(
       workEntriesViewedImages([
         read("running", "/repo/b.png", "inProgress"),
         read("done", "/repo/b.png", "completed"),
       ]),
-    ).toEqual([{ path: "/repo/b.png", pending: false }]);
+    ).toEqual([{ key: "/repo/b.png", path: "/repo/b.png", pending: false }]);
+  });
+
+  it("keeps the pictures apart when a file changed between two Reads of it", () => {
+    const reread = (
+      id: string,
+      viewedImageSnapshotId: string,
+      path = "/repo/a.png",
+    ): WorkLogPresentationEntry => ({
+      ...read(id, path, "completed"),
+      structuredPayload: {
+        id: TurnItemId.make(id),
+        threadId: ThreadId.make("thread"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+        type: "dynamic_tool",
+        toolName: "Read",
+        input: {},
+        viewedImageSnapshotId,
+      },
+    });
+    const images = workEntriesViewedImages([
+      reread("first", "thread-red"),
+      reread("unchanged", "thread-red"),
+      reread("second", "thread-blue"),
+      reread("same picture, other file", "thread-blue", "/repo/b.png"),
+      read("running", "/repo/a.png", "inProgress"),
+    ]);
+    expect(
+      images.map((image) => {
+        const asset = resolveViewedImageAsset(image, { threadId: ThreadId.make("thread") });
+        return [asset?.resource.path, asset?.resource.snapshotId];
+      }),
+    ).toEqual([
+      ["/repo/a.png", "thread-red"],
+      ["/repo/a.png", "thread-blue"],
+      ["/repo/b.png", "thread-blue"],
+    ]);
   });
 });
 

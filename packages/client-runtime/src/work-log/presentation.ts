@@ -662,19 +662,24 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
   return workLogEntryIsToolLike(entry) ? "other" : "update";
 }
 
-export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): string | null {
+/** The image a finished call opened. */
+export function workEntryViewedImage(entry: WorkLogPresentationEntry): ViewedImage | null {
   // The file may not exist until the call runs, and an open row never retries a failed asset URL.
-  return entry.toolLifecycleStatus === "failed" || entry.toolLifecycleStatus === "inProgress"
-    ? null
-    : viewedImagePathOf(entry);
-}
-
-/** The size the image's tool call recorded, used until the asset URL brings the file's own. */
-export function workEntryViewedImageDimensions(
-  entry: WorkLogPresentationEntry,
-): AssetImageDimensions | undefined {
-  const item = entry.structuredPayload;
-  return item?.type === "dynamic_tool" ? item.viewedImageDimensions : undefined;
+  if (entry.toolLifecycleStatus === "failed" || entry.toolLifecycleStatus === "inProgress") {
+    return null;
+  }
+  const path = viewedImagePathOf(entry);
+  if (path === null) return null;
+  const item = entry.structuredPayload?.type === "dynamic_tool" ? entry.structuredPayload : null;
+  return {
+    // Reads of one path show different pictures when the file changed between them, and two paths
+    // can name the same picture.
+    key: item?.viewedImageSnapshotId ? `${path}\n${item.viewedImageSnapshotId}` : path,
+    path,
+    pending: false,
+    ...(item?.viewedImageSnapshotId ? { snapshotId: item.viewedImageSnapshotId } : {}),
+    ...(item?.viewedImageDimensions ? { dimensions: item.viewedImageDimensions } : {}),
+  };
 }
 
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
@@ -685,39 +690,41 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
   );
 }
 
-/** Distinct images the agent opened across a tool group, in viewing order. */
-export function workEntriesViewedImagePaths(
-  entries: ReadonlyArray<WorkLogPresentationEntry>,
-): string[] {
-  return workEntriesViewedImages(entries).flatMap(({ path, pending }) => (pending ? [] : path));
-}
-
 export interface ViewedImage {
+  /** Identifies the picture and its file, where `path` alone can have shown several pictures. */
+  readonly key: string;
   readonly path: string;
+  /** The server's copy of the picture. Without one, the image shows the file as it is now. */
+  readonly snapshotId?: string;
   /** Only running Reads opened it, so its file may not exist yet; show a placeholder, not a request. */
   readonly pending: boolean;
+  /** The size the image's tool call recorded, used until the asset URL brings the file's own. */
   readonly dimensions?: AssetImageDimensions;
 }
 
-/** {@link workEntriesViewedImagePaths}, plus the images a running Read is opening. */
+/**
+ * Distinct images the agent opened across a tool group, in viewing order, plus those a running
+ * Read is opening.
+ */
 export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ViewedImage[] {
-  const imagesByPath = new Map<string, ViewedImage>();
+  const images = new Map<string, ViewedImage>();
+  const finishedPaths = new Set<string>();
   for (const entry of entries) {
-    if (entry.toolLifecycleStatus === "failed") continue;
+    const image = workEntryViewedImage(entry);
+    if (image !== null) {
+      finishedPaths.add(image.path);
+      const dimensions = image.dimensions ?? images.get(image.key)?.dimensions;
+      images.set(image.key, { ...image, ...(dimensions ? { dimensions } : {}) });
+      continue;
+    }
+    if (entry.toolLifecycleStatus !== "inProgress") continue;
     const path = viewedImagePathOf(entry);
-    if (path === null) continue;
-    const pending = entry.toolLifecycleStatus === "inProgress";
-    const earlier = imagesByPath.get(path);
-    const dimensions = workEntryViewedImageDimensions(entry) ?? earlier?.dimensions;
-    imagesByPath.set(path, {
-      path,
-      pending: (earlier?.pending ?? true) && pending,
-      ...(dimensions ? { dimensions } : {}),
-    });
+    if (path === null || finishedPaths.has(path)) continue;
+    images.set(path, { key: path, path, pending: true });
   }
-  return [...imagesByPath.values()];
+  return [...images.values()].filter(({ path, pending }) => !pending || !finishedPaths.has(path));
 }
 
 export interface ViewedImageAsset {
@@ -727,7 +734,7 @@ export interface ViewedImageAsset {
 }
 
 export function resolveViewedImageAsset(
-  path: string,
+  { path, snapshotId }: Pick<ViewedImage, "path" | "snapshotId">,
   input: {
     readonly threadId: ThreadId;
     readonly workspaceRoot?: string | null | undefined;
@@ -747,7 +754,11 @@ export function resolveViewedImageAsset(
     resolvedFilePath,
   });
   if (media === null || media.access !== "environment") return null;
-  return { resource: media.resource, alt: media.name, srcFragment: media.srcFragment };
+  return {
+    resource: snapshotId === undefined ? media.resource : { ...media.resource, snapshotId },
+    alt: media.name,
+    srcFragment: media.srcFragment,
+  };
 }
 
 function toolGroupEntryFiles(

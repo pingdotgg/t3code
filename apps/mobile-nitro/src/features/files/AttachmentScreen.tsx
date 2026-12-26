@@ -102,10 +102,10 @@ const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ra
 export function ThreadAttachmentScreen() {
   const params = useRoute().params as DetailRoutes["ThreadAttachment"];
   const { attachment, environmentId, threadId } = params;
-  return "id" in attachment ? (
-    <AttachmentContent environmentId={environmentId} attachment={attachment} />
-  ) : (
+  return "recordingIndex" in attachment ? (
     <PendingRecording environmentId={environmentId} threadId={threadId} attachment={attachment} />
+  ) : (
+    <AttachmentContent environmentId={environmentId} attachment={attachment} />
   );
 }
 
@@ -196,15 +196,17 @@ function AttachmentContent(props: {
   const { attachment } = props;
   const { state: asset } = useShownAssetUrl(
     props.environmentId,
-    "id" in attachment
-      ? {
-          _tag: "attachment",
-          attachmentId: attachment.id,
-          fileName: attachment.name,
-          mimeType: attachment.mimeType,
-          disposition: "inline",
-        }
-      : null,
+    "resource" in attachment
+      ? attachment.resource
+      : "id" in attachment
+        ? {
+            _tag: "attachment",
+            attachmentId: attachment.id,
+            fileName: attachment.name,
+            mimeType: attachment.mimeType,
+            disposition: "inline",
+          }
+        : null,
   );
   const url = asset._tag === "Success" ? asset.url : null;
   // The file cannot be had (refused, or never loaded and the environment is away): say so instead

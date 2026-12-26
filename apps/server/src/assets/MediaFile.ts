@@ -122,6 +122,26 @@ const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteCount: n
     catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
   });
 
+/** The whole file, or null when it changed after it was opened. Reads at most one byte past its size. */
+export const readUnchangedMediaFile = (filePath: string, file: OpenMediaFile) =>
+  Effect.tryPromise({
+    try: async () => {
+      const size = Number(file.info.size);
+      const buffer = new Uint8Array(size + 1);
+      let length = 0;
+      while (length < buffer.byteLength) {
+        const { bytesRead } = await file.handle.read(buffer, length, buffer.byteLength - length);
+        if (bytesRead === 0) break;
+        length += bytesRead;
+      }
+      const after = await file.handle.stat({ bigint: true });
+      return length === size && mediaFileRevision(after) === mediaFileRevision(file.info)
+        ? buffer.subarray(0, size)
+        : null;
+    },
+    catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
+  });
+
 export const HEADER_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 
 export const readImageDimensionsFromOpenFile = (filePath: string, file: OpenMediaFile) =>
