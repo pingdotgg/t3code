@@ -67,7 +67,7 @@ export function ensureSocialDockSession(): Electron.Session {
   const isolated = session.fromPartition(SOCIAL_DOCK_PARTITION);
   const major = process.versions.chrome?.split(".")[0] ?? "131";
   isolated.setUserAgent(buildChromeUserAgent());
-  isolated.webRequest.onBeforeSendHeaders((details, callback) => {
+  isolated.webRequest?.onBeforeSendHeaders((details, callback) => {
     const headers = { ...details.requestHeaders };
     if ("sec-ch-ua" in headers || "Sec-CH-UA" in headers) {
       const cleanBrand = `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not_A Brand";v="24"`;
