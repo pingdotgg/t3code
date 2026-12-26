@@ -171,14 +171,15 @@ describe("Antigravity permissions and questions", () => {
       ],
     } satisfies EffectAcpSchema.RequestPermissionRequest;
     expect(antigravityApprovalOptions(risky)).toEqual([
-      { decision: "accept", label: "Allow once" },
+      { decision: "accept", label: "Allow once", serverLabel: true },
       {
         decision: "acceptForSession",
         label: "Allow for this thread",
+        serverLabel: true,
         warning: "Untrusted files could re-run this action without asking.",
       },
-      { decision: "decline", label: "Deny" },
-      { decision: "cancel", label: "Cancel" },
+      { decision: "decline", label: "Deny", serverLabel: true },
+      { decision: "cancel", label: "Cancel", serverLabel: true },
     ]);
     expect(antigravityApprovalOptions(permissionRequest)[1]).not.toHaveProperty("warning");
   });

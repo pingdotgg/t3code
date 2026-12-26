@@ -8920,5 +8920,16 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "c4a614427d045f96": "Anuluj",
+  "bf587ec07350b1ba": "Zawsze zezwalaj w tej sesji",
+  "b4707ca271ed6492": "Odrzuć",
+  "53ba69bbc26f9ad6": "Zezwól w tym wątku",
+  "a33947f17a81a235": "Zatwierdź",
+  "bb83060b761c8f25": "Zawsze zezwalaj",
+  "c9abb1f1d73b02f5": "Zatwierdzenie polecenia",
+  "477d148a74f0ac47": "Zatwierdzenie zmiany pliku",
+  "869abeccaab20e89": "Zatwierdzenie odczytu pliku",
+  "aeb4576691e3b4e5": "Zatwierdzenie uprawnienia aplikacji",
+  "d59f43c16eeb635a": "Zatwierdzenie dostępu aplikacji"
 }

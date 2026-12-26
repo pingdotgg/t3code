@@ -12881,5 +12881,8 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "47e42d183b693f86": "Tillåt en gång",
+  "53ba69bbc26f9ad6": "Tillåt i den här tråden",
+  "bb83060b761c8f25": "Tillåt alltid"
 }

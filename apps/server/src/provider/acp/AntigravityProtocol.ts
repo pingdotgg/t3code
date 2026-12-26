@@ -123,7 +123,7 @@ export function antigravityApprovalOptions(
     request.options.find((entry) => entry.kind === kind && entry.optionId.trim());
   const once = optionWithKind("allow_once");
   if (once) {
-    options.push({ decision: "accept", label: "Allow once" });
+    options.push({ decision: "accept", label: "Allow once", serverLabel: true });
   }
   const always = optionWithKind("allow_always");
   if (always) {
@@ -131,13 +131,14 @@ export function antigravityApprovalOptions(
     options.push({
       decision: "acceptForSession",
       label: "Allow for this thread",
+      serverLabel: true,
       ...(warning ? { warning } : {}),
     });
   }
   if (optionWithKind("reject_once")) {
-    options.push({ decision: "decline", label: "Deny" });
+    options.push({ decision: "decline", label: "Deny", serverLabel: true });
   }
-  options.push({ decision: "cancel", label: "Cancel" });
+  options.push({ decision: "cancel", label: "Cancel", serverLabel: true });
   return options;
 }
 
