@@ -3352,7 +3352,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const childTurnsContinue =
         (terminal.status === "failed" || terminal.status === "interrupted") &&
         !endsBackground &&
-        runningCalls(state).some((call) => call.background);
+        (runningCalls(state).some((call) => call.background) ||
+          [...shells.values()].some(
+            (shell) =>
+              shell.running &&
+              shell.turn !== undefined &&
+              (shell.turn === turn || callsAbove(shell.state.sessionId).at(-1)?.turn === turn),
+          ));
       const base = {
         type: "turn.terminal" as const,
         driver,
