@@ -54,6 +54,8 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  /** Present only on a delegated child the user may pop out. */
+  readonly onPopOut?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -156,6 +158,16 @@ export function ThreadHeader(props: {
           Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, atomCommandFailureMessage(result, m));
         }
       },
+    });
+  }
+  if (props.onPopOut) {
+    actions.push({
+      accessibilityLabel: gt`Pop out to top level`,
+      icon: "arrow.up.right.circle",
+      subtitle: gt`Make it an ordinary thread`,
+      overflowOnly: true,
+      separateBackground: false,
+      onPress: props.onPopOut,
     });
   }
   const threadMenu =
