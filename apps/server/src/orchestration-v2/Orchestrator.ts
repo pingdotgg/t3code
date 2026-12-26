@@ -9487,7 +9487,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         pendingRuns.some(
           (run) =>
             run.steerWhenReadyRunId === undefined &&
-            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS,
+            now - DateTime.toEpochMillis(run.requestedAt) >= QUEUED_TURN_STEER_WINDOW_MS &&
+            // A notice is not a turn anyone queued, so its age must not queue every agent send.
+            !isAutomaticCompletionRun(projection, run),
         )
       ) {
         dispatchMode = { type: "queue_after_active" };
