@@ -1,5 +1,6 @@
 import { SETTINGS_ROW_DIVIDERS, SettingsGroup } from "./SettingsGroup";
 import { textDirection } from "../../textDirection";
+import { mixedSettingNote } from "@t3tools/client-runtime/scoped-switch";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettings } from "@t3tools/contracts/settings";
@@ -7,7 +8,7 @@ import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/envi
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   createContext,
@@ -33,6 +34,7 @@ import {
   isProjectScopedSettingKey,
   listProjectOverrides,
   overrideChangesField,
+  pickSettingField,
   type ProjectOverrideEntry,
   type ScopedSettingsTarget,
   scopedSettingsAreMixed,
@@ -343,6 +345,7 @@ export function SettingsRow({
   managedPaths = EMPTY_MANAGED_PATHS,
   settingField,
   mixed: mixedOverride,
+  switchOn,
   managed,
   children,
   className,
@@ -363,11 +366,14 @@ export function SettingsRow({
   /** The fields of an object setting this row edits, shown in the value source popover. */
   settingField?: SettingField;
   mixed?: boolean;
+  /** When this row's switch is on, for a switch whose setting is not a boolean. */
+  switchOn?: (settings: ServerSettings) => boolean;
   /** Why an administrator's policy turns this row's control off, from the contract's denial helpers. */
   managed?: string | undefined;
   children?: ReactNode;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
   const titleId = useId();
   const {
@@ -505,6 +511,25 @@ export function SettingsRow({
       />
     ) : null;
   const renderedStatus = status;
+  const switchKey = settingKeys.length === 1 ? settingKeys[0] : undefined;
+  const switchValue = (settings: ServerSettings) =>
+    switchOn?.(settings) ??
+    (switchKey === undefined ? undefined : pickSettingField(settings[switchKey], settingField));
+  // A mixed switch sits between on and off, so the row says where it is which.
+  const mixedSwitchNote =
+    mixed &&
+    serverScoped &&
+    context !== null &&
+    context.targets.every((target) => typeof switchValue(target.settings) === "boolean")
+      ? mixedSettingNote(
+          context.targets.map((target) => ({
+            ...target,
+            on: switchValue(target.settings) === true,
+          })),
+          context.scope.members,
+          m,
+        )
+      : null;
 
   return (
     <div
@@ -550,6 +575,9 @@ export function SettingsRow({
           ) : null}
           {renderedStatus ? (
             <div className="pt-0.5 text-xs text-muted-foreground">{renderedStatus}</div>
+          ) : null}
+          {mixedSwitchNote ? (
+            <div className="pt-0.5 text-xs text-muted-foreground">{mixedSwitchNote}</div>
           ) : null}
         </div>
         {renderedControl ? (

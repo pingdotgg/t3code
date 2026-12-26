@@ -7523,6 +7523,7 @@
   "4412335bf4a482f1": ["혼합 · ", ["environment"], " 꺼짐"],
   "eccdc8dd7a6b0ddd": ["혼합 · ", ["environment"], " 켜짐"],
   "2218eeffd86ecfd6": ["혼합 · ", ["total"], "개 중 ", ["count"], "개 켜짐"],
+  "3e392ff02f440b3a": ["켜짐: ", ["on"], " · 꺼짐: ", ["off"]],
   "e8ff40bafb2c5f3f": "T3 Connect 시간이 초과되었습니다. 다시 시도하세요.",
   "a5caf3bdb8b7f889": "T3 Connect에 연결할 수 없습니다. 네트워크를 확인하세요.",
   "f8dffda1d3226be0": "T3 Connect를 사용할 수 없습니다. 다시 시도하세요.",

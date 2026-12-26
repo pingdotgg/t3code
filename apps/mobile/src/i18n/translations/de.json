@@ -8403,6 +8403,7 @@
   "4412335bf4a482f1": ["Gemischt · aus auf ", ["environment"]],
   "eccdc8dd7a6b0ddd": ["Gemischt · an auf ", ["environment"]],
   "2218eeffd86ecfd6": ["Gemischt · an auf ", ["count"], " von ", ["total"]],
+  "3e392ff02f440b3a": ["An auf ", ["on"], " · Aus auf ", ["off"]],
   "e8ff40bafb2c5f3f": "Zeitüberschreitung bei T3 Connect. Versuche es erneut.",
   "a5caf3bdb8b7f889": "T3 Connect ist nicht erreichbar. Prüfe dein Netzwerk.",
   "f8dffda1d3226be0": "T3 Connect ist nicht verfügbar. Versuche es erneut.",

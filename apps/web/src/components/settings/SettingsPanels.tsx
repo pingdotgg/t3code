@@ -2337,6 +2337,7 @@ export function ThreadsSettingsPanel() {
             serverScoped
             settingKeys={["sidebarAutoSettleAfterDays"]}
             {...setting("auto-settle-inactive-threads")}
+            switchOn={(target) => target.sidebarAutoSettleAfterDays !== null}
             description={gt`Sidebar threads with no activity for this long settle automatically.`}
             resetAction={
               settings.sidebarAutoSettleAfterDays !==

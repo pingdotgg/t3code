@@ -48,6 +48,7 @@ import {
   planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
   uniformMobileSetting,
+  withMixedSwitchNote,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
@@ -61,6 +62,9 @@ import {
 } from "@t3tools/client-runtime/state/shared-settings";
 
 type SettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
+type BooleanServerSettingKey = {
+  [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
+}[keyof ServerSettings];
 
 const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -208,10 +212,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const projectSelected = selectedProjectKey !== null;
-  const targets = resolveMobileSettingsTargets(
-    selectedTargets,
-    projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
-  );
+  const projectMembers = projectSelected
+    ? (selectedProject?.members.map((member) => member.project) ?? [])
+    : null;
+  const targets = resolveMobileSettingsTargets(selectedTargets, projectMembers);
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -293,10 +297,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   };
   const disabled = !canWriteSettings || pendingWrites > 0 || !hasConnectedSelection;
   const managed = (...keys: string[]) => managedSettingReason(targets, keys, m);
-  // A locked row keeps its explanation and says who manages it.
-  const managedSubtitle = (key: string, subtitle: string) => {
+  // A locked row keeps its explanation and says who manages it; a mixed one says where it is on.
+  const switchSubtitle = (key: BooleanServerSettingKey, subtitle: string) => {
     const reason = managed(key);
-    return reason === undefined ? subtitle : gt`${{ subtitle }} ${{ reason }}`;
+    return withMixedSwitchNote(
+      reason === undefined ? subtitle : gt`${{ subtitle }} ${{ reason }}`,
+      displayTargets,
+      (settings) => settings[key],
+      projectMembers ?? [],
+      m,
+    );
   };
   const runtimeModeChoices = withManagedRuntimeModeLimits(
     RUNTIME_MODE_CHOICES,
@@ -419,7 +429,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsSwitchRow
                       icon="text.bubble"
                       label={gt`Suggest next prompt`}
-                      subtitle={managedSubtitle(
+                      subtitle={switchSubtitle(
                         "promptSuggestionsEnabled",
                         gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`,
                       )}
@@ -433,7 +443,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="globe"
                     label={gt`Agent browser access`}
-                    subtitle={managedSubtitle(
+                    subtitle={switchSubtitle(
                       "enableAgentBrowserAccess",
                       gt`Allow agents to use the in-app preview browser.`,
                     )}
@@ -551,7 +561,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon={PullRequestGlyph.merged}
                     label={gt`Remove agent credits when merging`}
-                    subtitle={managedSubtitle(
+                    subtitle={switchSubtitle(
                       "removeAgentCreditsOnMerge",
                       gt`Remove recognized agent credits from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.`,
                     )}
@@ -564,7 +574,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="arrow.down.circle"
                     label={gt`Automatically pull`}
-                    subtitle={managedSubtitle(
+                    subtitle={switchSubtitle(
                       "defaultAutoPull",
                       gt`Keep the default branch current when there are no local changes.`,
                     )}
@@ -577,7 +587,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="folder"
                     label={gt`Clone into host folders`}
-                    subtitle={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`}
+                    subtitle={switchSubtitle(
+                      "ghqCloneLayout",
+                      gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
+                    )}
                     value={uniform("ghqCloneLayout")}
                     disabled={disabledFor("ghqCloneLayout")}
                     onValueChange={(value) => write({ ghqCloneLayout: value })}
@@ -592,7 +605,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="arrow.triangle.branch"
                     label={gt`Start from remote`}
-                    subtitle={managedSubtitle(
+                    subtitle={switchSubtitle(
                       "newWorktreesStartFromOrigin",
                       gt`Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.`,
                     )}
@@ -677,7 +690,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="arrow.clockwise"
                     label={gt`Check provider updates`}
-                    subtitle={managedSubtitle(
+                    subtitle={switchSubtitle(
                       "enableProviderUpdateChecks",
                       projectSelected
                         ? gt`Environment-wide setting. Select All projects to change it.`
@@ -691,7 +704,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsSwitchRow
                       icon="arrow.uturn.forward"
                       label={gt`Continue after restart`}
-                      subtitle={managedSubtitle(
+                      subtitle={switchSubtitle(
                         "continueThreadsAfterServerUpdate",
                         gt`Resume interrupted threads after an update or restart.`,
                       )}
@@ -704,7 +717,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsSwitchRow
                       icon="bolt.circle"
                       label={gt`Keep awake while agents work`}
-                      subtitle={managedSubtitle(
+                      subtitle={switchSubtitle(
                         "keepAwakeWhileAgentsWork",
                         projectSelected
                           ? gt`Environment-wide setting. Select All projects to change it.`

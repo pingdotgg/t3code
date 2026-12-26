@@ -8872,6 +8872,7 @@
   "4412335bf4a482f1": ["Mieszane · wył. w ", ["environment"]],
   "eccdc8dd7a6b0ddd": ["Mieszane · wł. w ", ["environment"]],
   "2218eeffd86ecfd6": ["Mieszane · wł. w ", ["count"], " z ", ["total"]],
+  "3e392ff02f440b3a": ["Wł. w ", ["on"], " · Wył. w ", ["off"]],
   "e8ff40bafb2c5f3f": "Upłynął limit czasu T3 Connect. Spróbuj ponownie.",
   "a5caf3bdb8b7f889": "Nie udało się uzyskać połączenia z T3 Connect. Sprawdź sieć.",
   "f8dffda1d3226be0": "T3 Connect jest niedostępne. Spróbuj ponownie.",

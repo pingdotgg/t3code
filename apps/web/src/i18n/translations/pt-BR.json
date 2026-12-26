@@ -13063,6 +13063,7 @@
   "4412335bf4a482f1": ["Misto · desativado em ", ["environment"]],
   "eccdc8dd7a6b0ddd": ["Misto · ativado em ", ["environment"]],
   "2218eeffd86ecfd6": ["Misto · ativado em ", ["count"], " de ", ["total"]],
+  "3e392ff02f440b3a": ["Ativado em ", ["on"], " · Desativado em ", ["off"]],
   "71f3883411c73c52": "Ative o túnel uma vez naquele computador para que ele instale o que precisa.",
   "57134ca8449d29b3": "Sua conta do T3 Connect está sem túneis.",
   "a9441aac26d163eb": "Você não tem permissão",

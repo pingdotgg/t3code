@@ -60,6 +60,7 @@ import {
   resolveMobileSettingsTargets,
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
+  withMixedSwitchNote,
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
@@ -646,6 +647,11 @@ export function ServerSettingsScreen() {
     );
   };
 
+  const descriptionOf = (description: string | undefined) =>
+    description === undefined ? {} : { description };
+  const autoSettleNote = (on: (settings: ServerSettings) => boolean) =>
+    descriptionOf(withMixedSwitchNote(undefined, autoSettleTargets, on, projectMembers ?? [], m));
+
   const toggle = (key: BooleanSettingKey, title: string, description: string) => {
     const lockedReason = managed(key);
     const envOnlyNote =
@@ -656,7 +662,15 @@ export function ServerSettingsScreen() {
     return (
       <ToggleRow
         title={title}
-        description={lockedReason ?? envOnlyNote}
+        {...descriptionOf(
+          withMixedSwitchNote(
+            lockedReason ?? envOnlyNote,
+            displayTargets,
+            (settings) => settings[key],
+            projectMembers ?? [],
+            m,
+          ),
+        )}
         value={uniform(key)}
         disabled={disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
@@ -765,12 +779,14 @@ export function ServerSettingsScreen() {
               <GroupedSection title={m(msg("Auto-settle"))}>
                 <ToggleRow
                   title={m(msg("Auto-settle merged threads"))}
+                  {...autoSettleNote((settings) => settings.sidebarAutoSettleOnMerge)}
                   value={autoSettleRef.settings.sidebarAutoSettleOnMerge}
                   disabled={disabledFor("sidebarAutoSettleOnMerge")}
                   onChange={(value) => write({ sidebarAutoSettleOnMerge: value })}
                 />
                 <ToggleRow
                   title={m(msg("Auto-settle inactive threads"))}
+                  {...autoSettleNote((settings) => settings.sidebarAutoSettleAfterDays !== null)}
                   value={afterDays !== null}
                   disabled={disabledFor("sidebarAutoSettleAfterDays")}
                   onChange={(value) =>

@@ -4,7 +4,11 @@ import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  type ServerSettings,
+  type ServerSettingsPatch,
+  DEFAULT_SERVER_SETTINGS,
+} from "@t3tools/contracts/settings";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -29,6 +33,7 @@ import {
   managedSettingReason,
   resolveMobileSettingsTargets,
   uniformMobileSetting,
+  withMixedSwitchNote,
 } from "./settings-scoped-server";
 
 export function SettingsLabsRouteScreen() {
@@ -182,6 +187,10 @@ export function AutoSettleSettingsRows(props: {
   const disabledFor = (...keys: string[]) =>
     disabled || managedSettingReason(displayTargets, keys, m) !== undefined;
   const afterDays = referenceSettings.sidebarAutoSettleAfterDays;
+  const mixedNote = (subtitle: string | undefined, on: (settings: ServerSettings) => boolean) => {
+    const text = withMixedSwitchNote(subtitle, displayTargets, on, projectMembers ?? [], m);
+    return text === undefined ? {} : { subtitle: text };
+  };
 
   return (
     <View className="gap-6">
@@ -190,7 +199,10 @@ export function AutoSettleSettingsRows(props: {
           <SettingsSwitchRow
             icon="clock"
             label={gt`Resume after usage limits`}
-            subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
+            {...mixedNote(
+              gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`,
+              (settings) => settings.autoResumeLimitedThreads,
+            )}
             value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
             disabled={disabledFor("autoResumeLimitedThreads")}
             onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
@@ -198,7 +210,10 @@ export function AutoSettleSettingsRows(props: {
           <SettingsSwitchRow
             icon="clock"
             label={gt`Snooze until limits reset`}
-            subtitle={gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
+            {...mixedNote(
+              gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`,
+              (settings) => settings.snoozeLimitedThreads,
+            )}
             value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
@@ -209,6 +224,7 @@ export function AutoSettleSettingsRows(props: {
         <SettingsSwitchRow
           icon="arrow.triangle.branch"
           label={gt`Auto-settle merged threads`}
+          {...mixedNote(undefined, (settings) => settings.sidebarAutoSettleOnMerge)}
           value={referenceSettings.sidebarAutoSettleOnMerge}
           disabled={disabledFor("sidebarAutoSettleOnMerge")}
           onValueChange={(value) => writeToAll({ sidebarAutoSettleOnMerge: value })}
@@ -216,6 +232,7 @@ export function AutoSettleSettingsRows(props: {
         <SettingsSwitchRow
           icon="clock"
           label={gt`Auto-settle inactive threads`}
+          {...mixedNote(undefined, (settings) => settings.sidebarAutoSettleAfterDays !== null)}
           value={afterDays !== null}
           disabled={disabledFor("sidebarAutoSettleAfterDays")}
           onValueChange={(value) =>

@@ -13357,6 +13357,7 @@
   "4412335bf4a482f1": ["Gemischt · aus auf ", ["environment"]],
   "eccdc8dd7a6b0ddd": ["Gemischt · an auf ", ["environment"]],
   "2218eeffd86ecfd6": ["Gemischt · an auf ", ["count"], " von ", ["total"]],
+  "3e392ff02f440b3a": ["An auf ", ["on"], " · Aus auf ", ["off"]],
   "71f3883411c73c52": "Schalte den Tunnel einmal an diesem Computer ein, damit er das Nötige installieren kann.",
   "57134ca8449d29b3": "Dein T3-Connect-Konto hat keine Tunnel mehr.",
   "a9441aac26d163eb": "Keine Berechtigung",

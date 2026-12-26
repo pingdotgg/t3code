@@ -8207,6 +8207,7 @@
   "4412335bf4a482f1": ["Misto · desativado em ", ["environment"]],
   "eccdc8dd7a6b0ddd": ["Misto · ativado em ", ["environment"]],
   "2218eeffd86ecfd6": ["Misto · ativado em ", ["count"], " de ", ["total"]],
+  "3e392ff02f440b3a": ["Ativado em ", ["on"], " · Desativado em ", ["off"]],
   "e8ff40bafb2c5f3f": "O T3 Connect atingiu o tempo limite. Tente novamente.",
   "a5caf3bdb8b7f889": "Não foi possível acessar o T3 Connect. Verifique sua rede.",
   "f8dffda1d3226be0": "O T3 Connect não está disponível. Tente novamente.",

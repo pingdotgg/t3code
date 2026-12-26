@@ -13917,6 +13917,7 @@
   "4412335bf4a482f1": ["Mieszane · wył. w ", ["environment"]],
   "eccdc8dd7a6b0ddd": ["Mieszane · wł. w ", ["environment"]],
   "2218eeffd86ecfd6": ["Mieszane · wł. w ", ["count"], " z ", ["total"]],
+  "3e392ff02f440b3a": ["Wł. w ", ["on"], " · Wył. w ", ["off"]],
   "71f3883411c73c52": "Włącz tunel raz na tamtym komputerze, aby mógł zainstalować to, czego potrzebuje.",
   "57134ca8449d29b3": "Konto T3 Connect wykorzystało już wszystkie tunele.",
   "a9441aac26d163eb": "Brak uprawnień",

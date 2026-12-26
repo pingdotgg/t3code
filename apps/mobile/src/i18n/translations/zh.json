@@ -7302,6 +7302,7 @@
   "4412335bf4a482f1": ["混合 · ", ["environment"], " 已关闭"],
   "eccdc8dd7a6b0ddd": ["混合 · ", ["environment"], " 已开启"],
   "2218eeffd86ecfd6": ["混合 · ", ["total"], " 个中 ", ["count"], " 个已开启"],
+  "3e392ff02f440b3a": ["已开启：", ["on"], " · 已关闭：", ["off"]],
   "e8ff40bafb2c5f3f": "T3 Connect 超时，请重试。",
   "a5caf3bdb8b7f889": "无法连接 T3 Connect，请检查网络。",
   "f8dffda1d3226be0": "T3 Connect 暂时不可用，请重试。",

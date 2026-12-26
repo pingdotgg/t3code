@@ -8003,6 +8003,7 @@
   "4412335bf4a482f1": ["Blandat · av på ", ["environment"]],
   "eccdc8dd7a6b0ddd": ["Blandat · på för ", ["environment"]],
   "2218eeffd86ecfd6": ["Blandat · på för ", ["count"], " av ", ["total"]],
+  "3e392ff02f440b3a": ["På för ", ["on"], " · Av för ", ["off"]],
   "e8ff40bafb2c5f3f": "T3 Connect fick timeout. Försök igen.",
   "a5caf3bdb8b7f889": "Kunde inte nå T3 Connect. Kontrollera nätverket.",
   "f8dffda1d3226be0": "T3 Connect är inte tillgängligt. Försök igen.",

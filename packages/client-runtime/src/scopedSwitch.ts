@@ -1,3 +1,5 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { type M, msg, type Msg } from "gt-i18n";
 
 import type { MatrixEnvironment } from "./environmentMatrix.ts";
@@ -88,4 +90,51 @@ function mixedSwitchNote(
   if (off.length === 1) return resolve(msg`Mixed · off on ${{ environment: off[0]!.label }}`);
   if (on.length === 1) return resolve(msg`Mixed · on for ${{ environment: on[0]!.label }}`);
   return resolve(msg`Mixed · on for ${{ count: on.length }} of ${{ total: targets.length }}`);
+}
+
+const isolated = (name: string) => textDirectionIsolate(name) + name + POP_DIRECTIONAL_ISOLATE;
+
+/**
+ * Where a settings switch is on and where it is off, for a row whose targets differ. Null when
+ * they agree. An environment is named once while its checkouts agree; where they differ, each
+ * checkout is named by its folder.
+ */
+export function mixedSettingNote(
+  targets: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId | null;
+    readonly label: string;
+    readonly on: boolean;
+  }>,
+  checkouts: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly id: ProjectId;
+    readonly workspaceRoot: string;
+  }>,
+  resolve: M,
+): string | null {
+  if (targets.every(({ on }) => on === targets[0]!.on)) return null;
+  const split = new Set<EnvironmentId>();
+  const seen = new Map<EnvironmentId, boolean>();
+  for (const { environmentId, on } of targets) {
+    if (seen.has(environmentId) && seen.get(environmentId) !== on) split.add(environmentId);
+    seen.set(environmentId, on);
+  }
+  const names = (state: boolean) => {
+    const listed = new Set<string>();
+    for (const { environmentId, projectId, label, on } of targets) {
+      if (on !== state) continue;
+      const folder = split.has(environmentId)
+        ? checkouts
+            .find((entry) => entry.environmentId === environmentId && entry.id === projectId)
+            ?.workspaceRoot.split(/[\\/]/)
+            .filter(Boolean)
+            .slice(-2)
+            .join("/")
+        : undefined;
+      listed.add(folder ? `${isolated(label)} (${isolated(folder)})` : isolated(label));
+    }
+    return [...listed].join(", ");
+  };
+  return resolve(msg`On for ${{ on: names(true) }} · Off for ${{ off: names(false) }}`);
 }

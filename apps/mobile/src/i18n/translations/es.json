@@ -8243,6 +8243,7 @@
   "4412335bf4a482f1": ["Mixto · no en ", ["environment"]],
   "eccdc8dd7a6b0ddd": ["Mixto · sí en ", ["environment"]],
   "2218eeffd86ecfd6": ["Mixto · sí en ", ["count"], " de ", ["total"]],
+  "3e392ff02f440b3a": ["Sí en ", ["on"], " · No en ", ["off"]],
   "e8ff40bafb2c5f3f": "Se agotó el tiempo de espera de T3 Connect. Vuelve a intentarlo.",
   "a5caf3bdb8b7f889": "No se pudo acceder a T3 Connect. Comprueba tu red.",
   "f8dffda1d3226be0": "T3 Connect no está disponible. Vuelve a intentarlo.",

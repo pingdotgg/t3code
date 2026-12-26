@@ -12569,6 +12569,7 @@
   "4412335bf4a482f1": ["Mixed · off on ", ["environment"]],
   "eccdc8dd7a6b0ddd": ["Mixed · on for ", ["environment"]],
   "2218eeffd86ecfd6": ["Mixed · on for ", ["count"], " of ", ["total"]],
+  "3e392ff02f440b3a": ["On for ", ["on"], " · Off for ", ["off"]],
   "71f3883411c73c52": "Turn the tunnel on once on that computer, so it can install what it needs.",
   "57134ca8449d29b3": "Your T3 Connect account is out of tunnels.",
   "a9441aac26d163eb": "You don't have permission",
