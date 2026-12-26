@@ -1528,13 +1528,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "a restarted server applies the saved default thinking level the picker shows",
     () =>
       Effect.gen(function* () {
-        // The mock agent moves to medium when it switches to this model.
+        // The mock agent opens on this model at high.
         const h = yield* makeHarness({
           environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
           savedModels: [
             {
-              slug: "gemini-test-high",
-              name: "Gemini Test High",
+              slug: "gemini-test-low",
+              name: "Gemini Test Low",
               isCustom: false,
               capabilities: {
                 optionDescriptors: [
@@ -1557,7 +1557,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* h.instance.orchestrationAdapter.openSession({
           threadId: ThreadId.make("thread-antigravity-saved-level"),
           providerSessionId: ProviderSessionId.make("provider-session-antigravity-saved-level"),
-          modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-high" },
+          modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode: "approval-required",
             interactionMode: "default",
@@ -1569,7 +1569,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             .filter((request) => request.method === "session/set_config_option")
             .map((request) => [request.params?.configId, request.params?.value]),
         ).toEqual([
-          ["model", "gemini-test-high"],
+          ["model", "gemini-test-low"],
           ["thought_level", "low"],
         ]);
       }),

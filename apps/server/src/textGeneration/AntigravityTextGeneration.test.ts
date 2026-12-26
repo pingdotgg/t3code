@@ -253,6 +253,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     profileDirectory,
     makeRuntime,
     withProcess,
+    defaultThinkingLevel: () => Effect.succeed("low"),
   });
   const titleInput = { cwd: projectDirectory, message: "Repair Google login", modelSelection };
   const assertCleaned = Effect.gen(function* () {
@@ -406,7 +407,7 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
   );
 
   it.effect.each([
-    { name: "native default", selected: undefined, expected: "high", updates: [] },
+    { name: "the picker shows", selected: undefined, expected: "low", updates: ["low"] },
     {
       name: "after switching models",
       selected: "low",

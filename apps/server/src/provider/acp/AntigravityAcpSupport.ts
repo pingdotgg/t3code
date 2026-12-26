@@ -3,6 +3,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts/chatAttachment";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderSendTurnInput } from "@t3tools/contracts/provider";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
@@ -36,6 +37,7 @@ import {
   unknownRecord,
   type AcpRuntimePolicy,
 } from "@t3tools/provider-acp/server/clientPolicy";
+import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
@@ -60,6 +62,9 @@ export {
   OPEN_MODEL_ACCESS_RELEASE,
 };
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+
+/** The level the model list reports as a model's default, when one is known. */
+export type AntigravityDefaultThinkingLevel = (model: string) => Effect.Effect<string | undefined>;
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -355,6 +360,48 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
       })
       .pipe(Effect.mapError(input.mapError));
     return unlisted ? (legacyAntigravityFamily(listed, resolved) ?? resolved) : resolved;
+  },
+);
+
+/** Applies the picked thinking level, or without a pick the default the picker shows. */
+export const applyAntigravityThinkingLevel = Effect.fn("applyAntigravityThinkingLevel")(
+  function* (input: {
+    readonly runtime: Pick<
+      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      "getConfigOptions" | "setConfigOption"
+    >;
+    readonly modelSelection: ModelSelection;
+    /** The model `applyAntigravityAcpModelSelection` settled on. */
+    readonly model: string | undefined;
+    readonly defaultThinkingLevel: AntigravityDefaultThinkingLevel | undefined;
+  }) {
+    const { runtime, modelSelection, model } = input;
+    const thinking = antigravityThinkingConfig(yield* runtime.getConfigOptions);
+    if (!thinking) return;
+    const picked = modelSelection.options?.find(({ id }) => id === thinking.id);
+    // A legacy model ID already selects its level when agy resolves it to a family.
+    const usesDefault =
+      modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL || modelSelection.model === model;
+    const level = picked
+      ? picked.value
+      : model && usesDefault
+        ? yield* input.defaultThinkingLevel?.(model) ?? Effect.undefined
+        : undefined;
+    if (
+      typeof level !== "string" ||
+      level === thinking.currentValue ||
+      !collectSessionConfigOptionValues(thinking).includes(level)
+    ) {
+      return;
+    }
+    yield* runtime.setConfigOption(thinking.id, level).pipe(
+      Effect.catchTags({
+        AcpRequestError: (error) =>
+          error.code === -32602
+            ? Effect.logWarning("Antigravity rejected the thinking level", { model, level })
+            : Effect.fail(error),
+      }),
+    );
   },
 );
 

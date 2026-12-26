@@ -898,6 +898,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
       }),
     } satisfies ManagedServerProvider,
+    defaultThinkingLevel: (model: string) =>
+      Effect.sync(() => thinkingLevels.get(model)?.currentValue),
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,

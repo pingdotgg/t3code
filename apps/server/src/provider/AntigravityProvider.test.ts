@@ -154,7 +154,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
-    readonly rememberedMetadata?: ServerProvider;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -168,7 +167,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
-      ...(options.rememberedMetadata ? { rememberedMetadata: options.rememberedMetadata } : {}),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
@@ -616,35 +614,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           probed.models.find((model) => model.slug === "carbon")?.capabilities
             ?.optionDescriptors?.[0],
         ).toMatchObject({ id: "thought_level", currentValue: "medium" });
-
-        const restored = yield* makeHarness({ rememberedMetadata: probed });
-        yield* restored.initialize;
-        const startChat = (level: string, levels: ReadonlyArray<string>) =>
-          restored.provider.onSessionStarted(
-            {
-              ...started,
-              sessionSetupResult: {
-                sessionId: "session-restored",
-                configOptions: [catalogModels, thinking(level, levels)],
-              },
-            },
-            "/workspace",
-            { resumed: false },
-          );
-        const restoredLevel = restored.provider.snapshot.getSnapshot.pipe(
-          Effect.map(
-            (state) =>
-              state.models.find((model) => model.slug === "neon")?.capabilities
-                ?.optionDescriptors?.[0],
-          ),
-        );
-        yield* startChat("high", ["medium", "high"]);
-        expect(yield* restoredLevel).toMatchObject({ currentValue: "medium" });
-        yield* startChat("high", ["low", "high"]);
-        expect(yield* restoredLevel).toMatchObject({
-          currentValue: "high",
-          options: [{ id: "low" }, { id: "high" }],
-        });
 
         // After a restart, resuming a session on another model at xhigh leaves unobserved
         // models and default identity unset so the registry retains the cached defaults.

@@ -399,6 +399,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     selfInvocation,
     withProcess: (_stop, task) => task,
     defaultModel: Effect.undefined,
+    defaultThinkingLevel: () => Effect.succeed("medium"),
     models: Effect.succeed([
       {
         slug: "gemini-4-neon",
@@ -411,11 +412,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
               label: "Thinking",
               type: "select",
               role: "reasoning",
-              currentValue: "medium",
-              options: [
-                { id: "medium", label: "Medium" },
-                { id: "high", label: "High" },
-              ],
+              options: [{ id: "high", label: "High" }],
             },
           ],
         },

@@ -1241,6 +1241,7 @@ export const AntigravityDriver: ProviderDriver<
           withProcess: authFlow.withProcess,
           defaultModel,
           models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
+          defaultThinkingLevel: provider.defaultThinkingLevel,
           supportsNativeGoals,
           profileDirectory,
           onSessionStarted: (started, cwd, session) =>
@@ -1272,6 +1273,7 @@ export const AntigravityDriver: ProviderDriver<
           makeAntigravityTextGeneration({
             profileDirectory,
             defaultModel,
+            defaultThinkingLevel: provider.defaultThinkingLevel,
             withProcess: authFlow.withProcess,
             makeRuntime: (cwd) =>
               makeRuntime({
