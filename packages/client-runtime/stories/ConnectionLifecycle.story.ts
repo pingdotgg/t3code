@@ -198,6 +198,33 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("backs off repeated probe losses until a session stays up", () => {
+    const box = Story.Host.define("env-repeated-probe-loss", {
+      label: "Workstation",
+      httpBaseUrl: "http://192.168.1.48:3773",
+    });
+    return Story.make({ name: "repeated-probe-loss", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box),
+      Story.Host.setProbeBehavior(box, { mode: "fail", message: "probe failed" }),
+      Story.Network.wakeup("application-active"),
+      Story.settle(),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Story.Network.wakeup("application-active"),
+      Story.settle(),
+      Story.advance("1 second"),
+      Connection.expectState(box, { phase: "backoff", generation: 2, minAttempt: 2 }),
+      Story.advance("4 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 3 }),
+      Story.advance("30 seconds"),
+      Story.Network.wakeup("application-active"),
+      Story.settle(),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(box, { minGeneration: 4 }),
+    );
+  });
+
   it.effect(
     "switches from silent LAN HTTP origin to answering tailnet route on checkHttpOrigin",
     () => {

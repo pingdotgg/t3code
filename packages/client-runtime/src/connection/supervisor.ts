@@ -402,7 +402,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
   const resetRetryState = yield* Ref.make(false);
-  const probeUnanswered = yield* Ref.make(false);
+  const unansweredProbe = yield* Ref.make<
+    | {
+        readonly startedAt: number;
+        readonly replaceOffline: boolean;
+      }
+    | undefined
+  >(undefined);
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
     !initialIntent.desired
       ? availableState(initialIntent, 0)
@@ -1368,7 +1374,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (probeTimeout === undefined) {
         continue;
       }
-      yield* Ref.set(probeUnanswered, true);
+      const startedAt = yield* Clock.currentTimeMillis;
+      yield* Ref.set(unansweredProbe, { startedAt, replaceOffline: false });
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
       let probe = yield* Effect.forkScoped(lease.session.probe);
@@ -1467,14 +1474,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (recheck) yield* startSilentSocketCheck;
           continue;
         }
-        if (probeEvent._tag === "SocketSilent") {
-          // The host is reachable, so replace the socket at once, even while
-          // the network reports offline.
-          yield* stopSilentSocketCheck;
-          return true;
-        }
-        if (probeEvent._tag === "TimedOut") {
-          if (toleratesMiss) {
+        if (probeEvent._tag === "SocketSilent" || probeEvent._tag === "TimedOut") {
+          if (probeEvent._tag === "TimedOut" && toleratesMiss) {
             toleratesMiss = false;
             yield* Fiber.interrupt(probe);
             probe = yield* Effect.forkScoped(lease.session.probe);
@@ -1482,9 +1483,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             continue;
           }
           yield* stopSilentSocketCheck;
-          // A long suspension leaves the socket suspect even when the network
-          // reports offline, so it is replaced like a silent one.
-          if (longResume) return true;
+          // A reachable host or a long suspension warrants replacing the socket
+          // even if the network reports offline. Repeated losses still back off.
+          if (probeEvent._tag === "SocketSilent" || longResume) {
+            yield* Ref.set(unansweredProbe, { startedAt, replaceOffline: true });
+          }
           return yield* new ConnectionTransientError({
             reason: "timeout",
             ...translatableDetail(
@@ -1495,7 +1498,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent._tag === "ProbeCompleted") {
           if (silentSocket) yield* Fiber.interrupt(silentSocket);
           if (Exit.isSuccess(probeEvent.exit)) {
-            yield* Ref.set(probeUnanswered, false);
+            yield* Ref.set(unansweredProbe, undefined);
             yield* cancelLosingReplacement;
             if (resuming) yield* confirmResume;
           }
@@ -1729,8 +1732,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         })),
       ),
     ).pipe(Effect.exit);
-    const connectedForMs = (yield* Clock.currentTimeMillis) - connectedAt;
-    const stable = connectedForMs >= BACKOFF_RESET_AFTER_MS;
+    const endedAt = yield* Clock.currentTimeMillis;
+    const connectedForMs = endedAt - connectedAt;
+    // Two unanswered 15s probes alone must not count as a stable 30s session.
+    const responsiveUntil = (yield* Ref.get(unansweredProbe))?.startedAt ?? endedAt;
+    const stable = responsiveUntil - connectedAt >= BACKOFF_RESET_AFTER_MS;
     if (Exit.isSuccess(connectedExit)) {
       return {
         _tag: "Interrupted",
@@ -1865,7 +1871,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         },
       );
       replacing = false;
-      const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
+      const failedProbe = yield* Ref.getAndSet(unansweredProbe, undefined);
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
         // Losing a live session is not a failed connection either, for example
@@ -1909,12 +1915,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
 
-      if (failedProbe) {
-        resetRetryLadder();
-        yield* setState(connectingState(yield* Ref.get(intent), generation, 1, latestFailure));
-        continue;
-      }
-
       // The first loss of a live session retries almost at once; the ladder
       // still counts it, so a host that keeps dropping sessions backs off.
       const firstLoss = outcome.established && failureCount === 0;
@@ -1923,6 +1923,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
       if (!awaitingApproval) backoffFailures += 1;
+      if (failedProbe !== undefined) {
+        replacing = failedProbe.replaceOffline;
+        if (firstLoss) {
+          pendingRetry = Option.none();
+          yield* setState(
+            connectingState(yield* Ref.get(intent), generation, failureCount + 1, latestFailure),
+          );
+          continue;
+        }
+      }
       // Use the first jittered delay once without resetting the ladder. Even a wake during
       // every failed attempt must leave a full backoff between accelerated retries.
       retryAfterWake =
