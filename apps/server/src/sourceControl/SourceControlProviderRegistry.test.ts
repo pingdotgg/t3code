@@ -471,3 +471,29 @@ it.effect("answers discovery without waiting on a hosting API that stalls", () =
     assert.strictEqual(items.find((item) => item.kind === "gitlab")?.status, "available");
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
+
+it.effect("places an unknown remote without waiting on a hosting API that stalls", () =>
+  Effect.gen(function* () {
+    const asked = yield* Deferred.make<void>();
+    const registry = yield* makeRegistry({
+      remotes: [{ name: "origin", url: "git@git.example.internal:team/app.git" }],
+      discovery: [
+        {
+          type: "api",
+          kind: kind("bitbucket"),
+          label: "Bitbucket",
+          installHint: "unused",
+          probeAuth: Effect.never,
+          refineUnknownRemote: () =>
+            Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never)),
+        },
+      ],
+    });
+    const resolving = yield* registry.resolveHandle({ cwd: "/repo" }).pipe(Effect.forkChild);
+    yield* Deferred.await(asked);
+    yield* TestClock.adjust("5 seconds");
+    assert.isDefined(resolving.pollUnsafe(), "the lookup is still waiting after 5 seconds");
+    const handle = yield* Fiber.join(resolving);
+    assert.strictEqual(handle.context?.provider.kind, "unknown");
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
