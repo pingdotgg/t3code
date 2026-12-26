@@ -37,6 +37,9 @@ import {
   enrichedLinkVariantPattern,
 } from "../lib/enrichedLinkPresentation";
 
+// New text shows at once, as it does in a finished reply.
+const STREAMING_CONFIG = { animation: "none" } as const;
+
 function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
   dark: boolean,
@@ -440,6 +443,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       >
         <EnrichedMarkdownText
           markdown={markdown}
+          // Lets the native view reuse its laid-out size instead of measuring the whole reply again.
+          streaming={props.streaming ?? false}
+          streamingConfig={STREAMING_CONFIG}
           markdownStyle={markdownStyle}
           writingDirection={props.writingDirection}
           onLinksChange={onLinksChange}

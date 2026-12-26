@@ -405,6 +405,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { liveTextAtom } from "../../state/live-text";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -1505,6 +1506,7 @@ function useFileLinkCheckpoints(
 
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
+  readonly streaming?: boolean | undefined;
   readonly environmentId: EnvironmentId;
   readonly citationSource?: Pick<AssistantCitation, "threadId" | "messageId">;
   readonly onCopyThought?: () => void;
@@ -1567,6 +1569,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        streaming={props.streaming}
         onCopyThought={props.onCopyThought}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
@@ -1636,6 +1639,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
+  readonly streaming?: boolean | undefined;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
   readonly onCopyThought?: () => void;
@@ -1677,6 +1681,7 @@ function AssistantMarkdownBlocks(props: {
           <AssistantMarkdownBlocks
             {...props}
             markdown={block.body}
+            streaming={props.streaming === true && blockIndex === blocks.length - 1}
             definitions={definitions}
             citationPath={`${props.citationPath ?? ""}${blockIndex}/`}
           />
@@ -1699,6 +1704,10 @@ function AssistantMarkdownBlocks(props: {
         markdown: renderCodexInlineDirectivesAsMarkdown(
           withReferenceDefinitions(segment.markdown, definitions),
         ),
+        streaming:
+          props.streaming === true &&
+          blockIndex === blocks.length - 1 &&
+          segmentIndex === block.segments.length - 1,
         skills: props.skills,
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
@@ -2242,7 +2251,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && detailRef !== null && itemId !== undefined
-      ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
+      ? liveTextAtom(environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId))
       : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
   );
   const renderedText = liveText ?? message.text;
@@ -2268,6 +2277,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={shownMarkdown}
+            streaming={message.streaming}
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: message.id }}
             onCiteAssistantText={props.onCiteAssistantText}
@@ -4554,6 +4564,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const renderReasoning: RenderReasoning = (text, options) => (
     <AssistantMarkdownContent
       markdown={text}
+      streaming={options?.streaming}
       environmentId={props.environmentId}
       onCopyThought={options?.copyThought ? () => void copyThought(text) : undefined}
       {...(options?.sourceId

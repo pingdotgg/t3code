@@ -196,7 +196,7 @@ private constructor(
     val metrics = AndroidHost.context.resources.displayMetrics
     val density = metrics.density
     val widthPx = if (width > 0 && width.isFinite()) ceil(width.toFloat() * density).toInt().coerceAtLeast(1) else 0
-    val key = cacheKey(styleJson, linksJson, density, false, mathJson, markdown)
+    val key = cacheKey(styleJson, linksJson, density, false, false, mathJson, markdown)
     val cached = renderedCache.get(key)
     if (
       cached != null &&
@@ -209,7 +209,7 @@ private constructor(
       try {
         val style = parseStyle(styleJson)
         val links = parseLinkVariants(linksJson)
-        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, mathJson, emptyMap(), null)
+        val document = renderCached(markdown, styleJson, linksJson, style, links, density, false, false, mathJson, emptyMap(), null)
         val textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, style.bodyFontSize, metrics)
         val quoteIndent = (QUOTE_INDENT_DP * density).roundToInt()
         for (segment in document.segments) {
@@ -295,8 +295,9 @@ private constructor(
     val styleKey = styleJson
     val linksKey = linksJson
     val softBreaks = preserveSoftBreaks
+    val splitsBlocks = streaming
     val onImageLoaded = this.onImageLoaded
-    val rendered = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, shownImages, onImageLoaded)
+    val rendered = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, splitsBlocks, formulas, shownImages, onImageLoaded)
     val built = if (timed) System.nanoTime() else 0L
     pendingMath = rendered.takeIf { it.needsMath }
     bindDocument(rendered, style, keepUnchanged)
@@ -304,7 +305,7 @@ private constructor(
       // A streaming update or recycled row can supersede this render at either queue boundary.
       prewarmExecutor.execute {
         if (selfRef.get()?.pendingMath !== rendered) return@execute
-        val ready = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, formulas, rendered.images, onImageLoaded)
+        val ready = renderCached(source, styleKey, linksKey, style, links, density, softBreaks, splitsBlocks, formulas, rendered.images, onImageLoaded)
         mainHandler.post {
           val host = selfRef.get() ?: return@post
           if (host.pendingMath !== rendered) return@post
@@ -403,10 +404,11 @@ private constructor(
       linksJson: String,
       density: Float,
       softBreaks: Boolean,
+      splitsBlocks: Boolean,
       mathJson: String,
       markdown: String,
     ): String =
-      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}:${mathJson.hashCode()}:$markdown"
+      "${styleJson.hashCode()}:${linksJson.hashCode()}:${density.toRawBits()}:${if (softBreaks) 1 else 0}${if (splitsBlocks) 1 else 0}:${mathJson.hashCode()}:$markdown"
 
     private val linkMenuCache = LruCache<String, Map<String, List<LinkMenuItem>>>(16)
 
@@ -626,16 +628,17 @@ private constructor(
       links: DocumentLinks,
       density: Float,
       softBreaks: Boolean,
+      splitsBlocks: Boolean,
       mathJson: String,
       shownImages: Map<String, Bitmap>,
       onImageLoaded: (() -> Unit)?,
     ): RenderedDocument {
       if (markdown.isEmpty()) return EMPTY_DOCUMENT
-      val key = cacheKey(styleJson, linksJson, density, softBreaks, mathJson, markdown)
+      val key = cacheKey(styleJson, linksJson, density, softBreaks, splitsBlocks, mathJson, markdown)
       // A render with placeholders is not reused by a view that can wait for the images: it renders
       // again, which asks for them (another view of the same text may be the one waiting so far).
       renderedCache.get(key)?.let { if (!it.missingImages || onImageLoaded == null) return it }
-      val built = renderMarkdown(markdown, style, links, density, softBreaks, mathJson, shownImages, onImageLoaded)
+      val built = renderMarkdown(markdown, style, links, density, softBreaks, splitsBlocks, mathJson, shownImages, onImageLoaded)
       // The cache keeps documents after their views are gone, so it takes none that outweighs imageBitmapCache.
       if (!built.needsMath && built.images.values.sumOf { it.byteCount } <= imageBitmapCache.maxSize()) {
         renderedCache.put(key, built)
@@ -813,6 +816,8 @@ private constructor(
       val density: Float,
       /** `preserveSoftBreaks`: a paragraph's line breaks are drawn as typed. */
       val softBreaks: Boolean,
+      /** While a reply streams, each block of text is a segment, so a finished one keeps its layout. */
+      val splitsBlocks: Boolean,
       val math: MarkdownMath?,
       val shownImages: Map<String, Bitmap>,
       val onImageLoaded: (() -> Unit)?,
@@ -968,7 +973,7 @@ private constructor(
             }
           }
           val hasMath = context.math?.expand(sb) == true
-          emit(TextSegment(SpannedString(sb), blockImages, hasMath))
+          emit(TextSegment(SpannedString(sb), blockImages, hasMath, context.splitsBlocks))
         }
         pendingTop = carriedTop
         pendingBars = carriedBars
@@ -986,6 +991,7 @@ private constructor(
       links: DocumentLinks,
       density: Float,
       softBreaks: Boolean,
+      splitsBlocks: Boolean,
       mathJson: String,
       shownImages: Map<String, Bitmap>,
       onImageLoaded: (() -> Unit)?,
@@ -993,7 +999,7 @@ private constructor(
       val math = if (mathJson.isEmpty()) null else MarkdownMath(raw, mathJson, style)
       val lines = (math?.markdown ?: raw).replace("\r\n", "\n").split("\n")
       val references = if (raw.contains("]:")) collectReferences(lines) else emptyMap()
-      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, math, shownImages, onImageLoaded, references))
+      val out = DocumentBuilder(RenderContext(style, links, density, softBreaks, splitsBlocks, math, shownImages, onImageLoaded, references))
       renderBlocks(out, lines, 0)
       out.flushText()
       return RenderedDocument(out.segments, out.context.missingImages, out.context.images, math?.needsLayout == true)
@@ -1111,6 +1117,7 @@ private constructor(
       fun beginText(marginTop: Float = 0f, marginAfter: Float = BLOCK_MARGIN_DP) {
         val gap = nextGap(marginTop, marginAfter)
         if (gap < 0) return
+        if (context.splitsBlocks && quoteDepth == 0) out.flushText()
         if (sb.isEmpty()) {
           out.pendingTop = gap
           out.pendingBars = quoteDepth

@@ -17,6 +17,7 @@
 #import "ENRMStreamingEffects.h"
 #import "ENRMStreamingPacer.h"
 #import "ENRMTextInteractionUtils.h"
+#import "ENRMTextRenderCache.h"
 #import "ENRMTextRenderer.h"
 #import "ENRMVisibleArea.h"
 #import "EditMenuUtils.h"
@@ -515,6 +516,10 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   ENRMSegmentViewRegistry *_registry;
   NSMutableArray<UIView *> *_segmentViews;
   NSMutableArray<NSNumber *> *_segmentSignatures;
+  // While streaming, unchanged text keeps its layout and the growing text is patched from its first
+  // changed block. A new epoch drops what it holds.
+  ENRMTextRenderCache *_textRenderCache;
+  NSUInteger _textRenderCacheEpoch;
   ENRMCodeBlockSegment *_pendingCodeBlockSegment;
   ENRMStreamingPacer *_pacer;
   NSString *_pacedMarkdown;
@@ -688,6 +693,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     _visibleArea = [[ENRMVisibleArea alloc] initWithView:self onChange:^{ [weakSelf updateDrawnSegmentsFromScroll]; }];
     _segmentViews = [NSMutableArray array];
     _segmentSignatures = [NSMutableArray array];
+    _textRenderCache = [[ENRMTextRenderCache alloc] init];
     _layoutDirection = UIApplication.sharedApplication.userInterfaceLayoutDirection ==
                                UIUserInterfaceLayoutDirectionRightToLeft
                            ? NSWritingDirectionRightToLeft
@@ -1170,14 +1176,20 @@ static void T3VisitQuoteText(NSArray<UIView *> *views, id<UITextViewDelegate> de
 
 - (void)configureTextView:(EnrichedMarkdownInternalText *)view withResult:(ENRMRenderResult *)result
 {
-  if (result.attributedText == nil) {
+  const BOOL patches = [result patchFitsRevision:view.renderedRevision length:view.textView.textStorage.length];
+  if (!patches && result.attributedText == nil) {
+    // A patch to text this view doesn't show: `render` renders in full after it.
     return;
   }
   view.allowTrailingMargin = NO;
   view.lastElementMarginBottom = result.lastElementMarginBottom;
   view.accessibilityInfo = result.accessibilityInfo;
   view.textView.selectable = YES;
-  [view applyAttributedText:result.attributedText context:result.context];
+  if (patches) {
+    [view applyAttributedTextPatch:result.patchTail from:result.patchStart];
+  } else {
+    [view applyAttributedText:result.attributedText context:result.context];
+  }
   view.renderedRevision = result.revision;
 }
 
@@ -1660,6 +1672,7 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
     return;
   }
   _config = config;
+  _textRenderCacheEpoch++;
   [self setNeedsRender];
 }
 
@@ -1771,13 +1784,29 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       os_signpost_interval_end(log, signpost, "Markdown parse");
       if (ast != nil) {
         os_signpost_interval_begin(log, signpost, "Markdown render segments");
-        segments = ENRMRenderSegmentsFromAST(ast, _config, /*allowTrailingMargin*/ NO, /*allowFontScaling*/ YES,
-                                             /*maxFontSizeMultiplier*/ 0, NSLineBreakStrategyNone,
-                                             /*blockquoteContent*/ NO, /*startingTaskIndex*/ 0);
-        for (ENRMRenderedSegment *segment in segments) {
-          if (segment.kind == ENRMSegmentKindText && segment.textResult) {
-            ENRMApplyWritingDirectionMode(segment.textResult.attributedText, ENRMWritingDirectionModeFirstStrong,
-                                          _layoutDirection);
+        if (docKey == nil) {
+          if (_recreateSegments) {
+            _textRenderCacheEpoch++;
+          }
+          [_textRenderCache
+              beginRenderWithKey:ENRMTextRenderKey(_config, /*styleFingerprint*/ 0, /*allowFontScaling*/ YES,
+                                                   /*maxFontSizeMultiplier*/ 0, NSLineBreakStrategyNone,
+                                                   ENRMWritingDirectionModeFirstStrong, _layoutDirection,
+                                                   _textRenderCacheEpoch)];
+          segments = ENRMRenderSegmentsFromASTCached(ast, _config, /*allowTrailingMargin*/ NO, /*allowFontScaling*/ YES,
+                                                     /*maxFontSizeMultiplier*/ 0, NSLineBreakStrategyNone,
+                                                     ENRMWritingDirectionModeFirstStrong, _layoutDirection,
+                                                     _textRenderCache);
+          [_textRenderCache endRender];
+        } else {
+          segments = ENRMRenderSegmentsFromAST(ast, _config, /*allowTrailingMargin*/ NO, /*allowFontScaling*/ YES,
+                                               /*maxFontSizeMultiplier*/ 0, NSLineBreakStrategyNone,
+                                               /*blockquoteContent*/ NO, /*startingTaskIndex*/ 0);
+          for (ENRMRenderedSegment *segment in segments) {
+            if (segment.kind == ENRMSegmentKindText && segment.textResult) {
+              ENRMApplyWritingDirectionMode(segment.textResult.attributedText, ENRMWritingDirectionModeFirstStrong,
+                                            _layoutDirection);
+            }
           }
         }
         os_signpost_interval_end(log, signpost, "Markdown render segments");
@@ -1828,6 +1857,16 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
   _segmentSignatures = result.signatures;
   _renderedDocKey = docKey;
   _renderedWasStreaming = _streaming || _pacedMarkdown != nil;
+  NSIndexSet *missedPatches = ENRMSyncTextRevisions(segments, _segmentViews);
+  if (missedPatches.count > 0) {
+    // Forgetting its signature makes the reconciler update such a view from the full render.
+    [missedPatches enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+      self->_segmentSignatures[index] = @(UINT64_MAX);
+    }];
+    _textRenderCacheEpoch++;
+    [self render];
+    return;
+  }
   _streamEnding = NO;
 
   if (_blockSlotHeights.count > 0) {
