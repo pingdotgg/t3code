@@ -64,8 +64,8 @@ export const processBatch = Effect.fn("relay.managed_endpoint_reaper.release_bat
       const { userId, environmentId, tunnelId, status, inactiveBefore, legacy } = job.value;
       // Turning cleanup off must also stop deletions already queued; the next sweep requeues them.
       const mode = legacy
-        ? config.legacyManagedEndpointCleanupMode
-        : config.managedEndpointCleanupMode;
+        ? (config.legacyManagedEndpointCleanupMode ?? "off")
+        : (config.managedEndpointCleanupMode ?? "enabled");
       if (mode !== "enabled") {
         message.ack();
         disabled += 1;
