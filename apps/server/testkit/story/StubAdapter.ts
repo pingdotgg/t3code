@@ -47,6 +47,9 @@ export interface StoryProviderConfig {
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
   /** Sessions offer background compaction; the stub never expects it to be called. */
   readonly prepareCompaction?: true;
+  /** Read on every lookup, so a story can edit the provider's settings between two steps. */
+  readonly sharedSessionGeneration?: () => number | undefined;
+  readonly superseded?: Effect.Effect<"catalog" | "settings">;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -98,6 +101,10 @@ export const make = (input: {
   return {
     instanceId,
     driver,
+    ...(input.config.superseded === undefined ? {} : { superseded: input.config.superseded }),
+    get sharedSessionGeneration() {
+      return input.config.sharedSessionGeneration?.();
+    },
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition:
       input.config.planSelectionTransition ??

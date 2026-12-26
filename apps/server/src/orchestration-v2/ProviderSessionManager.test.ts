@@ -738,7 +738,7 @@ function layerTest(input: {
   readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
   readonly runtime?: Partial<ProviderAdapter.ProviderAdapterSessionRuntime>;
   readonly retired?: Deferred.Deferred<void>;
-  readonly superseded?: Deferred.Deferred<void>;
+  readonly superseded?: Deferred.Deferred<"catalog" | "settings">;
   readonly releaseRecorded?: Deferred.Deferred<void>;
   readonly pauseReleaseStatusWrite?: {
     readonly paused: Deferred.Deferred<void>;
@@ -1436,12 +1436,16 @@ it.effect("ProviderSessionManagerV2 releases sessions when their provider instan
   }),
 );
 
-it.effect.each([false, true])(
-  "a superseded adapter's session finishes its turn, then the next turn reopens (dev server listening: %s)",
-  (listening) =>
+it.effect.each([
+  { edit: "catalog", listening: false },
+  { edit: "catalog", listening: true },
+  { edit: "settings", listening: true },
+] as const)(
+  "after a $edit edit a session finishes its turn, then the next turn reopens (dev server listening: $listening)",
+  ({ edit, listening }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
-      const superseded = yield* Deferred.make<void>();
+      const superseded = yield* Deferred.make<"catalog" | "settings">();
       const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
@@ -1467,15 +1471,15 @@ it.effect.each([false, true])(
         yield* manager.holdForTurnStart(
           { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
           Effect.gen(function* () {
-            yield* Deferred.succeed(superseded, undefined);
+            yield* Deferred.succeed(superseded, edit);
             assert.isTrue(yield* manager.isLive(providerSessionId));
           }),
         );
-        if (!listening) {
+        if (!listening || edit === "settings") {
           assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
           assert.isFalse(yield* manager.isLive(providerSessionId));
         }
-        // A listening dev server pins the session, but the next turn still opens on the new catalog.
+        // After a catalog edit a listening dev server pins the session, but the next turn still opens on the new catalog.
         assert.notStrictEqual(yield* manager.open(input), runtime);
       }).pipe(
         Effect.provide(

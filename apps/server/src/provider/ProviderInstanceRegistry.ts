@@ -9,7 +9,11 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { providerInstanceConfigEnabledFlag } from "@t3tools/contracts/settings";
+import {
+  providerInstanceConfigEnabledFlag,
+  resolveProviderInstanceEnabled,
+  secretSettingsFields,
+} from "@t3tools/contracts/settings";
 import {
   secretReferencesInSettings,
   withSettingsSecrets,
@@ -55,12 +59,14 @@ interface InstanceSecrets {
   readonly config: ReadonlyArray<SettingsSecretSlot & { readonly value: string }>;
 }
 
+type DrainableEdit = "catalog" | "settings";
+
 interface LiveEntry {
   readonly instance: ProviderInstance;
   readonly scope: Scope.Closeable;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
-  readonly drain: (onClosed: () => void) => Effect.Effect<boolean>;
+  readonly drain: (edit: DrainableEdit, onClosed: () => void) => Effect.Effect<boolean>;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
 }
 
@@ -87,9 +93,39 @@ const withoutPresentation = ({
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
 
-// Only a catalog edit can leave an old provider alive. Never delay a credential,
-// permission, executable, environment, disable or removal change.
-function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean {
+const secretConfigFields = <R>(driver: AnyProviderDriver<R> | undefined) => {
+  const schema:
+    | (Schema.Top & { readonly fields?: Readonly<Record<string, Schema.Top>> })
+    | undefined = driver?.configSchema;
+  return schema?.fields ? secretSettingsFields({ fields: schema.fields }) : [];
+};
+
+const sameCredentials = <R>(
+  driver: AnyProviderDriver<R> | undefined,
+  a: ProviderInstanceConfig,
+  b: ProviderInstanceConfig,
+): boolean => {
+  // Windows reads names without regard to case, so another spelling can replace a credential.
+  const nameOf = (variable: ProviderInstanceEnvironment[number]) => variable.name.toUpperCase();
+  const sensitiveNames = new Set(
+    [...(a.environment ?? []), ...(b.environment ?? [])]
+      .filter((variable) => variable.sensitive || typeof variable.value !== "string")
+      .map(nameOf),
+  );
+  const fields = secretConfigFields(driver);
+  const credentialsOf = ({ environment, config }: ProviderInstanceConfig) => ({
+    environment: (environment ?? []).filter((variable) => sensitiveNames.has(nameOf(variable))),
+    config: fields.map((field) => (config as Record<string, unknown> | null)?.[field] ?? ""),
+  });
+  return Equal.equals(credentialsOf(a), credentialsOf(b));
+};
+
+const sensitiveSecrets = ({ environment, config }: InstanceSecrets) => ({
+  environment: environment.filter((variable) => variable.sensitive),
+  config,
+});
+
+const catalogOnly = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean => {
   const omitModels = (config: unknown) => {
     // The first custom model turns an implicit default instance into an explicit config.
     if (config == null) return {};
@@ -97,11 +133,29 @@ function catalogOnly(a: ProviderInstanceConfig, b: ProviderInstanceConfig): bool
     const { customModels: _models, ...rest } = config as Record<string, unknown>;
     return rest;
   };
-  return (
-    a.usageAccess === b.usageAccess &&
-    runtimeEqual({ ...a, config: omitModels(a.config) }, { ...b, config: omitModels(b.config) })
+  return runtimeEqual(
+    { ...a, config: omitModels(a.config) },
+    { ...b, config: omitModels(b.config) },
   );
-}
+};
+
+// Undefined closes at once: never delay a disable, a driver switch, or a usage access or credential
+// change.
+const drainableEdit = <R>(
+  driver: AnyProviderDriver<R> | undefined,
+  a: ProviderInstanceConfig,
+  b: ProviderInstanceConfig,
+): DrainableEdit | undefined => {
+  if (
+    a.driver !== b.driver ||
+    !resolveProviderInstanceEnabled(b) ||
+    a.usageAccess !== b.usageAccess ||
+    !sameCredentials(driver, a, b)
+  ) {
+    return undefined;
+  }
+  return catalogOnly(a, b) ? "catalog" : "settings";
+};
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
@@ -291,6 +345,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   readonly entry: ProviderInstanceConfig;
   readonly deferSecrets: boolean;
   readonly carriedSecrets?: InstanceSecrets | undefined;
+  readonly sharedSessionGeneration: number | undefined;
 }): Effect.fn.Return<
   | { readonly kind: "live"; readonly live: LiveEntry }
   | {
@@ -443,7 +498,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const retired = yield* Deferred.make<void>();
   yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
   const created = createResult.success;
-  const superseded = yield* Deferred.make<void>();
+  const superseded = yield* Deferred.make<DrainableEdit>();
   let sessions = 0;
   let onDrained: (() => void) | undefined;
   const lease = Effect.acquireRelease(
@@ -468,6 +523,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         ...created.orchestrationAdapter,
         retired: Deferred.await(retired),
         superseded: Deferred.await(superseded),
+        sharedSessionGeneration: input.sharedSessionGeneration,
         openSession: Effect.fn("ProviderInstanceRegistry.openSession")(function* (
           input: Parameters<typeof created.orchestrationAdapter.openSession>[0],
         ) {
@@ -497,10 +553,10 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       entry,
       secrets,
       setPresentation: setLiveEntry,
-      drain: (onClosed) =>
+      drain: (edit, onClosed) =>
         Effect.suspend(() => {
           onDrained = onClosed;
-          return Deferred.succeed(superseded, undefined).pipe(Effect.as(sessions !== 0));
+          return Deferred.succeed(superseded, edit).pipe(Effect.as(sessions !== 0));
         }),
     },
   };
@@ -519,6 +575,7 @@ const makeReconcile = <R>(input: {
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
   const { state, driversById, blockedReason, parentScope } = input;
   const draining = new Set<LiveEntry>();
+  const sessionGenerations = new Map<ProviderInstanceId, number>();
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
@@ -533,15 +590,21 @@ const makeReconcile = <R>(input: {
       for (const live of draining) {
         const id = live.instance.instanceId;
         const next = configMap[id];
-        if (next && !rebuild.has(id) && catalogOnly(live.entry, next)) continue;
+        if (
+          next &&
+          !rebuild.has(id) &&
+          drainableEdit(driversById.get(live.entry.driver), live.entry, next) !== undefined
+        ) {
+          continue;
+        }
         draining.delete(live);
         yield* Scope.close(live.scope, Exit.void);
       }
 
-      // New sessions see the replacement while open sessions finish on the old catalog.
+      // New sessions see the replacement while open sessions finish on the old settings.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
-      const catalogChanges = new Map<ProviderInstanceId, LiveEntry>();
+      const drained = new Map<ProviderInstanceId, readonly [LiveEntry, DrainableEdit]>();
       for (const [instanceId, live] of previousEntries) {
         if (!nextKeys.has(instanceId)) {
           removedIds.push(instanceId);
@@ -553,13 +616,17 @@ const makeReconcile = <R>(input: {
           (nextEntry !== undefined && !runtimeEqual(live.entry, nextEntry))
         ) {
           replacedIds.add(instanceId);
-          if (nextEntry && !rebuild.has(instanceId) && catalogOnly(live.entry, nextEntry)) {
-            catalogChanges.set(instanceId, live);
+          if (nextEntry && !rebuild.has(instanceId)) {
+            const edit = drainableEdit(driversById.get(live.entry.driver), live.entry, nextEntry);
+            if (edit) drained.set(instanceId, [live, edit]);
+            if (edit === "settings") {
+              sessionGenerations.set(instanceId, (sessionGenerations.get(instanceId) ?? 0) + 1);
+            }
           }
         }
       }
-      // Keep the published catalog available until its replacement is ready.
-      const retiredIds = [...removedIds, ...replacedIds].filter((id) => !catalogChanges.has(id));
+      // Keep the published instance available until its replacement is ready.
+      const retiredIds = [...removedIds, ...replacedIds].filter((id) => !drained.has(id));
       if (retiredIds.length > 0) {
         const remaining = new Map(previousEntries);
         for (const id of retiredIds) remaining.delete(id);
@@ -644,6 +711,7 @@ const makeReconcile = <R>(input: {
           entry,
           deferSecrets,
           carriedSecrets: carried.get(instanceId),
+          sharedSessionGeneration: sessionGenerations.get(instanceId),
         });
         if (result.kind === "live") {
           builtEntries.set(instanceId, result.live);
@@ -683,15 +751,17 @@ const makeReconcile = <R>(input: {
         yield* Ref.set(state.entries, builtEntries);
         // Stop admission on every old adapter before waiting for any driver's finalizers.
         const closing: Array<Scope.Closeable> = [];
-        for (const live of catalogChanges.values()) {
-          if (yield* live.drain(() => draining.delete(live))) draining.add(live);
+        for (const [live, edit] of drained.values()) {
+          if (yield* live.drain(edit, () => draining.delete(live))) draining.add(live);
           else closing.push(live.scope);
         }
         // A secret can rotate behind the same reference even if driver creation fails.
         for (const live of draining) {
           const id = live.instance.instanceId;
           const secrets = builtEntries.get(id)?.secrets ?? failedSecrets.get(id);
-          if (!secrets || Equal.equals(live.secrets, secrets)) continue;
+          if (!secrets || Equal.equals(sensitiveSecrets(live.secrets), sensitiveSecrets(secrets))) {
+            continue;
+          }
           draining.delete(live);
           closing.push(live.scope);
         }

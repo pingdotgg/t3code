@@ -1722,6 +1722,61 @@ export const layer: Layer.Layer<
         );
         providerTurns = providerTurns.map((turn) => repairedTurns.get(turn.id) ?? turn);
       }
+      const currentSessionId = yield* providerSessions.currentSessionId({
+        providerSessionId,
+        instanceId: run.providerInstanceId,
+      });
+      if (currentSessionId !== providerSessionId) {
+        // The old process must let go of the conversation before another one resumes it.
+        const detached = yield* Effect.result(
+          providerSessions.detach({
+            providerSessionId,
+            threadId: projection.thread.id,
+            detail: "The provider's settings changed.",
+            handoffProviderThread: providerThread,
+            noteLostWork: true,
+          }),
+        );
+        if (detached._tag === "Failure") {
+          if (input.willRetry === true) return yield* detached.failure;
+          yield* settleStartFailure({
+            signal: "provider-session-replace-failure",
+            title: "Provider session failed to open",
+            error: detached.failure,
+          });
+          return;
+        }
+        // The detach can have ended background tasks this thread listed.
+        const { providerThreads } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["providerThreads"],
+          { providerThreadIds: [providerThread.id] },
+        );
+        const current = providerThreads.find(({ id }) => id === providerThread.id);
+        const updatedAt = yield* DateTime.now;
+        const moved = yield* eventSink.writeIfRunCurrent({
+          threadId: projection.thread.id,
+          runId: run.id,
+          activeAttemptId: attempt.id,
+          expectedStatus: "starting",
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+              type: "provider-thread.updated",
+              threadId: projection.thread.id,
+              driver: providerThread.driver,
+              providerInstanceId: providerThread.providerInstanceId,
+              occurredAt: updatedAt,
+              payload: {
+                ...(current ?? providerThread),
+                providerSessionId: currentSessionId,
+                updatedAt,
+              },
+            },
+          ],
+        });
+        return moved.committed ? CUT_TURN_SETTLED : undefined;
+      }
       if (admissionValid && !(yield* admissionValid)) return RETRY_ADMISSION;
       const sourceOrdinalWithinScope = yield* findBaselineSourceOrdinal(
         projection.runs,
@@ -4028,10 +4083,14 @@ export const layer: Layer.Layer<
                 : undefined;
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
-            // Settling a turn a restart cut off, or moving to a compacted session, changes what a
-            // start reads, so it starts again; each can happen once.
+            // Settling a turn a restart cut off, or moving to a compacted session or to the session
+            // of edited settings, changes what a start reads, so it starts again; each can happen once.
             const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
             const startSettled = startAttempt.pipe(
+              Effect.filterOrElse(
+                (started) => started !== CUT_TURN_SETTLED,
+                () => startAttempt,
+              ),
               Effect.filterOrElse(
                 (started) => started !== CUT_TURN_SETTLED,
                 () => startAttempt,

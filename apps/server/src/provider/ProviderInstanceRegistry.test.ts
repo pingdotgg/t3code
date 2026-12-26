@@ -14,7 +14,11 @@ import {
   type ResolvedProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
 import { SecretProviderId, type SecretReference } from "@t3tools/contracts/secretReference";
-import type { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
+import {
+  AntigravitySettings,
+  type ClaudeSettings,
+  type CodexSettings,
+} from "@t3tools/contracts/settings";
 import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -354,8 +358,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const drainCases = ["last session", "removal", "failed swap", "access change", "rotated secret"];
-  it.effect.each(drainCases)("drains old catalogs on %s", (reason) =>
+  const drainCases = [
+    "last session",
+    "removal",
+    "disable",
+    "failed swap",
+    "access change",
+    "rotated secret",
+  ];
+  it.effect.each(drainCases)("drains replaced instances until %s", (reason) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
       let failCreate = false;
@@ -386,7 +397,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const secret = { provider: SecretProviderId.make("personal"), reference: "key" };
       const entry = {
         driver: driver.driverKind,
-        enabled: rotate,
+        enabled: true,
         ...(rotate && { environment: [{ name: "KEY", value: secret, sensitive: true }] }),
         ...(reason !== "last session" && { config: { customModels: ["old"] } }),
       };
@@ -432,9 +443,73 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         providerSessionId: "stale",
       });
       if (reason === "removal") yield* mutator.reconcile({});
-      else if (reason === "access change") {
+      else if (reason === "disable") {
+        yield* mutator.reconcile({ [instanceId]: { ...next, enabled: false } });
+      } else if (reason === "access change") {
         yield* mutator.reconcile({ [instanceId]: { ...next, usageAccess: "allowed" } });
       } else yield* Fiber.interrupt(b);
+      yield* Fiber.join(ended);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  const token = { name: "TOKEN", value: "old", sensitive: true };
+  it.effect.each([
+    {
+      edit: "a plain variable beside an unchanged credential",
+      drains: true,
+      next: { environment: [token, { name: "LOG", value: "debug", sensitive: false }] },
+    },
+    {
+      edit: "a sensitive variable",
+      drains: false,
+      next: { environment: [{ ...token, value: "new" }] },
+    },
+    {
+      edit: "a plain variable that replaces a credential on Windows",
+      drains: false,
+      next: { environment: [token, { name: "token", value: "new", sensitive: false }] },
+    },
+    { edit: "a secret config field", drains: false, next: { config: { apiKey: "new" } } },
+  ])("editing $edit lets open sessions finish: $drains", ({ drains, next }) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("account-a");
+      const driver: AnyProviderDriver = {
+        ...CodexDriver,
+        configSchema: AntigravitySettings,
+        create: () =>
+          Effect.succeed({
+            snapshot: {},
+            orchestrationAdapter: { openSession: () => Effect.never },
+          } as unknown as ProviderInstance),
+      };
+      const entry: ProviderInstanceConfig = {
+        driver: driver.driverKind,
+        enabled: true,
+        environment: [token],
+        config: { apiKey: "old" },
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [instanceId]: entry },
+      });
+      const adapter = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+      const ended = yield* adapter.retired!.pipe(Effect.forkChild({ startImmediately: true }));
+      const session = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("a"),
+          providerSessionId: ProviderSessionId.make("a"),
+          modelSelection: { instanceId, model: "m" },
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        })
+        .pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
+
+      yield* mutator.reconcile({ [instanceId]: { ...entry, ...next } });
+      if (drains) {
+        expect(ended.pollUnsafe()).toBeUndefined();
+        const replacement = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+        expect(replacement.sharedSessionGeneration).toBe(1);
+        yield* Fiber.interrupt(session);
+      }
       yield* Fiber.join(ended);
     }).pipe(Effect.provide(layerTest)),
   );

@@ -1180,8 +1180,14 @@ export class ProviderAdapter extends Context.Service<
     /**
      * Completes when a newer configuration of this instance takes new sessions. Sessions this
      * adapter opened finish their running turn, then are released so the next turn uses the new one.
+     * After a "settings" edit, background work does not keep them open past that turn.
      */
-    readonly superseded?: Effect.Effect<void>;
+    readonly superseded?: Effect.Effect<"catalog" | "settings">;
+    /**
+     * Set once a settings edit replaced this instance while the old one finishes its turns. Threads
+     * that share a session need another session id then, or they would join the old one.
+     */
+    readonly sharedSessionGeneration?: number | undefined;
     /** The running process loads helpers from the installation that an update replaces. */
     readonly requiresInstallationWhileRunning?: boolean;
     /** Start importing code in the background without constructing a session or running the CLI. */
