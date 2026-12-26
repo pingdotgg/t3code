@@ -40,14 +40,21 @@ const connectionPairingUrlAtom = Atom.make("").pipe(
   Atom.withLabel("mobile:connection-pairing-url"),
 );
 
-type PendingConnectionError = string | { readonly resolve: (m: M) => string } | null;
-const pendingConnectionErrorAtom = Atom.make<PendingConnectionError>(null).pipe(
+type GitRefreshError = { readonly resolve: (m: M) => string };
+const pendingConnectionErrorAtom = Atom.make<string | GitRefreshError | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:pending-connection-error"),
 );
 
-export function setPendingConnectionError(message: PendingConnectionError): void {
+export function setPendingConnectionError(message: string | null): void {
   appAtomRegistry.set(pendingConnectionErrorAtom, message);
+}
+
+export function setPendingGitRefreshError(error: GitRefreshError | null): void {
+  // A background refresh can finish after a checkout fails. Only replace another refresh error.
+  appAtomRegistry.update(pendingConnectionErrorAtom, (current) =>
+    typeof current === "string" ? current : error,
+  );
 }
 
 export interface PairingOutcome {

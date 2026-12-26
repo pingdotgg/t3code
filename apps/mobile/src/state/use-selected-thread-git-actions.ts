@@ -30,6 +30,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "./session";
 import {
   environmentConnectedAtom,
   setPendingConnectionError,
+  setPendingGitRefreshError,
 } from "./use-remote-environment-registry";
 import { useAtomCommand } from "./use-atom-command";
 import type { GitRepositoryTarget } from "./thread-git-target";
@@ -49,11 +50,11 @@ function refreshFailureMessage(cause: Cause.Cause<unknown>, m: M): string {
 // Selecting a thread or reconnecting its environment refreshes the checkout's
 // status once, shared by every sheet that shows it.
 const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
-  refreshStatus: vcsEnvironment.refreshStatus,
+  refreshStatus: vcsEnvironment.refreshStatusInBackground,
   makeInput: (cwd) => ({ cwd, omitResult: true }),
   connected: environmentConnectedAtom,
   onRefreshed: (result) =>
-    setPendingConnectionError(
+    setPendingGitRefreshError(
       AsyncResult.isFailure(result)
         ? { resolve: (m) => refreshFailureMessage(result.cause, m) }
         : null,

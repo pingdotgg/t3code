@@ -73,7 +73,7 @@ const connectedAtom = Atom.family((environmentId: EnvironmentId) =>
 
 // Opening a thread or reconnecting its environment refreshes the checkout's status once.
 const statusRevalidation = createVcsStatusRevalidationAtomFamily({
-  refreshStatus: vcsEnvironment.refreshStatus,
+  refreshStatus: vcsEnvironment.refreshStatusInBackground,
   makeInput: (cwd) => ({ cwd, omitResult: true }),
   connected: connectedAtom,
 });

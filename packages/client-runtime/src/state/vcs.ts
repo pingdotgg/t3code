@@ -435,6 +435,14 @@ export function createVcsEnvironmentAtoms<R, E>(
       concurrency: vcsCommandConcurrency,
       ...refreshStatusInvalidation,
     }),
+    // Serialize wake-ups separately so a slow fetch cannot queue a checkout behind it.
+    // The server takes the checkout lease if this refresh needs to auto-pull.
+    refreshStatusInBackground: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:refresh-status-in-background",
+      tag: WS_METHODS.vcsRefreshStatus,
+      concurrency: vcsCommandConcurrency,
+      ...refreshStatusInvalidation,
+    }),
     // Outside the serial queue: it only reads status, and a checkout picked right after opening
     // the picker must not wait behind that read.
     refreshLocalStatusForPicker: createEnvironmentRpcCommand(runtime, {
