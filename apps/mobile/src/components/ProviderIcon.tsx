@@ -10,6 +10,7 @@ import {
 import { useId, useState } from "react";
 
 export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
+import { localAcpIconUrl } from "@t3tools/shared/localAcpIcon";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
@@ -42,7 +43,8 @@ function AcpRegistryProviderIcon(props: {
   readonly iconUrl: string | null | undefined;
   readonly size: number;
 }) {
-  const iconUrl = resolveOfficialAcpRegistryIconUrl(props.iconUrl);
+  const local = localAcpIconUrl(props.iconUrl);
+  const iconUrl = local ?? resolveOfficialAcpRegistryIconUrl(props.iconUrl);
   const [image, setImage] = useState<{
     readonly iconUrl: string;
     readonly status: "loaded" | "failed";
@@ -56,7 +58,7 @@ function AcpRegistryProviderIcon(props: {
       {iconUrl !== null && currentImage?.status !== "failed" ? (
         <Image
           accessibilityIgnoresInvertColors
-          cachePolicy="memory-disk"
+          cachePolicy={local ? "none" : "memory-disk"}
           contentFit="contain"
           recyclingKey={iconUrl}
           source={{ uri: iconUrl }}
@@ -65,7 +67,7 @@ function AcpRegistryProviderIcon(props: {
             width: props.size,
             height: props.size,
             opacity: loaded ? 1 : 0,
-            tintColor: props.color,
+            tintColor: local ? undefined : props.color,
           }}
           onError={() => setImage({ iconUrl, status: "failed" })}
           onLoad={() => setImage({ iconUrl, status: "loaded" })}

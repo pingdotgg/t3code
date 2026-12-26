@@ -4,6 +4,7 @@ import {
   providerInstanceInitials,
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { localAcpIconUrl } from "@t3tools/shared/localAcpIcon";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
@@ -66,6 +67,17 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
         : props.opacity === 0.3
           ? OPACITY_STYLE_03
           : { opacity: props.opacity };
+  const local = props.driver === "acpRegistry" ? localAcpIconUrl(props.iconUrl) : undefined;
+  if (local) {
+    return (
+      <Image
+        image={imageLoaderFor(local)}
+        resizeMode="contain"
+        layout={sizeLayout}
+        {...(opacityStyle === undefined ? {} : { style: opacityStyle })}
+      />
+    );
+  }
   const acpIconUrl =
     props.driver === "acpRegistry" ? resolveOfficialAcpRegistryIconUrl(props.iconUrl) : null;
   if (acpIconUrl !== null) {

@@ -14,6 +14,7 @@ import {
   managedInstanceLocks,
   managedProviderEnableDenial,
   withGenericProviderEnvironment,
+  withLocalAcpIcon,
   withProviderAccentColor,
   withProviderConfig,
   withProviderDisplayName,
@@ -35,6 +36,7 @@ import {
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+import { isLocalAcpCommand } from "@t3tools/shared/localAcpIcon";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -71,6 +73,7 @@ import {
   settleCustomModelSave,
 } from "./customModelSaves.logic";
 import { InlineCodeText } from "./InlineCodeText";
+import { LocalAcpIconPicker } from "./LocalAcpIconPicker";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import {
   ProviderSignInKeyRow,
@@ -690,6 +693,14 @@ export function ProviderInstanceDetail({
       </SettingsSection>
 
       <SettingsSection title={gt`Appearance`}>
+        {isLocalAcpCommand(instance) ? (
+          <LocalAcpIconPicker
+            key={instanceId}
+            instance={instance}
+            disabled={readOnly}
+            onCommit={(value) => onUpdate(withLocalAcpIcon(instance, value))}
+          />
+        ) : null}
         <SettingsRow
           title={
             <>

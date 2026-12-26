@@ -11,6 +11,7 @@ import {
   resolveRemoteOperateAccess,
   selectedProjectIds,
   withCodexSetupMode,
+  withLocalAcpIcon,
   withProviderAccentColor,
   withProviderEnabled,
 } from "@t3tools/client-runtime/provider-instance-settings";
@@ -38,15 +39,18 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProjectIconColor } from "@t3tools/contracts/project";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { providerSecretSettings } from "@t3tools/client-runtime/provider-secret-forms";
+import { isLocalAcpCommand } from "@t3tools/shared/localAcpIcon";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages } from "gt-react-native";
-import { type ReactNode, type RefObject, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, Pressable, type ScrollViewInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { ProviderIcon } from "../../components/ProviderIcon";
 import * as Dialog from "../../components/ui/Dialog";
+import { pickLocalAcpIcon } from "../../lib/composerImages";
 import type { AppBarConfirm } from "../../components/ui/AppBar.types";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
@@ -243,6 +247,7 @@ function ProviderDetail(props: {
   } = useProviderInstanceEditor(environment, instanceId, projectIds);
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [pickingIcon, setPickingIcon] = useState(false);
   const [sheet, setSheet] = useState<
     | { readonly kind: "secret"; readonly id: string }
     | { readonly kind: "variable"; readonly name: string | null }
@@ -252,6 +257,16 @@ function ProviderDetail(props: {
   const scroll = useRef<ScrollViewInstance | null>(null);
   const sectionTops = useRef(new Map<ProviderTextId, number>());
   const barOverlap = useBarOverlap();
+  const savePickedIcon = useRef<((value: string) => Promise<boolean>) | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native picker can outlive a settings refresh or the entire editor
+  useLayoutEffect(() => {
+    const target = row?.explicitInstance;
+    if (readOnly || projectIds !== null || pending || !target || !isLocalAcpCommand(target)) return;
+    savePickedIcon.current = (value) => saveNow(withLocalAcpIcon(target, value));
+    return () => {
+      savePickedIcon.current = null;
+    };
+  });
   if (!row) {
     return (
       <ProviderPage title={gt`Provider`} guarded={hasProviderDraft(draft)}>
@@ -269,7 +284,7 @@ function ProviderDetail(props: {
   const { projectScoped, projectDenial } = description.enablement;
   // Everything but the switch belongs to the environment, so a selected project locks it.
   const locked = readOnly || projectScoped;
-  const disabled = locked || pending;
+  const disabled = locked || pending || pickingIcon;
   const textLocked = locked || saving;
   const problems = attempted
     ? providerDraftProblems(draft, description)
@@ -277,6 +292,19 @@ function ProviderDetail(props: {
   const changed = hasProviderDraft(draft);
   const changeText = (id: ProviderTextId, text: string) =>
     setDraft((current) => withProviderDraftText(current, instance, id, text));
+  const pickIcon = async () => {
+    setPickingIcon(true);
+    try {
+      const value = await pickLocalAcpIcon();
+      if (value) {
+        const commit = savePickedIcon.current;
+        if (commit) await commit(value);
+      }
+    } catch {
+      Dialog.alert(gt`Choose icon`, gt`This image could not be loaded.`);
+    }
+    setPickingIcon(false);
+  };
   const pickColor = async (color: string) => {
     const typed = draft.texts.accentColor;
     if (!(await saveNow(withProviderAccentColor(instance, color)))) return;
@@ -534,6 +562,29 @@ function ProviderDetail(props: {
               disabled={textLocked}
               onChangeText={(text) => changeText("displayName", text)}
             />
+            {isLocalAcpCommand(instance) ? (
+              <ListActionRow
+                leading={
+                  <ProviderIcon
+                    provider={instance.driver}
+                    iconUrl={instance.localAcpIcon}
+                    size={22}
+                  />
+                }
+                label={gt`Choose icon`}
+                disabled={disabled}
+                loading={pickingIcon}
+                onPress={() => void pickIcon()}
+              />
+            ) : null}
+            {isLocalAcpCommand(instance) && instance.localAcpIcon ? (
+              <ListActionRow
+                icon="xmark"
+                label={gt`Remove icon`}
+                disabled={disabled}
+                onPress={() => void saveNow(withLocalAcpIcon(instance, undefined))}
+              />
+            ) : null}
             <AccentSwatches
               value={color}
               disabled={disabled}

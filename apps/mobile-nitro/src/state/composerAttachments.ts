@@ -42,7 +42,10 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts/chatAttachment";
+import { LOCAL_ACP_ICON_MAX_LENGTH } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { LOCAL_ACP_ICON_MAX_EDGE, localAcpIconUrl } from "@t3tools/shared/localAcpIcon";
+import * as Base64 from "effect/encoding/Base64";
 import { T3UIKit, type PickedAttachment } from "app-t3uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -648,6 +651,30 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
     startVideoLabel: mNow(msg("Record video")),
     stopVideoLabel: mNow(msg("Stop recording video")),
   };
+}
+
+export async function pickLocalAcpIcon() {
+  picker ??= new T3UIKit();
+  const result = await picker.pickMedia({
+    ...pickerOptions(1),
+    maxImageBytes:
+      Math.floor((LOCAL_ACP_ICON_MAX_LENGTH - "data:image/jpeg;base64,".length) / 4) * 3,
+    maxImageEdge: LOCAL_ACP_ICON_MAX_EDGE,
+    imageMimeTypes: ["image/png", "image/jpeg"],
+  });
+  try {
+    const image = result.attachments[0];
+    if (!image && result.failedNames.length === 0) return undefined;
+    if (image?.kind !== "image") throw new Error("Invalid image");
+    const bytes = await t3Platform().readCacheFileBytes(image.path);
+    const icon = localAcpIconUrl(
+      `data:${image.mimeType};base64,${Base64.encode(new Uint8Array(bytes))}`,
+    );
+    if (!icon) throw new Error("Invalid provider icon");
+    return icon;
+  } finally {
+    discardAttachmentFiles(result.attachments);
+  }
 }
 
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;

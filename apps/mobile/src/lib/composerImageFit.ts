@@ -76,14 +76,19 @@ async function renderPhotoLoop(
   uri: string,
   format: "jpeg" | "png",
   includeBase64: boolean,
-  options?: { readonly resize?: boolean },
+  options?: { readonly resize?: boolean; readonly maxEdge?: number },
 ): Promise<{ base64: string | undefined; sizeBytes: number; uri: string }> {
   const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
-  const bounds = options?.resize === false ? undefined : decodeBounds;
+  const bounds =
+    options?.resize === false
+      ? undefined
+      : options?.maxEdge
+        ? { maxWidth: options.maxEdge, maxHeight: options.maxEdge }
+        : decodeBounds;
   let image = await renderAndRelease(ImageManipulator.manipulate(uri, bounds));
   try {
     // Some native loaders fall back to a full decode when downsampling fails.
-    let size = bounds ? fitImageAttachmentSize(image) : null;
+    let size = bounds ? fitImageAttachmentSize(image, bounds.maxWidth) : null;
     for (let shrinks = 0; ; shrinks += 1) {
       if (size !== null) {
         const resized = await renderAndRelease(ImageManipulator.manipulate(image).resize(size));
@@ -124,7 +129,7 @@ async function renderPhotoLoop(
 export async function renderPhoto(
   uri: string,
   format: "jpeg" | "png" = "jpeg",
-  options?: { readonly resize?: boolean },
+  options?: { readonly resize?: boolean; readonly maxEdge?: number },
 ): Promise<{ base64: string; uri: string }> {
   const rendered = await photoRenders.run(() => renderPhotoLoop(uri, format, true, options));
   return { base64: rendered.base64!, uri: rendered.uri };

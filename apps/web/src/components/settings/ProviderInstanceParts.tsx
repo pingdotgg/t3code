@@ -1,3 +1,4 @@
+import { localAcpInstanceIcon } from "@t3tools/shared/localAcpIcon";
 import { type MessageResolver } from "../../i18n/messages";
 import {
   isProviderSwitchFixed,
@@ -90,7 +91,7 @@ export function ProviderTitleIcon({ instance }: { readonly instance: ProviderIns
       }
       acpRegistryIconUrl={
         local
-          ? undefined
+          ? localAcpInstanceIcon(instance)
           : (readProviderConfigText(instance.config, "registryIconUrl") ?? undefined)
       }
       showBadge={Boolean(accentColor)}

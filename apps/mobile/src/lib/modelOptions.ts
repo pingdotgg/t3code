@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { msg, type M, mSource } from "gt-react-native";
 
+import { localAcpInstanceIcon } from "@t3tools/shared/localAcpIcon";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import type { ModelCapabilities } from "@t3tools/contracts/model";
@@ -538,6 +539,7 @@ function computeModelOptions(
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
       const providerBadge = providerBadgeFor(fallbackModelSelection.instanceId);
+      const providerIconUrl = provider?.iconUrl ?? localAcpInstanceIcon(instanceConfig);
       const providerLabel =
         providerBadge?.displayName ??
         providerDisplayLabel({
@@ -558,6 +560,7 @@ function computeModelOptions(
         providerLabel,
         providerDriver,
         providerBadge,
+        ...(providerIconUrl ? { providerIconUrl } : {}),
         isDefault: false,
         isLegacy: model?.isLegacy === true,
         ...(model?.notice ? { notice: model.notice } : {}),
