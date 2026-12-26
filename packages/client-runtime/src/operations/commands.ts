@@ -315,6 +315,11 @@ export interface ReorderQueuedRunInput extends ThreadCommandInput {
   readonly beforeRunId: RunId | null;
 }
 
+export interface MergeQueuedRunsInput extends ThreadCommandInput {
+  readonly targetRunId: RunId;
+  readonly sourceRunId: RunId;
+}
+
 export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
   readonly runId: RunId;
 }
@@ -1340,6 +1345,18 @@ export const reorderQueuedRun = Effect.fn("EnvironmentCommands.reorderQueuedRun"
     threadId: input.threadId,
     runId: input.runId,
     beforeRunId: input.beforeRunId,
+  });
+});
+
+export const mergeQueuedRuns = Effect.fn("EnvironmentCommands.mergeQueuedRuns")(function* (
+  input: MergeQueuedRunsInput,
+) {
+  return yield* dispatch({
+    type: "queued-run.merge",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    targetRunId: input.targetRunId,
+    sourceRunId: input.sourceRunId,
   });
 });
 

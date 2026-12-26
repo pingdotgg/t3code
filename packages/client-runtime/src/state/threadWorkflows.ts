@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
@@ -319,6 +319,63 @@ export function queuedRunMoves(
       beforeRunId: queued[index + 1] ? (queued[index + 2]?.run.id ?? null) : undefined,
     },
   ] as const;
+}
+
+/** Whether two adjacent queued runs can be merged into one prompt. */
+export function canMergeQueuedRuns(
+  target: {
+    readonly context?: { readonly guest?: unknown } | undefined;
+    readonly message?:
+      | {
+          readonly delegatedCompletion?: unknown;
+          readonly notification?: unknown;
+        }
+      | undefined;
+  },
+  source: {
+    readonly context?: { readonly guest?: unknown } | undefined;
+    readonly message?:
+      | {
+          readonly delegatedCompletion?: unknown;
+          readonly notification?: unknown;
+        }
+      | undefined;
+  },
+): boolean {
+  return (
+    target.context?.guest === undefined &&
+    source.context?.guest === undefined &&
+    target.message?.delegatedCompletion === undefined &&
+    target.message?.notification === undefined &&
+    source.message?.delegatedCompletion === undefined &&
+    source.message?.notification === undefined
+  );
+}
+
+/** Plans a drag-and-drop reorder of queued runs into a `queued-run.reorder` command and optimistic order. */
+export function planQueuedRunDragReorder(
+  orderedRunIds: ReadonlyArray<RunId>,
+  activeRunId: RunId,
+  overRunId: RunId,
+): {
+  readonly orderedRunIds: ReadonlyArray<RunId>;
+  readonly runId: RunId;
+  readonly beforeRunId: RunId | null;
+} | null {
+  if (activeRunId === overRunId) return null;
+  const fromIndex = orderedRunIds.indexOf(activeRunId);
+  const toIndex = orderedRunIds.indexOf(overRunId);
+  if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return null;
+  const nextOrder = [...orderedRunIds];
+  const [moved] = nextOrder.splice(fromIndex, 1);
+  if (moved === undefined) return null;
+  nextOrder.splice(toIndex, 0, moved);
+  const beforeRunId = nextOrder[toIndex + 1] ?? null;
+  return {
+    orderedRunIds: nextOrder,
+    runId: moved,
+    beforeRunId,
+  };
 }
 
 export function canForkFromRun(run: Pick<Run, "status">): boolean {

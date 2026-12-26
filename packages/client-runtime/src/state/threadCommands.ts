@@ -42,6 +42,7 @@ import {
   forkSideChat,
   forkThreadFromRun,
   markThreadUnread,
+  mergeQueuedRuns,
   mergeThreadBack,
   promoteQueuedRun,
   reorderQueuedRun,
@@ -320,6 +321,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     promoteQueuedRun: threadCommand("promote-queued-run", promoteQueuedRun),
     cancelQueuedRun: threadCommand("cancel-queued-run", cancelQueuedRun),
     reorderQueuedRun: threadCommand("reorder-queued-run", reorderQueuedRun),
+    mergeQueuedRuns: threadCommand("merge-queued-runs", mergeQueuedRuns),
     retryWorkspacePreparation: threadCommand(
       "retry-workspace-preparation",
       retryWorkspacePreparation,

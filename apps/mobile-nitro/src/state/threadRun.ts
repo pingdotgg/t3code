@@ -257,6 +257,13 @@ export function reorderQueuedRun(ref: ThreadRef, runId: RunId, beforeRunId: RunI
   });
 }
 
+export function mergeQueuedRuns(ref: ThreadRef, targetRunId: RunId, sourceRunId: RunId) {
+  return runAtomCommand(appAtomRegistry, threadEnvironment.mergeQueuedRuns, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, targetRunId, sourceRunId },
+  });
+}
+
 export interface QueuedRunEdit {
   readonly runId: RunId;
   readonly messageId: MessageId;

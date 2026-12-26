@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
 import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
@@ -143,6 +144,8 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
+  restoreAttachmentOnlyBootstrapPrompt,
+  stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
@@ -898,6 +901,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.start":
     case "queue.resume":
     case "queued-run.reorder":
+    case "queued-run.merge":
     case "queued-run.cancel":
     case "queued-run.edit":
     case "runtime-request.respond":
@@ -15079,6 +15083,216 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const dispatchQueuedRunMerge = Effect.fn("Orchestrator.dispatchQueuedRunMerge")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "queued-run.merge" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    if (command.targetRunId === command.sourceRunId) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Cannot merge a queued run with itself.",
+      });
+    }
+    const projection = yield* loadProjectionForCommand(
+      command,
+      ["runs", "messages", "nodes", "attempts", "turnItems"],
+      { turnItemTypes: ["user_message"], messageRoles: ["user"] },
+    );
+    const queuedRuns = queuedRunsInDeliveryOrder(projection);
+    const targetRun = queuedRuns.find((candidate) => candidate.id === command.targetRunId);
+    const sourceRun = queuedRuns.find((candidate) => candidate.id === command.sourceRunId);
+    if (targetRun === undefined || sourceRun === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Both runs must be queued to merge them.",
+      });
+    }
+    const targetMessage = projection.messages.find(
+      (candidate) => candidate.id === targetRun.userMessageId,
+    );
+    const sourceMessage = projection.messages.find(
+      (candidate) => candidate.id === sourceRun.userMessageId,
+    );
+    if (targetMessage === undefined || sourceMessage === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Queued runs must have user messages to merge.",
+      });
+    }
+    if (
+      targetMessage.delegatedCompletion !== undefined ||
+      targetMessage.notification !== undefined ||
+      sourceMessage.delegatedCompletion !== undefined ||
+      sourceMessage.notification !== undefined
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Automatic completion deliveries cannot be merged.",
+      });
+    }
+    if (targetMessage.context?.guest !== undefined || sourceMessage.context?.guest !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A guest's message cannot be merged.",
+      });
+    }
+    const mergedAttachments = [...targetMessage.attachments, ...sourceMessage.attachments];
+    if (mergedAttachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `A message can have at most ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} attachments.`,
+      });
+    }
+    const upperText = stripAttachmentOnlyBootstrapPrompt(targetMessage.text);
+    const lowerText = stripAttachmentOnlyBootstrapPrompt(sourceMessage.text);
+    const joinedText =
+      upperText.length > 0 && lowerText.length > 0
+        ? `${upperText}\n\n${lowerText}`
+        : upperText.length > 0
+          ? upperText
+          : lowerText;
+    const mergedText = restoreAttachmentOnlyBootstrapPrompt(
+      joinedText,
+      mergedAttachments.length > 0,
+    );
+    yield* ensureGoalCommandSupported(
+      command,
+      { text: mergedText, attachments: mergedAttachments },
+      targetRun.providerInstanceId,
+    );
+    const targetRecords = targetMessage.context?.records ?? [];
+    const sourceRecords = sourceMessage.context?.records ?? [];
+    const mergedRecords = [
+      ...new Map(
+        [...targetRecords, ...sourceRecords].map((record) => [record.contextId, record] as const),
+      ).values(),
+    ];
+    const mergedContext =
+      mergedRecords.length > 0
+        ? { version: 1 as const, records: mergedRecords }
+        : (targetMessage.context ?? sourceMessage.context);
+
+    const now = yield* DateTime.now;
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      type: "message.updated",
+      threadId: command.threadId,
+      runId: targetRun.id,
+      ...(targetRun.rootNodeId === null ? {} : { nodeId: targetRun.rootNodeId }),
+      providerInstanceId: targetRun.providerInstanceId,
+      occurredAt: now,
+      payload: withoutGuestAttribution({
+        ...targetMessage,
+        text: mergedText,
+        attachments: mergedAttachments,
+        ...(mergedContext ? { context: mergedContext } : {}),
+        updatedAt: now,
+      }),
+    });
+    const targetTurnItem = projection.turnItems.find(
+      (candidate) => candidate.type === "user_message" && candidate.messageId === targetMessage.id,
+    );
+    if (targetTurnItem !== undefined && targetTurnItem.type === "user_message") {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: targetRun.id,
+        ...(targetRun.rootNodeId === null ? {} : { nodeId: targetRun.rootNodeId }),
+        providerInstanceId: targetRun.providerInstanceId,
+        occurredAt: now,
+        payload: withoutGuestAttribution({
+          ...targetTurnItem,
+          text: mergedText,
+          attachments: mergedAttachments,
+          ...(mergedContext ? { context: mergedContext } : {}),
+          updatedAt: now,
+        }),
+      });
+    }
+
+    const sourceRootNode =
+      sourceRun.rootNodeId === null
+        ? undefined
+        : projection.nodes.find((candidate) => candidate.id === sourceRun.rootNodeId);
+    const sourceAttempt =
+      sourceRun.activeAttemptId === null
+        ? undefined
+        : projection.attempts.find((candidate) => candidate.id === sourceRun.activeAttemptId);
+    yield* emitEvent({
+      type: "run.updated",
+      threadId: command.threadId,
+      runId: sourceRun.id,
+      ...(sourceRun.rootNodeId === null ? {} : { nodeId: sourceRun.rootNodeId }),
+      providerInstanceId: sourceRun.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...sourceRun,
+        status: "cancelled",
+        queuePosition: null,
+        completedAt: now,
+      },
+    });
+    if (sourceAttempt !== undefined && sourceRootNode !== undefined) {
+      yield* emitEvent({
+        type: "run-attempt.updated",
+        threadId: command.threadId,
+        runId: sourceRun.id,
+        nodeId: sourceRootNode.id,
+        providerInstanceId: sourceRun.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...sourceAttempt,
+          status: "cancelled",
+          completedAt: now,
+        },
+      });
+    }
+    if (sourceRootNode !== undefined) {
+      yield* emitEvent({
+        type: "node.updated",
+        threadId: command.threadId,
+        runId: sourceRun.id,
+        nodeId: sourceRootNode.id,
+        providerInstanceId: sourceRun.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...sourceRootNode,
+          status: "cancelled",
+          completedAt: now,
+        },
+      });
+    }
+
+    const remainingRuns = queuedRuns.filter((run) => run.id !== sourceRun.id);
+    for (const [index, run] of remainingRuns.entries()) {
+      const queuePosition = index + 1;
+      const nextFreshContext =
+        run.id === targetRun.id && sourceRun.freshContext === true ? true : run.freshContext;
+      if (run.queuePosition === queuePosition && run.freshContext === nextFreshContext) {
+        continue;
+      }
+      yield* emitEvent({
+        type: "run.updated",
+        threadId: command.threadId,
+        runId: run.id,
+        ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...run,
+          queuePosition,
+          ...(nextFreshContext === true ? { freshContext: true } : {}),
+        },
+      });
+    }
+  });
+
   const dispatchQueuedRunCancel = Effect.fn("Orchestrator.dispatchQueuedRunCancel")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "queued-run.cancel" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -20025,6 +20239,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       case "queued-run.reorder":
         yield* dispatchQueuedRunReorder(command, events);
+        break;
+      case "queued-run.merge":
+        yield* dispatchQueuedRunMerge(command, events);
         break;
       case "queued-run.cancel":
         updateDelegatedCompletionOnlyRunId = yield* dispatchQueuedRunCancel(command, events);
