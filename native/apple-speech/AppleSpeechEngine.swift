@@ -42,15 +42,35 @@ enum AppleSpeechEngine {
     )
   }
 
+  // Exhaust local models for this language before the caller tries the next language.
+  private static func resolve(_ identifier: String) async throws -> (locale: Locale, useDictation: Bool) {
+    let requested = Locale(identifier: identifier)
+    if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
+      let module = makeTranscriber(for: locale)
+      if await AssetInventory.status(forModules: [module]) != .unsupported {
+        return (locale, false)
+      }
+    }
+    #if os(iOS)
+    if let locale = await DictationTranscriber.supportedLocale(equivalentTo: requested) {
+      let module = DictationTranscriber(locale: locale, preset: .longDictation)
+      if await AssetInventory.status(forModules: [module]) != .unsupported {
+        return (locale, true)
+      }
+    }
+    #endif
+    throw Failure.unsupportedLocale(identifier)
+  }
+
   static func prepare(_ identifier: String) async throws -> String {
     try requireAvailable()
-    guard
-      let locale = await SpeechTranscriber.supportedLocale(
-        equivalentTo: Locale(identifier: identifier))
-    else {
-      throw Failure.unsupportedLocale(identifier)
+    let (locale, useDictation) = try await resolve(identifier)
+    let transcriber: any SpeechModule
+    if useDictation {
+      transcriber = DictationTranscriber(locale: locale, preset: .longDictation)
+    } else {
+      transcriber = makeTranscriber(for: locale)
     }
-    let transcriber = makeTranscriber(for: locale)
     switch await AssetInventory.status(forModules: [transcriber]) {
     case .installed:
       break
@@ -70,12 +90,23 @@ enum AppleSpeechEngine {
     try requireAvailable()
     guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
     let audioFile = try AVAudioFile(forReading: file)
-    let transcriber = makeTranscriber(for: Locale(identifier: identifier))
+    let (locale, useDictation) = try await resolve(identifier)
+    if useDictation {
+      let module = DictationTranscriber(locale: locale, preset: .longDictation)
+      return try await analyze(module, file: audioFile) { $0.text }
+    }
+    return try await analyze(makeTranscriber(for: locale), file: audioFile) { $0.text }
+  }
+
+  private static func analyze<M: SpeechModule>(
+    _ transcriber: M, file audioFile: AVAudioFile,
+    textOf: @escaping @Sendable (M.Result) -> AttributedString
+  ) async throws -> String where M.Results.Element == M.Result {
     let analyzer = SpeechAnalyzer(modules: [transcriber])
     let collector = Task { () throws -> [String] in
       var texts: [String] = []
       for try await result in transcriber.results where result.isFinal {
-        let text = String(result.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = String(textOf(result).characters).trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { texts.append(text) }
       }
       return texts
