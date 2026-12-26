@@ -191,6 +191,7 @@ const make = Effect.gen(function* () {
    */
   const owners = new Map<string, { readonly owner: "t3" | "agent" }>();
   const startLocks = yield* KeyedLock.make<string>();
+  const serverLocks = yield* KeyedLock.make<string>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
@@ -720,35 +721,36 @@ const make = Effect.gen(function* () {
   });
 
   // The gateway being off doesn't block it: every sign-in needs a way out.
-  const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
-    input: McpGatewaySignOutInput,
-  ) {
-    if (Option.isNone(settings) || Option.isNone(oauth)) {
-      return yield* fail(input.server, "This environment's sign-ins aren't available.");
-    }
-    const current = yield* settings.value.getSettings.pipe(
-      Effect.mapError(() => fail(input.server, "Couldn't read this environment's settings.")),
-    );
-    const { server: name, removingFrom } = input;
-    const projectId = removingFrom === undefined ? input.projectId : removingFrom;
-    const transport =
-      projectId == null
-        ? current.mcpServers[name]?.transport
-        : current.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport;
-    if (!transport) return yield* fail(name, `${name} isn't configured here.`);
-    if (
-      removingFrom !== undefined &&
-      (yield* otherConfigUses(current, name, transport, removingFrom))
-    )
-      return;
-    const [server] = yield* expanded([{ name, transport }]);
-    if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
-    yield* oauth.value
-      .signOut(server)
-      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
-    if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
-  });
+  const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(
+    function* (input: McpGatewaySignOutInput) {
+      if (Option.isNone(settings) || Option.isNone(oauth)) {
+        return yield* fail(input.server, "This environment's sign-ins aren't available.");
+      }
+      const current = yield* settings.value.getSettings.pipe(
+        Effect.mapError(() => fail(input.server, "Couldn't read this environment's settings.")),
+      );
+      const { server: name, removingFrom } = input;
+      const projectId = removingFrom === undefined ? input.projectId : removingFrom;
+      const transport =
+        projectId == null
+          ? current.mcpServers[name]?.transport
+          : current.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport;
+      if (!transport) return yield* fail(name, `${name} isn't configured here.`);
+      if (
+        removingFrom !== undefined &&
+        (yield* otherConfigUses(current, name, transport, removingFrom))
+      )
+        return;
+      const [server] = yield* expanded([{ name, transport }]);
+      if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
+      yield* oauth.value
+        .signOut(server)
+        .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+      // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
+      if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
+    },
+    (effect, input) => serverLocks.withLock(input.server, effect),
+  );
 
   /** Whether two configs of a server reach the same address once `${NAME}` references expand. */
   const sameAddress = Effect.fn("McpSignIn.sameAddress")(function* (
@@ -897,7 +899,7 @@ const make = Effect.gen(function* () {
                 input.config,
               );
         yield* serverSaved({
-          current,
+          current: saved,
           projectId: input.projectId,
           threadId: input.threadId,
           name: input.name,
@@ -907,6 +909,7 @@ const make = Effect.gen(function* () {
         return saved;
       }).pipe(Effect.uninterruptible);
     },
+    (effect, input) => serverLocks.withLock(input.name, effect),
   );
 
   return McpSignIn.of({
