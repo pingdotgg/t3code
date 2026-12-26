@@ -33,6 +33,17 @@ const providerRow = (name: string) =>
     HtmlLocator.role("button", { name: new RegExp(`^${name}`) }),
   );
 
+const usageDialogButton = (name: string) =>
+  Locator.inside(Locator.attr("data-slot", "dialog-footer"), HtmlLocator.role("button", { name }));
+
+/** apps/web's "Add source" menu, and the kind of source it adds. */
+const addSourceMenu = Locator.inside(
+  HtmlLocator.role("region", { name: "Usage sources" }),
+  HtmlLocator.role("button", { name: "Add source" }),
+);
+const usageKind = (kind: "CLIProxyAPI hub" | "HTTP quota source") =>
+  HtmlLocator.role("menuitem", { name: new RegExp(`^${kind}`) });
+
 const providersApp = (url: string, primary: Omit<PlayHost, "environmentId"> = {}) =>
   Layer.mergeAll(
     makePlayApp({
@@ -272,15 +283,11 @@ it.effect(
         ["claudeAgent"],
       );
 
-      yield* play.click(HtmlLocator.role("button", { name: "Add hub" }));
+      yield* play.click(addSourceMenu);
+      yield* play.click(usageKind("CLIProxyAPI hub"));
       yield* play.type(HtmlLocator.label("Hub URL"), "https://hub.example.com");
       yield* play.type(HtmlLocator.label("Management key"), "secret");
-      yield* play.click(
-        Locator.inside(
-          Locator.attr("data-slot", "dialog-footer"),
-          Locator.text("Add hub", { exact: false }),
-        ),
-      );
+      yield* play.click(usageDialogButton("Add source"));
       yield* play.expect(Locator.text("https://hub.example.com", { exact: false })).toExist();
 
       // Browsers without URL.parse still take the address.
@@ -292,16 +299,13 @@ it.effect(
         }),
         (parse) => Effect.sync(() => Object.assign(URL, { parse })),
       );
-      yield* play.click(HtmlLocator.role("button", { name: "Add HTTP source" }));
+      yield* play.click(addSourceMenu);
+      yield* play.click(usageKind("HTTP quota source"));
       yield* play.type(HtmlLocator.label("Endpoint URL"), "https://quota.example.com");
+      yield* play.click(usageDialogButton("Add source"));
       yield* play
-        .expect(
-          Locator.inside(
-            Locator.attr("data-slot", "dialog-footer"),
-            HtmlLocator.role("button", { name: "Add source" }),
-          ),
-        )
-        .toBeDisabled(false);
+        .expect(HtmlLocator.role("heading", { name: "quota.example.com", level: 3 }))
+        .toExist();
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -351,6 +355,44 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "a usage source is added once its URL checks out, then removed after asking, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const hub = HtmlLocator.role("heading", { name: "hub.example.com", level: 3 });
+      yield* play.expect(Locator.text("No usage sources yet")).toExist();
+      yield* play.click(addSourceMenu);
+      yield* play.click(usageKind("CLIProxyAPI hub"));
+      yield* play.type(HtmlLocator.label("Hub URL"), "ftp://hub.example.com");
+      yield* play.click(usageDialogButton("Add source"));
+      yield* play
+        .expect(Locator.text("Enter an http:// or https:// URL without a user name or password."))
+        .toExist();
+      yield* play.expect(Locator.text("Enter the management key.")).toExist();
+      yield* play.type(HtmlLocator.label("Hub URL"), "https://hub.example.com");
+      yield* play.type(HtmlLocator.label("Management key"), "secret");
+      yield* play.click(usageDialogButton("Add source"));
+      yield* play.expect(Locator.text("Added hub.example.com")).toExist();
+      yield* play.expect(hub).toExist();
+      yield* play
+        .expect(Locator.text("CLIProxyAPI hub · https://hub.example.com", { exact: false }))
+        .toExist();
+      assert.deepStrictEqual(Object.keys(host.serverConfig.settings.usageLimitSources), [
+        "cliproxy-hub.example.com",
+      ]);
+
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for hub.example.com" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Remove" }));
+      yield* play.expect(Locator.text("Remove hub.example.com?")).toExist();
+      yield* play.click(usageDialogButton("Remove"));
+      yield* play.expect(Locator.text("Removed hub.example.com")).toExist();
+      yield* play.expect(hub).toHaveCount(0);
+      assert.deepStrictEqual(Object.keys(host.serverConfig.settings.usageLimitSources), []);
+    }).pipe(Effect.provide(providersApp("/settings/providers"))),
 );
 
 it.effect(

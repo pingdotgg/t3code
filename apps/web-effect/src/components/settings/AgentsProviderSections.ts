@@ -12,6 +12,7 @@ import {
   type IdleCompactionMode,
   type ServerSettings,
   TextGeneratorConfig,
+  type UsageLimitSourceConfig,
 } from "@t3tools/contracts/settings";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -24,8 +25,18 @@ import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
-import { parseUrl } from "@t3tools/shared/url";
-import { Check, EllipsisVertical, Info, RefreshCw, Server } from "lucide";
+import { Check, EllipsisVertical, Info, Link, Network, RefreshCw, Server } from "lucide";
+import { secretForUrl } from "@t3tools/client-runtime/secret-request";
+import {
+  usageSourceId,
+  usageSourceKeyNote,
+  usageSourceKeyProblem,
+  usageSourceKindLabel,
+  usageSourceName,
+  usageSourceUrlProblem,
+  usageSourceUrlTaken,
+  usageSourceWithUrl,
+} from "@t3tools/client-runtime/usage-sources";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
@@ -64,6 +75,7 @@ import {
   Settings,
   Spinner,
   Switch,
+  Toast,
   Tooltip,
   Field,
   Input,
@@ -98,6 +110,11 @@ const UsageSourceDraft = Schema.Struct({
   keyReference: Schema.NullOr(SecretReference),
   /** Whether the picked source and committed key can be saved. */
   keyValid: Schema.Boolean,
+  /** The saved source being edited, or null for a new one. */
+  editing: Schema.NullOr(UsageLimitSourceId),
+  /** Save was pressed once, so the fields say what is wrong. */
+  attempted: Schema.Boolean,
+  saving: Schema.Boolean,
 });
 type UsageSourceDraft = typeof UsageSourceDraft.Type;
 
@@ -174,7 +191,11 @@ export class CheckTextGenerator extends Command.Service<CheckTextGenerator>()(
 }
 
 const UsageSourcesMessage = UiSchema.TaggedEnum({
+  ToggledAddMenu: { open: Schema.Boolean },
   PressedAddSource: { kind: Schema.Literals(["cliproxy", "http"]) },
+  ToggledSourceMenu: { id: Schema.NullOr(UsageLimitSourceId) },
+  PressedEdit: { id: UsageLimitSourceId },
+  ToggledSource: { id: UsageLimitSourceId, enabled: Schema.Boolean },
   ChangedDraftUrl: { value: Schema.String },
   ChangedDraftLabel: { value: Schema.String },
   ChangedDraftKey: { value: Schema.Redacted(Schema.String) },
@@ -182,55 +203,73 @@ const UsageSourcesMessage = UiSchema.TaggedEnum({
   ChangedDraftKeyValidity: { valid: Schema.Boolean },
   PressedCancelDraft: {},
   PressedSaveDraft: {},
+  CompletedSaveDraft: {
+    name: Schema.String,
+    added: Schema.Boolean,
+    error: Schema.NullOr(Schema.String),
+  },
   PressedRemove: { id: UsageLimitSourceId },
   PressedCancelRemove: {},
   PressedConfirmRemove: {},
+  CompletedRemove: { name: Schema.String, error: Schema.NullOr(Schema.String) },
   CompletedSave: { error: Schema.NullOr(Schema.String) },
   DismissedError: {},
 });
 type UsageMsg = typeof UsageSourcesMessage.Type;
 
-/** apps/web's sourceIdFromUrl: settings merge by id, so a new hub never replaces another. */
-function usageSourceId(
-  url: string,
+/** apps/web's UsageLimitSourceDialog checks: the URL, then the key the URL may leave behind. */
+function usageDraftCheck(
+  draft: UsageSourceDraft,
   sources: ServerSettings["usageLimitSources"],
-  kind: "http" | "cliproxy",
-): UsageLimitSourceId {
-  const saved = Record.toEntries(sources).find(
-    ([, source]) => source.kind === kind && source.url === url,
-  );
-  if (saved) return saved[0];
-  const host = url.replace(/^[a-z]+:\/\//i, "").split("/")[0] ?? url;
-  const slug = host
-    .toLowerCase()
-    .replace(/[^a-z0-9.-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  const base = `${kind}-${slug || "source"}`;
-  let id = base;
-  for (let suffix = 2; id in sources; suffix += 1) id = `${base}-${suffix}`;
-  // A new source's id is minted here, from its URL.
-  return UsageLimitSourceId.make(id);
-}
-
-/** apps/web's AddUsageLimitSourceDialog check: an HTTP source needs a credential-free http(s) URL. */
-function canSaveUsageDraft(draft: UsageSourceDraft): boolean {
+  m: Messages,
+) {
   const url = draft.url.trim();
-  if (!draft.keyValid) return false;
-  if (draft.kind === "cliproxy")
-    return (
-      url.length > 0 && (draft.keyReference !== null || Redacted.value(draft.key).trim() !== "")
-    );
-  const endpoint = parseUrl(url);
-  return (
-    endpoint !== null &&
-    /^https?:$/.test(endpoint.protocol) &&
-    !endpoint.username &&
-    !endpoint.password
+  const current =
+    draft.editing !== null && Object.hasOwn(sources, draft.editing)
+      ? sources[draft.editing]
+      : undefined;
+  const typed = Redacted.value(draft.key).trim();
+  const key = secretForUrl(
+    current === undefined ? null : { url: current.url, secret: current.managementKey },
+    url,
+    draft.keyReference ?? typed,
   );
+  const duplicate = usageSourceWithUrl(
+    sources,
+    { kind: draft.kind, url },
+    draft.editing ?? undefined,
+  );
+  return {
+    url,
+    key,
+    current,
+    removed: draft.editing !== null && !draft.saving && current === undefined,
+    urlProblem:
+      usageSourceUrlProblem(url, m) ?? (duplicate ? usageSourceUrlTaken(duplicate, m) : null),
+    keyProblem: !draft.keyValid
+      ? m(msg("Enter a valid secret reference."))
+      : usageSourceKeyProblem(draft.kind, key, m),
+  };
 }
 
-const CLI_PROXY_NAME = "CLI Proxy";
 const saveUsage = saveWith((error) => UsageSourcesMessage.CompletedSave({ error }));
+
+const newUsageDraft = (
+  kind: UsageSourceDraft["kind"],
+  saved: { readonly id: UsageLimitSourceId; readonly source: UsageLimitSourceConfig } | null,
+): UsageSourceDraft => ({
+  kind,
+  editing: saved?.id ?? null,
+  url: saved?.source.url ?? "",
+  label: saved?.source.label ?? "",
+  key: Redacted.make(""),
+  keyReference: isSecretReference(saved?.source.managementKey) ? saved.source.managementKey : null,
+  keyValid: true,
+  attempted: false,
+  saving: false,
+});
+
+const USAGE_KIND_ICONS = { cliproxy: Network, http: Link } as const;
 
 export const UsageSourcesSettings = Html.component({
   name: "UsageSourcesSettings",
@@ -238,6 +277,8 @@ export const UsageSourcesSettings = Html.component({
   model: Schema.Struct({
     draft: Schema.NullOr(UsageSourceDraft),
     removing: Schema.NullOr(UsageLimitSourceId),
+    addMenuOpen: Schema.Boolean,
+    sourceMenu: Schema.NullOr(UsageLimitSourceId),
     error: Schema.NullOr(Schema.String),
   }),
   message: UsageSourcesMessage,
@@ -253,25 +294,32 @@ export const UsageSourcesSettings = Html.component({
     },
   },
 }).make({
-  init: () => ({ draft: null, removing: null, error: null }),
+  init: () => ({ draft: null, removing: null, addMenuOpen: false, sourceMenu: null, error: null }),
   update: {
+    ToggledAddMenu: ($, { open }) => $.evolve({ addMenuOpen: open }),
     PressedAddSource: ($, { kind }) =>
-      $.evolve({
-        draft: {
-          kind,
-          url: "",
-          label: "",
-          key: Redacted.make(""),
-          keyReference: null,
-          keyValid: true,
-        },
-      }),
+      $.evolve({ addMenuOpen: false, draft: newUsageDraft(kind, null) }),
+    ToggledSourceMenu: ($, { id }) => $.evolve({ sourceMenu: id }),
+    PressedEdit: ($, { id }) => {
+      const source = settingsOf($.queries.settings)?.usageLimitSources[id];
+      return source === undefined
+        ? $.evolve({ sourceMenu: null })
+        : $.evolve({ sourceMenu: null, draft: newUsageDraft(source.kind, { id, source }) });
+    },
+    ToggledSource: ($, { id, enabled }) => {
+      const source = settingsOf($.queries.settings)?.usageLimitSources[id];
+      return source === undefined
+        ? $.model
+        : $.run(saveUsage({ usageLimitSources: { [id]: { ...source, enabled } } }));
+    },
     ChangedDraftUrl: ($, { value }) =>
       $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, url: value }) }),
     ChangedDraftLabel: ($, { value }) =>
       $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, label: value }) }),
     ChangedDraftKey: ($, { value }) =>
-      $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, key: value }) }),
+      $.evolve({
+        draft: (draft) => (draft === null ? null : { ...draft, key: value, keyReference: null }),
+      }),
     ChangedDraftKeyReference: ($, { secret }) =>
       $.evolve({
         draft: (draft) =>
@@ -283,31 +331,73 @@ export const UsageSourcesSettings = Html.component({
     PressedSaveDraft: ($) => {
       const draft = $.model.draft;
       const settings = settingsOf($.queries.settings);
-      if (draft === null || settings === null || !canSaveUsageDraft(draft)) return $.model;
-      const url = draft.url.trim();
-      const id = usageSourceId(url, settings.usageLimitSources, draft.kind);
-      return $.evolve({ draft: null, error: null }).run(
-        saveUsage({
-          usageLimitSources: {
-            [id]: {
-              kind: draft.kind,
-              url,
-              ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
-              managementKey: draft.keyReference ?? Redacted.value(draft.key).trim(),
-              enabled: true,
-            },
-          },
+      if (draft === null || settings === null || draft.saving) return $.model;
+      const sources = settings.usageLimitSources;
+      const check = usageDraftCheck(draft, sources, messagesFor($.reads.i18n.locale));
+      if (check.removed || check.urlProblem !== null || check.keyProblem !== null) {
+        return $.evolve({ draft: { ...draft, attempted: true } });
+      }
+      const source: UsageLimitSourceConfig = {
+        kind: draft.kind,
+        ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
+        url: check.url,
+        managementKey: check.key.value,
+        enabled: check.current?.enabled ?? true,
+      };
+      const id = draft.editing ?? usageSourceId(check.url, sources, draft.kind);
+      return $.evolve({ draft: { ...draft, attempted: true, saving: true }, error: null }).run(
+        SaveServerSettings.make({ patch: { usageLimitSources: { [id]: source } } }).pipe(
+          agentsResult((error) =>
+            UsageSourcesMessage.CompletedSaveDraft({
+              name: usageSourceName(source),
+              added: draft.editing === null,
+              error,
+            }),
+          ),
+        ),
+      );
+    },
+    CompletedSaveDraft: ($, { name, added, error }) => {
+      if (error !== null) {
+        return $.evolve({
+          error,
+          draft: (draft) => (draft === null ? null : { ...draft, saving: false }),
+        });
+      }
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve({ draft: null }).send(
+        Toast.Owner,
+        Toast.add({
+          id: "usage-source-saved",
+          variant: "success",
+          title: added ? m(msg`Added ${{ name }}`) : m(msg`Saved ${{ name }}`),
+          ...(added ? { description: m(msg("Its limits show in Usage → Limits.")) } : {}),
         }),
       );
     },
-    PressedRemove: ($, { id }) => $.evolve({ removing: id }),
+    PressedRemove: ($, { id }) => $.evolve({ sourceMenu: null, removing: id }),
     PressedCancelRemove: ($) => $.evolve({ removing: null }),
-    PressedConfirmRemove: ($) =>
-      $.model.removing === null
-        ? $.model
-        : $.evolve({ removing: null }).run(
-            saveUsage({
-              usageLimitSources: { [$.model.removing]: null },
+    PressedConfirmRemove: ($) => {
+      const id = $.model.removing;
+      const source =
+        id === null ? undefined : settingsOf($.queries.settings)?.usageLimitSources[id];
+      if (id === null || source === undefined) return $.evolve({ removing: null });
+      const name = usageSourceName(source);
+      return $.evolve({ removing: null }).run(
+        SaveServerSettings.make({ patch: { usageLimitSources: { [id]: null } } }).pipe(
+          agentsResult((error) => UsageSourcesMessage.CompletedRemove({ name, error })),
+        ),
+      );
+    },
+    CompletedRemove: ($, { name, error }) =>
+      error !== null
+        ? $.evolve({ error })
+        : $.send(
+            Toast.Owner,
+            Toast.add({
+              id: "usage-source-removed",
+              variant: "success",
+              title: messagesFor($.reads.i18n.locale)(msg`Removed ${{ name }}`),
             }),
           ),
     CompletedSave: ($, { error }) => $.evolve({ error }),
@@ -320,82 +410,108 @@ export const UsageSourcesSettings = Html.component({
       ? h.queries.environment.value
       : null;
     const environmentLabel = environment?.environmentLabel ?? "";
-    const entries = Record.toEntries(settings?.usageLimitSources ?? {});
+    const sources = settings?.usageLimitSources ?? {};
+    const entries = Record.toEntries(sources);
+    const kinds = [
+      { kind: "cliproxy", description: m(msg("Limits of every account a hub pools")) },
+      { kind: "http", description: m(msg("Limits your own endpoint reports as JSON")) },
+    ] as const;
     return h.div.class("space-y-2").children(
       Settings.Section(h, {
         id: "usage-providers",
         title: m(msg("Usage sources")),
-        headerAction: h.div.class("flex flex-wrap justify-end gap-2").children(
-          Button(h, {
-            variant: "outline",
-            size: "xs",
-            onPress: UsageSourcesMessage.PressedAddSource({ kind: "cliproxy" }),
-          }).children(Icons.plus(h, 12), m(msg("Add hub"))),
-          Button(h, {
-            variant: "outline",
-            size: "xs",
-            onPress: UsageSourcesMessage.PressedAddSource({ kind: "http" }),
-          }).children(Icons.plus(h, 12), m(msg("Add HTTP source"))),
+        description: m(
+          msg("Other places to read subscription limits from. They show in Usage → Limits."),
         ),
-        children: [
-          entries.length === 0
-            ? Settings.Row(h, { title: m(msg("No usage sources configured.")) })
-            : null,
-          ...entries.map(([id, source]) => {
-            const kindLabel = source.kind === "http" ? m(msg("HTTP quota source")) : CLI_PROXY_NAME;
-            const label = source.label?.trim() || source.url;
-            return h.div.key(id).children(
-              Settings.Row(h, {
-                title: h.span
-                  .attr("dir", label === source.url ? undefined : textDirection(label))
-                  .children(label),
-                description: h.span
-                  .class("break-all")
-                  .children(
-                    `${source.enabled ? kindLabel : m(msg`${{ name: kindLabel }} · Disabled`)}${label !== source.url ? ` · ${source.url}` : ""}`,
+        headerAction: Menu.Root(h, {
+          key: "add-usage-source",
+          props: {
+            open: model.addMenuOpen,
+            items: kinds.map(({ kind }) => ({ value: kind, label: usageSourceKindLabel(kind, m) })),
+            side: "bottom",
+            align: "end",
+          },
+          onEmit: Menu.events(h, {
+            onOpen: () => UsageSourcesMessage.ToggledAddMenu({ open: true }),
+            onClose: () => UsageSourcesMessage.ToggledAddMenu({ open: false }),
+            onPick: (value) =>
+              UsageSourcesMessage.PressedAddSource({
+                kind: value === "http" ? "http" : "cliproxy",
+              }),
+          }),
+          view: (menu) =>
+            h.div.class("contents").children(
+              Button(h, {
+                variant: "outline",
+                size: "xs",
+                element: menu.trigger({ element: h.button }),
+              }).children(Icons.plus(h, 12), m(msg("Add source"))),
+              Menu.Popup(h, menu).children(
+                kinds.map(({ kind, description }) =>
+                  Menu.Item(h, menu, { value: kind }).children(
+                    LucideIcon(h, USAGE_KIND_ICONS[kind]),
+                    h.span
+                      .class("grid py-0.5")
+                      .children(
+                        h.span.children(usageSourceKindLabel(kind, m)),
+                        h.span.class("text-xs text-muted-foreground").children(description),
+                      ),
                   ),
-                control: Button(h, {
-                  variant: "ghost",
-                  size: "xs",
-                  onPress: UsageSourcesMessage.PressedRemove({ id }),
-                }).children(m(msg("Remove"))),
+                ),
+              ),
+            ),
+        }),
+        children: [
+          entries.length === 0 ? Settings.Row(h, { title: m(msg("No usage sources yet")) }) : null,
+          ...entries.map(([id, source]) => {
+            const name = usageSourceName(source);
+            return h.div.key(id).children(
+              SettingsItemRow(h, m, {
+                key: `usage-source-${id}`,
+                icon: LucideIcon(h, USAGE_KIND_ICONS[source.kind]),
+                name,
+                detail: [
+                  `${usageSourceKindLabel(source.kind, m)} · `,
+                  h.bdi.attr("dir", "ltr").children(source.url),
+                ],
+                enabled: source.enabled,
+                menuOpen: model.sourceMenu === id,
+                onMenuOpen: (open) =>
+                  UsageSourcesMessage.ToggledSourceMenu({ id: open ? id : null }),
+                onEdit: UsageSourcesMessage.PressedEdit({ id }),
+                onRemove: UsageSourcesMessage.PressedRemove({ id }),
+                onToggle: UsageSourcesMessage.ToggledSource({ id, enabled: !source.enabled }),
               }),
             );
           }),
         ],
       }),
       (() => {
-        const removing =
-          model.removing === null ? undefined : settings?.usageLimitSources[model.removing];
+        const removing = model.removing === null ? undefined : sources[model.removing];
         // Mounted only while asked: a closed dialog's node would take the wrapper's spacing.
         return removing === undefined
           ? null
           : ConfirmDialog.Root(h, {
               key: "remove-usage-source",
               m,
-              state:
-                removing === undefined
-                  ? null
-                  : {
-                      open: true,
-                      question: {
-                        title: m(msg`Remove ${{ label: removing.label?.trim() || removing.url }}?`),
-                        description: m(
-                          msg(
-                            "The saved connection and its credentials are removed from this environment.",
-                          ),
-                        ),
-                        confirmLabel: m(msg("Remove")),
-                        destructive: true,
-                      },
-                    },
+              state: {
+                open: true,
+                question: {
+                  title: m(msg`Remove ${{ name: usageSourceName(removing) }}?`),
+                  description: m(
+                    msg`Its limits no longer show in Usage. Any key stored on ${{ environment: environmentLabel }} is deleted.`,
+                  ),
+                  confirmLabel: m(msg("Remove")),
+                  destructive: true,
+                },
+              },
               onConfirm: UsageSourcesMessage.PressedConfirmRemove(),
               onCancel: UsageSourcesMessage.PressedCancelRemove(),
             });
       })(),
       model.draft === null
         ? null
-        : UsageSourceDialog(h, m, model.draft, environmentLabel, environment),
+        : UsageSourceDialog(h, m, model.draft, sources, environmentLabel, environment),
       model.error === null
         ? null
         : AgentsBanner(h, {
@@ -407,15 +523,99 @@ export const UsageSourcesSettings = Html.component({
   },
 });
 
-/** apps/web's AddUsageLimitSourceDialog. */
+/** apps/web's SettingsItemRow: one saved connection, its More actions menu and its switch. */
+const SettingsItemRow = <M>(
+  h: Html.H<M>,
+  m: Messages,
+  options: {
+    readonly key: string;
+    readonly icon: View.Input<M>;
+    readonly name: string;
+    readonly detail: View.Input<M>;
+    readonly enabled: boolean;
+    readonly menuOpen: boolean;
+    readonly onMenuOpen: (open: boolean) => M;
+    readonly onEdit: M;
+    readonly onRemove: M;
+    readonly onToggle: M;
+  },
+) =>
+  h.div
+    .attr("data-slot", "settings-row")
+    .class("flex items-center gap-3 px-3 py-3 sm:px-4")
+    .children(
+      h.span
+        .class("flex size-5 shrink-0 items-center justify-center text-muted-foreground")
+        .children(options.icon),
+      h.div
+        .class("min-w-0 flex-1")
+        .children(
+          h.h3
+            .attr("dir", textDirection(options.name))
+            .class("truncate text-sm font-medium text-foreground")
+            .children(options.name),
+          h.p.class("truncate text-xs text-muted-foreground").children(options.detail),
+        ),
+      h.div.class("flex shrink-0 items-center gap-2").children(
+        Menu.Root(h, {
+          key: `${options.key}-menu`,
+          props: {
+            open: options.menuOpen,
+            items: [
+              { value: "edit", label: m(msg("Edit")) },
+              { value: "remove", label: m(msg("Remove")) },
+            ],
+            side: "bottom",
+            align: "end",
+          },
+          onEmit: Menu.events(h, {
+            onOpen: () => options.onMenuOpen(true),
+            onClose: () => options.onMenuOpen(false),
+            onPick: (value) => (value === "edit" ? options.onEdit : options.onRemove),
+          }),
+          view: (menu) =>
+            h.div.class("contents").children(
+              Tooltip.Trigger(h, {
+                key: `${options.key}-menu-tip`,
+                label: m(msg("More actions")),
+                render: (trigger) =>
+                  Button(h, {
+                    variant: "ghost-muted",
+                    size: "icon-sm",
+                    element: menu.trigger({ element: trigger(h.button) }),
+                  })
+                    .attr("aria-label", m(msg`More actions for ${{ name: options.name }}`))
+                    .children(LucideIcon(h, EllipsisVertical)),
+              }),
+              Menu.Popup(h, menu).children(
+                Menu.Item(h, menu, { value: "edit" }).children(m(msg("Edit"))),
+                Menu.Item(h, menu, { value: "remove", variant: "destructive" }).children(
+                  m(msg("Remove")),
+                ),
+              ),
+            ),
+        }),
+        Switch(h, {
+          checked: options.enabled,
+          label: m(msg`Enable ${{ name: options.name }}`),
+          onToggle: options.onToggle,
+        }),
+      ),
+    );
+
+/** apps/web's UsageLimitSourceDialog: adds a source of a kind, or edits a saved one. */
 const UsageSourceDialog = (
   h: Html.H<UsageMsg>,
   m: Messages,
   draft: UsageSourceDraft,
+  sources: ServerSettings["usageLimitSources"],
   environmentLabel: string,
   environment: AgentsEnvironment | null,
 ) => {
   const http = draft.kind === "http";
+  const check = usageDraftCheck(draft, sources, m);
+  const saved = draft.editing === null ? undefined : sources[draft.editing];
+  const keyLabel = http ? m(msg("Bearer token (optional)")) : m(msg("Management key"));
   return Dialog.Root(h, {
     key: `usage-source-${draft.kind}`,
     props: { open: true },
@@ -427,62 +627,109 @@ const UsageSourceDialog = (
         children: [
           Dialog.Header(h).children(
             Dialog.Title(h, dialog).children(
-              http ? m(msg("Add an HTTP quota source")) : m(msg("Add a CLIProxyAPI hub")),
+              saved !== undefined
+                ? m(msg`Edit ${{ name: usageSourceName(saved) }}`)
+                : http
+                  ? m(msg("Add an HTTP quota source"))
+                  : m(msg("Add a CLIProxyAPI hub")),
             ),
             Dialog.Description(h, dialog).children(
               http
-                ? m(msg`Read quotas from an endpoint on ${{ environment: environmentLabel }}.`)
+                ? m(
+                    msg`Shows the limits an endpoint reports. ${{ environment: environmentLabel }} reads it and stores the token.`,
+                  )
                 : m(
-                    msg`Show the quota of every Codex, Claude, and Grok account the hub pools, next to the providers on ${{ environment: environmentLabel }}. The key stays on that server.`,
+                    msg`Shows the limits of every Codex, Claude, and Grok account the hub pools. ${{ environment: environmentLabel }} reads it and stores the key.`,
                   ),
             ),
           ),
           Dialog.Panel(h).children(
             h.form
               .class("grid gap-4")
+              .attr("novalidate", "")
               .on("submit", () => UsageSourcesMessage.PressedSaveDraft(), { preventDefault: true })
               .children(
                 DialogField(h, {
                   label: http ? m(msg("Endpoint URL")) : m(msg("Hub URL")),
                   value: draft.url,
-                  placeholder: "https://hub.example.ts.net:8318",
+                  placeholder: http
+                    ? "https://example.com/quota.json"
+                    : "https://hub.example.ts.net:8318",
                   autofocus: true,
+                  disabled: draft.saving,
+                  dir: "ltr",
+                  problem: draft.attempted ? check.urlProblem : null,
                   onInput: (value) => UsageSourcesMessage.ChangedDraftUrl({ value }),
                 }),
-                SecretField(h, {
-                  key: "usage-source-key",
-                  label: http ? m(msg("Bearer token (optional)")) : m(msg("Management key")),
-                  value: draft.keyReference ?? Redacted.value(draft.key),
-                  environment,
-                  onValue: (value) =>
-                    UsageSourcesMessage.ChangedDraftKey({ value: Redacted.make(value) }),
-                  onSecret: (secret) => UsageSourcesMessage.ChangedDraftKeyReference({ secret }),
-                  onValidity: (valid) => UsageSourcesMessage.ChangedDraftKeyValidity({ valid }),
-                }),
+                h.div.class("grid gap-1.5").children(
+                  SecretField(h, {
+                    key: "usage-source-key",
+                    label: keyLabel,
+                    value: draft.keyReference ?? Redacted.value(draft.key),
+                    configured: check.key.stored,
+                    disabled: draft.saving,
+                    environment,
+                    onValue: (value) =>
+                      UsageSourcesMessage.ChangedDraftKey({ value: Redacted.make(value) }),
+                    onSecret: (secret) => UsageSourcesMessage.ChangedDraftKeyReference({ secret }),
+                    onValidity: (valid) => UsageSourcesMessage.ChangedDraftKeyValidity({ valid }),
+                  }),
+                  draft.attempted && check.keyProblem !== null
+                    ? FieldProblem(h, check.keyProblem)
+                    : check.key.leftBehind &&
+                        draft.keyReference === null &&
+                        Redacted.value(draft.key) === ""
+                      ? h.p
+                          .class("text-xs text-muted-foreground")
+                          .children(usageSourceKeyNote(draft.kind, m))
+                      : null,
+                ),
                 DialogField(h, {
-                  label: m(msg("Label (optional)")),
+                  label: m(msg("Name (optional)")),
                   value: draft.label,
-                  placeholder: m(msg("Defaults to the hub's host name")),
+                  placeholder:
+                    usageSourceUrlProblem(check.url) === null
+                      ? usageSourceName({ url: check.url })
+                      : m(msg("If empty, uses the host name")),
+                  disabled: draft.saving,
                   dir: "auto",
                   onInput: (value) => UsageSourcesMessage.ChangedDraftLabel({ value }),
                 }),
+                check.removed
+                  ? FieldProblem(h, m(msg("This usage source no longer exists.")))
+                  : null,
                 h.button.attr("type", "submit").attr("hidden", ""),
               ),
           ),
           Dialog.Footer(h, { variant: "bare" }).children(
             Button(h, {
-              variant: "outline",
+              variant: "ghost",
               onPress: UsageSourcesMessage.PressedCancelDraft(),
             }).children(m(msg("Cancel"))),
             Button(h, {
-              disabled: !canSaveUsageDraft(draft),
+              disabled: draft.saving || check.removed,
               onPress: UsageSourcesMessage.PressedSaveDraft(),
-            }).children(http ? m(msg("Add source")) : m(msg("Add hub"))),
+            })
+              .attr("aria-busy", draft.saving ? "true" : "false")
+              .children(
+                draft.saving ? Spinner(h, { resolve: m }) : null,
+                draft.editing === null
+                  ? draft.saving
+                    ? m(msg("Adding"))
+                    : m(msg("Add source"))
+                  : draft.saving
+                    ? m(msg("Saving"))
+                    : m(msg("Save")),
+              ),
           ),
         ],
       }),
   });
 };
+
+/** apps/web's FieldProblem: what is wrong with the field above it. */
+const FieldProblem = <M>(h: Html.H<M>, problem: string) =>
+  h.p.attr("role", "alert").class("text-xs text-destructive").children(problem);
 
 /** apps/web's `Label` over a `SecretSourceInput`: a typed key, or a secret provider's reference. */
 const SecretField = <M>(
@@ -540,7 +787,8 @@ const DialogField = <M>(
     readonly type?: "text" | "password" | "url" | undefined;
     readonly autofocus?: boolean | undefined;
     readonly disabled?: boolean | undefined;
-    readonly dir?: "auto" | undefined;
+    readonly dir?: "auto" | "ltr" | undefined;
+    readonly problem?: string | null | undefined;
   },
 ) =>
   Field.Root(h, {
@@ -561,7 +809,9 @@ const DialogField = <M>(
           .attr("dir", options.dir)
           .attr("autocomplete", "off")
           .attr("spellcheck", "false")
-          .attr("autofocus", options.autofocus === true ? "" : undefined),
+          .attr("autofocus", options.autofocus === true ? "" : undefined)
+          .attr("aria-invalid", options.problem ? "true" : undefined),
+        options.problem ? FieldProblem(h, options.problem) : null,
       ),
   });
 
