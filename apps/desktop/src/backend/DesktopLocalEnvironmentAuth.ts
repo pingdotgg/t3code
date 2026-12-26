@@ -1,7 +1,10 @@
 import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
-import type { RemoteEnvironmentRequestError } from "@t3tools/client-runtime/rpc";
-import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import {
+  DesktopServerExposureModeSchema,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
+} from "@t3tools/contracts/ipc";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
+import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -23,18 +26,6 @@ const BOOTSTRAP_TRANSIENT_RETRY_INTERVAL = Duration.millis(500);
 const BEARER_REFRESH_SKEW_MS = 60_000;
 const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
 
-const isTransientBearerBootstrapError = (error: RemoteEnvironmentRequestError): boolean => {
-  switch (error._tag) {
-    case "RemoteEnvironmentAuthFetchError":
-    case "RemoteEnvironmentAuthTimeoutError":
-      return true;
-    case "RemoteEnvironmentAuthUndeclaredStatusError":
-      return TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status);
-    default:
-      return false;
-  }
-};
-
 export class DesktopLocalEnvironmentAuthBackendNotConfiguredError extends Schema.TaggedError<DesktopLocalEnvironmentAuthBackendNotConfiguredError>()(
   "DesktopLocalEnvironmentAuthBackendNotConfiguredError",
   {},
@@ -46,9 +37,13 @@ export class DesktopLocalEnvironmentAuthBackendNotConfiguredError extends Schema
 
 export class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.TaggedError<DesktopLocalEnvironmentAuthSessionBootstrapError>()(
   "DesktopLocalEnvironmentAuthSessionBootstrapError",
-  { cause: Schema.Defect() },
+  { cause: Schema.Defect(), unansweredOn: Schema.optionalKey(DesktopServerExposureModeSchema) },
 ) {
   override get message(): string {
+    if (this.unansweredOn === "network-accessible") {
+      return "The local T3 Code server didn't respond. Network access is on. Check whether a VPN or firewall is blocking local connections.";
+    }
+    if (this.unansweredOn === "local-only") return "The local T3 Code server didn't respond.";
     return "Failed to create the local desktop bearer session.";
   }
 }
@@ -107,11 +102,16 @@ export const make = Effect.gen(function* () {
         if (!credential) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         }
+        // The outer deadline hides the last attempt. Remember only whether a ready
+        // backend failed to answer, never the request or the credential.
+        let unanswered = false;
         const exchange = Effect.gen(function* () {
+          unanswered = false;
           // Each attempt goes only to a backend that is currently ready.
           if (!(yield* primary.waitForReady(Duration.infinity))) {
             return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
           }
+          unanswered = true;
           return yield* bootstrapRemoteBearerSession({
             httpBaseUrl: config.httpBaseUrl.href,
             credential,
@@ -123,16 +123,32 @@ export const make = Effect.gen(function* () {
         });
         const session = yield* exchange.pipe(
           Effect.retry({
-            while: (error) =>
-              error._tag !== "DesktopLocalEnvironmentAuthBackendNotConfiguredError" &&
-              isTransientBearerBootstrapError(error),
+            while: (error) => {
+              unanswered =
+                error._tag === "RemoteEnvironmentAuthFetchError" ||
+                error._tag === "RemoteEnvironmentAuthTimeoutError";
+              return (
+                unanswered ||
+                (error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" &&
+                  TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status))
+              );
+            },
             schedule: Schedule.spaced(BOOTSTRAP_TRANSIENT_RETRY_INTERVAL),
           }),
           Effect.timeout(BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT),
           Effect.mapError((cause) =>
             cause._tag === "DesktopLocalEnvironmentAuthBackendNotConfiguredError"
               ? cause
-              : new DesktopLocalEnvironmentAuthSessionBootstrapError({ cause }),
+              : new DesktopLocalEnvironmentAuthSessionBootstrapError({
+                  cause,
+                  ...(cause._tag === "TimeoutError" && unanswered
+                    ? {
+                        unansweredOn: isWildcardHost(config.bootstrap.host)
+                          ? "network-accessible"
+                          : "local-only",
+                      }
+                    : {}),
+                }),
           ),
         );
         const refreshAtMs =
