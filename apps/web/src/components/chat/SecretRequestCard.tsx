@@ -44,6 +44,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
@@ -255,6 +256,15 @@ function PendingSecretRequestForm(props: {
     }
   };
 
+  // Safari does not focus a clicked button, so focus would fall out of the card. Enter in a
+  // field also clicks Save; focus is still in the card then and stays there.
+  const focusClickedButton = (event: MouseEvent<HTMLButtonElement>) => {
+    const button = event.currentTarget;
+    if (!formRef.current?.contains(button.ownerDocument.activeElement)) {
+      button.focus({ preventScroll: true });
+    }
+  };
+
   const reason = secretRequestReasonParts(item);
   const labelDirection = textDirection(item.label);
   const privacyNote = secretRequestPrivacyNote(item, messages);
@@ -405,6 +415,7 @@ function PendingSecretRequestForm(props: {
               type="submit"
               disabled={sending === "decline" || (!submitting && !canSave)}
               aria-disabled={submitting || undefined}
+              onClick={focusClickedButton}
             >
               <T>Save securely</T>
             </Button>
@@ -412,7 +423,10 @@ function PendingSecretRequestForm(props: {
               type="button"
               variant="ghost-muted"
               aria-disabled={submitting || undefined}
-              onClick={() => void send({ type: "decline" })}
+              onClick={(event) => {
+                focusClickedButton(event);
+                void send({ type: "decline" });
+              }}
             >
               <T>Decline</T>
             </Button>

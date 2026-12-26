@@ -848,8 +848,19 @@ it("a requested secret stays out of the chat, also after a failed save", async (
   const save = page.getByRole("button", { name: "Save securely" });
   const composer = page.getByTestId("composer-editor");
 
-  // Enter in the field, or on the button, leaves focus there and the fields locked.
-  for (const control of [password, save]) {
+  const pressEnter = () => userEvent.keyboard("{Enter}");
+  // Like a click in Safari, which takes focus from the field without giving it to the button.
+  const clickWithoutFocus = async () => {
+    save.element().blur();
+    save.element().dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  };
+
+  // Focus stays on the control that saved, and the fields are locked.
+  for (const [control, submit] of [
+    [password, pressEnter],
+    [save, pressEnter],
+    [save, clickWithoutFocus],
+  ] as const) {
     await userEvent.fill(username, "tester");
     await userEvent.fill(password, "not-a-real-secret");
     using answer = holdRpc(
@@ -857,7 +868,7 @@ it("a requested secret stays out of the chat, also after a failed save", async (
       Effect.fail(new SecretRequestError({ reason: "store_failed" })),
     );
     control.element().focus();
-    await userEvent.keyboard("{Enter}");
+    await submit();
     await vi.waitFor(() => expect(answer.calls).toHaveLength(1));
     await userEvent.keyboard("x{Enter}");
     await expect.element(control).toHaveFocus();
