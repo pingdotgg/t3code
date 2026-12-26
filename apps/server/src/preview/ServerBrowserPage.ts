@@ -119,6 +119,9 @@ const withActionabilityReason = (message: string, cause: Error) => {
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TARGET_COUNT_MS = 250;
+// A click target still missing after this is almost always a wrong selector. Waiting out the
+// whole timeout for it holds every later action on the tab.
+const MISSING_TARGET_MS = 3_000;
 
 const pageRefs = new WeakMap<Page, { generation: string; refs: Map<string, string> }>();
 // A compact runtime namespace prevents old refs from aliasing after a server restart.
@@ -995,29 +998,57 @@ export const click = async (
   page: Page,
   input: PreviewAutomationClickInput,
   pointer: PointerReporter = noPointer,
+  failFastOnMissing = input.timeoutMs === undefined,
 ): Promise<{ readonly x: number; readonly y: number }> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
+  // Set only when the missing-target wait, not the caller's timeout, ended the click.
+  let missingAfterMs: number | undefined;
   try {
+    // With less time left the scroll's own auto-wait already covers a missing target.
+    if (locator !== null && failFastOnMissing && remaining() > MISSING_TARGET_MS) {
+      try {
+        await locator.waitFor({ state: "attached", timeout: MISSING_TARGET_MS });
+      } catch (cause) {
+        if (!isTimeout(cause)) throw cause;
+        // A busy page times out too, even when the target exists.
+        if ((await countMatches(locator)) === 0) {
+          missingAfterMs = MISSING_TARGET_MS;
+          throw cause;
+        }
+      }
+    }
     return await clickTarget(page, locator, input, remaining, pointer);
   } catch (cause) {
-    throw locator === null ? cause : await namedTargetTimeout("click", locator, cause);
+    throw locator === null
+      ? cause
+      : await namedTargetTimeout("click", locator, cause, missingAfterMs);
   }
 };
 
-// A count after the timeout cannot establish dispatch. A click can time out waiting for navigation.
-const namedTargetTimeout = async (action: "click" | "hover", locator: Locator, cause: unknown) => {
-  if (!(cause instanceof Error && cause.name === "TimeoutError")) return cause;
+/** Undefined when the page did not answer in time. */
+const countMatches = (locator: Locator) => {
   // The host's reply must still beat the broker's short grace after the operation timeout.
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const matches = await Promise.race([
+  return Promise.race([
     locator.count().catch(() => undefined),
     new Promise<undefined>((resolve) => {
       timer = setTimeout(() => resolve(undefined), TARGET_COUNT_MS);
     }),
   ]).finally(() => clearTimeout(timer));
+};
+
+// A count after the timeout cannot establish dispatch. A click can time out waiting for navigation.
+const namedTargetTimeout = async (
+  action: "click" | "hover",
+  locator: Locator,
+  cause: unknown,
+  missingAfterMs?: number,
+) => {
+  if (!(cause instanceof Error && cause.name === "TimeoutError")) return cause;
+  const matches = missingAfterMs === undefined ? await countMatches(locator) : 0;
   const warning =
     action === "click" ? "Click dispatch is unknown. Check the page before retrying. " : "";
   const reason =
@@ -1026,11 +1057,19 @@ const namedTargetTimeout = async (action: "click" | "hover", locator: Locator, c
       : matches === 0
         ? "No elements matched after the timeout. Take a fresh snapshot and use its locator."
         : `After the timeout, ${matches} element${matches === 1 ? "" : "s"} matched.`;
-  const message = withActionabilityReason(warning + reason, cause);
+  const message = withActionabilityReason(
+    missingAfterMs !== undefined
+      ? `No elements matched after ${missingAfterMs}ms, so nothing was clicked. Take a fresh snapshot and use its locator.`
+      : warning + reason,
+    cause,
+  );
   return new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
     message,
-    detail: { reason: message },
+    detail: {
+      reason: message,
+      ...(missingAfterMs === undefined ? {} : { timeoutMs: missingAfterMs }),
+    },
     cause,
   });
 };

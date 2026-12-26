@@ -217,6 +217,52 @@ describe("server browser element refs", () => {
     expect(await page.locator("li").count()).toBe(5);
   });
 
+  it("fails a click on a selector that matches nothing without waiting out its timeout", async () => {
+    await page.setContent("<p>no buttons</p>");
+    const missing = await ServerBrowserPage.click(page, { selector: "#missing" }).catch(
+      (error: unknown) => error,
+    );
+    expect(missing).toMatchObject({
+      tag: "PreviewAutomationTimeoutError",
+      message: expect.stringContaining("No elements matched after 3000ms"),
+      detail: { timeoutMs: 3_000 },
+    });
+    expect(missing).toMatchObject({ message: expect.stringContaining("nothing was clicked") });
+  });
+
+  it("waits out a caller's own timeout for a click target that never appears", async () => {
+    await page.setContent("<p>no buttons</p>");
+    // Longer than the 3 s missing-target wait, which would otherwise end the click first.
+    const missing = await ServerBrowserPage.click(page, {
+      selector: "#missing",
+      timeoutMs: 3_500,
+    }).catch((error: unknown) => error);
+    expect(missing).toMatchObject({
+      tag: "PreviewAutomationTimeoutError",
+      // Not "after 3000ms". A slow page may not answer the match count, so that part can vary.
+      message: expect.stringContaining("after the timeout"),
+    });
+    expect(missing).not.toHaveProperty("detail.timeoutMs");
+  });
+
+  it("still waits for a click target that appears later or is not yet visible", async () => {
+    await page.setContent(
+      `<button id="hidden" style="display: none">hidden</button><script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", '<button id="late" onclick="this.textContent = \\'clicked\\'">late</button>'), 100)</script>`,
+    );
+    await ServerBrowserPage.click(page, { selector: "#late" });
+    expect(await page.locator("#late").textContent()).toBe("clicked");
+
+    const hidden = await ServerBrowserPage.click(page, {
+      selector: "#hidden",
+      timeoutMs: 1_000,
+    }).catch((error: unknown) => error);
+    expect(hidden).toMatchObject({
+      message: expect.stringMatching(
+        /After the timeout, 1 element matched\. Playwright last saw: element is not visible/,
+      ),
+    });
+  });
+
   it("does not retarget a removed ref to a replacement node", async () => {
     await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
@@ -702,6 +748,7 @@ describe("server browser click", () => {
             throw new Error("locator.scrollIntoViewIfNeeded: Element is not attached to the DOM");
           }
         },
+        waitFor: async () => {},
         boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
         click: async (options: unknown) => {
           clicks.push(options);
@@ -718,6 +765,46 @@ describe("server browser click", () => {
     });
     expect(clicks).toHaveLength(1);
   });
+
+  it.each([
+    [1, 12_000],
+    // The unanswered count uses up its own 250 ms too.
+    [undefined, 11_750],
+  ])(
+    "keeps the rest of the full timeout when the short wait ends with %s matches",
+    async (matches, timeout) => {
+      vi.useFakeTimers({ now: 0 });
+      try {
+        const clicks: Array<unknown> = [];
+        const page = {
+          locator: () => ({
+            // A busy page misses the wait's deadline although the target is there.
+            waitFor: async (options: { readonly timeout: number }) => {
+              vi.setSystemTime(options.timeout);
+              throw Object.assign(new Error("Timeout exceeded."), { name: "TimeoutError" });
+            },
+            count: () => (matches === undefined ? new Promise(() => {}) : Promise.resolve(matches)),
+            scrollIntoViewIfNeeded: async () => {},
+            boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
+            click: async (options: unknown) => {
+              clicks.push(options);
+            },
+          }),
+          once: () => {},
+          off: () => {},
+        } as unknown as Page;
+
+        const clicked = ServerBrowserPage.click(page, { selector: "#save" }).catch(
+          (error: unknown) => error,
+        );
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await clicked).toEqual({ x: 10, y: 10 });
+        expect(clicks).toEqual([expect.objectContaining({ timeout })]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });
 
 describe("recording encoder cursor", () => {

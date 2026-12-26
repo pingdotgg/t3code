@@ -3416,7 +3416,13 @@ const make = Effect.gen(function* () {
       }
       case "click":
         await recordAction(tab, "click", () =>
-          ServerBrowserPage.click(tab.page, input as PreviewAutomationClickInput, pointerFor(tab)),
+          ServerBrowserPage.click(
+            tab.page,
+            input as PreviewAutomationClickInput,
+            pointerFor(tab),
+            // `input` always carries a timeoutMs; only the request shows whether the caller chose it.
+            (request.input as PreviewAutomationClickInput).timeoutMs === undefined,
+          ),
         );
         return undefined;
       case "hover":

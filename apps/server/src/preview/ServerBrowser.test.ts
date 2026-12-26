@@ -2673,6 +2673,56 @@ it.effect("the next viewer answers a dialog whose click outlived the viewer that
   ).pipe(Effect.provide(layer));
 });
 
+it.effect("fails a click on a missing target early only when the caller left timeoutMs unset", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const timeout = () =>
+        Promise.reject(Object.assign(new Error("Timeout exceeded."), { name: "TimeoutError" }));
+      const waits: Array<unknown> = [];
+      const scrolls: Array<number> = [];
+      // A target that never appears: every wait on it times out and nothing matches.
+      contexts[0]!.page.locator.mockImplementation(() => ({
+        waitFor: (options: unknown) => {
+          waits.push(options);
+          return timeout();
+        },
+        scrollIntoViewIfNeeded: (options: { readonly timeout: number }) => {
+          scrolls.push(options.timeout);
+          return timeout();
+        },
+        count: async () => 0,
+      }));
+
+      const unset = yield* broker
+        .invoke<void>({ scope, tabId, operation: "click", input: { selector: "#go" } })
+        .pipe(Effect.flip);
+      // The short attachment wait ends the click before any step that uses the full timeout.
+      expect(waits).toEqual([{ state: "attached", timeout: 3_000 }]);
+      expect(scrolls).toEqual([]);
+      expect(unset).toMatchObject({ _tag: "PreviewAutomationTimeoutError", timeoutMs: 3_000 });
+      expect(unset.message).toContain("after 3000ms, so nothing was clicked");
+
+      const explicit = yield* broker
+        .invoke<void>({
+          scope,
+          tabId,
+          operation: "click",
+          input: { selector: "#go", timeoutMs: 20_000 },
+          timeoutMs: 20_000,
+        })
+        .pipe(Effect.flip);
+      // The caller's own timeout skips the short wait and reaches the first full-timeout step.
+      expect(waits).toHaveLength(1);
+      expect(scrolls).toHaveLength(1);
+      expect(scrolls[0]).toBeGreaterThan(3_000);
+      expect(explicit).toMatchObject({ _tag: "PreviewAutomationTimeoutError", timeoutMs: 20_000 });
+      expect(explicit.message).toContain("after the timeout");
+      expect(explicit.message).not.toContain("nothing was clicked");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("reports a pending dialog without evaluating the page and resolves it explicitly", () =>
   Effect.scoped(
     Effect.gen(function* () {
