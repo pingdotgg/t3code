@@ -859,16 +859,25 @@ export function makeSourceControlDefinitionRegistry(
       ? key
       : `${key.slice(0, slash)}/${canonicalRepositoryPath(key.slice(slash + 1))}`;
   };
+  const remoteOwner = (remote: GitRemoteHost) =>
+    recognitionOrder.find((definition) => definition.recognizeRemote(remote) !== null);
+  // A recognized host's paths are its own, so another host's any-host route never rewrites them.
+  const mayRewriteKey = (definition: SourceControlDefinition, key: string) => {
+    const remote = parseGitRemoteHost(`https://${key}`);
+    return (
+      remote === null ||
+      definition.recognizeRemote(remote) !== null ||
+      remoteOwner(remote) === undefined
+    );
+  };
   const repositoryKeyOwner = (written: string) => {
     const key = canonicalKeyPath(written);
     for (const definition of definitions) {
       const canonical = definition.canonicalRepositoryKey?.(key);
-      if (canonical != null) return { definition, canonical };
+      if (canonical != null && mayRewriteKey(definition, key)) return { definition, canonical };
     }
     return undefined;
   };
-  const remoteOwner = (remote: GitRemoteHost) =>
-    recognitionOrder.find((definition) => definition.recognizeRemote(remote) !== null);
   const repositorySelector = (identity: RepositorySelectorIdentity | null | undefined) =>
     identity?.provider === undefined
       ? defaultRepositorySelector(identity)
