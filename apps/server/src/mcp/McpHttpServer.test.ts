@@ -779,7 +779,7 @@ it.effect(
                 ),
               ),
             }),
-          ),
+          ).pipe(Layer.merge(McpHttpServer.layerToolSearch)),
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(Layer.succeedContext(registryContext)),
@@ -791,13 +791,20 @@ it.effect(
         const httpClient = (yield* HttpClient.HttpClient).pipe(
           HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
         );
-        const call = (clientCapabilities: object, continuation: object = {}) =>
+        const call = (
+          clientCapabilities: object,
+          continuation: object = {},
+          target: { readonly name: string; readonly arguments: object } = {
+            name: "ask",
+            arguments: {},
+          },
+        ) =>
           httpClient
             .post("/mcp", {
               headers: {
                 accept: "application/json, text/event-stream",
                 "mcp-method": "tools/call",
-                "mcp-name": "ask",
+                "mcp-name": target.name,
                 "mcp-protocol-version": "2026-07-28",
               },
               body: HttpBody.text(
@@ -806,8 +813,7 @@ it.effect(
                   id: 1,
                   method: "tools/call",
                   params: {
-                    name: "ask",
-                    arguments: {},
+                    ...target,
                     ...continuation,
                     _meta: {
                       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -855,7 +861,11 @@ it.effect(
         expect(yield* call({ elicitation: { url: {} } })).toMatchObject({
           structuredContent: { answer: "unavailable" },
         });
-        expect(runs).toBe(6);
+        // tool_call cannot carry the question back, which is not the person declining it.
+        expect(
+          yield* call(canAsk, {}, { name: "tool_call", arguments: { name: "ask", arguments: {} } }),
+        ).toMatchObject({ structuredContent: { answer: "unavailable" } });
+        expect(runs).toBe(7);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

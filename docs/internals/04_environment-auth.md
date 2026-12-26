@@ -122,6 +122,8 @@ model.
   (`McpClientInput.answered`): a decline pushes nothing, whatever the hooks are by then. A call
   asks at most three times; the request's state carries the count, so it holds across a
   sessionless client's calls. A client that cannot be asked gets the push with hooks off.
+  So does a sessionless client that calls through `tool_call` (Antigravity), whatever it declares:
+  the proxy carries neither the request nor the reply, so nobody would see the question.
   The Claude and Codex adapters never answer a request T3 Code's own tool made, whatever the
   turn's runtime mode and whatever was allowed for the session: it always reaches the person.
   In those threads the approval is the person's answer in the app, not the client's reply. The

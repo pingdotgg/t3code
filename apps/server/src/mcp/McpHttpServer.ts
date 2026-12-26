@@ -1923,16 +1923,20 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
           );
         }
         const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
+        // A sessionless client is asked by answering its call, and `callTool` carries neither that
+        // answer nor the reply. Claiming elicitation would turn the lost question into a decline.
+        const { elicitation: _elicitation, ...clientCapabilities } =
+          requestContext?.clientCapabilities ?? {};
         const client =
           Context.getOrUndefined(fiber.context, McpSchema.McpServerClient) ??
           McpSchema.McpServerClient.of({
             clientId: 0,
-            clientCapabilities: requestContext?.clientCapabilities ?? {},
+            clientCapabilities,
             clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
             protocolVersion: enabledWhenFallbackClient.protocolVersion,
             initializePayload: {
               protocolVersion: enabledWhenFallbackClient.protocolVersion,
-              capabilities: requestContext?.clientCapabilities ?? {},
+              capabilities: clientCapabilities,
               clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
             },
             getClient: Effect.die("Stateless MCP requests do not expose a client RPC handle."),
