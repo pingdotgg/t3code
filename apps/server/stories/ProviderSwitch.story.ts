@@ -237,6 +237,54 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   });
 
   it.effect(
+    "[#65727] Stop reaches roster-only work on the previous provider after a handoff",
+    () => {
+      let claudeBusy = true;
+      const handoff = Story.make({
+        name: "stop-roster-during-handoff",
+        defaultModel: claudeModel,
+        providers: {
+          claude: {
+            driver: "claudeAgent",
+            capabilities: {
+              sessions: {
+                supportsRuntimeModeSwitchInSession: false,
+                supportsMultipleProviderThreadsPerSession: false,
+              },
+            },
+            hasPendingBackgroundWork: Effect.sync(() => claudeBusy),
+          },
+          codex: { driver: "codex" },
+        },
+      });
+      const thread = Thread.ref("stop-roster-during-handoff");
+      return handoff(
+        Story.runningTurn(thread, "start background work"),
+        Story.emit(
+          Provider.backgroundTasks(thread, [{ taskId: "nested-child", kind: "subagent" }]),
+        ),
+        Story.when(
+          Thread.queue(thread, "continue on another provider", { modelSelection: codexModel }),
+        ),
+        Story.emit(Provider.turnCompleted(thread, { childTurnsContinue: true })),
+        Story.turnStarts(thread, /continue on another provider/, {
+          provider: handoff.providers.codex,
+        }),
+        Story.when(Thread.stop(thread)),
+        Story.turnInterrupts(thread, { provider: handoff.providers.codex }),
+        Story.call(handoff.providers.claude.interruptTurn, {
+          threadId: thread,
+        }),
+        Story.projection(thread, () => {
+          claudeBusy = false;
+        }),
+        Story.succeed(handoff.providers.claude.interruptTurn),
+        Story.shell(thread, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+      );
+    },
+  );
+
+  it.effect(
     "[#64439] the handoff ends its sources with the model used right before the switch",
     () => {
       const t = Thread.ref("model-return-switch");

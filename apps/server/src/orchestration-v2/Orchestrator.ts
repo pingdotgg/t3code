@@ -17079,6 +17079,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
+    // A nested subagent may appear only in a root provider thread's roster.
+    // A handoff can keep the previous provider's background work alive.
+    if (command.holdQueue === true) {
+      for (const owner of projection.providerThreads) {
+        if (
+          owner.appThreadId !== command.threadId ||
+          owner.ownerNodeId !== null ||
+          owner.id === providerTurn?.providerThreadId ||
+          owner.providerSessionId === null ||
+          additionalInterrupts.has(owner.id) ||
+          (owner.pendingBackgroundTasks?.length ?? 0) === 0
+        )
+          continue;
+        const turn = yield* latestProviderTurn(owner.id);
+        if (turn !== undefined) yield* addInterrupt(turn, "background");
+      }
+    }
+
     if (
       providerTurn === undefined &&
       (run.status === "preparing" || run.status === "starting" || run.status === "running")
@@ -17202,22 +17220,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // The superseded turn also covers older work on its provider thread.
       if (supersededTurn !== undefined) yield* addInterrupt(supersededTurn, "superseded");
-      // A nested subagent may appear only in a root provider thread's roster.
-      // A handoff can keep the previous provider's background work alive.
-      if (command.holdQueue === true) {
-        for (const owner of projection.providerThreads) {
-          if (
-            owner.appThreadId !== command.threadId ||
-            owner.ownerNodeId !== null ||
-            owner.providerSessionId === null ||
-            additionalInterrupts.has(owner.id) ||
-            (owner.pendingBackgroundTasks?.length ?? 0) === 0
-          )
-            continue;
-          const turn = yield* latestProviderTurn(owner.id);
-          if (turn !== undefined) yield* addInterrupt(turn, "background");
-        }
-      }
       yield* stopRemainingWork();
       const scopeId = rootNode.checkpointScopeId;
       yield* Ref.update(effects, (existing) => [
