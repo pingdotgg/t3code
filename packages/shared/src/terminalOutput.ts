@@ -22,6 +22,7 @@ export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
 };
 
 const ESC = "\u001b";
+const PLAIN_SGR = penSgr({});
 const SGR = new RegExp(`${ESC}\\[[\\d;:]*m`, "gu");
 
 // A new line or escape ends a control string (OSC, DCS, SOS, PM, APC) that never terminates, and
@@ -60,10 +61,10 @@ function foldLine(line: string, linePen: Pen) {
     for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
     return { text: line, cursor: "", pen };
   }
-  const plain = penSgr({});
   const characters: Array<string> = [];
   const styles: Array<string> = [];
   let style = penSgr(pen);
+  let written = style;
   let column = 0;
   for (const [token, param = "", final] of line.matchAll(LINE_TOKEN)) {
     const count = Math.max(1, Number(param));
@@ -73,7 +74,7 @@ function foldLine(line: string, linePen: Pen) {
     } else if (final === "K") {
       if (param === "1") {
         characters.fill(" ", 0, column + 1);
-        styles.fill(plain, 0, column + 1);
+        styles.fill(PLAIN_SGR, 0, column + 1);
       } else {
         characters.length = Number(param) === 0 ? Math.min(characters.length, column) : 0;
       }
@@ -86,7 +87,7 @@ function foldLine(line: string, linePen: Pen) {
     } else {
       for (let blank = characters.length; blank < column; blank += 1) {
         characters[blank] = " ";
-        styles[blank] = plain;
+        styles[blank] = PLAIN_SGR;
       }
       for (const character of token) {
         characters[column] = character;
@@ -96,7 +97,6 @@ function foldLine(line: string, linePen: Pen) {
     }
   }
   let text = "";
-  let written = penSgr(linePen);
   for (const [index, character] of characters.entries()) {
     if (styles[index] !== written) text += written = styles[index]!;
     text += character;
@@ -160,7 +160,7 @@ function keepTail(text: string, maxChars: number): string {
   let pen: Pen = {};
   for (const [sequence] of text.slice(0, start).matchAll(SGR)) pen = applySgr(pen, sequence);
   const style = penSgr(pen);
-  return (style === penSgr({}) ? "" : style) + text.slice(start);
+  return (style === PLAIN_SGR ? "" : style) + text.slice(start);
 }
 
 export function appendTerminalOutput(
