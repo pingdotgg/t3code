@@ -1,7 +1,9 @@
+import type { UsageSummary } from "@t3tools/contracts/usage";
 import type { WrappedHistory } from "@t3tools/contracts/wrapped";
 import * as DateTime from "effect/DateTime";
 
 import { thread } from "./ServerData.ts";
+import { USAGE_SUMMARY } from "./Usage.ts";
 import { item, run, userMessage } from "./Timeline.ts";
 
 const DAY_MS = 86_400_000;
@@ -85,4 +87,28 @@ export const TOO_OLD_TIMELINES = {
       ],
     },
   },
+};
+
+/**
+ * WRAPPED_HISTORY with $30 of Claude in T3 Code since its first day, past the Spend slide's
+ * minimum, so the story compares it with what every tool on the machine spent.
+ */
+export const WRAPPED_SPEND_HISTORY: WrappedHistory = {
+  ...WRAPPED_HISTORY,
+  spend: { since: FIRST_DAY, items: [{ t: 0, m: 0, d: "claudeAgent", usd: 30 }] },
+};
+
+/** What every tool on the machine spent: $40 of Claude, T3 Code's included, and $20 of Codex. */
+export const WRAPPED_USAGE_SUMMARY: UsageSummary = {
+  ...USAGE_SUMMARY,
+  buckets: [
+    { ...USAGE_SUMMARY.buckets[0]!, costUsd: 40 },
+    { ...USAGE_SUMMARY.buckets[1]!, costUsd: 20 },
+  ],
+};
+
+/** The same scan still running, as a first scan of every agent's history does for minutes. */
+export const WRAPPED_USAGE_SCANNING: UsageSummary = {
+  ...WRAPPED_USAGE_SUMMARY,
+  sources: WRAPPED_USAGE_SUMMARY.sources.map((source) => ({ ...source, refreshing: true })),
 };

@@ -1,5 +1,8 @@
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { UsageSummary } from "@t3tools/contracts/usage";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -28,6 +31,9 @@ import {
   SHORT_WRAPPED_HISTORY,
   TOO_OLD_TIMELINES,
   WRAPPED_HISTORY,
+  WRAPPED_SPEND_HISTORY,
+  WRAPPED_USAGE_SCANNING,
+  WRAPPED_USAGE_SUMMARY,
 } from "../testkit/fixtures/Wrapped.ts";
 import { type PageStorage, storedLocally } from "../testkit/FakeBrowser.ts";
 import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
@@ -529,4 +535,81 @@ it.effect(
         ),
       ),
     ),
+);
+
+/** A machine with $30 of Claude in T3 Code, whose usage scan finds `summary`. */
+const spendApp = (summary: UsageSummary, codexAccess?: "allowed") =>
+  Layer.mergeAll(
+    makePlayApp({
+      url: "/wrapped",
+      primary: {
+        wrapped: { history: WRAPPED_SPEND_HISTORY },
+        usage: { summary },
+        ...(codexAccess === undefined
+          ? {}
+          : {
+              serverConfig: {
+                settings: {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  providerInstances: {
+                    [ProviderInstanceId.make("codex")]: {
+                      driver: ProviderDriverKind.make("codex"),
+                      usageAccess: codexAccess,
+                    },
+                  },
+                },
+              },
+            }),
+      },
+    }),
+    TestGlobalEvents.layer,
+  );
+
+const usageQuestion = Locator.text("Show agent usage?", { exact: false });
+
+it.effect(
+  "Wrapped asks which agents' usage it may read, and the Machines slide counts every tool once allowed, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(usageQuestion).toExist();
+      yield* play.click(button("Allow"));
+      yield* play.expect(usageQuestion).toBeAbsent();
+      yield* play.click(button("Start"));
+      yield* play.expect(firstSlide).toExist();
+      yield* play.press("ArrowRight");
+      yield* play.expect(heading(/^You ran at least \$30 worth of agents in T3 Code\.$/)).toExist();
+      yield* play.press("ArrowRight");
+      yield* play.expect(heading("All your tools came to $60. 50% was in T3 Code.")).toExist();
+    }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SUMMARY))),
+);
+
+it.effect("an agent whose usage may not be read leaves the Machines slide at a lower bound", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(button("Don't allow"));
+    yield* play.expect(usageQuestion).toBeAbsent();
+    yield* play.click(button("Start"));
+    yield* play.press("ArrowRight");
+    yield* play.press("ArrowRight");
+    yield* play.expect(heading("Your tools came to at least $60.")).toExist();
+  }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SUMMARY))),
+);
+
+it.effect("Start waits up to 8 seconds for a first scan of every agent's usage, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Local · reading…", { exact: true })).toExist();
+    yield* play.expect(button("Reading your year…")).toBeDisabled();
+    yield* TestClock.adjust("7 seconds");
+    yield* play.expect(button("Start anyway")).toBeAbsent();
+    yield* TestClock.adjust("1 second");
+    yield* play.click(button("Start anyway"));
+    yield* play.expect(firstSlide).toExist();
+    yield* play.press("ArrowRight");
+    yield* play.expect(heading(/^You ran at least \$30 worth/)).toExist();
+    // Half a scan would make T3 Code's share look too large, so there is no Machines slide.
+    yield* play.press("ArrowRight");
+    yield* play.expect(heading("Regular")).toExist();
+  }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SCANNING, "allowed"))),
 );

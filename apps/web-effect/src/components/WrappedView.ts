@@ -1,6 +1,10 @@
 import {
   connectableWrappedEnvironments,
+  countWrappedUsage,
   deduplicateWrappedEnvironments,
+  readsWrappedUsage,
+  type WrappedSessionGrants,
+  wrappedUsageSince,
   type EnvironmentWrappedStatus,
   T3_WORDMARK_PATH,
   T3_WORDMARK_VIEW_BOX,
@@ -22,7 +26,15 @@ import {
   type Vp,
 } from "@t3tools/client-runtime/state/wrapped-stage";
 import { WRAPPED_CSS } from "@t3tools/client-runtime/state/wrapped-styles";
+import {
+  AuthDiagnosticsReadScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+} from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
+import { wrappedMachines } from "@t3tools/shared/wrappedMachines";
+import type { UsageSummary } from "@t3tools/contracts/usage";
 import type { WrappedHistory } from "@t3tools/contracts/wrapped";
 import {
   buildWrappedReport,
@@ -52,6 +64,16 @@ import {
   GetWrappedHistory,
   type WrappedHistoryError,
 } from "../queries/wrapped/GetWrappedHistory.ts";
+import { GetWrappedUsage } from "../queries/wrapped/GetWrappedUsage.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { GetSessionGrants } from "../queries/settings/GetSessionGrants.ts";
+import type { SessionGrantsResult } from "./settings/connections/connectionsData.ts";
+import {
+  SaveUsageAccess,
+  UsageAccessDialog,
+  usageAccessAnswers,
+  usageAccessPromptKey,
+} from "./usage/UsageAccess.ts";
 import * as Environments from "../services/Environments.ts";
 import { Button, LucideIcon } from "../ui/index.ts";
 import {
@@ -77,6 +99,8 @@ import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
 /** How long the start page waits for every machine before it starts without the slow ones. */
 const PATIENCE = "5 seconds";
+/** How long the start page waits for a first scan of every agent's history. */
+const USAGE_PATIENCE = "8 seconds";
 /** The length of styles' hg-curtain wipe. */
 const CURTAIN = "480 millis";
 /** How long Copied or Saved shows on the card's button. */
@@ -134,6 +158,12 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   CancelledSwipe: {},
   ChangedReducedMotion: { reduced: Schema.Boolean },
   ChangedNarrow: { narrow: Schema.Boolean },
+  /** The usage wait for this many open questions is over. */
+  ElapsedUsagePatience: { prompts: Schema.Number },
+  ToggledAccess: { key: Schema.String, checked: Schema.Boolean },
+  PressedAnswerAccess: { allow: Schema.Boolean },
+  CompletedSaveAccess: { keys: Schema.Array(Schema.String), error: Schema.NullOr(Schema.String) },
+  ClosedAccess: {},
 });
 
 const ReportSchema = Schema.declare(
@@ -182,6 +212,12 @@ const WrappedModel = Schema.Struct({
   reducedMotion: Schema.Boolean,
   /** Below Tailwind's `sm`, where the start page lists the machines above its buttons. */
   narrow: Schema.Boolean,
+  /** The numbers of open usage questions whose wait for every tool's spend is over. */
+  usageWaited: Schema.Array(Schema.Number),
+  /** Usage questions closed without an answer; a slower machine can still bring new ones. */
+  dismissedPrompts: Schema.Array(Schema.String),
+  /** Agents switched off in the usage question. */
+  declined: Schema.Array(Schema.String),
 });
 type WrappedModel = typeof WrappedModel.Type;
 
@@ -202,12 +238,24 @@ const wrappedState = (
 ) => {
   const byId = new Map(histories.map(({ args, result }) => [args.environmentId, result]));
   const ready: Array<WrappedHistory> = [];
+  const sources: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly connected: boolean;
+    readonly history: WrappedHistory;
+  }> = [];
   const statuses = environments.map((env): EnvironmentWrappedStatus => {
     const result = byId.get(env.environmentId);
     const status = ((): EnvironmentWrappedStatus["status"] => {
       // A saved year answers at once, also for a machine that is offline now.
       if (result?._tag === "Success") {
         ready.push(result.value);
+        sources.push({
+          environmentId: env.environmentId,
+          label: env.label,
+          connected: env.connected,
+          history: result.value,
+        });
         return "ready";
       }
       if (!env.connected || result === undefined) return env.connecting ? "loading" : "offline";
@@ -221,7 +269,143 @@ const wrappedState = (
   });
   const isLoading = statuses.some(({ status }) => status === "loading");
   const isPending = isLoading && (ready.length === 0 || !patience);
-  return { statuses, ready, isPending, isLoading };
+  return { statuses, ready, sources, isPending, isLoading };
+};
+
+type Read<A, E = never> = ReadonlyArray<{
+  readonly args: { readonly environmentId: EnvironmentId | null };
+  readonly result: AsyncResult.AsyncResult<A, E>;
+}>;
+
+interface WrappedQueries {
+  readonly histories: ReadonlyArray<HistoryResult>;
+  readonly grants: Read<SessionGrantsResult>;
+  readonly configs: Read<ServerConfig>;
+  readonly usage: Read<UsageSummary, unknown>;
+}
+
+const successOf = <A, E>(reads: Read<A, E>, environmentId: EnvironmentId) => {
+  const result = reads.find(({ args }) => args.environmentId === environmentId)?.result;
+  return result?._tag === "Success" ? result.value : null;
+};
+
+const grantsOf = (queries: WrappedQueries, environmentId: EnvironmentId) => {
+  const grants = successOf(queries.grants, environmentId);
+  if (grants === null || grants.failed) return null;
+  const has = (scope: string) => grants.authenticated && grants.scopes.includes(scope);
+  return {
+    canRead: has(AuthDiagnosticsReadScope) && has(AuthOrchestrationReadScope),
+    canAnswer: has(AuthProvidersManageScope),
+  } satisfies WrappedSessionGrants;
+};
+
+/** Adding up a year takes over 100 ms with many machines, so the last one is kept. */
+let built: {
+  readonly histories: ReadonlyArray<WrappedHistory>;
+  readonly report: WrappedReport;
+} | null = null;
+const reportOf = (histories: ReadonlyArray<WrappedHistory>) => {
+  if (
+    built?.histories.length !== histories.length ||
+    histories.some((history, index) => history !== built?.histories[index])
+  ) {
+    built = { histories, report: buildWrappedReport(histories, timeZone()) };
+  }
+  return built.report;
+};
+
+/** How many usage access answers a machine has, so an answer reads its usage again. */
+const answeredOf = (config: ServerConfig | null) =>
+  Object.values(config?.settings.providerInstances ?? {}).filter(
+    (instance) => instance?.usageAccess !== undefined,
+  ).length;
+
+/** The machines whose usage the Spend and Machines slides compare with, and from when. */
+const usageArgs = (
+  environments: ReadonlyArray<WrappedEnvironment>,
+  queries: Omit<WrappedQueries, "usage">,
+  patience: boolean,
+) => {
+  const state = wrappedState(environments, queries.histories, patience);
+  const report = state.isPending || state.ready.length === 0 ? null : reportOf(state.ready);
+  const since = wrappedUsageSince(report, state.ready);
+  if (since === null) return [];
+  return state.sources.flatMap(({ environmentId, connected, history }) =>
+    connected &&
+    readsWrappedUsage(
+      { environmentId, label: "", kind: "server", history, usage: null, hasUnreadAgents: false },
+      grantsOf({ ...queries, usage: [] }, environmentId),
+    )
+      ? [
+          {
+            environmentId,
+            since,
+            answered: answeredOf(successOf(queries.configs, environmentId)),
+          },
+        ]
+      : [],
+  );
+};
+
+/**
+ * client-runtime's createWrappedViewAtom: each machine's year, then what every tool there spent,
+ * waiting a while for a first scan and for answers to what may be read.
+ */
+const countedState = (
+  environments: ReadonlyArray<WrappedEnvironment>,
+  queries: WrappedQueries,
+  model: { readonly patience: boolean; readonly usageWaited: ReadonlyArray<number> },
+) => {
+  const state = wrappedState(environments, queries.histories, model.patience);
+  const report = state.isPending || state.ready.length === 0 ? null : reportOf(state.ready);
+  const since = wrappedUsageSince(report, state.ready);
+  const sources = state.sources.map(({ environmentId, label, history }) => ({
+    environmentId,
+    label,
+    kind: resolveEnvironmentMachineKind(successOf(queries.configs, environmentId)),
+    history,
+    usage: null,
+    hasUnreadAgents: false,
+  }));
+  const counted =
+    since === null
+      ? { sources, accessPrompts: [], counting: new Set<EnvironmentId>() }
+      : countWrappedUsage(
+          sources.map((source) => {
+            const { environmentId } = source;
+            const result = queries.usage.find(
+              ({ args }) => args.environmentId === environmentId,
+            )?.result;
+            return {
+              source,
+              session: grantsOf(queries, environmentId),
+              config: successOf(queries.configs, environmentId),
+              usage:
+                result === undefined
+                  ? null
+                  : {
+                      summary: result._tag === "Success" ? result.value : null,
+                      reading: result._tag === "Initial" || result.waiting,
+                    },
+            };
+          }),
+        );
+  const { accessPrompts, counting } = counted;
+  const isPending =
+    state.isPending || (counting.size > 0 && !model.usageWaited.includes(accessPrompts.length));
+  const machines = wrappedMachines(counted.sources);
+  const statuses = state.statuses.map((env): EnvironmentWrappedStatus =>
+    counting.has(env.environmentId) ? { ...env, status: "loading" } : env,
+  );
+  return {
+    statuses,
+    ready: state.ready,
+    isPending,
+    isLoading: statuses.some(({ status }) => status === "loading"),
+    accessPrompts,
+    counting: counting.size > 0,
+    report: isPending || report === null ? null : { ...report, ...(machines ? { machines } : {}) },
+  };
 };
 
 class RetryEnvironments extends Command.Service<RetryEnvironments>()(
@@ -243,9 +427,9 @@ class RetryEnvironments extends Command.Service<RetryEnvironments>()(
 const startState = (
   props: { readonly environments: ReadonlyArray<WrappedEnvironment> },
   model: WrappedModel,
-  histories: ReadonlyArray<HistoryResult>,
+  queries: WrappedQueries,
 ) => {
-  const state = wrappedState(props.environments, histories, model.patience);
+  const state = countedState(props.environments, queries, model);
   const machines = deduplicateWrappedEnvironments(state.statuses);
   const addable = connectableWrappedEnvironments(
     state.statuses,
@@ -255,15 +439,16 @@ const startState = (
     state.isPending ||
     model.connecting.length > 0 ||
     (machines.length === 0 && model.discovery?.refreshing === true);
-  const report =
-    model.tried && !state.isPending && state.ready.length > 0
-      ? buildWrappedReport(state.ready, timeZone())
-      : null;
   // Another computer can still bring enough.
-  const isTooFew = report !== null && report.prompts < WRAPPED_MIN_PROMPTS;
-  const canStart = !isBusy && !isTooFew && state.ready.length > 0;
+  const isTooFew =
+    model.tried && state.report !== null && state.report.prompts < WRAPPED_MIN_PROMPTS;
+  const canStart = !isBusy && !isTooFew && state.report !== null;
+  // A slower machine can bring its question after the first ones were answered or closed.
+  const openPrompts = state.accessPrompts.filter(
+    (prompt) => !model.dismissedPrompts.includes(usageAccessPromptKey(prompt)),
+  );
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
-  return { ...state, machines, addable, isBusy, isTooFew, canStart, canRetry };
+  return { ...state, machines, addable, isBusy, isTooFew, canStart, canRetry, openPrompts };
 };
 
 const ReadPauseTime = Command.make("t3/WrappedView/ReadPauseTime", { args: {} }, () =>
@@ -321,6 +506,39 @@ const WrappedViewBase = Html.component({
           attempt: model.retries[environmentId] ?? 0,
         })),
     },
+    grants: {
+      queryMany: GetSessionGrants,
+      args: ({ props }) =>
+        props.environments.flatMap(({ environmentId, connected }) =>
+          connected ? [{ environmentId }] : [],
+        ),
+      restore: false,
+    },
+    configs: {
+      queryMany: LiveServerConfig,
+      args: ({ props }) =>
+        props.environments.flatMap(({ environmentId, connected }) =>
+          connected ? [{ environmentId }] : [],
+        ),
+      restore: false,
+    },
+    usage: {
+      queryMany: GetWrappedUsage,
+      // The queries it reads open before it, but are not all there on its first read.
+      args: ({ props, model, queries }) =>
+        model.playing === null
+          ? usageArgs(
+              props.environments,
+              {
+                histories: queries.histories ?? [],
+                grants: queries.grants ?? [],
+                configs: queries.configs ?? [],
+              },
+              model.patience,
+            )
+          : [],
+      restore: false,
+    },
   },
   restore: false,
 }).make({
@@ -345,6 +563,9 @@ const WrappedViewBase = Html.component({
     swipe: null,
     reducedMotion: false,
     narrow: false,
+    usageWaited: [],
+    dismissedPrompts: [],
+    declined: [],
   }),
   update: {
     ReceivedDiscovery: ($, { discovery }) => $.evolve({ discovery }),
@@ -357,7 +578,7 @@ const WrappedViewBase = Html.component({
             ),
           ),
     PressedConnectAll: ($) => {
-      const { addable } = startState($.props, $.model, $.queries.histories);
+      const { addable } = startState($.props, $.model, $.queries);
       return $.evolve({ connecting: addable.map(({ environmentId }) => environmentId) }).run(
         ...addable.map(({ environmentId, label }) =>
           ConnectRelayEnvironment.make({ environmentId, label }).pipe(
@@ -387,9 +608,10 @@ const WrappedViewBase = Html.component({
     },
     ElapsedPatience: ($) => $.evolve({ patience: true }),
     PressedStart: ($) => {
-      const state = startState($.props, $.model, $.queries.histories);
-      if (state.isBusy || state.ready.length === 0) return $;
-      const report = buildWrappedReport(state.ready, timeZone());
+      const state = startState($.props, $.model, $.queries);
+      // An open usage question has its own Enter.
+      if (state.isBusy || state.report === null || state.openPrompts.length > 0) return $;
+      const report = state.report;
       return report.prompts < WRAPPED_MIN_PROMPTS
         ? $.evolve({ tried: true })
         : $.evolve({
@@ -458,6 +680,37 @@ const WrappedViewBase = Html.component({
     },
     ChangedReducedMotion: ($, { reduced }) => $.evolve({ reducedMotion: reduced }),
     ChangedNarrow: ($, { narrow }) => $.evolve({ narrow }),
+    ElapsedUsagePatience: ($, { prompts }) =>
+      $.evolve({ usageWaited: (waited) => [...waited, prompts] }),
+    ToggledAccess: ($, { key, checked }) =>
+      $.evolve({
+        declined: (declined) =>
+          checked ? declined.filter((each) => each !== key) : [...declined, key],
+      }),
+    PressedAnswerAccess: ($, { allow }) => {
+      const { openPrompts } = startState($.props, $.model, $.queries);
+      return $.run(
+        SaveUsageAccess.make({
+          answers: usageAccessAnswers(openPrompts, $.model.declined, allow),
+        }).pipe(
+          Command.map((error) =>
+            WrappedMessage.CompletedSaveAccess({
+              keys: openPrompts.map(usageAccessPromptKey),
+              error,
+            }),
+          ),
+        ),
+      );
+    },
+    // A failed save asks again; an answer closes the question.
+    CompletedSaveAccess: ($, { keys, error }) =>
+      error === null ? $.evolve({ dismissedPrompts: (dismissed) => [...dismissed, ...keys] }) : $,
+    ClosedAccess: ($) => {
+      const { openPrompts } = startState($.props, $.model, $.queries);
+      return $.evolve({
+        dismissedPrompts: (dismissed) => [...dismissed, ...openPrompts.map(usageAccessPromptKey)],
+      });
+    },
     ElapsedSlide: ($) => {
       const next = stepTo($, $.model.index + 1);
       return next === null ? $ : $.evolve(next);
@@ -467,7 +720,8 @@ const WrappedViewBase = Html.component({
     const playing = model.playing;
     // Enter starts only once every machine has been read; Start anyway is a button.
     const readingAny =
-      playing === null && wrappedState(props.environments, queries.histories, true).isLoading;
+      playing === null && countedState(props.environments, queries, model).isLoading;
+    const counting = playing === null ? countedState(props.environments, queries, model) : null;
     const last = playing === null ? 0 : slidesOf(playing).length - 1;
     return [
       Subscription.make("wrapped-showed", Stream.make(WrappedMessage.Showed())),
@@ -509,6 +763,18 @@ const WrappedViewBase = Html.component({
               ),
             ),
         ),
+      // A first scan of every agent's history can take minutes; the story starts without it.
+      counting !== null &&
+        counting.counting &&
+        !model.usageWaited.includes(counting.accessPrompts.length) &&
+        Subscription.make("wrapped-usage-patience", [counting.accessPrompts.length], ([prompts]) =>
+          Stream.fromEffect(
+            Effect.as(
+              Effect.sleep(USAGE_PATIENCE),
+              WrappedMessage.ElapsedUsagePatience({ prompts }),
+            ),
+          ),
+        ),
       model.curtain !== null &&
         Subscription.make("wrapped-curtain", [model.curtain.run], ([run]) =>
           Stream.fromEffect(Effect.as(Effect.sleep(CURTAIN), WrappedMessage.EndedCurtain({ run }))),
@@ -543,8 +809,8 @@ const WrappedViewBase = Html.component({
     const locale = h.reads.i18n.locale;
     const m = messagesFor(locale);
     if (model.playing !== null) return storyView(h, model, model.playing, h.props, m, locale);
-    const start = startState(h.props, model, h.queries.histories);
-    const { machines, addable, isTooFew, canStart, canRetry, isBusy } = start;
+    const start = startState(h.props, model, h.queries);
+    const { machines, addable, isTooFew, canStart, canRetry, isBusy, openPrompts } = start;
     const note = (status: EnvironmentWrappedStatus["status"]) => {
       switch (status) {
         case "ready":
@@ -590,6 +856,25 @@ const WrappedViewBase = Html.component({
           );
       }),
     ];
+    const accessDialog =
+      openPrompts.length === 0
+        ? null
+        : UsageAccessDialog(h, {
+            m,
+            prompts: openPrompts,
+            contexts: Object.fromEntries(
+              h.queries.configs.flatMap(({ args, result }) =>
+                result._tag === "Success"
+                  ? [[args.environmentId, { providers: result.value.providers }]]
+                  : [],
+              ),
+            ),
+            declined: model.declined,
+            saving: h.isRunning(SaveUsageAccess),
+            onToggle: (key, checked) => WrappedMessage.ToggledAccess({ key, checked }),
+            onAnswer: (allow) => WrappedMessage.PressedAnswerAccess({ allow }),
+            onClose: () => WrappedMessage.ClosedAccess(),
+          });
     return h.div
       .attr("data-wrapped", "start")
       .class("fixed inset-0 z-50 overflow-hidden px-[clamp(24px,4.4vw,88px)] font-sans")
@@ -702,6 +987,7 @@ const WrappedViewBase = Html.component({
                         ]),
               ),
           ),
+        accessDialog,
       );
   },
 });
@@ -1072,5 +1358,9 @@ export const WrappedView = WrappedViewBase.pipe(
     ConnectRelayEnvironment.layer,
     RefreshRelayDiscovery.layer,
     RetryEnvironments.layer,
+    GetSessionGrants.layer,
+    LiveServerConfig.layer,
+    GetWrappedUsage.layer,
+    SaveUsageAccess.layer,
   ]),
 );
