@@ -92,10 +92,6 @@ const RawLinkedMergeRequestSchema = Schema.Struct({
   state: Schema.optional(Schema.NullOr(Schema.String)),
   draft: Schema.optional(Schema.Boolean),
   work_in_progress: Schema.optional(Schema.Boolean),
-  /** `full` is `group/project!12`, which is the only place the merge request names its project. */
-  references: Schema.optional(
-    Schema.NullOr(Schema.Struct({ full: Schema.optional(Schema.NullOr(Schema.String)) })),
-  ),
 });
 
 const RawProjectLabelSchema = Schema.Struct({
@@ -291,37 +287,43 @@ function legacyNewTitle(text: string): string | null {
   return start <= text.length - 2 ? text.slice(start, -2) : null;
 }
 
+/** The project a page belongs to, as merge requests name it: by its web address. */
+const webPathOf = (url: string) => url.replace(/^https?:\/\/[^/]+\//iu, "").split("/-/")[0]!;
+
 // The path class excludes the sigil, so matching is linear on any input.
 const MENTION = /^(?:merge request ([\w.\-/]*)!|issue ([\w.\-/]*)#)([1-9]\d*)$/;
 
 /**
  * Where a "mentioned in merge request !12" note came from, addressed from the issue's own web URL
  * so a self-managed host under a subpath resolves. A commit, epic or snippet mention gets none.
+ * GitLab writes project names as its API has them, so `apiPath` tells where the subpath ends.
  */
 export function withMentionReference(
   event: IssueEvent,
   issueUrl: string,
+  apiPath: string,
   scope: string,
 ): IssueEvent {
   const match = event.kind === "referenced" ? MENTION.exec(event.detail ?? "") : null;
   const projectUrl = issueUrl.split("/-/")[0]!;
-  if (match === null || !projectUrl.toLowerCase().endsWith(`/${scope.toLowerCase()}`)) {
+  if (match === null || !projectUrl.toLowerCase().endsWith(`/${apiPath.toLowerCase()}`)) {
     return event;
   }
   const [, mergeRequestPath, issuePath, digits] = match;
   const isMergeRequest = mergeRequestPath !== undefined;
   const path = mergeRequestPath ?? issuePath ?? "";
   // A project in the same namespace is named by its path alone.
-  const repository =
-    path === "" ? scope : path.includes("/") ? path : `${scope.replace(/[^/]*$/, "")}${path}`;
-  const base = projectUrl.slice(0, projectUrl.length - scope.length);
+  const project =
+    path === "" ? apiPath : path.includes("/") ? path : `${apiPath.replace(/[^/]*$/, "")}${path}`;
+  const base = projectUrl.slice(0, projectUrl.length - apiPath.length);
+  const url = `${base}${project}/-/${isMergeRequest ? "merge_requests" : "issues"}/${digits}`;
   return {
     ...event,
     reference: {
-      repository,
+      repository: !isMergeRequest && path === "" ? scope : webPathOf(url),
       number: Number(digits),
       kind: isMergeRequest ? "pull-request" : "issue",
-      url: `${base}${repository}/-/${isMergeRequest ? "merge_requests" : "issues"}/${digits}`,
+      url,
     },
   };
 }
@@ -423,13 +425,12 @@ export function decodeLinkedMergeRequestsJson(
       const mergeRequest = decodeLinkedMergeRequestEntry(entry);
       if (Exit.isFailure(mergeRequest)) return [];
       const value = mergeRequest.value;
-      const repository = trimmed(value.references?.full?.split("!")[0]);
       const title = trimmed(value.title);
       const url = trimmed(value.web_url);
-      if (repository === null || title === null || url === null || value.iid <= 0) return [];
+      if (title === null || url === null || value.iid <= 0) return [];
       return [
         {
-          repository,
+          repository: webPathOf(url),
           number: value.iid,
           title,
           url,

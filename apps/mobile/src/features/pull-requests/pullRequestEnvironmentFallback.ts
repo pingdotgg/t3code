@@ -43,7 +43,12 @@ export function pullRequestFallbackEnvironment(
     (project) =>
       project.environmentId !== target.environmentId &&
       connectedEnvironmentIds.has(project.environmentId) &&
-      project.repositoryIdentity?.canonicalKey.toLowerCase() === key,
+      project.repositoryIdentity != null &&
+      // An SSH checkout's web address can name it by a path its remote does not contain.
+      [
+        project.repositoryIdentity.canonicalKey,
+        `${project.repositoryIdentity.canonicalKey.split("/")[0]}/${project.repositoryIdentity.displayName}`,
+      ].some((name) => name.toLowerCase() === key),
   );
   return copy ? { environmentId: String(copy.environmentId), projectId: String(copy.id) } : null;
 }
