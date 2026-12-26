@@ -91,6 +91,7 @@ import {
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
 import {
+  type ThreadPullRequestKey,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
   type PullRequestWatchUntil,
@@ -1529,6 +1530,55 @@ function currentPullRequestWatchWake(
       },
     },
   };
+}
+
+/**
+ * The queued wakes of an ended watch, handed to the watch that replaces it. The new watch starts
+ * from what the last one reported, so it stays quiet about news that is still only queued. A final
+ * notice is left behind, since watching again outdates it.
+ */
+function queuedWakesForNewWatch(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  key: ThreadPullRequestKey,
+  endedStartedAt: ThreadPullRequestWatch["startedAt"],
+  startedAt: ThreadPullRequestWatch["startedAt"],
+): ReadonlyArray<OrchestrationV2ConversationMessage> {
+  const queued = new Set(
+    projection.runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
+  );
+  const isHandedOver = (stamp: MonitorPullRequestStamp) =>
+    stamp.watchStartedAt === endedStartedAt &&
+    stamp.watchEnded !== true &&
+    threadPullRequestKeysEqual(stamp, key);
+  const handOver = (stamp: MonitorPullRequestStamp) =>
+    isHandedOver(stamp) ? { ...stamp, watchStartedAt: startedAt } : stamp;
+  return projection.messages.flatMap((message) => {
+    const source = message.notification?.source;
+    if (
+      !queued.has(message.id) ||
+      message.notification === undefined ||
+      source?.kind !== "monitor" ||
+      source.pullRequest === undefined ||
+      !monitorPullRequestStamps(source).some(isHandedOver)
+    ) {
+      return [];
+    }
+    return [
+      {
+        ...message,
+        notification: {
+          ...message.notification,
+          source: {
+            ...source,
+            pullRequest: handOver(source.pullRequest),
+            ...(source.otherPullRequests && {
+              otherPullRequests: source.otherPullRequests.map(handOver),
+            }),
+          },
+        },
+      },
+    ];
+  });
 }
 
 function withoutSection({ section: _, ...stamp }: MonitorPullRequestStamp) {
@@ -7019,6 +7069,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
+    if (command.type === "thread.pull-request.watch" && command.watching) {
+      const key = normalizeThreadPullRequestKey(command);
+      const linkOf = (owner: OrchestrationV2AppThread) => {
+        const links = threadPullRequestsOf(owner).filter((link) =>
+          threadPullRequestKeysEqual(link, key),
+        );
+        return links.find((link) => link.source !== "stack-dismissed") ?? links[0];
+      };
+      const before = linkOf(thread);
+      const watch = linkOf(updatedThread)?.watch;
+      if (before?.watch === undefined && before?.endedWatch !== undefined && watch !== undefined) {
+        const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: ["queued"],
+        });
+        const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+          messageIds: runs.map((run) => run.userMessageId),
+          messageRoles: ["user"],
+        });
+        for (const message of queuedWakesForNewWatch(
+          { runs, messages },
+          key,
+          before.endedWatch.startedAt,
+          watch.startedAt,
+        )) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "message.updated",
+            threadId: command.threadId,
+            ...(message.runId !== null && { runId: message.runId }),
+            ...(message.nodeId !== null && { nodeId: message.nodeId }),
+            occurredAt: now,
+            payload: { ...message, updatedAt: now },
+          });
+        }
+      }
+    }
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 

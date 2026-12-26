@@ -1449,6 +1449,50 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
+  const queueOf = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const send = (name: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}-${name}`),
+        threadId,
+        messageId: MessageId.make(`${threadId}-${name}`),
+        text: name,
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+      });
+    const runOf = (name: string) =>
+      Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
+        runs.find((run) => run.userMessageId === `${threadId}-${name}`),
+      );
+    const end = Effect.fnUntraced(function* (name: string) {
+      const run = (yield* runOf(name))!;
+      const now = yield* DateTime.now;
+      yield* eventSink.commitCommand({
+        commandId: CommandId.make(`${threadId}-${name}-end`),
+        threadId,
+        commandType: "provider-runtime.reconcile",
+        acceptedAt: now,
+        events: [
+          {
+            id: EventId.make(`${threadId}-${name}-end`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+        ],
+        effects: [],
+      });
+    });
+    return { send, runOf, end };
+  });
+
   it.effect("combines new approvals behind a busy turn only for the same watched head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1529,44 +1573,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
       const { threadId, key, watch } = yield* createWatchedThread("push-hold");
-      const send = (name: string) =>
-        orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}-${name}`),
-          threadId,
-          messageId: MessageId.make(`${threadId}-${name}`),
-          text: name,
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-        });
-      const runOf = (name: string) =>
-        Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
-          runs.find((run) => run.userMessageId === `${threadId}-${name}`),
-        );
-      const end = Effect.fnUntraced(function* (name: string) {
-        const run = (yield* runOf(name))!;
-        const now = yield* DateTime.now;
-        yield* eventSink.commitCommand({
-          commandId: CommandId.make(`${threadId}-${name}-end`),
-          threadId,
-          commandType: "provider-runtime.reconcile",
-          acceptedAt: now,
-          events: [
-            {
-              id: EventId.make(`${threadId}-${name}-end`),
-              type: "run.updated",
-              threadId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...run, status: "completed", completedAt: now },
-            },
-          ],
-          effects: [],
-        });
-      });
+      const { send, runOf, end } = yield* queueOf(threadId);
       const read = (headSha: string, wake?: string, checksPendingBefore?: boolean) =>
         orchestrator.dispatch({
           type: "thread.pull-request-watch.sync",
@@ -1625,6 +1632,71 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.equal(yield* runOf("raced"), undefined);
       yield* read("bbbbbbbbbb");
       assert.equal((yield* runOf("wake"))?.status, "cancelled");
+    }),
+  );
+
+  it.effect("keeps a queued wake when its watch is turned off and on again", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const { threadId, key, watch } = yield* createWatchedThread("rewatch-queued");
+      const { send, runOf, end } = yield* queueOf(threadId);
+      yield* send("work");
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make(`${threadId}-read`),
+        threadId,
+        ...key,
+        startedAt: watch.startedAt,
+        watch: { ...watch, headSha: "aaaaaaaaaa", failedChecks: ["lint"], checksPending: false },
+        wake: {
+          messageId: MessageId.make(`${threadId}-wake`),
+          text: "Checks failed",
+          notification: {
+            source: { kind: "monitor" },
+            outcome: "failed",
+            summary: "#7: checks failed",
+          },
+        },
+      });
+      yield* TestClock.adjust("1 second");
+      for (const watching of [false, true]) {
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-watching-${watching}`),
+          threadId,
+          ...key,
+          watching,
+        });
+      }
+      // The new watch takes the failure as told, so its first read sends no wake of its own.
+      const rewatched = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+      assert.isDefined(rewatched);
+      assert.notEqual(rewatched.startedAt, watch.startedAt);
+      assert.deepEqual(rewatched.failedChecks, ["lint"]);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make(`${threadId}-reread`),
+        threadId,
+        ...key,
+        startedAt: rewatched.startedAt,
+        watch: { ...rewatched, checksPending: false },
+      });
+
+      const wakeId = (yield* runOf("wake"))!.id;
+      const beforeEnd = yield* eventSink.latestSequence({ threadId });
+      yield* end("work");
+      yield* eventSink.stream({ threadId, afterSequence: beforeEnd }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === wakeId &&
+            event.payload.status !== "queued",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      assert.equal((yield* runOf("wake"))?.status, "starting");
     }),
   );
 
