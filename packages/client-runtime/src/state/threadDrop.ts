@@ -885,9 +885,12 @@ export function resolveThreadArrangementDrop<T extends EnvironmentThreadShell>(i
     }
     // Dragged down, a drop lands below the row under it; dragged up, above it.
     const candidates = activeIndex > headerIndex ? following : [headerId, ...following];
+    const draggingThread = model.threadByKey.has(activeKey);
     for (const candidate of candidates) {
       const found = resolveThreadDropTarget(model.items, activeKey, candidate);
       if (found?.section !== headerSection) continue;
+      // A header names its section, not a group: a thread lands outside any group there.
+      if (draggingThread && found.group !== null && headerSection !== "settled") continue;
       overId = candidate;
       target = found;
       break;
