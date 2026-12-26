@@ -2624,7 +2624,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     "releases MCP startup failures once a shared-session thread confirms unload, archive, or session close",
     () =>
       Effect.gen(function* () {
-        let unsubscribeMode: "unsubscribed" | "notLoaded" | "fail" = "unsubscribed";
+        let unsubscribeMode: "unsubscribed" | "notLoaded" | "notSubscribed" | "fail" =
+          "unsubscribed";
+        let holdUnsubscribe:
+          | {
+              readonly entered: Deferred.Deferred<void>;
+              readonly release: Deferred.Deferred<void>;
+            }
+          | undefined;
         const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
           scenario: "mcp-startup-unload-lifecycle",
           client: {
@@ -2632,6 +2639,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               if (method === "thread/unsubscribe") {
                 if (unsubscribeMode === "fail") {
                   return Effect.fail(codexRpcError(method, -32603, "unload failed"));
+                }
+                const hold = holdUnsubscribe;
+                if (hold !== undefined) {
+                  const status = unsubscribeMode;
+                  return Deferred.succeed(hold.entered, undefined).pipe(
+                    Effect.andThen(Deferred.await(hold.release)),
+                    Effect.as({ status }),
+                  );
                 }
                 return Effect.succeed({ status: unsubscribeMode });
               }
@@ -2727,6 +2742,32 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         assert.deepEqual(yield* failureNames, ["docs"]);
         yield* emitStatus(nativeB, "ready");
         assert.deepEqual(yield* failureNames, []);
+
+        // 6. A stale thread/unsubscribe reply (notLoaded or notSubscribed) arriving after
+        //    thread/closed and a subsequent resume must not end the new load's warning.
+        for (const staleStatus of ["notLoaded", "notSubscribed"] as const) {
+          yield* thread.resume();
+          const entered = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          unsubscribeMode = staleStatus;
+          holdUnsubscribe = { entered, release };
+          const staleUnloadFiber = yield* Effect.forkChild(
+            harness.session.unloadThread!({ providerThread: thread.currentProviderThread() }),
+          );
+          yield* Deferred.await(entered);
+          yield* controller.emitNotification("thread/closed", { threadId: nativeA });
+          yield* thread.resume();
+          yield* emitStatus(nativeA, "failed");
+          assert.deepEqual(yield* failureNames, ["docs"]);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(staleUnloadFiber);
+          holdUnsubscribe = undefined;
+          yield* emitStatus(nativeB, "ready");
+          assert.deepEqual(yield* failureNames, ["docs"]);
+          yield* controller.emitNotification("thread/closed", { threadId: nativeA });
+          yield* emitStatus(nativeB, "ready");
+          assert.deepEqual(yield* failureNames, []);
+        }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

@@ -9558,9 +9558,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 Effect.gen(function* () {
                   if (threadClosings.get(nativeThreadId) === closing) {
                     threadClosings.delete(nativeThreadId);
+                    loadedConfig.delete(nativeThreadId);
+                    yield* endMcpStartupLoad(nativeThreadId);
                   }
-                  loadedConfig.delete(nativeThreadId);
-                  yield* endMcpStartupLoad(nativeThreadId);
                   yield* Deferred.succeed(closing, undefined);
                 }),
               );
