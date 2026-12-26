@@ -274,20 +274,16 @@ export function ProjectScriptEditorDialog({
 function ScriptSwitch({
   label,
   checked,
-  disabled = false,
   onCheckedChange,
 }: {
   label: ReactNode;
   checked: boolean;
-  disabled?: boolean;
   onCheckedChange: (checked: boolean) => void;
 }) {
   return (
-    <label
-      className={`flex min-h-10 items-center justify-between gap-3 text-sm ${disabled ? "text-muted-foreground" : ""}`}
-    >
+    <label className="flex min-h-10 items-center justify-between gap-3 text-sm">
       <span>{label}</span>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
+      <Switch checked={checked} onCheckedChange={onCheckedChange} />
     </label>
   );
 }
@@ -591,23 +587,25 @@ function ProjectScriptEditorForm({
               </p>
             </div>
             <div className="divide-y divide-border/50 border-t border-border/50">
-              <ScriptSwitch
-                label={<T>Open the preview when it runs</T>}
-                checked={autoOpenPreview}
-                disabled={previewUrl.trim().length === 0}
-                onCheckedChange={setAutoOpenPreview}
-              />
+              {previewUrl.trim().length > 0 ? (
+                <ScriptSwitch
+                  label={<T>Open the preview when it runs</T>}
+                  checked={autoOpenPreview}
+                  onCheckedChange={setAutoOpenPreview}
+                />
+              ) : null}
               <ScriptSwitch
                 label={<T>Run when a worktree is created</T>}
                 checked={runOnWorktreeCreate}
                 onCheckedChange={setRunOnWorktreeCreate}
               />
-              <ScriptSwitch
-                label={<T>Wait for it to finish before the agent starts</T>}
-                checked={waitForSetup}
-                disabled={!runOnWorktreeCreate}
-                onCheckedChange={setWaitForSetup}
-              />
+              {runOnWorktreeCreate ? (
+                <ScriptSwitch
+                  label={<T>Wait for it to finish before the agent starts</T>}
+                  checked={waitForSetup}
+                  onCheckedChange={setWaitForSetup}
+                />
+              ) : null}
               <ScriptSwitch
                 label={<T>Run in the worktree when the thread settles</T>}
                 checked={runOnSettle}

@@ -3,8 +3,10 @@ import {
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
+  type ModelPickerJumpKeybindingCommand,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
+  type ThreadJumpKeybindingCommand,
 } from "@t3tools/contracts/keybindings";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
@@ -29,30 +31,6 @@ import {
 } from "../../keybindings";
 import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
-import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
-
-// Rank every usage command; mixing rank and alphabetical comparisons makes order input-dependent.
-const usageCommandOrder = new Map<KeybindingCommand, number>(
-  [
-    "usage.open" as const,
-    ...[...METRIC_OPTIONS, ...WINDOW_OPTIONS].map((option) => option.command),
-  ].map((command, index) => [command, index]),
-);
-
-const firstUsageCommand = METRIC_OPTIONS[0].command;
-
-function compareCommands(
-  left: KeybindingCommand,
-  right: KeybindingCommand,
-  key: (command: KeybindingCommand) => string,
-): number {
-  const leftRank = usageCommandOrder.get(left);
-  const rightRank = usageCommandOrder.get(right);
-  if (leftRank !== undefined && rightRank !== undefined) return leftRank - rightRank;
-  return key(leftRank === undefined ? left : firstUsageCommand).localeCompare(
-    key(rightRank === undefined ? right : firstUsageCommand),
-  );
-}
 
 export type KeybindingSource = "Default" | "Custom" | "Project";
 
@@ -177,7 +155,7 @@ const WHEN_WORDS: Readonly<Record<string, readonly [holds: string, not: string]>
   draftThreadRoute: [msg("in a new thread"), msg("in a thread that has started")],
   turnRunning: [msg("while the agent works"), msg("while the agent is idle")],
   modelPickerOpen: [msg("with the model picker open"), msg("with the model picker closed")],
-  rightPanelOpen: [msg("with the side panel open"), msg("with the side panel closed")],
+  rightPanelOpen: [msg("with the right panel open"), msg("with the right panel closed")],
   usagePageOpen: [msg("on the Usage page"), msg("outside the Usage page")],
   isDesktop: [msg("in the desktop app"), msg("in the browser")],
   isWeb: [msg("in the browser"), msg("in the desktop app")],
@@ -427,6 +405,23 @@ function keybindingGroupFor(command: KeybindingCommand): { id: string; title: st
   );
 }
 
+const commandOrder = new Map<KeybindingCommand, number>(
+  STATIC_KEYBINDING_COMMANDS.map((command, index) => [command, index]),
+);
+
+/** By group, then in the order the contract declares, which keeps pairs like previous and next together. */
+function compareCommands(left: KeybindingCommand, right: KeybindingCommand): number {
+  const groupRank = (command: KeybindingCommand) => {
+    const index = KEYBINDING_GROUPS.findIndex((group) => group.id === keybindingGroupId(command));
+    return index === -1 ? KEYBINDING_GROUPS.length : index;
+  };
+  // Project scripts have no declared order.
+  const order = (command: KeybindingCommand) => commandOrder.get(command) ?? commandOrder.size;
+  return (
+    groupRank(left) - groupRank(right) || order(left) - order(right) || left.localeCompare(right)
+  );
+}
+
 export function keybindingGroupId(command: KeybindingCommand): string {
   return keybindingGroupFor(command).id;
 }
@@ -536,7 +531,7 @@ export function buildKeybindingRows(
   });
 
   rowsWithConflicts.sort((left, right) => {
-    const commandCompare = compareCommands(left.command, right.command, (command) => command);
+    const commandCompare = compareCommands(left.command, right.command);
     if (commandCompare !== 0) return commandCompare;
     return left.key.localeCompare(right.key);
   });
@@ -554,7 +549,7 @@ export function commandMatchesQuery(
   query: string,
   resolve: MessageResolver = mSource,
 ): boolean {
-  return matchesSearchQuery(`${command} ${commandLabel(command, resolve)}`, query);
+  return matchesSearchQuery(commandSearchText(command, resolve), query);
 }
 
 const shortcutSearchAliases = new Map([
@@ -610,8 +605,7 @@ export function filterKeybindingRows(
   if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
   return rows.filter((row) => {
     return (
-      matches(row.command) ||
-      matches(commandLabel(row.command, resolve)) ||
+      matches(commandSearchText(row.command, resolve)) ||
       matches(row.key) ||
       ((row.isUnassigned || row.binding === null) && matchesUnassigned) ||
       (row.binding !== null &&
@@ -674,140 +668,125 @@ export function buildWhenVariableOptions(): ReadonlyArray<WhenVariableOption> {
 
 export function buildKeybindingCommandOptions(
   keybindings: ResolvedKeybindingsConfig,
-  resolve: MessageResolver = mSource,
 ): ReadonlyArray<KeybindingCommandOption> {
   const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
-  const labels = new Map<KeybindingCommand, string>();
-  const label = (command: KeybindingCommand) => {
-    const cached = labels.get(command);
-    if (cached !== undefined) return cached;
-    const text = commandLabel(command, resolve);
-    labels.set(command, text);
-    return text;
-  };
-  return [...commands].toSorted((left, right) => compareCommands(left, right, label));
+  return [...commands].toSorted(compareCommands);
 }
 
-const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
-  "workspace.focusNext": msg("Focus Next Workspace Area"),
-  "workspace.focusPrevious": msg("Focus Previous Workspace Area"),
-  "composer.sendAlternate": msg("Composer: Opposite Queue or Steer Action"),
-  "composer.sendBackground": msg("Composer: Start in Background"),
-  "composer.sendAndNewThread": msg("Composer: Send and Start New Thread"),
-  "composer.sendAndNextThread": msg("Composer: Send and Go to Next Thread"),
-  "composer.dictation": msg("Composer: Start or Finish Dictation"),
-  "thread.steerQueuedMessage": msg("Queue: Send First Queued Message"),
-  "thread.editQueuedMessage": msg("Queue: Edit Last Queued Message"),
-  "thread.copyReference": msg("Copy Link: Right Panel or Thread"),
-  "thread.recent.next": msg("Recent Threads: Next"),
-  "thread.recent.previous": msg("Recent Threads: Previous"),
-  "sidebar.toggle": msg("Sidebar: Toggle"),
-  "navigation.back": msg("Navigation: Back"),
-  "navigation.forward": msg("Navigation: Forward"),
-  "terminal.toggle": msg("Terminal: Toggle"),
-  "terminal.split": msg("Terminal: Split"),
-  "terminal.splitVertical": msg("Terminal: Split Vertical"),
-  "terminal.new": msg("Terminal: New"),
-  "terminal.close": msg("Terminal: Close"),
-  "terminal.previous": msg("Terminal: Previous"),
-  "terminal.next": msg("Terminal: Next"),
-  "rightPanel.toggle": msg("Right Panel: Toggle"),
-  "rightPanel.new": msg("Right Panel: New"),
-  "threadPanel.toggle": msg("Thread Panel: Toggle"),
-  "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
-  "rightPanel.close": msg("Right Panel: Close"),
-  "pullRequest.copyNumber": msg("Pull Request: Copy Number"),
-  "diff.toggle": msg("Diff: Toggle"),
-  "preview.toggle": msg("Preview: Toggle"),
-  "preview.refresh": msg("Preview: Refresh"),
-  "preview.zoomIn": msg("Preview: Zoom In"),
-  "preview.zoomOut": msg("Preview: Zoom Out"),
-  "preview.resetZoom": msg("Preview: Reset Zoom"),
-  "commandPalette.toggle": msg("Command Palette: Toggle"),
-  "filePicker.toggle": msg("File Picker: Toggle"),
-  "projectSearch.toggle": msg("Project Search: Toggle"),
-  "usage.open": msg("Usage: Toggle"),
-  "theme.select": msg("Theme: Select"),
-  "appearance.cycle": msg("Appearance: Cycle"),
-  "themeEditor.toggle": msg("Theme Editor: Toggle"),
-  "composer.stash": msg("Composer: Stash"),
-  "composer.host": msg("Composer: Host"),
-  "composer.cycleHost": msg("Composer: Cycle Host"),
-  "composer.effort": msg("Composer: Effort"),
-  "composer.increaseEffort": msg("Composer: Increase Effort"),
-  "composer.decreaseEffort": msg("Composer: Decrease Effort"),
-  "composer.mode": msg("Composer: Mode"),
-  "composer.workspace": msg("Composer: Workspace"),
-  "composer.previousWorktree": msg("Composer: Previous Worktree"),
-  "composer.branch": msg("Composer: Branch"),
-  "chat.new": msg("Chat: New"),
-  "chat.newLocal": msg("Chat: New Local"),
-  "chat.newWithoutProject": msg("Chat: New Without Project"),
-  "chat.find": msg("Chat: Find"),
-  "chat.citeSelection": msg("Chat: Cite Selection"),
-  "editor.openFavorite": msg("Editor: Open Favorite"),
-  "modelPicker.toggle": msg("Model Picker: Toggle"),
-  "modelPicker.previousProvider": msg("Model Picker: Previous Provider"),
-  "modelPicker.nextProvider": msg("Model Picker: Next Provider"),
-  "thread.stop": msg("Thread: Stop"),
-  "thread.previous": msg("Thread: Previous"),
-  "thread.next": msg("Thread: Next"),
-  "thread.previousTurn": msg("Thread: Previous Turn"),
-  "thread.nextTurn": msg("Thread: Next Turn"),
-  "thread.toggleRead": msg("Thread: Toggle Read/Unread"),
-  "thread.settle": msg("Thread: Settle"),
-  "thread.pin": msg("Thread: Pin"),
-  "thread.popout": msg("Thread: Pop Out into Window"),
-  "thread.regenerateTitle": msg("Thread: Regenerate Title"),
-  "thread.undo": msg("Thread: Undo"),
-};
+type JumpCommand = ThreadJumpKeybindingCommand | ModelPickerJumpKeybindingCommand;
 
-// Whole labels: search titles keep the encoded message, which cannot nest another one.
-const USAGE_COMMAND_LABELS: Record<
-  (typeof METRIC_OPTIONS)[number]["command"] | (typeof WINDOW_OPTIONS)[number]["command"],
+const COMMAND_LABELS: Record<
+  Exclude<(typeof STATIC_KEYBINDING_COMMANDS)[number], JumpCommand>,
   string
 > = {
-  "usage.cost": msg("Usage: Cost"),
-  "usage.tokens": msg("Usage: Tokens"),
-  "usage.limits": msg("Usage: Limits"),
-  "usage.period.day": msg("Usage: Period: Past 24h"),
-  "usage.period.week": msg("Usage: Period: 7 days"),
-  "usage.period.month": msg("Usage: Period: 30 days"),
-  "usage.period.quarter": msg("Usage: Period: 90 days"),
-};
-
-const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
-  "view.reopenClosed": msg("Reopen Closed Tab"),
-  "preview.focusUrl": msg("Preview: Focus URL"),
-  "preview.find": msg("Preview: Find on Page"),
+  "sidebar.toggle": msg("Toggle sidebar"),
+  "workspace.focusNext": msg("Focus next workspace area"),
+  "workspace.focusPrevious": msg("Focus previous workspace area"),
+  "navigation.back": msg("Go back"),
+  "navigation.forward": msg("Go forward"),
+  "terminal.toggle": msg("Toggle terminal drawer"),
+  "terminal.split": msg("Split terminal horizontally"),
+  "terminal.splitVertical": msg("Split terminal vertically"),
+  "terminal.new": msg("New terminal"),
+  "terminal.close": msg("Close terminal"),
+  "terminal.previous": msg("Previous terminal"),
+  "terminal.next": msg("Next terminal"),
+  "rightPanel.toggle": msg("Toggle right panel"),
+  "rightPanel.new": msg("New right panel tab"),
+  "threadPanel.toggle": msg("Toggle thread details"),
+  "rightPanel.toggleMaximized": msg("Maximize right panel"),
+  "rightPanel.close": msg("Close right panel tab"),
+  "view.reopenClosed": msg("Reopen closed tab"),
+  "pullRequest.copyNumber": msg("Copy pull request number"),
+  "diff.toggle": msg("Toggle diff"),
+  "preview.toggle": msg("Toggle browser"),
+  "preview.refresh": msg("Refresh browser page"),
+  "preview.focusUrl": msg("Focus browser URL"),
+  "preview.zoomIn": msg("Zoom browser in"),
+  "preview.zoomOut": msg("Zoom browser out"),
+  "preview.resetZoom": msg("Reset browser zoom"),
+  "preview.find": msg("Find on page in browser"),
+  "commandPalette.toggle": msg("Toggle command palette"),
+  "filePicker.toggle": msg("Toggle file picker"),
+  "projectSearch.toggle": msg("Toggle project search"),
+  "usage.open": msg("Toggle usage page"),
+  "theme.select": msg("Change theme"),
+  "appearance.cycle": msg("Switch to next appearance"),
+  "themeEditor.toggle": msg("Toggle theme editor"),
+  "composer.stash": msg("Stash or restore prompt"),
+  "composer.sendAlternate": msg("Send with opposite follow-up behavior"),
+  "composer.sendBackground": msg("Start thread in background"),
+  "composer.sendAndNewThread": msg("Send and start new thread"),
+  "composer.sendAndNextThread": msg("Send and go to next thread"),
+  "composer.dictation": msg("Toggle dictation"),
+  "composer.host": msg("Change machine"),
+  "composer.cycleHost": msg("Switch to next machine"),
+  "composer.effort": msg("Change reasoning effort"),
+  "composer.increaseEffort": msg("Increase reasoning effort"),
+  "composer.decreaseEffort": msg("Decrease reasoning effort"),
+  "composer.mode": msg("Change permissions"),
+  "composer.workspace": msg("Change workspace"),
+  "composer.previousWorktree": msg("Use previous worktree"),
+  "composer.branch": msg("Change branch"),
+  "chat.new": msg("New thread"),
+  "chat.newLocal": msg("New thread in current project"),
+  "chat.newWithoutProject": msg("New thread without a project"),
+  "chat.find": msg("Find in thread"),
+  "chat.citeSelection": msg("Cite selection in composer"),
+  "editor.openFavorite": msg("Open in preferred editor"),
+  "usage.cost": msg("Show usage cost"),
+  "usage.tokens": msg("Show usage tokens"),
+  "usage.limits": msg("Show usage limits"),
+  "usage.period.day": msg("Show usage for past 24h"),
+  "usage.period.week": msg("Show usage for 7 days"),
+  "usage.period.month": msg("Show usage for 30 days"),
+  "usage.period.quarter": msg("Show usage for 90 days"),
+  "modelPicker.toggle": msg("Toggle model picker"),
+  "modelPicker.previousProvider": msg("Previous provider in model picker"),
+  "modelPicker.nextProvider": msg("Next provider in model picker"),
+  "thread.stop": msg("Stop generation"),
+  "thread.steerQueuedMessage": msg("Send first queued message"),
+  "thread.editQueuedMessage": msg("Edit last queued message"),
+  "thread.previous": msg("Previous thread"),
+  "thread.next": msg("Next thread"),
+  "thread.previousTurn": msg("Previous turn"),
+  "thread.nextTurn": msg("Next turn"),
+  "thread.recent.next": msg("Next recent thread"),
+  "thread.recent.previous": msg("Previous recent thread"),
+  "thread.copyReference": msg("Copy link to thread or pull request"),
+  "thread.toggleRead": msg("Mark thread read or unread"),
+  "thread.settle": msg("Settle thread"),
+  "thread.pin": msg("Pin thread"),
+  "thread.popout": msg("Pop out thread into window"),
+  "thread.regenerateTitle": msg("Regenerate thread title"),
+  "thread.undo": msg("Undo last thread action"),
 };
 
 export function commandLabel(
   command: KeybindingCommand,
   resolve: MessageResolver = mSource,
 ): string {
-  const label = COMMAND_LABELS[command];
-  if (label) return resolve(label);
-  const usageLabel = USAGE_COMMAND_LABELS[command as keyof typeof USAGE_COMMAND_LABELS];
-  if (usageLabel) return resolve(usageLabel);
-  const lateLabel = LATE_COMMAND_LABELS[command];
-  if (lateLabel) return resolve(lateLabel);
-  const raw = String(command);
-  if (raw.startsWith("thread.jump.")) {
-    return resolve(msg`Thread: Jump: ${{ n: raw.slice("thread.jump.".length) }}`);
+  if (command.startsWith("thread.jump.")) {
+    return resolve(msg`Go to thread ${{ n: command.slice("thread.jump.".length) }}`);
   }
-  if (raw.startsWith("modelPicker.jump.")) {
-    return resolve(msg`Model Picker: Jump: ${{ n: raw.slice("modelPicker.jump.".length) }}`);
+  if (command.startsWith("modelPicker.jump.")) {
+    return resolve(msg`Select model ${{ n: command.slice("modelPicker.jump.".length) }}`);
   }
-  if (raw.startsWith("script.") && raw.endsWith(".run")) {
+  if (command.startsWith("script.")) {
     return resolve(
-      msg`Run Script: ${{ name: titleCaseCommandSegment(raw.slice("script.".length, -".run".length)) }}`,
+      msg`Run script: ${{ name: titleCaseCommandSegment(command.slice("script.".length, -".run".length)) }}`,
     );
   }
-  return raw.split(".").map(titleCaseCommandSegment).join(": ");
+  return resolve(COMMAND_LABELS[command as keyof typeof COMMAND_LABELS]);
+}
+
+/** The label, plus the command id both as typed in keybindings.json and as separate words. */
+function commandSearchText(command: KeybindingCommand, resolve: MessageResolver): string {
+  const idWords = command.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[.-]/g, " ");
+  return [commandLabel(command, resolve), command, idWords].join("\n");
 }
 
 function titleCaseCommandSegment(segment: string): string {

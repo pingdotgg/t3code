@@ -390,7 +390,7 @@ export function AddEnvironmentDialog({
     >
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-foreground">
+          <span className="mb-1.5 block text-sm font-medium text-foreground">
             <T>Host</T>
           </span>
           <Input
@@ -403,7 +403,7 @@ export function AddEnvironmentDialog({
           />
         </label>
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-foreground">
+          <span className="mb-1.5 block text-sm font-medium text-foreground">
             <T>Pairing code</T>
           </span>
           <Input
@@ -483,7 +483,7 @@ export function AddEnvironmentDialog({
       <div className="block">
         <label
           htmlFor="saved-backend-ssh-host"
-          className="mb-1.5 block text-xs font-medium text-foreground"
+          className="mb-1.5 block text-sm font-medium text-foreground"
         >
           <T>SSH host or alias</T>
         </label>
@@ -567,7 +567,7 @@ export function AddEnvironmentDialog({
         </p>
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem]">
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-foreground">
+            <span className="mb-1.5 block text-sm font-medium text-foreground">
               <T>Username</T>
             </span>
             <Input
@@ -580,7 +580,7 @@ export function AddEnvironmentDialog({
             />
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-foreground">
+            <span className="mb-1.5 block text-sm font-medium text-foreground">
               <T>Port</T>
             </span>
             <Input

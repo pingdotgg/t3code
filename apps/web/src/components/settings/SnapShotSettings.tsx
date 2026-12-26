@@ -14,7 +14,7 @@ import { ScanLineIcon, PlayIcon } from "lucide-react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useContext, useRef, useState } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 
 import { useClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
@@ -385,11 +385,9 @@ export function SnapShotSettings() {
             <EmptyMedia variant="icon">
               <ScanLineIcon aria-hidden />
             </EmptyMedia>
-            <p className="max-w-sm text-pretty text-sm text-muted-foreground">
-              <T>
-                SnapShots capture the window you're using and attach it to your draft.{" "}
-                <Var>{unavailableMessage}</Var>
-              </T>
+            <h2 className="text-sm font-semibold">{unavailableMessage}</h2>
+            <p className="mt-1 max-w-sm text-pretty text-sm text-muted-foreground">
+              <T>SnapShots capture the window you're using and attach it to your draft.</T>
             </p>
           </div>
         ) : (

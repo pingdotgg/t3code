@@ -25,6 +25,15 @@ import {
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogPanel,
+  DialogFooter,
+  DialogPopup,
+} from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -57,10 +66,17 @@ export function CustomModelEditor({
 }: CustomModelEditorProps) {
   const gt = useGT();
   const m = useMessages();
-  const [draft, setDraft] = useState<CustomModelDraft>(() => draftFromDefinition(entry));
+  const [initialDraft] = useState(() => draftFromDefinition(entry));
+  const [draft, setDraft] = useState<CustomModelDraft>(initialDraft);
+  const [confirming, setConfirming] = useState(false);
+  const requestClose = () => {
+    if (JSON.stringify(initialDraft) === JSON.stringify(draft)) onCancel();
+    else setConfirming(true);
+  };
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const updateDraft = (next: SetStateAction<CustomModelDraft>) => {
+    setConfirming(false);
     onDraftChange();
     setDraft(next);
   };
@@ -271,104 +287,141 @@ export function CustomModelEditor({
   );
 
   return (
-    <div
-      className="mx-2 mt-1 mb-2 flex flex-col gap-4 rounded-lg border border-border/60 p-3 sm:p-4"
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          onCancel();
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) {
+          if (confirming) setConfirming(false);
+          else requestClose();
         }
-        if (event.key !== "Enter" || event.repeat) return;
-        if (!(event.target instanceof HTMLInputElement) || event.target.type !== "text") return;
-        event.preventDefault();
-        void handleSave();
       }}
     >
-      <div className="grid gap-1.5">
-        <Label htmlFor={domId("name")}>
-          <T>Display name</T>
-        </Label>
-        <Input
-          id={domId("name")}
-          size="sm"
-          autoFocus
-          value={draft.name}
-          onChange={(event) => updateDraft((current) => ({ ...current, name: event.target.value }))}
-          placeholder={draft.slug}
-          className="sm:w-72"
-          spellCheck={false}
-        />
-      </div>
+      <DialogPopup className="max-w-2xl" showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>
+            <T>Edit name and options</T>
+          </DialogTitle>
+          <DialogDescription>
+            <code className="break-all">{draft.slug}</code>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div
+            className="flex flex-col gap-5"
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key !== "Enter" || event.repeat) return;
+              if (!(event.target instanceof HTMLInputElement) || event.target.type !== "text")
+                return;
+              event.preventDefault();
+              void handleSave();
+            }}
+          >
+            <div className="grid gap-1.5">
+              <Label htmlFor={domId("name")}>
+                <T>Display name</T>
+              </Label>
+              <Input
+                id={domId("name")}
+                size="sm"
+                autoFocus
+                value={draft.name}
+                onChange={(event) =>
+                  updateDraft((current) => ({ ...current, name: event.target.value }))
+                }
+                placeholder={draft.slug}
 
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-sm font-medium">
-            <T>Options shown in the composer</T>
-          </span>
-          {startFromCandidates.length > 0 ? (
-            <Select value={START_FROM_NONE} onValueChange={handleStartFrom}>
-              <SelectTrigger
-                size="compact"
-                className="w-44"
-                aria-label={gt`Copy options from a built-in model`}
-              >
-                <SelectValue>
-                  <T>Copy from…</T>
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {startFromCandidates.map((model) => (
-                  <SelectItem key={model.slug} value={model.slug}>
-                    {model.name}
-                  </SelectItem>
+                spellCheck={false}
+              />
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-medium">
+                  <T>Options shown in the composer</T>
+                </span>
+                {startFromCandidates.length > 0 ? (
+                  <Select value={START_FROM_NONE} onValueChange={handleStartFrom}>
+                    <SelectTrigger
+                      size="compact"
+                      className="w-44"
+                      aria-label={gt`Copy options from a built-in model`}
+                    >
+                      <SelectValue>
+                        <T>Copy from…</T>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      {startFromCandidates.map((model) => (
+                        <SelectItem key={model.slug} value={model.slug}>
+                          {model.name}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                ) : null}
+              </div>
+              {draft.descriptors.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  <T>No custom options. The composer uses the provider's default options.</T>
+                </p>
+              ) : null}
+              {draft.descriptors.map(renderDescriptor)}
+              <div className="flex flex-wrap gap-2">
+                {unusedOptionPresets(draft, presets).map((preset) => (
+                  <Button
+                    key={preset.id}
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => addDescriptor(preset)}
+                  >
+                    <PlusIcon />
+                    {preset.label}
+                  </Button>
                 ))}
-              </SelectPopup>
-            </Select>
-          ) : null}
-        </div>
-        {draft.descriptors.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            <T>No custom options. The composer uses the provider's default options.</T>
-          </p>
-        ) : null}
-        {draft.descriptors.map(renderDescriptor)}
-        <div className="flex flex-wrap gap-2">
-          {unusedOptionPresets(draft, presets).map((preset) => (
-            <Button
-              key={preset.id}
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => addDescriptor(preset)}
-            >
-              <PlusIcon />
-              {preset.label}
-            </Button>
-          ))}
-          <Button type="button" size="xs" variant="outline" onClick={() => addDescriptor(null)}>
-            <PlusIcon />
-            <T>Custom option</T>
-          </Button>
-        </div>
-      </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => addDescriptor(null)}
+                >
+                  <PlusIcon />
+                  <T>Custom option</T>
+                </Button>
+              </div>
+            </div>
 
-      {error ? (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
-
-      <div className="flex gap-2">
-        <Button size="sm" disabled={isSaving} onClick={handleSave}>
-          {isSaving ? <Spinner aria-hidden /> : null}
-          {gt({ context: "verb" })`Save`}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>
-          <T>Cancel</T>
-        </Button>
-      </div>
-    </div>
+            {error ? (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            ) : null}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          {confirming ? (
+            <>
+              <Button key="discard" size="sm" variant="destructive-outline" onClick={onCancel}>
+                <T>Discard</T>
+              </Button>
+              <Button key="keep" autoFocus size="sm" onClick={() => setConfirming(false)}>
+                <T>Keep editing</T>
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button key="cancel" size="sm" variant="ghost" onClick={requestClose}>
+                <T>Cancel</T>
+              </Button>
+              <Button size="sm" disabled={isSaving} onClick={handleSave}>
+                {isSaving ? <Spinner aria-hidden /> : null}
+                {gt({ context: "verb" })`Save`}
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
   );
 }

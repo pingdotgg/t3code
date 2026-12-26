@@ -8,7 +8,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { T, part, plural, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   XIcon,
   ChevronDownIcon,
@@ -390,9 +390,10 @@ function SidebarRowLayoutEditor({
         <div aria-live="polite" className="sr-only">
           {announcement}
         </div>
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-          <section className="flex min-h-0 min-w-0 flex-col gap-3 lg:min-h-[31rem]">
+        <div className="grid gap-6 min-[880px]:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+          <section className="flex min-h-0 min-w-0 flex-col gap-3 min-[880px]:min-h-[28rem]">
             <PreviewSidebar
+              selectedKey={drag?.key ?? selectedKey}
               layout={layout}
               onSelect={(key) => {
                 const found = findSidebarRowToken(layout, key);
@@ -429,7 +430,12 @@ function SidebarRowLayoutEditor({
                     setSelectedKey(null);
                   }}
                 >
-                  {lineLabels[line]}
+                  <span className="flex items-center justify-center gap-1.5">
+                    <span className="truncate">{lineLabels[line]}</span>
+                    <span aria-hidden className="text-2xs tabular-nums opacity-60">
+                      {layout[line].length}
+                    </span>
+                  </span>
                 </button>
               ))}
             </div>
@@ -438,6 +444,7 @@ function SidebarRowLayoutEditor({
               labels={lineLabels}
               layout={layout}
               line={openLine}
+              onSelect={setSelectedKey}
               selectedKey={selectedKey}
               tokens={layout[openLine]}
               draggingKey={drag?.key ?? null}
@@ -463,6 +470,7 @@ const tokenIdOf = (layout: SidebarRowLayout, key: string | number) =>
   findSidebarRowToken(layout, String(key))?.token.id ?? "spacer";
 
 function Lane(props: {
+  onSelect: (key: string) => void;
   selectedKey: string | null;
   labels: Record<SidebarRowLine, string>;
   layout: SidebarRowLayout;
@@ -481,7 +489,7 @@ function Lane(props: {
   return (
     <section data-layout-line={line} className="pt-3">
       <div className="flex min-h-9 items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">{gt`${plural({ count: tokens.length }, { one: part`1 detail`, other: part`${{ count: tokens.length }} details` })}`}</h3>
+        <h3 className="text-sm font-medium">{props.labels[line]}</h3>
         {line !== "hidden" ? (
           <Menu>
             <MenuTrigger render={<Button size="sm" variant="outline" />}>
@@ -518,8 +526,10 @@ function Lane(props: {
         {tokens.map((token, index) => (
           <div
             key={token.key}
+            onFocus={() => props.onSelect(token.key)}
+            onPointerDown={() => props.onSelect(token.key)}
             className={cn(
-              props.selectedKey === token.key && "rounded-md bg-primary/10",
+              props.selectedKey === token.key && "rounded-md bg-info/10",
               props.insertAt !== null &&
                 index === props.insertAt &&
                 "border-t-2 border-t-foreground",
@@ -760,7 +770,11 @@ function PreviewWidthHandle(props: {
 }
 
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
-function PreviewSidebar(props: { layout: SidebarRowLayout; onSelect: (key: string) => void }) {
+function PreviewSidebar(props: {
+  selectedKey: string | null;
+  layout: SidebarRowLayout;
+  onSelect: (key: string) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
@@ -824,7 +838,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout; onSelect: (key: strin
         <div
           className={cn(
             "scrollbar-gutter-both flex justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/40 px-3 py-3",
-            "h-48 lg:absolute lg:inset-0 lg:h-auto",
+            "h-48 min-[880px]:absolute min-[880px]:inset-0 min-[880px]:h-auto",
           )}
         >
           <div
@@ -865,6 +879,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout; onSelect: (key: strin
                 <SidebarThreadRow
                   key={sample.thread.id}
                   preview
+                  previewDetail={props.selectedKey}
                   thread={sample.thread}
                   variant="card"
                   layout={layout}

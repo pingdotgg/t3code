@@ -2141,7 +2141,7 @@ function OpenCommandPaletteDialog(props: {
 
   for (const direction of [1, -1] as const) {
     const title =
-      direction === 1 ? gt`Focus Next Workspace Area` : gt`Focus Previous Workspace Area`;
+      direction === 1 ? gt`Focus next workspace area` : gt`Focus previous workspace area`;
     actionItems.push({
       kind: "action",
       value: `action:workspace-focus:${direction}`,

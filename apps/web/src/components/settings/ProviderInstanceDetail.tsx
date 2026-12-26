@@ -273,7 +273,9 @@ export function ProviderInstanceDetail({
   const canRunUpdate = run !== null && onRunUpdate !== undefined;
   const strongAdvisory = view.hasCompatibilityWarning || isReinstall;
   // The account rows below offer the install or the sign-in.
-  const fixedByAccountRow = !readOnly && providerSetupStep(provider) !== null;
+  const setupStep = readOnly ? null : providerSetupStep(provider);
+  const fixedByAccountRow = setupStep !== null;
+  const accountId = `provider-instance-${instanceId}-account`;
   // A plain update needs no more than its button beside the version.
   const updatesFromHeader = canRunUpdate && !strongAdvisory && problem === null;
   const showsProblem =
@@ -447,6 +449,15 @@ export function ProviderInstanceDetail({
           }
           actions={
             <>
+              {enabled && setupStep && accountRows && !progress ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => scrollToSettingsTarget(accountId)}
+                >
+                  {setupStep === "install" ? <T>Install</T> : <T>Sign in</T>}
+                </Button>
+              ) : null}
               {updatesFromHeader ? (
                 <ProviderUpdateButton
                   label={run.label}
@@ -725,6 +736,7 @@ export function ProviderInstanceDetail({
         </div>
 
         <SettingsSection
+          id={accountId}
           title={gt`Account`}
           hideTitle
           className="has-[>[data-slot=settings-group]:empty]:hidden"

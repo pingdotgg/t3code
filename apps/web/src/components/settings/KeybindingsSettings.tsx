@@ -149,7 +149,7 @@ function KeybindingsSearchInput({
 }) {
   const gt = useGT();
   return (
-    <InputGroup className="min-w-0 flex-1">
+    <InputGroup className="min-w-56 flex-1">
       <InputGroupAddon>
         <SearchIcon aria-hidden className="size-3.5" />
       </InputGroupAddon>
@@ -977,7 +977,7 @@ function ShortcutRow({
           </h3>
           {badge}
         </div>
-        <div className="col-start-1 row-start-2 flex min-w-0 items-center @min-[42rem]/shortcut-row:col-start-2 @min-[42rem]/shortcut-row:row-start-1">
+        <div className="col-span-2 col-start-1 row-start-2 flex min-w-0 items-center @min-[42rem]/shortcut-row:col-span-1 @min-[42rem]/shortcut-row:col-start-2 @min-[42rem]/shortcut-row:row-start-1">
           {recorded ? (
             <span className="flex items-center gap-1.5 @min-[42rem]/shortcut-row:ms-auto">
               <Button size="sm" variant="ghost" onClick={() => setRecorded(null)}>
@@ -1540,7 +1540,7 @@ function useKeybindingCatalog() {
   const m = useMessages();
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {
-    commandOptions: buildKeybindingCommandOptions(merged, m),
+    commandOptions: buildKeybindingCommandOptions(merged),
     allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m),
   };
 }
@@ -1779,7 +1779,7 @@ export function KeybindingsSettingsPanel() {
     >
       <SettingsSection {...searchableSetting("keybindings")} hideTitle variant="plain">
         <div className="space-y-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <KeybindingsSearchInput query={query} onChange={setQuery} />
             <Select
               value={filter}

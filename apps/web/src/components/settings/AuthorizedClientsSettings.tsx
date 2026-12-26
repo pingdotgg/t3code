@@ -605,7 +605,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
           </DialogHeader>
           <DialogPanel>
             <label className="block">
-              <span className="mb-1.5 block text-xs font-medium text-foreground">
+              <span className="mb-1.5 block text-sm font-medium text-foreground">
                 <T>Client label (optional)</T>
               </span>
               <Input
@@ -624,7 +624,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
               />
             </label>
             <section className="space-y-3">
-              <h3 className="text-xs font-medium text-foreground">
+              <h3 className="text-sm font-medium text-foreground">
                 <T>Permissions</T>
               </h3>
               <ChoiceTileGroup

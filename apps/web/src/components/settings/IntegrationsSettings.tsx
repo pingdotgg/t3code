@@ -975,8 +975,12 @@ function DeviceIntegrationControls({
     return (
       <div className="grid justify-items-start gap-1">
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-          <SettingsStatusDot tone={status.tone} />
-          <span role="status">{messages(status.label)}</span>
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span className="flex h-2 items-center">
+              <SettingsStatusDot tone={status.tone} />
+            </span>
+            <span role="status">{messages(status.label)}</span>
+          </span>
           {state.supportsToolUpdate && needsUpdate && version.installedVersions.length > 0 ? (
             <InlineButton
               disabled={!environmentId || pending !== null || busy}
@@ -1058,7 +1062,7 @@ function DeviceIntegrationControls({
         serverScoped
         settingKeys={["enableAgentDeviceAccess"]}
         description={gt`New agent sessions can open and drive these devices.`}
-        status={toolStatus("agent")}
+        status={enabled ? toolStatus("agent") : undefined}
         control={
           <>
             {pending === "agent" ? <AgentDeviceSetupStatus state={state} pending compact /> : null}

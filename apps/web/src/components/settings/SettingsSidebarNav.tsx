@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { T, part, plural, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ChevronRightIcon, CircleAlertIcon } from "lucide-react";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { lazy, Suspense, type ReactNode } from "react";
 
 import { SidebarChromeHeader } from "../sidebar/SidebarChrome";
 import { isElectron } from "../../env";
@@ -43,6 +45,12 @@ export function SettingsAccount() {
   );
 }
 
+const collapsedGroupsSchema = Schema.Array(Schema.String);
+
+function revealCurrentSection(node: HTMLButtonElement | null) {
+  node?.scrollIntoView({ block: "nearest" });
+}
+
 /** Every settings page, with search. Shown beside the page, in the sidebar, or in a popover. */
 export function SettingsSidebarNav({
   pathname,
@@ -62,11 +70,12 @@ export function SettingsSidebarNav({
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
   const label = gt`Settings sections`;
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(["app", "threads"]));
-
-  const [collapsedPath, setCollapsedPath] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useLocalStorage(
+    "t3.settings.collapsedGroups",
+    [],
+    collapsedGroupsSchema,
+  );
   const openSection = (to: SettingsPath) => {
-    setCollapsedPath(null);
     onNavigate?.();
     void navigate({ to, hash: "", replace: true, hashScrollIntoView: false });
   };
@@ -80,10 +89,10 @@ export function SettingsSidebarNav({
         <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-1">
           <SettingsAttention onNavigate={onNavigate} />
           {navGroups.map((group) => {
-            const active = group.paths.some(
+            const active = group.paths.find(
               (path) => activePath === path || activePath.startsWith(path + "/"),
             );
-            const open = active ? collapsedPath !== activePath : expanded.has(group.id);
+            const open = !collapsed.includes(group.id);
             return (
               <div key={group.id} className="flex flex-col gap-0.5">
                 <h3 id={`settings-nav-${group.id}`}>
@@ -92,17 +101,16 @@ export function SettingsSidebarNav({
                     data-settings-group={group.id}
                     aria-expanded={open}
                     onClick={() => {
-                      if (active) setCollapsedPath(open ? activePath : null);
-                      setExpanded((current) => {
-                        const next = new Set(current);
-                        if (open) next.delete(group.id);
-                        else next.add(group.id);
-                        return next;
-                      });
+                      setCollapsed((current) =>
+                        open ? [...current, group.id] : current.filter((id) => id !== group.id),
+                      );
                     }}
-                    className="group flex min-h-7 w-full items-center justify-between rounded-md px-(--sidebar-row-content-inset) text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer"
+                    className="group flex min-h-7 pointer-coarse:min-h-11 w-full items-center gap-2 hover:bg-sidebar-row-hover rounded-md px-(--sidebar-row-content-inset) text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer"
                   >
-                    {m(group.heading)}
+                    <span className="shrink-0">{m(group.heading)}</span>
+                    <span className="min-w-0 flex-1 truncate text-end text-xs font-normal">
+                      {!open && active ? m(SETTINGS_NAV_LABELS[active]) : null}
+                    </span>
                     <ChevronRightIcon
                       aria-hidden
                       className={open ? "size-3.5 rotate-90 opacity-50" : "size-3.5"}
@@ -118,7 +126,9 @@ export function SettingsSidebarNav({
                         return (
                           <SidebarMenuItem key={to}>
                             <SidebarMenuButton
+                              className="pointer-coarse:min-h-11"
                               data-settings-section={to}
+                              ref={isActive ? revealCurrentSection : undefined}
                               aria-current={isActive ? "page" : undefined}
                               isActive={isActive}
                               onPointerEnter={() => preloadSection(to)}

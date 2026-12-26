@@ -619,7 +619,7 @@ export function LinkEnvironmentDialog({
             ) : null}
             {needsAddress && through === null ? (
               <label className="block space-y-1.5">
-                <span className="block text-xs font-medium text-foreground">
+                <span className="block text-sm font-medium text-foreground">
                   <T>Address</T>
                 </span>
                 <Input
@@ -658,7 +658,7 @@ export function LinkEnvironmentDialog({
               />
             ) : (
               <label className="block space-y-1.5">
-                <span className="block text-xs font-medium text-foreground">
+                <span className="block text-sm font-medium text-foreground">
                   <T>Pairing code</T>
                 </span>
                 <Input

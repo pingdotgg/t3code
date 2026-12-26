@@ -29,7 +29,8 @@ export function SettingsNote({
       role={tone === "danger" ? "alert" : "note"}
       {...props}
       className={cn(
-        "flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg bg-foreground/[0.04] px-3 py-2.5 text-xs sm:px-4",
+        "flex flex-wrap gap-x-3 gap-y-2 rounded-lg bg-foreground/[0.04] px-3 py-2.5 text-xs sm:px-4",
+        action && !title ? "items-center" : "items-start",
         className,
       )}
     >

@@ -5,6 +5,9 @@ import {
   PlusIcon,
   SearchIcon,
   StarIcon,
+  XIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
 } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { memo, useEffect, useId, useRef, useState } from "react";
@@ -44,6 +47,7 @@ import { SettingsInset } from "./SettingsInset";
 import { SettingsSection } from "./settingsLayout";
 
 const UNDO_TOAST_MS = 10_000;
+const MODEL_BATCH = 40;
 const NO_SLUGS: ReadonlySet<string> = new Set();
 
 interface ProviderModelsSectionProps {
@@ -90,7 +94,13 @@ export function ProviderModelsSection({
   const [isAdding, setIsAdding] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const addAttemptRef = useRef(0);
-  const [filter, setFilter] = useState("");
+  const [filter, setQuery] = useState("");
+  const filterRef = useRef<HTMLInputElement>(null);
+  const [extraRows, setExtraRows] = useState(0);
+  const setFilter = (value: string) => {
+    setQuery(value);
+    setExtraRows(0);
+  };
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
   const inputId = useId();
@@ -101,7 +111,6 @@ export function ProviderModelsSection({
   const addFormRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const [isBulkSaving, setIsBulkSaving] = useState(false);
-  const [showAll, setShowAll] = useState(false);
   // A row that was just moved or unstarred stays on screen even if it lands below the fold.
   const [keptSlugs, setKeptSlugs] = useState(NO_SLUGS);
   // A row toggled on its own keeps its placement until a bulk toggle or remount regroups the list.
@@ -124,7 +133,13 @@ export function ProviderModelsSection({
   const bulk = bulkHideModels(listing);
   const folded = foldProviderModels(shown, keptSlugs);
   const canFold = folded.length < shown.length;
-  const visibleRows = showAll ? shown : folded;
+  const visibleRows = extraRows === 0 ? folded : foldProviderModels(shown, keptSlugs, extraRows);
+  const remaining = shown.length - visibleRows.length;
+  const showAll = remaining === 0;
+  const editingEntry =
+    canManageCustomModels && editingSlug !== null
+      ? customModels.find((entry) => entry.slug === editingSlug)
+      : undefined;
   const positions = new Map(rows.map((row, index) => [row, index]));
 
   // An added model lands in a later commit, so each commit looks for the pending row.
@@ -282,7 +297,7 @@ export function ProviderModelsSection({
   const handleToggleEdit = useStableCallback((slug: string) => {
     if (!canManageCustomModels) return;
     editAttemptRef.current += 1;
-    setEditingSlug((current) => (current === slug ? null : slug));
+    setEditingSlug(slug);
   });
   const rowHandlers = {
     onToggleFavorite: useStableCallback(handleToggleFavorite),
@@ -417,6 +432,7 @@ export function ProviderModelsSection({
                   <SearchIcon />
                 </InputGroupAddon>
                 <InputGroupInput
+                  ref={filterRef}
                   value={filter}
                   onChange={(event) => setFilter(event.target.value)}
                   onKeyDown={(event) => {
@@ -435,6 +451,21 @@ export function ProviderModelsSection({
                   spellCheck={false}
                   aria-label={gt`Search models`}
                 />
+                {filter ? (
+                  <InputGroupAddon align="inline-end">
+                    <Button
+                      size="icon-micro"
+                      variant="ghost-muted"
+                      aria-label={gt`Clear search`}
+                      onClick={() => {
+                        setFilter("");
+                        filterRef.current?.focus();
+                      }}
+                    >
+                      <XIcon />
+                    </Button>
+                  </InputGroupAddon>
+                ) : null}
               </InputGroup>
             ) : null}
             <span className="text-xs text-muted-foreground tabular-nums">
@@ -484,10 +515,6 @@ export function ProviderModelsSection({
             const position = positions.get(row) ?? -1;
             const label =
               index === 0 || visibleRows[index - 1]?.group !== group ? groupLabel(group) : null;
-            const editingEntry =
-              canManageCustomModels && model.isCustom && editingSlug === model.slug
-                ? customModels.find((entry) => entry.slug === model.slug)
-                : undefined;
             return (
               <div key={`${instanceId}:${model.slug}`}>
                 {label === null ? null : (
@@ -514,41 +541,62 @@ export function ProviderModelsSection({
                   canManageCustomModels={canManageCustomModels}
                   {...rowHandlers}
                 />
-                {editingEntry ? (
-                  <CustomModelEditor
-                    instanceId={instanceId}
-                    driverKind={driverKind}
-                    entry={editingEntry}
-                    builtInModels={builtInModels}
-                    onSave={handleSaveEdit}
-                    onDraftChange={() => {
-                      editAttemptRef.current += 1;
-                    }}
-                    onCancel={() => {
-                      editAttemptRef.current += 1;
-                      setEditingSlug(null);
-                    }}
-                  />
-                ) : null}
               </div>
             );
           })}
         </div>
 
+        {editingEntry ? (
+          <CustomModelEditor
+            key={editingEntry.slug}
+            instanceId={instanceId}
+            driverKind={driverKind}
+            entry={editingEntry}
+            builtInModels={builtInModels}
+            onSave={handleSaveEdit}
+            onDraftChange={() => {
+              editAttemptRef.current += 1;
+            }}
+            onCancel={() => {
+              editAttemptRef.current += 1;
+              setEditingSlug(null);
+            }}
+          />
+        ) : null}
         {canFold ? (
-          <Button
-            size="sm"
-            variant="ghost-muted"
-            className="w-fit"
-            aria-expanded={showAll}
-            onClick={() => setShowAll(!showAll)}
-          >
-            {showAll
-              ? gt`Show less`
-              : isFiltering
-                ? gt`Show all ${{ count: shown.length }} matches`
-                : gt`Show all models`}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+            {remaining > MODEL_BATCH ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setExtraRows(extraRows + MODEL_BATCH)}
+              >
+                <ChevronDownIcon />
+                {gt`Show more`}
+              </Button>
+            ) : null}
+            {!showAll ? (
+              <Button size="sm" variant="ghost-muted" onClick={() => setExtraRows(Infinity)}>
+                {isFiltering
+                  ? gt`Show all ${{ count: shown.length }} matches`
+                  : gt`Show all models`}
+              </Button>
+            ) : null}
+            {extraRows > 0 ? (
+              <Button
+                size="sm"
+                variant="ghost-muted"
+                onClick={() => {
+                  setExtraRows(0);
+                  filterRef.current?.scrollIntoView({ block: "center" });
+                  filterRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                <ChevronUpIcon />
+                {gt`Show less`}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </SettingsSection>
@@ -652,7 +700,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           </code>
         )}
         {capLabels.length > 0 ? (
-          <span className="hidden shrink-0 text-xs text-muted-foreground @min-[28rem]/models:inline">
+          <span className="ms-auto hidden shrink-0 text-xs text-muted-foreground @min-[28rem]/models:inline">
             {capLabels.join(", ")}
           </span>
         ) : null}

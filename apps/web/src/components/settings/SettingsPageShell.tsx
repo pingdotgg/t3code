@@ -1,3 +1,4 @@
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
@@ -69,6 +70,7 @@ export function SettingsPageShell({
   const navigateToMainApp = useNavigateToMainApp();
   const [layout] = useSettingsLayout();
   const sidebarVisible = useSidebarVisibility();
+  const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const [jumpOpen, setJumpOpen] = useState(false);
   const [detail, setDetail] = useState<SettingsDetail | null>(null);
   const label = settingsPageLabel(pathname);
@@ -198,11 +200,16 @@ export function SettingsPageShell({
                         <span className="truncate">{current}</span>
                         <ChevronDownIcon />
                       </PopoverTrigger>
-                      <PopoverPopup align="start" padding="none" className="w-72">
+                      <PopoverPopup
+                        initialFocus={coarsePointer ? false : undefined}
+                        align="start"
+                        padding="none"
+                        className="w-72"
+                      >
                         <div className="flex max-h-[min(36rem,70dvh)] flex-col">
                           <SettingsSidebarNav
                             pathname={navPathname}
-                            autoFocusSearch
+                            autoFocusSearch={!coarsePointer}
                             onNavigate={() => setJumpOpen(false)}
                           />
                         </div>
