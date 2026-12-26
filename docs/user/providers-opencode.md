@@ -10,6 +10,10 @@ T3 Code detects your installed version automatically. OpenCode 1.x has **Limited
 - When you steer an active turn in OpenCode 2, T3 asks OpenCode to move blocking shell commands and eligible Code Mode scripts to the background. OpenCode can then read your message while the work continues. Queuing a message leaves the work in the foreground.
 - Do not run 1.x and 2.x side by side on the same machine—OpenCode 2 converts the shared database on first run. Existing 1.x threads continue on 2.x.
 
+## Agents
+
+On OpenCode 2, choose which of your primary agents runs the thread from the model options, next to **Reasoning**. You can switch agents between turns. Without a choice, T3 Code uses OpenCode's `default_agent`.
+
 ## Local or external server
 
 - **Managed local server** (default): Leave **Server URL** empty. Uses your configured password, `OPENCODE_SERVER_PASSWORD`, or a generated password.

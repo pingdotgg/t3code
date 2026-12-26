@@ -42,13 +42,17 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
-import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
+import {
+  loadOpenCode2Catalog,
+  loadOpenCode2DirectoryCatalog,
+  type OpenCode2AgentMemory,
+} from "./openCode2Catalog.ts";
 import {
   checkOpenCodeProviderStatus,
   followOpenCode2Scans,
   loadOpenCode2Workspace,
   makeOpenCode2CatalogWatch,
-  makeOpenCode2ModelLoader,
+  makeOpenCode2CatalogLoader,
   makePendingOpenCodeProvider,
   openCode2CommandsToServerProviderSlashCommands,
   openCode2ProviderModels,
@@ -58,7 +62,7 @@ import {
   openCodeProviderModels,
   readSettledOpenCode2Catalog,
   withOpenCode2Catalog,
-  type OpenCode2Model,
+  type OpenCode2Catalog,
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -434,6 +438,7 @@ export const OpenCodeDriver: ProviderDriver<
       v2: openCodeV2Adapter,
     });
     const catalogWatch = yield* makeOpenCode2CatalogWatch(processEnv);
+    const agentMemory: OpenCode2AgentMemory = new Map();
     // An external server may not have the host's cwd; without a location it uses its own default.
     const machineDirectory = (connection: OpenCode2Server.OpenCode2Connection) =>
       connection.external ? undefined : host.paths.cwd;
@@ -441,7 +446,7 @@ export const OpenCodeDriver: ProviderDriver<
       catalogWatch.follow(
         connection.url,
         connection.events,
-        loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
+        loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection), agentMemory),
       );
     // Locations whose scan T3 saw end on the current server; a scan is announced only once.
     let scans = { url: "", scanned: new Set<string>() };
@@ -507,10 +512,12 @@ export const OpenCodeDriver: ProviderDriver<
     yield* Stream.runForEach(openCode2Server.connections, (connection) =>
       followScans(connection).pipe(Effect.andThen(followMachineCatalog(connection))),
     ).pipe(Effect.forkScoped);
-    const loadOpenCode2Models = yield* makeOpenCode2ModelLoader(
+    const loadOpenCode2Models = yield* makeOpenCode2CatalogLoader(
       openCode2Server.withConnection((connection) =>
         followMachineCatalog(connection).pipe(
-          Effect.andThen(loadOpenCode2Catalog(connection.client, machineDirectory(connection))),
+          Effect.andThen(
+            loadOpenCode2Catalog(connection.client, machineDirectory(connection), agentMemory),
+          ),
         ),
       ),
       processEnv,
@@ -826,7 +833,7 @@ export const OpenCodeDriver: ProviderDriver<
         signalEnriched,
       }) {
         let enriched = snapshot;
-        let catalog: ReadonlyArray<OpenCode2Model> | undefined;
+        let catalog: OpenCode2Catalog | undefined;
         let advisoryReady = false;
         // Each publication replaces the whole snapshot, so both sources publish their combination.
         const publishing = Semaphore.makeUnsafe(1);
@@ -917,7 +924,7 @@ export const OpenCodeDriver: ProviderDriver<
                       // A project's opencode.jsonc can define its own providers.
                       openCode2Server
                         .withConnection(({ client, events, url }) => {
-                          const read = loadOpenCode2DirectoryCatalog(client, cwd);
+                          const read = loadOpenCode2DirectoryCatalog(client, cwd, agentMemory);
                           return readSettledOpenCode2Catalog(read, processEnv).pipe(
                             Effect.tap((settled) =>
                               catalogWatch.follow(url, events, read, {
@@ -931,7 +938,7 @@ export const OpenCodeDriver: ProviderDriver<
                           );
                         })
                         .pipe(
-                          Effect.orElseSucceed(() => Option.none<ReadonlyArray<OpenCode2Model>>()),
+                          Effect.orElseSucceed(() => Option.none<OpenCode2Catalog>()),
                           Effect.map(
                             Option.map((catalog) =>
                               openCode2ProviderModels(effectiveConfig, catalog),

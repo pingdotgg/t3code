@@ -1,5 +1,5 @@
 // Generate endpoints return 403 on the free tier; use and remove a temporary prompt session.
-import { AbsolutePath, Location, Model, Provider, Session } from "@opencode/client/effect";
+import { AbsolutePath, Agent, Location, Model, Provider, Session } from "@opencode/client/effect";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import * as NodeURL from "node:url";
 import * as Deferred from "effect/Deferred";
@@ -12,6 +12,7 @@ import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/a
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { listAgents, offersAgent } from "./agents.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -78,6 +79,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     });
   }
   const variant = OpenCodeRuntime.openCodeVariant(input.modelSelection);
+  const picked = OpenCodeRuntime.openCode2Agent(input.modelSelection);
   const outcome = yield* Deferred.make<Outcome>();
   let sessionId: string | undefined;
   const texts = new Map<string, string>();
@@ -155,9 +157,17 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   // The limit covers creating the session and sending the prompt as well, since
   // either request can stall while the event stream stays connected.
   const generate = Effect.gen(function* () {
+    const agent =
+      picked === undefined
+        ? undefined
+        : yield* listAgents(client, input.cwd, picked).pipe(
+            Effect.map((agents) => (offersAgent(agents, picked) ? picked : undefined)),
+            Effect.orElseSucceed(() => picked),
+          );
     const session = yield* client.session.create({
       title: `T3 Code ${input.operation}`,
       location: Location.PublicRef.make({ directory: AbsolutePath.make(input.cwd) }),
+      ...(agent === undefined ? {} : { agent: Agent.ID.make(agent) }),
       model: Model.Ref.make({
         providerID: Provider.ID.make(parsed.providerID),
         id: Model.ID.make(parsed.modelID),

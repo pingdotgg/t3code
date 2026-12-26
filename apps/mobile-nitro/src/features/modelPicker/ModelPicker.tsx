@@ -1,4 +1,4 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   withRememberedModelOptions,
   withStoredModelOptions,
@@ -8,12 +8,14 @@ import {
   isReasoningSelect,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -62,6 +64,7 @@ import {
   newChatDraftAtom,
   rememberModelPick,
 } from "../../state/newChat.ts";
+import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
   type ComposerSettings,
@@ -93,6 +96,8 @@ export type DraftModelPickerTarget = {
   readonly kind: "draft";
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
+  /** The project's folder, whose provider config can add models and options of its own. */
+  readonly cwd: string | null;
   readonly selection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly onSelectModel: (selection: ModelSelection) => void;
@@ -127,7 +132,7 @@ const railAtom = Atom.make<Rail | null>(null).pipe(Atom.keepAlive);
 export function useThreadPicks(ref: ThreadRef | null) {
   const shell = useAtomValue(ref ? environmentThreadShells.threadShellAtom(ref) : NO_SHELL);
   const settings = useAtomValue(ref ? composerSettingsAtom(ref) : NO_SETTINGS);
-  const config = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
+  const machineConfig = useAtomValue(serverEnvironment.configValueAtom(ref?.environmentId ?? null));
   // A new-thread draft has no shell yet: its project and defaults stand in.
   const draft = useAtomValue(newChatDraftAtom);
   const lastModel = useAtomValue(preferencesAtom, lastModelSelectionOf);
@@ -139,6 +144,8 @@ export function useThreadPicks(ref: ThreadRef | null) {
       ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
+  const cwd = shell?.worktreePath ?? (project?.workspaceRoot || null);
+  const config = serverConfigForCwd(machineConfig, cwd);
   const selection: ModelSelection | null =
     settings.modelSelection ??
     (shell
@@ -152,6 +159,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   return {
     config,
     projectId,
+    cwd,
     options,
     selection,
     /** The model saved on the thread, whatever the composer has picked since. */
@@ -166,6 +174,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
 const lastModelSelectionOf = (preferences: Preferences) => preferences.lastModelSelection;
 const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
+const NO_SCAN = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
 /** What the composer chip shows: the model's short name and its reasoning effort. */
@@ -684,8 +693,9 @@ function ModelPickerContent() {
   const threadTarget = isDraftTarget(target) ? null : target;
   const draftTarget = isDraftTarget(target) ? target : null;
   const threadPicks = useThreadPicks(threadTarget);
-  const draftConfig = useAtomValue(
-    serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null),
+  const draftConfig = serverConfigForCwd(
+    useAtomValue(serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null)),
+    draftTarget?.cwd ?? null,
   );
   const draftOptions = draftTarget
     ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
@@ -718,6 +728,18 @@ function ModelPickerContent() {
     (favoriteKeys.size > 0
       ? "favorites"
       : (current?.providerKey ?? groups[0]?.providerKey ?? "favorites"));
+  const cwd = draftTarget ? draftTarget.cwd : threadPicks.cwd;
+  const scannedInstanceId =
+    rail === "favorites" ? selection?.instanceId : ProviderInstanceId.make(rail);
+  useAtomMount(
+    target && cwd && scannedInstanceId
+      ? providerWorkspaceSnapshotRefresh({
+          environmentId: target.environmentId,
+          instanceId: scannedInstanceId,
+          cwd,
+        })
+      : NO_SCAN,
+  );
   const searching = query.trim().length > 0;
   const inRail = options.filter(
     (option) =>
