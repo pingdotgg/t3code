@@ -371,6 +371,7 @@ function kindDisplayName(kind: ComposerContextKind): string {
 
 const WORD_JOINER = "\u2060";
 
+// Codex and T3 read `$name` anywhere in a prompt as a skill invocation, quoted or not.
 function separateSkillSigils(quoted: string): string {
   return quoted.replace(/\p{Sc}/gu, `$&${WORD_JOINER}`);
 }
@@ -513,6 +514,7 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
           lines.push(`subagent environmentId: ${subagent.environmentId}`);
         }
       }
+      // The opening stays: without it an agent rereads a response it already has, to be sure.
       lines.push(
         `starts: ${separateSkillSigils(citation.text.replace(/\s+/g, " ").trim())}`,
         `Read it in full: t3_thread_read(${JSON.stringify({ threadId: citation.threadId, itemId: record.itemId })})`,
