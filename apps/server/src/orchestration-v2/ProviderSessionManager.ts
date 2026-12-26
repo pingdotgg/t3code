@@ -289,13 +289,6 @@ export const ProviderSessionManagerV2Error = Schema.Union([
 ]);
 export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
 
-interface BackgroundWorkProbeInput {
-  readonly providerSessionId: ProviderSessionId;
-  readonly providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
-  readonly includeDetachedCommands?: boolean;
-  readonly includeSubagents?: boolean;
-}
-
 export interface ProviderSessionManagerV2Shape {
   readonly shutdown: Effect.Effect<void>;
   readonly open: (input: {
@@ -346,12 +339,15 @@ export interface ProviderSessionManagerV2Shape {
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
-    /**
-     * Does nothing while the thread has background work, a detached command or a listening dev
-     * server that the detach would end. The caller has not recorded the detach, so this does.
-     */
-    readonly keepIfWorking?: boolean;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
+  /**
+   * Runs the thread's idle release now instead of at its timer, in the background, for a session
+   * another provider took over from. A session that still works stays up.
+   */
+  readonly releaseIfIdle: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<void>;
   /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
    * its checkpoint baseline is not released as idle.
@@ -388,11 +384,6 @@ export interface ProviderSessionManagerV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly threadId: ThreadId;
   }) => Effect.Effect<ReadonlyArray<ThreadId>>;
-  /**
-   * Whether the live session runs background work: any of it when the process serves one thread,
-   * only that of `providerThreads` when it is shared.
-   */
-  readonly hasBackgroundWork: (input: BackgroundWorkProbeInput) => Effect.Effect<boolean>;
   /**
    * Forgets that the thread has this provider thread loaded, so its next resume reaches the
    * adapter. Leaves the attachment, idle unload and MCP credential alone, unlike detach.
@@ -443,6 +434,8 @@ interface LiveSessionEntry {
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
   /** The machine's address each thread's connection was opened from, to notice that it is dead. */
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
+  /** A server that already ran when its thread attached belongs to another session. */
+  readonly attachedAtByThread: Map<ThreadId, number>;
   /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
   readonly openScopes: Set<Scope.Scope>;
 }
@@ -630,12 +623,24 @@ export const layerWithOptions = (
       const internetAddress = yield* HostProcess.InternetAddress;
       const networkInterfaces = yield* HostProcess.NetworkInterfaces;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
-      const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
-        Option.isNone(portDiscovery) || threadIds.size === 0
-          ? Effect.succeed(false)
-          : portDiscovery.value
-              .hasAgentServerForThreads(threadIds)
-              .pipe(Effect.catchCause(() => Effect.succeed(false)));
+      const hasListeningAgentServerFor = Effect.fnUntraced(
+        function* (entry: LiveSessionEntry, threadIds: ReadonlySet<ThreadId>) {
+          if (Option.isNone(portDiscovery) || threadIds.size === 0) return false;
+          // Discovery knows a server's thread, not its session, so start times tell apart the
+          // sessions a thread keeps after a provider switch.
+          const [threadId] = threadIds;
+          const sharesThread =
+            threadIds.size === 1 &&
+            [...(yield* Ref.get(sessions)).values()].some(
+              (other) => other.runtime !== entry.runtime && other.attachedThreadIds.has(threadId!),
+            );
+          return yield* portDiscovery.value.hasAgentServerForThreads(
+            threadIds,
+            sharesThread ? entry.attachedAtByThread.get(threadId!) : undefined,
+          );
+        },
+        Effect.catchCause(() => Effect.succeed(false)),
+      );
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.
@@ -1256,11 +1261,21 @@ export const layerWithOptions = (
         },
       );
 
-      const writeDetachEvent = Effect.fn("ProviderSessionManager.writeDetachEvent")(function* (
-        input: Parameters<typeof makeDetachEvent>[0],
-      ) {
-        yield* eventSink.write({ events: [yield* makeDetachEvent(input)] });
-      });
+      const writeIdleDetachEvent = Effect.fn("ProviderSessionManager.writeIdleDetachEvent")(
+        function* (input: {
+          readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
+          readonly threadId: ThreadId;
+        }) {
+          yield* eventSink.write({
+            events: [
+              yield* makeDetachEvent({
+                ...input,
+                reason: "Idle thread unloaded from the shared provider session.",
+              }),
+            ],
+          });
+        },
+      );
 
       const writeReleasedSessionEvents = Effect.fn(
         "ProviderSessionManager.writeReleasedSessionEvents",
@@ -2201,6 +2216,8 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly idleFiber: Fiber.Fiber<unknown, unknown>;
+          /** Another provider took over, so only running work keeps the session. */
+          readonly handedOff?: boolean;
         }): Effect.fn.Return<void | "retry"> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -2218,7 +2235,8 @@ export const layerWithOptions = (
             probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
+                  // A failed probe cannot confirm that the work ended; the timer still caps that.
+                  Effect.catchCause(() => Effect.succeed(input.handedOff === true)),
                 );
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
@@ -2226,16 +2244,21 @@ export const layerWithOptions = (
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
             ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+            : yield* hasListeningAgentServerFor(entry, entry.attachedThreadIds);
           const holdsSkillHooks =
-            probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
+            input.handedOff !== true &&
+            probedRuntime.holdsSkillHooks !== undefined &&
+            (yield* probedRuntime.holdsSkillHooks);
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
             holdsSkillHooks ||
-            // Releasing the session drops its background copies, while preparing and once ready.
-            (yield* Ref.get(entry.preparingCompactions)) > 0 ||
-            (yield* Ref.get(entry.readyCompactions)).size > 0 ||
+            (input.handedOff === true
+              ? probedRuntime.hasRunningDetachedCommand !== undefined &&
+                (yield* probedRuntime.hasRunningDetachedCommand)
+              : // Releasing the session drops its background copies, while preparing and once ready.
+                (yield* Ref.get(entry.preparingCompactions)) > 0 ||
+                (yield* Ref.get(entry.readyCompactions)).size > 0) ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -2328,10 +2351,11 @@ export const layerWithOptions = (
       const dropIdleConnection = Effect.fn("ProviderSessionManager.dropIdleConnection")(function* (
         entry: LiveSessionEntry,
         threadId: ThreadId,
+        options?: { readonly handedOff: boolean },
       ) {
         const { providerSessionId } = entry.runtime;
         if (!entry.supportsMultipleProviderThreads && entry.idleFiber !== null) {
-          yield* releaseIfStillIdle({ providerSessionId, idleFiber: entry.idleFiber });
+          yield* releaseIfStillIdle({ providerSessionId, idleFiber: entry.idleFiber, ...options });
         }
         for (const [providerThreadId, { threadId: owner, generation }] of entry.idleThreadUnloads) {
           if (owner !== threadId) continue;
@@ -2927,7 +2951,7 @@ export const layerWithOptions = (
               if (
                 hasPendingWork ||
                 (input.archiveOnly !== true &&
-                  (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
+                  (yield* hasListeningAgentServerFor(entry, new Set([input.threadId]))))
               ) {
                 return "retry" as const;
               }
@@ -3005,6 +3029,7 @@ export const layerWithOptions = (
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
                     if (detach) attachedThreadIds.delete(input.threadId);
                     if (detach) latest.internetAddressByThread.delete(input.threadId);
+                    if (detach) latest.attachedAtByThread.delete(input.threadId);
                     return [
                       detach,
                       new Map(current).set(key, {
@@ -3017,10 +3042,9 @@ export const layerWithOptions = (
                 ),
                 Effect.flatMap((detached) =>
                   detached
-                    ? writeDetachEvent({
+                    ? writeIdleDetachEvent({
                         runtime: entry.runtime,
                         threadId: input.threadId,
-                        reason: "Idle thread unloaded from the shared provider session.",
                       })
                     : Effect.void,
                 ),
@@ -4079,56 +4103,6 @@ export const layerWithOptions = (
           ),
         );
 
-      const hasBackgroundWork = Effect.fn("ProviderSessionManager.hasBackgroundWork")(function* (
-        input: BackgroundWorkProbeInput,
-      ) {
-        const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
-        if (entry === undefined) return false;
-        const { runtime } = entry;
-        const probeThread = runtime.hasPendingBackgroundWorkForThread;
-        const probes =
-          !entry.supportsMultipleProviderThreads && runtime.hasPendingBackgroundWork !== undefined
-            ? [runtime.hasPendingBackgroundWork]
-            : probeThread === undefined
-              ? []
-              : input.providerThreads
-                  .filter((thread) => thread.providerSessionId === input.providerSessionId)
-                  .map((thread) =>
-                    probeThread(thread, { includeSubagents: input.includeSubagents === true }),
-                  );
-        if (input.includeDetachedCommands && runtime.hasRunningDetachedCommand !== undefined) {
-          probes.push(runtime.hasRunningDetachedCommand);
-        }
-        for (const probe of probes) {
-          // A failed probe cannot confirm that the work ended.
-          if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
-        }
-        return false;
-      });
-
-      const detachWouldEndWork = Effect.fn("ProviderSessionManager.detachWouldEndWork")(
-        function* (input: {
-          readonly providerSessionId: ProviderSessionId;
-          readonly threadId: ThreadId;
-        }) {
-          const { providerThreads } = yield* projectionStore.getThreadRecords(
-            input.threadId,
-            ["providerThreads"],
-            { omitSettledSubagentRecords: true },
-          );
-          return (
-            (yield* hasBackgroundWork({
-              providerSessionId: input.providerSessionId,
-              providerThreads,
-              includeDetachedCommands: true,
-              includeSubagents: true,
-            })) || (yield* hasListeningAgentServerFor(new Set([input.threadId])))
-          );
-        },
-        // An unreadable thread may still be working; never kill it unseen.
-        Effect.orElseSucceed(() => true),
-      );
-
       return ProviderSessionManagerV2.of({
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
@@ -4240,7 +4214,10 @@ export const layerWithOptions = (
                     cause: `Provider ${existing.runtime.driver} does not support attaching multiple app threads to one session.`,
                   });
                 }
-                if (!attached) yield* agentScope.clear(input.threadId);
+                if (!attached) {
+                  yield* agentScope.clear(input.threadId);
+                  existing.attachedAtByThread.set(input.threadId, yield* Clock.currentTimeMillis);
+                }
                 yield* ensureThreadAttached({
                   providerSessionId: input.providerSessionId,
                   threadId: input.threadId,
@@ -4396,6 +4373,7 @@ export const layerWithOptions = (
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
+                attachedAtByThread: new Map([[input.threadId, yield* Clock.currentTimeMillis]]),
                 openScopes: new Set(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
@@ -4605,15 +4583,18 @@ export const layerWithOptions = (
             );
           },
         ),
-        hasBackgroundWork,
+        releaseIfIdle: Effect.fn("ProviderSessionManager.releaseIfIdle")(function* (input) {
+          const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+          if (entry === undefined) return;
+          // The listener scan can take seconds, and the thread's next effects wait for this one.
+          yield* dropIdleConnection(entry, input.threadId, { handedOff: true }).pipe(
+            Effect.forkIn(layerScope),
+          );
+        }),
         detach: Effect.fn("ProviderSessionManager.detach")(
           function* (input) {
             const key = sessionKey(input.providerSessionId);
             const currentEntry = (yield* Ref.get(sessions)).get(key);
-            if (input.keepIfWorking === true) {
-              if (currentEntry?.attachedThreadIds.has(input.threadId) !== true) return;
-              if (yield* detachWouldEndWork(input)) return;
-            }
             let detachedProviderThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [];
             if (currentEntry?.supportsMultipleProviderThreads === true) {
               const projection = yield* Effect.option(
@@ -4702,6 +4683,7 @@ export const layerWithOptions = (
               const attachedThreadIds = new Set(entry.attachedThreadIds);
               attachedThreadIds.delete(input.threadId);
               entry.internetAddressByThread.delete(input.threadId);
+              entry.attachedAtByThread.delete(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
               );
@@ -4777,13 +4759,6 @@ export const layerWithOptions = (
               return;
             }
             if (detached.supportsMultipleProviderThreads) {
-              if (input.keepIfWorking === true) {
-                yield* writeDetachEvent({
-                  runtime: detached.runtime,
-                  threadId: input.threadId,
-                  ...(input.detail === undefined ? {} : { reason: input.detail }),
-                });
-              }
               yield* unloadUnattachedProviderThreads({
                 providerSessionId: input.providerSessionId,
                 threadId: input.threadId,

@@ -227,6 +227,12 @@ export const layerExecutor: Layer.Layer<
           }
           case "provider-session.detach": {
             const { handoffRunId } = effect.request;
+            if (effect.request.onlyIfIdle === true) {
+              return providerSessions.releaseIfIdle({
+                providerSessionId: effect.request.providerSessionId,
+                threadId: effect.threadId,
+              });
+            }
             const detach = providerSessions.detach({
               providerSessionId: effect.request.providerSessionId,
               threadId: effect.threadId,
@@ -237,9 +243,6 @@ export const layerExecutor: Layer.Layer<
               ...(effect.request.handoffProviderThread === undefined
                 ? {}
                 : { handoffProviderThread: effect.request.handoffProviderThread }),
-              ...(effect.request.keepIfWorking === undefined
-                ? {}
-                : { keepIfWorking: effect.request.keepIfWorking }),
             });
             return Effect.gen(function* () {
               if (handoffRunId === undefined) return yield* detach;
@@ -540,24 +543,10 @@ export const layerExecutor: Layer.Layer<
               // Failed interruption or detach must not report the old process stopped.
               yield* startRun(effect, request.runId, willRetry, options?.launchSlot);
               if (transition?.type === "detach") {
-                // After the start, so the steered message does not wait for the listener scan.
-                yield* providerSessions
-                  .detach({
-                    providerSessionId: request.providerSessionId,
-                    threadId,
-                    detail: "Provider thread handoff replaced this session binding.",
-                    keepIfWorking: true,
-                  })
-                  .pipe(
-                    // Retrying this effect would restart the run that just started.
-                    Effect.catch((cause) =>
-                      Effect.logWarning("Provider handoff could not detach the replaced session", {
-                        providerSessionId: request.providerSessionId,
-                        threadId,
-                        cause,
-                      }),
-                    ),
-                  );
+                yield* providerSessions.releaseIfIdle({
+                  providerSessionId: request.providerSessionId,
+                  threadId,
+                });
               }
             }).pipe(
               Effect.mapError(

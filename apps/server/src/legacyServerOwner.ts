@@ -21,6 +21,10 @@ export const legacyOwnerStartTimeCommand = (
   };
 };
 
+/** Epoch milliseconds from `legacyOwnerStartTimeCommand`'s output; NaN when unreadable. */
+export const parseProcessStartTime = (output: string, platform: NodeJS.Platform): number =>
+  Date.parse(platform === "win32" ? output.trim() : `${output.trim()} UTC`);
+
 // ps reports whole seconds. Unknown identity (no output) stays conservative.
 export const legacyOwnerStartedBeforeRecord = (
   output: string | undefined,
@@ -28,7 +32,6 @@ export const legacyOwnerStartedBeforeRecord = (
   platform: NodeJS.Platform,
 ): boolean => {
   if (output === undefined) return true;
-  const trimmed = output.trim();
-  const startedAt = Date.parse(platform === "win32" ? trimmed : `${trimmed} UTC`);
+  const startedAt = parseProcessStartTime(output, platform);
   return !Number.isFinite(startedAt) || startedAt <= recordedAt + 1_000;
 };

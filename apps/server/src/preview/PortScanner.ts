@@ -32,6 +32,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { legacyOwnerStartTimeCommand, parseProcessStartTime } from "../legacyServerOwner.ts";
 import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
@@ -89,8 +90,12 @@ export class PortDiscovery extends Context.Service<
     ) => Effect.Effect<void, PreviewStopLocalServerError>;
     /**
      * Whether any of `threadIds` owns a listening local server started by an agent (not a terminal).
+     * With `startedAfter`, in epoch milliseconds, servers known to be older do not count.
      */
-    readonly hasAgentServerForThreads: (threadIds: ReadonlySet<ThreadId>) => Effect.Effect<boolean>;
+    readonly hasAgentServerForThreads: (
+      threadIds: ReadonlySet<ThreadId>,
+      startedAfter?: number,
+    ) => Effect.Effect<boolean>;
   }
 >()("t3/preview/PortScanner/PortDiscovery") {}
 
@@ -1432,9 +1437,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
 
   const hasAgentServerForThreads: PortDiscovery["Service"]["hasAgentServerForThreads"] = Effect.fn(
     "PortDiscovery.hasAgentServerForThreads",
-  )(function* (threadIds) {
+  )(function* (threadIds, startedAfter) {
     if (threadIds.size === 0 || !listenerDiscovery) return false;
-    return yield* scanSemaphore.withPermits(1)(
+    const pids = yield* scanSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const state = yield* Ref.get(stateRef);
         const terminalOwners = terminalOwnersOf(state);
@@ -1461,9 +1466,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 ),
               )
             : (yield* scanUnixListeners(resolveOwners)).owners;
-        return [...owners.values()].some(
-          (owner) =>
-            owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
+        return [...owners].flatMap(([pid, owner]) =>
+          owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId)
+            ? [pid]
+            : [],
         );
       }).pipe(
         Effect.ensuring(
@@ -1475,6 +1481,21 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         ),
       ),
     );
+    if (startedAfter === undefined) return pids.length > 0;
+    for (const pid of pids) {
+      const startedAt = yield* processRunner
+        .run({
+          ...legacyOwnerStartTimeCommand(pid, hostPlatform, hostEnvironment),
+          timeout: Duration.millis(PS_TIMEOUT_MS),
+        })
+        .pipe(
+          Effect.map(({ stdout }) => parseProcessStartTime(stdout, hostPlatform)),
+          Effect.orElseSucceed(() => Number.NaN),
+        );
+      // ps reports whole seconds, and an unknown start may be a newer server.
+      if (!(startedAt + 1_000 <= startedAfter)) return true;
+    }
+    return false;
   });
 
   const scanSnapshot = (configuredUrls: ReadonlyArray<string>) =>

@@ -631,9 +631,9 @@ describe("Spec: Provider Switch & Context Handoff", () => {
             scheduledTaskId: ScheduledTaskId.make("task:daily"),
           }),
         ),
-        Story.turnStarts(t, /daily check/, { provider: claude }),
         Story.call(codex.unloadThread, { threadId: t }),
         Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
         Story.emit(Provider.turnCompleted(t)),
         Story.when(Thread.send(t, "first reply")),
         Story.turnStarts(t, /CODEX_PLAN[\s\S]*first reply/, { provider: claude }),
@@ -656,9 +656,9 @@ describe("Spec: Provider Switch & Context Handoff", () => {
             scheduledTaskId: ScheduledTaskId.make("task:daily"),
           }),
         ),
-        Story.turnStarts(t, /daily check/, { provider: claude }),
         Story.call(codex.unloadThread, { threadId: t }),
         Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
         Story.when(Thread.queue(t, "queued reply")),
         Story.emit(Provider.turnCompleted(t)),
         Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
@@ -683,9 +683,9 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.when(Thread.queue(t, "second reply", { modelSelection: claudeModel })),
         Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
         Story.emit(Provider.turnCompleted(t)),
-        Story.turnStarts(t, /daily check/, { provider: claude }),
         Story.call(codex.unloadThread, { threadId: t }),
         Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
         Story.emit(Provider.turnCompleted(t)),
         Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
         Story.emit(Provider.turnCompleted(t)),
@@ -1250,4 +1250,44 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+
+  it.effect("a dev server keeps only the session that started it across later handoffs", () => {
+    const exclusive = { sessions: { supportsMultipleProviderThreadsPerSession: false } };
+    const chainStory = Story.make({
+      name: "handoff-dev-server-chain",
+      defaultModel: claudeModel,
+      portDiscoveryLayer: PortScanner.layerTestWith({
+        // One server, started at the epoch by the first session.
+        hasAgentServerForThreads: (_threads, startedAfter = 0) =>
+          Effect.succeed(startedAfter === 0),
+      }),
+      providers: {
+        claude: { driver: "claudeAgent", capabilities: exclusive },
+        codex: { driver: "codex", capabilities: exclusive },
+        opencode: { driver: "opencode", capabilities: exclusive },
+      },
+    });
+    const opencodeModel = { instanceId: ProviderInstanceId.make("opencode"), model: "big-pickle" };
+    const { codex, opencode } = chainStory.providers;
+    const t1 = Thread.ref("handoff-dev-server-chain");
+    return chainStory(
+      Story.runningTurn(t1, "start dev server"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.advance("10 seconds"),
+      Story.when(Thread.send(t1, "continue on codex", { modelSelection: codexModel })),
+      Story.turnStarts(t1, /continue on codex/, { provider: codex }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "continue on opencode", { modelSelection: opencodeModel })),
+      Story.turnStarts(t1, /continue on opencode/, { provider: opencode }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, ({ providerSessions }) => {
+        assert.deepEqual(
+          providerSessions.flatMap(({ providerInstanceId, status }) =>
+            status === "stopped" ? [] : [providerInstanceId],
+          ),
+          [claudeModel.instanceId, opencodeModel.instanceId],
+        );
+      }),
+    );
+  });
 });
