@@ -51,6 +51,7 @@ export function TimelineMinimap({
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
   items,
+  minItems = TIMELINE_MINIMAP_MIN_ITEMS,
   stripMap,
   onSelect,
 }: {
@@ -58,11 +59,12 @@ export function TimelineMinimap({
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
   ref: Ref<{
-    setCurrentIndex(index: number | null): void;
+    setCurrentIndex(index: number | null, afterTurn?: boolean): void;
     setAtEnd(atEnd: boolean): void;
     step(direction: "previous" | "next"): boolean;
   }>;
   items: ReadonlyArray<TimelineMinimapItem>;
+  minItems?: number;
   stripMap: Map<string, HTMLSpanElement>;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
@@ -70,6 +72,7 @@ export function TimelineMinimap({
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
+  const [afterCurrentTurn, setAfterCurrentTurn] = useState(false);
   const [atEnd, setAtEnd] = useState(false);
 
   const [railHeight, setRailHeight] = useState(0);
@@ -116,9 +119,10 @@ export function TimelineMinimap({
   const resolvedCurrentIndex =
     currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
   const previousItem =
-    resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
-  const nextItem =
-    resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
+    resolvedCurrentIndex === null
+      ? null
+      : (items[afterCurrentTurn ? resolvedCurrentIndex : resolvedCurrentIndex - 1] ?? null);
+  const nextItem = atEnd || currentIndex === null ? null : (items[currentIndex + 1] ?? null);
   // A focused button that becomes disabled loses focus without a blur event.
   if (
     (focus?.control === "previous" && previousItem === null) ||
@@ -127,7 +131,10 @@ export function TimelineMinimap({
     setFocus(null);
   }
   useImperativeHandle(ref, () => ({
-    setCurrentIndex,
+    setCurrentIndex: (index, afterTurn = false) => {
+      setCurrentIndex(index);
+      setAfterCurrentTurn(afterTurn);
+    },
     setAtEnd,
     step: (direction) => {
       const item = direction === "previous" ? previousItem : nextItem;
@@ -170,7 +177,7 @@ export function TimelineMinimap({
     });
   };
 
-  if (items.length < TIMELINE_MINIMAP_MIN_ITEMS) {
+  if (items.length < minItems) {
     return null;
   }
 

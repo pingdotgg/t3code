@@ -491,20 +491,35 @@ export function isTimelineMinimapTurnVisible(
 export function resolveTimelineMinimapCurrentIndex(input: {
   readonly visibleStart: number | null | undefined;
   readonly visibleEnd: number | null | undefined;
-  readonly rowIndices: ReadonlyArray<number>;
-}): number | null {
-  const { rowIndices, visibleStart, visibleEnd } = input;
-  if (visibleStart == null || visibleEnd == null) return null;
+  readonly turns: ReadonlyArray<{
+    readonly rowIndex: number;
+    readonly endRowIndex?: number | undefined;
+  }>;
+}): { readonly index: number | null; readonly afterTurn: boolean } {
+  const { turns, visibleStart, visibleEnd } = input;
+  if (visibleStart == null || visibleEnd == null || turns.length === 0) {
+    return { index: null, afterTurn: false };
+  }
   // The turn starts are sorted. Prefer the first visible user message.
   let low = 0;
-  let high = rowIndices.length;
+  let high = turns.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if (rowIndices[middle]! < visibleStart) low = middle + 1;
+    if (turns[middle]!.rowIndex < visibleStart) low = middle + 1;
     else high = middle;
   }
-  if (low < rowIndices.length && rowIndices[low]! <= visibleEnd) return low;
-  return low > 0 ? low - 1 : null;
+  if (low < turns.length && turns[low]!.rowIndex <= visibleEnd) {
+    return { index: low, afterTurn: false };
+  }
+  if (low === 0) {
+    // Above every eligible turn: `-1` lets Next turn jump to the first match.
+    return { index: -1, afterTurn: false };
+  }
+  const previous = turns[low - 1]!;
+  return {
+    index: low - 1,
+    afterTurn: previous.endRowIndex !== undefined && previous.endRowIndex <= visibleStart,
+  };
 }
 
 export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): boolean {
