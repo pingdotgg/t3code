@@ -1410,6 +1410,49 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { mode: "auto", rejected: ":workspace", managedDefault: "acme-workspace", retried: true },
+    { mode: "auto", rejected: ":workspace", managedDefault: ":danger-full-access", retried: false },
+    {
+      mode: "full-access",
+      rejected: ":danger-full-access",
+      managedDefault: "acme-workspace",
+      retried: false,
+    },
+  ] as const)(
+    "$mode under a managed $managedDefault default runs with it: $retried",
+    ({ mode, rejected, managedDefault, retried }) =>
+      Effect.gen(function* () {
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: `managed-default-${mode}-${retried}`,
+          runtimePolicy: { runtimeMode: mode },
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "configRequirements/read") {
+                return Effect.succeed({ requirements: { defaultPermissions: managedDefault } });
+              }
+              return method === "turn/start" && Object.hasOwn(params as object, "sandboxPolicy")
+                ? Effect.fail(
+                    codexRpcError(
+                      method,
+                      -32600,
+                      `managed requirements do not allow \`${rejected}\``,
+                    ),
+                  )
+                : fallback();
+            },
+          },
+        });
+        const outcome = yield* thread.turn("Hello").pipe(Effect.result);
+        assert.equal(outcome._tag, retried ? "Success" : "Failure");
+        const permissions = controller
+          .requests()
+          .filter((request) => request.method === "turn/start")
+          .map((request) => (request.params as { readonly permissions?: string }).permissions);
+        assert.deepEqual(permissions, retried ? [undefined, managedDefault] : [undefined]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // Pull request watch updates and delegated task results wake the parent this way.
   it.effect("marks a T3 notification wake as not typed by the user", () =>
     Effect.gen(function* () {
