@@ -2419,8 +2419,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // flags it fetchable (the fetch reads the live tail); settlement stores the bounded tail.
       const output = status !== "running" || needsOutputRow(shell) ? shell.output : undefined;
       if (output !== undefined) shell.outputPublished = true;
+      const sessionScoped =
+        shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined;
       // A result settled without its output stays open to the next recovery, which reads it again.
-      if (status !== "running" && shell.outputUnread !== true) rememberSettledShell(id, null);
+      // Only a session-scoped row can take that: recovery cannot address a turn's own tool row.
+      if (status !== "running" && (shell.outputUnread !== true || !sessionScoped))
+        rememberSettledShell(id, null);
       if (shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined) {
         const updatedAt = yield* DateTime.now;
         const { threadId, itemId } = shellOutputTarget(id, shell);

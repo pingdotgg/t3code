@@ -1548,6 +1548,61 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("adds no second command for a turn's shell whose final output read failed", () =>
+    Effect.gen(function* () {
+      const shellID = "sh_background";
+      const gate = makeProviderReplayGate(["shell-exit"]);
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "echo retained", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID },
+          ),
+          ...shellOut("retained\n", 9),
+          execOk(),
+          ev("shell.exited", { id: shellID, exit: 0, status: "exited" }, "shell-exit"),
+          ...req("shell.output", "<any>", { status: 503, body: {} }),
+          // The next open lists the finished job and must leave the turn's own row as it is.
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: t3Rules })),
+          ...openRequests(),
+          ...activeSeq(),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...reqData("job.list", { sessionID: SESSION, kind: "shell", descendants: "true" }, [
+            {
+              kind: "shell",
+              shellID,
+              sessionID: SESSION,
+              command: "echo retained",
+              status: "completed",
+            },
+          ]),
+        ],
+        { version: "2.2.6", replayGate: gate },
+      );
+      const commands = () =>
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []));
+      yield* (yield* thread.startTurn("hi")).awaitTerminal();
+      gate.release("shell-exit");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+      );
+      const settled = commands();
+      const providerThread = thread.currentProviderThread();
+      yield* session.unloadThread!({ providerThread });
+      yield* session.resumeThread({ providerThread });
+      assert.deepEqual(commands(), settled);
+      assert.equal(new Set(settled.map((c) => c.id)).size, 1);
+    }),
+  );
+
   it.effect("recovers and stops shells launched on either side of a missed session move", () =>
     Effect.gen(function* () {
       const id = "sh_moved";
