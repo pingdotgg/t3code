@@ -511,6 +511,14 @@ function email(tokens: ReadonlyArray<string>): string | undefined {
 function url(tokens: ReadonlyArray<string>): string | undefined {
   const kept = tokens.filter((token) => norm(token) !== "");
   const words = kept.map(norm);
+  // “question mark q equals” names the symbol, but in “question mark equals” mark is the key.
+  const question = words.indexOf("question");
+  const [mark, key, afterKey] = words.slice(question + 1);
+  const keyIsSymbol = SYMBOLS.has(key ?? "") || (key === "forward" && afterKey === "slash");
+  if (question >= 0 && mark === "mark" && key && !keyIsSymbol) {
+    words.splice(question + 1, 1);
+    kept.splice(question + 1, 1);
+  }
   if (words.length === 0) return undefined;
   const joined = symbolJoin(words);
   const scheme = ["http://", "https://", "www."].some((prefix) => joined.startsWith(prefix));
