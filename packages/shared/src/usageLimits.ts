@@ -777,7 +777,11 @@ const CODEX_PLAN_CAPACITY: Record<string, number> = {
   "ChatGPT Pro 200 Subscription": 20,
 };
 // Claude's published plan multipliers describe the session allowance only.
-const CLAUDE_SESSION_CAPACITY: Record<string, number> = { Pro: 1, Max: 5, Ultra: 20 };
+const CLAUDE_SESSION_CAPACITY: Record<string, number> = {
+  "Claude Pro Subscription": 1,
+  "Claude Max Subscription": 5,
+  "Claude Ultra Subscription": 20,
+};
 
 function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["kind"]) {
   if (!account.plan) return undefined;
