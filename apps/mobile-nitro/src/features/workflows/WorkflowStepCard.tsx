@@ -11,7 +11,6 @@ import {
   answeredAgo,
   answeredByAgo,
   answeredByYouAgo,
-  formatRelativeTimeSentence,
 } from "@t3tools/client-runtime/relative-time";
 import {
   buildWorkflowFeed,
@@ -42,6 +41,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { environmentSession } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
@@ -254,17 +254,18 @@ export function BeatCard(props: {
         </Text>
       )}
       {answer === null || answeredAt === null ? null : (
-        <Text fontSize={12} color={theme.muted}>
-          {formatRelativeTimeSentence(
-            answeredAt,
+        <RelativeTimeText
+          timestamp={answeredAt}
+          sentence={
             isOwnWorkflowAnswer(answer, props.sessionId)
               ? answeredByYouAgo
               : answer.answeredBy === null
                 ? answeredAgo
-                : answeredByAgo(answer.answeredBy),
-            m,
-          )}
-        </Text>
+                : answeredByAgo(answer.answeredBy)
+          }
+          fontSize={12}
+          color={theme.muted}
+        />
       )}
       {withdrawal === null ? null : (
         <Text fontSize={14} color={theme.foreground}>
