@@ -368,12 +368,16 @@ function CleanupResults({
   const locale = useFormattingLocale();
   const archived = useEnvironmentQuery(
     orchestrationEnvironment.archivedShellSnapshot({ environmentId, input: {} }),
-  ).data?.threads;
+  ).data;
   const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const loadedIds = new Set(loadedThreadRefs.map((ref) => ref.threadId));
-  const archivedIds = archived && new Set(archived.map((thread) => thread.id));
+  // Only the complete archive can show that a thread is not in it.
+  const archivedIds =
+    archived && archived.older === undefined
+      ? new Set(archived.threads.map((thread) => thread.id))
+      : undefined;
   // The page of an archived or tag-hidden thread only redirects home, so its name is not a link.
   const opens = (id: ThreadId) =>
     (loadedIds.has(id) || archivedIds?.has(id) === false) &&
