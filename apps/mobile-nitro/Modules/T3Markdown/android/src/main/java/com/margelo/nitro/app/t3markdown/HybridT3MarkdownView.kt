@@ -1900,7 +1900,8 @@ private constructor(
     private fun languageName(hint: String): String = LANGUAGE_NAMES[hint.lowercase(Locale.ROOT)] ?: hint
 
     private val LANGUAGE_NAMES = mapOf(
-      "bash" to "Bash", "c" to "C", "cc" to "C++", "cpp" to "C++", "cs" to "C#", "csharp" to "C#",
+      "bash" to "Bash", "blood" to "Blood",
+      "c" to "C", "cc" to "C++", "cpp" to "C++", "cs" to "C#", "csharp" to "C#",
       "css" to "CSS", "cxx" to "C++", "dockerfile" to "Dockerfile", "go" to "Go", "golang" to "Go",
       "graphql" to "GraphQL", "html" to "HTML", "java" to "Java", "javascript" to "JavaScript",
       "js" to "JavaScript", "json" to "JSON", "jsx" to "JSX", "markdown" to "Markdown",
@@ -1950,7 +1951,7 @@ private constructor(
       "py" to 112, "python" to 112,
       "r" to 114,
       "rb" to 119, "ruby" to 119,
-      "rs" to 120, "rust" to 120,
+      "blood" to 120, "rs" to 120, "rust" to 120,
       "scala" to 123,
       "scss" to 124,
       "sql" to 128,
