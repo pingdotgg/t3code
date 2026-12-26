@@ -56,6 +56,9 @@ const isFailedCheck = (check: PullRequestCheck) =>
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
+// A held run does not list its jobs, which may be required. A check without a URL could be one.
+const mayHideJobs = (check: PullRequestCheck) =>
+  check.url === null || (workflowRunOf(check.url) !== null && !isRunJob(check));
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
 // Older versions saved the bare run URL for both.
 const approvalKey = (check: PullRequestCheck) => {
@@ -243,10 +246,10 @@ export function evaluatePullRequestWatch(
   }
   const required = checks.filter((check) => check.required === true);
   // Holds this read shows leave the other checks to pass alone. Required ones wait for a held
-  // workflow run, whose jobs may be required, but not for an optional job.
+  // workflow run, whose jobs may be required, but not for an optional job or another app's check.
   const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
   const apart = checks
-    .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
+    .filter((check) => required.length === 0 || (check.required !== true && !mayHideJobs(check)))
     .map(approvalKey);
   const passedNow =
     gate.length > 0 &&
