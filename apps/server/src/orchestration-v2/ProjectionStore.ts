@@ -7568,6 +7568,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ON ${run}.run_id = json_extract(${sql.literal(from)}.payload_json, '$.usageLimitContinuationOfRunId')
         AND ${run}.thread_id = t.thread_id
         AND ${run}.status = 'failed'
+        AND json_valid(${run}.payload_json)
         AND json_extract(${run}.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
         AND COALESCE((
           SELECT json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
