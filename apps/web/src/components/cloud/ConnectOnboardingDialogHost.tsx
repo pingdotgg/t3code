@@ -6,10 +6,16 @@ let loadedConnectOnboardingDialog: ComponentType | null = null;
 let loadPromise: Promise<{ default: ComponentType }> | null = null;
 
 function loadConnectOnboardingDialog(): Promise<{ default: ComponentType }> {
-  loadPromise ??= import("./ConnectOnboardingDialog").then((module) => {
-    loadedConnectOnboardingDialog = module.ConnectOnboardingDialog;
-    return { default: module.ConnectOnboardingDialog };
-  });
+  loadPromise ??= import("./ConnectOnboardingDialog").then(
+    (module) => {
+      loadedConnectOnboardingDialog = module.ConnectOnboardingDialog;
+      return { default: module.ConnectOnboardingDialog };
+    },
+    (error) => {
+      loadPromise = null;
+      throw error;
+    },
+  );
   return loadPromise;
 }
 
