@@ -396,11 +396,10 @@ function dynamicToolOutputText(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
 ): string | null {
   const output = item.output;
+  // Text output is already readable; only a structured read would print as JSON.
   if (textFromBlocks(output, 0, []) === null) {
     const excerpt = fileReadExcerpt(item, MAX_FILE_READ_OUTPUT_LINES);
-    if (excerpt) {
-      return excerpt.lines.join("\n") || null;
-    }
+    if (excerpt) return excerpt.lines.join("\n") || null;
   }
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
     return formatToolValue(output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
