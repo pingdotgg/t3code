@@ -4,6 +4,7 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
+import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1034,6 +1035,41 @@ function checkoutFailureDetail(stderr: string, reason: GitCommandFailureReason |
   );
 }
 
+// Pull merges, so Git words the same blocks differently from a checkout. Its stderr lists file
+// paths too, so only these fixed diagnoses may replace the generic failure message.
+const PULL_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    // With `pull.rebase` set, Git refuses uncommitted changes before it looks at the files.
+    /^error: (?:Your local changes to the following files would be overwritten by merge:|cannot pull with rebase: )/m,
+    "Your local changes are blocking the pull. Commit, stash, or discard them, then pull again.",
+  ],
+  [
+    /^error: (?:The following untracked working tree files would be (?:overwritten|removed) by merge|Updating the following directories would lose untracked files in them):/m,
+    "Untracked files would be overwritten by the pull. Commit, move, or delete them, then pull again.",
+  ],
+  [
+    /^(?:error|fatal): (?:Pulling is not possible because you have unmerged files|You have not concluded your )/m,
+    "There are unresolved conflicts or an unfinished merge or cherry-pick. Finish or abort it, then pull again.",
+  ],
+  [
+    /^fatal: Not possible to fast-forward/m,
+    "Both this branch and its upstream have new commits. Merge or rebase the upstream branch, then pull again.",
+  ],
+  // The same prefix also reports permission errors, which waiting cannot fix.
+  [
+    /^(?:error|fatal): (?:.+: )?Unable to create '.+\.lock': File exists/m,
+    "Another Git operation or a stale lock is blocking the pull. Wait for Git to finish, or check the repository on the server, then pull again.",
+  ],
+];
+
+function pullFailureDetail(stderr: string): string {
+  return (
+    fetchFailureDetail(stderr) ??
+    PULL_FAILURE_DETAILS.find(([pattern]) => pattern.test(stderr))?.[1] ??
+    "git pull failed"
+  );
+}
+
 // Fetch stderr can carry credentials; persist only fixed diagnoses or generic failures.
 function fetchFailureDetail(stderr: string): string | undefined {
   const lines = stderr.split(/\r?\n/).map((line) => line.trim());
@@ -1343,6 +1379,19 @@ const OUTPUT_LINE_SEPARATOR = /\r\n|\r|\n/;
 // With --output-indicator-new=~ only added lines start with "~". Records end at LF alone: a bare
 // CR is content, and Git takes one after the marker run as the whitespace that ends it.
 const ADDED_CONFLICT_BOUNDARY = /(?:^|\n)~(<+|>+)(?=[ \t\r\n])/g;
+const CONFLICT_CHECK_GROUP_SIZE = 50;
+
+// A lone "=======" is valid content such as a heading underline.
+const addsConflictMarkers = (added: string, markerSizes: ReadonlyArray<number>) => {
+  let hasOpen = false;
+  let hasClose = false;
+  for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
+    if (!markerSizes.includes(marker!.length)) continue;
+    if (marker![0] === "<") hasOpen = true;
+    else hasClose = true;
+  }
+  return hasOpen && hasClose;
+};
 
 // Git reads conflict-marker-size with atoi (a long clamped, then cut to an int) and uses 7
 // unless the result is positive.
@@ -5969,12 +6018,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             maxOutputBytes: Number.POSITIVE_INFINITY,
           },
         )).split("\0");
-        const conflicted: string[] = [];
-        for (const [index, file] of unmergedPaths.entries()) {
-          // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
-          // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
-          // lines "ours" already holds are content.
-          const added = yield* runGitStdoutWithOptions(
+        const markerSizeOf = (index: number) => conflictMarkerSize(attributes[index * 3 + 2]);
+        // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
+        // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
+        // lines "ours" already holds are content.
+        const readAddedLines = (files: ReadonlyArray<string>) =>
+          executeGit(
             operation,
             cwd,
             [
@@ -5990,10 +6039,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--unified=0",
               "--output-indicator-new=~",
               "--",
-              `:(top,literal)${file}`,
+              ...files.map((file) => `:(top,literal)${file}`),
             ],
-            { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
-          ).pipe(
+            {
+              ...(env ? { env } : {}),
+              maxOutputBytes:
+                files.length === 1 ? Number.POSITIVE_INFINITY : REVIEW_METADATA_MAX_OUTPUT_BYTES,
+            },
+          );
+        // Resolved files add no marker lines, so one read usually clears a whole group of them.
+        const suspects = (yield* Effect.forEach(
+          Arr.chunksOf([...unmergedPaths.entries()], CONFLICT_CHECK_GROUP_SIZE),
+          (group) =>
+            readAddedLines(group.map(([, file]) => file)).pipe(
+              Effect.map(({ stdout, stdoutTruncated }) =>
+                stdoutTruncated ||
+                addsConflictMarkers(
+                  stdout,
+                  group.map(([index]) => markerSizeOf(index)),
+                )
+                  ? group
+                  : [],
+              ),
+              Effect.orElseSucceed(() => group),
+            ),
+        )).flat();
+        const conflicted: string[] = [];
+        for (const [index, file] of suspects) {
+          const { stdout: added } = yield* readAddedLines([file]).pipe(
             Effect.mapError(
               (cause) =>
                 new GitCommandError({
@@ -6005,16 +6078,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 }),
             ),
           );
-          const markerSize = conflictMarkerSize(attributes[index * 3 + 2]);
-          // A lone "=======" is valid content such as a heading underline.
-          let hasOpen = false;
-          let hasClose = false;
-          for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
-            if (marker!.length !== markerSize) continue;
-            if (marker![0] === "<") hasOpen = true;
-            else hasClose = true;
-          }
-          if (hasOpen && hasClose) conflicted.push(file);
+          if (addsConflictMarkers(added, [markerSizeOf(index)])) conflicted.push(file);
         }
         if (conflicted.length > 0) {
           return yield* new GitCommandError({
@@ -7102,7 +7166,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* new GitCommandError({
         ...gitCommandContext({ operation: "GitVcsDriver.pullCurrentBranch.pull", cwd, args }),
         ...(reason === null ? {} : { reason }),
-        detail: fetchFailureDetail(result.stderr) ?? "git pull failed",
+        detail: pullFailureDetail(result.stderr),
         exitCode: result.exitCode,
         stdoutLength: result.stdout.length,
         stderrLength: result.stderr.length,
@@ -7662,20 +7726,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { env },
         );
       }
-      if (!copiedRefreshed) {
-        yield* executeGit(
-          "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.expandSplitIndex",
-          cwd,
-          [...tempIndexConfig, "update-index", "--no-split-index"],
-          { env },
-        );
-      }
       if (!copiedRefreshed && stamp !== null) {
         // Runs beside the rest of this read for the reads after it, and ends with this read.
         refresh = yield* refreshReviewIndexCopy(cwd, indexPath, stamp).pipe(Effect.forkScoped);
       }
     }
     const addSparse = yield* gitAtLeast(cwd, 34);
+    // With core.splitIndex=false this add also writes a standalone index, even from a split copy.
     const added = yield* executeGit(
       "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
       cwd,
@@ -10862,6 +10919,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return line?.slice(ref.length + 1) ?? "";
   });
 
+  // By project folder: a worktree created while the message that will use it is typed.
+  const makeEarlyWorktree = (path: string, commitSha: string) => ({
+    path,
+    commitSha,
+    ready: Deferred.makeUnsafe<void, GitCommandError>(),
+    used: Deferred.makeUnsafe<void>(),
+  });
+  const earlyWorktrees = new Map<string, ReturnType<typeof makeEarlyWorktree>>();
+
   const createWorktree = Effect.fn("createWorktree")(function* (
     input: VcsCreateWorktreeInput,
     options: GitVcsDriver.CreateWorktreeOptions | undefined,
@@ -11014,6 +11080,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ) {
             worktreePath = `${basePath}-${suffix}`;
           }
+        }
+        const early = input.path == null ? earlyWorktrees.get(input.cwd) : undefined;
+        if (early && newRefName) {
+          const ref = `refs/heads/${newRefName}`;
+          const git = (cwd: string, ...args: string[]) =>
+            runGit("GitVcsDriver.createWorktree.useEarly", cwd, args);
+          const { commitSha } = yield* resolveCommit({ cwd: input.cwd, revision: ref });
+          // Only one move can succeed, so neither a second send nor its deletion can share it.
+          const used = Deferred.await(early.ready).pipe(
+            Effect.andThen(
+              git(input.cwd, "worktree", "move", "--", early.path, worktreePath).pipe(
+                Effect.andThen(git(worktreePath, "symbolic-ref", "HEAD", ref)),
+                Effect.andThen(Deferred.succeed(early.used, undefined)),
+                Effect.andThen(onWorktreeClaimed?.(worktreePath) ?? Effect.void),
+                Effect.uninterruptible,
+              ),
+            ),
+          );
+          if (commitSha === early.commitSha && (yield* Effect.isSuccess(used)))
+            return { worktreePath, cloned: null };
         }
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
@@ -11196,6 +11282,50 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       },
     };
   });
+
+  /** Keeps a worktree until a thread moves it, five minutes pass or the caller goes. */
+  const createWorktreeAhead = Effect.fn("createWorktreeAhead")(
+    function* (input: VcsCreateWorktreeInput, options?: GitVcsDriver.CreateWorktreeOptions) {
+      const { cwd } = input;
+      const { commitSha } =
+        (input.startFromOrigin ? yield* fetchWorktreeBaseCommit(input) : null) ??
+        (yield* resolveCommit({ cwd, revision: input.refName }));
+      const home = yield* HostProcess.HomeDirectory;
+      const custom = options?.worktreesDirectory ?? "";
+      const parent = resolveWorktreesDirectory(custom, worktreesDir, path, home) ?? worktreesDir;
+      // Beside the final one, so moving it never leaves the drive or needs a new folder.
+      const folder = path.join(parent, path.basename(cwd), `.early-${yield* random.uuidV4()}`);
+      const unused = `${folder}-unused`;
+      const early = makeEarlyWorktree(folder, commitSha);
+      earlyWorktrees.set(cwd, early);
+      const detached = { cwd, refName: commitSha, path: folder };
+      // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
+      const ahead = { ...options, submodules: "none" } as const;
+      yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
+        Effect.asVoid,
+        Deferred.into(early.ready),
+        // Killed midway, Git can leave a folder it refuses to remove.
+        Effect.uninterruptible,
+        Effect.andThen(Deferred.await(early.used)),
+        Effect.timeoutOption("5 minutes"),
+        // Moved aside first, as a thread could still take a folder that is being emptied.
+        Effect.ensuring(
+          Effect.sync(() => earlyWorktrees.get(cwd) === early && earlyWorktrees.delete(cwd)).pipe(
+            Effect.andThen(
+              runGit("GitVcsDriver.createWorktree.drop", cwd, ["worktree", "move", folder, unused]),
+            ),
+            Effect.as(unused),
+            Effect.orElseSucceed(() => folder),
+            Effect.flatMap((path) => removeWorktree({ cwd, path, force: true })),
+            Effect.ignore,
+          ),
+        ),
+      );
+      return { worktree: { path: folder, refName: commitSha } };
+    },
+    // Every edit asks again once this ends, so a failed fetch must not end it at once.
+    Effect.tapError(() => Effect.sleep("5 minutes")),
+  );
 
   const fetchRefIntoBranch: GitVcsDriver.GitVcsDriver["Service"]["fetchRefIntoBranch"] = Effect.fn(
     "GitVcsDriver.fetchRefIntoBranch",
@@ -12244,6 +12374,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return valid.map(({ worktree }) => worktree);
   });
 
+  const findWorktreePath: GitVcsDriver.GitVcsDriver["Service"]["findWorktreePath"] = Effect.fn(
+    "GitVcsDriver.findWorktreePath",
+  )(function* (cwd, worktree) {
+    const real = (target: string) =>
+      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => null));
+    const requested = yield* real(worktree);
+    if (requested === null) return null;
+    const find = Effect.fnUntraced(function* (include?: (registered: string) => boolean) {
+      for (const registered of yield* listWorktreePaths(cwd, include)) {
+        if ((yield* real(registered)) === requested) return registered;
+      }
+      return null;
+    });
+    // Each listed worktree costs a Git probe, so try the usual spellings before all of them.
+    const spellings = new Set([requested, path.normalize(worktree)]);
+    return (yield* find((registered) => spellings.has(registered))) ?? (yield* find());
+  });
+
   const withListRefsInvalidation = <A, E>(
     cwd: string,
     effect: Effect.Effect<A, E>,
@@ -12339,6 +12487,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     resolveBranchName,
     listRefs,
     createWorktree: Effect.fnUntraced(function* (input, options) {
+      if (input.ahead) return yield* createWorktreeAhead(input, options);
       // Share a successful common-dir lookup across naming, unlock, and invalidation; retry null/errors.
       let cachedCommonDir: string | null = null;
       const resolveCommonDir = Effect.gen(function* () {
@@ -12425,5 +12574,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     listLocalBranchNames,
     listWorktreePaths,
+    findWorktreePath,
   });
 });

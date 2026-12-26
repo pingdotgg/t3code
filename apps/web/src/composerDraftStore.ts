@@ -287,6 +287,9 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
           for (const key of composerDraftPendingWrite.cleared) composerDraftClearedKeys.delete(key);
           confirmWrittenAttachments(composerDraftLastWrite.merged);
         }
+        if (typeof window !== "undefined") {
+          void window.desktopBridge?.flushLocalStorage?.().catch(() => undefined);
+        }
       } catch {
         // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
       }
