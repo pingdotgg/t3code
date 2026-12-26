@@ -997,6 +997,11 @@ const make = Effect.gen(function* () {
   const readCache = yield* PullRequestReadCache.PullRequestReadCache;
   const clock = yield* Clock.Clock;
 
+  const resolveContext = (input: {
+    readonly cwd: string;
+    readonly context: SourceControlProviderContext;
+  }) => sourceControlProviders.resolveHandle(input).pipe(Effect.map((handle) => handle.context));
+
   /**
    * Where each project's remote is served from, by the remote's recognised base URL: a remote no
    * definition placed is identified by the hosting CLIs, and a host whose remotes may not name
@@ -1060,10 +1065,6 @@ const make = Effect.gen(function* () {
       else candidates.push(candidate);
     }
 
-    const resolveContext = (input: {
-      readonly cwd: string;
-      readonly context: SourceControlProviderContext;
-    }) => sourceControlProviders.resolveHandle(input).pipe(Effect.map((handle) => handle.context));
     type RemoteHost = { readonly kind: SourceControlProviderKind; readonly host: string | null };
     const resolveCandidate = ({ project, context }: Candidate) =>
       (context.provider.kind === "unknown"
@@ -1567,19 +1568,32 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
-  const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
-    listWorkspaceProjects({ projectId }).pipe(
-      Effect.map(({ projects, supported }) => {
-        const root = projects.find((project) => project.id === projectId);
-        // One of several tracked repositories is no default for a pull request named by number.
-        const own = supported.find((candidate) => candidate.project === root);
-        if (own === undefined) return root;
-        const identity = own.project.repositoryIdentity;
-        return identity == null || identity.provider === own.kind
-          ? own.project
-          : { ...own.project, repositoryIdentity: { ...identity, provider: own.kind } };
-      }),
-    );
+  const addressedProject: PullRequestService["Service"]["addressedProject"] = Effect.fn(
+    "PullRequestService.addressedProject",
+  )(function* (projectId) {
+    const { projects, supported } = yield* listWorkspaceProjects({ projectId });
+    const root = projects.find((project) => project.id === projectId);
+    // One of several tracked repositories is no default for a pull request named by number.
+    const own = supported.find((candidate) => candidate.project === root);
+    if (own === undefined) return root;
+    const identity = own.project.repositoryIdentity;
+    if (identity == null) return own.project;
+    const selected =
+      identity.provider === own.kind ? identity : { ...identity, provider: own.kind };
+    // A cached SSH identity can predate the configured web address, including its mount path.
+    if (sourceControlDefinitions.changeRequestHost(selected, own.kind) !== own.host) {
+      const repositoryIdentity = yield* sourceControlProviders.get(own.kind).pipe(
+        Effect.flatMap(
+          (provider) =>
+            provider.refineRepositoryIdentity?.({ identity: selected, resolveContext }) ??
+            Effect.succeed(selected),
+        ),
+        Effect.orElseSucceed(() => selected),
+      );
+      return { ...own.project, repositoryIdentity };
+    }
+    return selected === identity ? own.project : { ...own.project, repositoryIdentity: selected };
+  });
 
   const changes: PullRequestService["Service"]["changes"] = (input) =>
     requireProject(input).pipe(
