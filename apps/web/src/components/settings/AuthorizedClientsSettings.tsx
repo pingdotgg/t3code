@@ -21,6 +21,7 @@ import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
+import * as DateTime from "effect/DateTime";
 import { CheckIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
@@ -29,7 +30,6 @@ import {
   AuthStandardClientScopes,
   type AuthEnvironmentScope,
   type AuthGrantScope,
-  type AuthPairingCredentialResult,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
@@ -131,10 +131,15 @@ function endpointRowClassName(isAvailable: boolean) {
   );
 }
 
+/** A link this page made, with the code its server never shows again. */
+export type CreatedPairingLink = Omit<AccessPairingLink, "subject" | "connectDeviceRequest"> & {
+  readonly credential: string;
+};
+
 type PairingLinkListRowProps = {
   environmentId: EnvironmentId | null;
-  pairingLink: AccessPairingLink;
-  /** The environment isn't answering, so the link may have ended since it was listed. */
+  pairingLink: Omit<AccessPairingLink, "subject">;
+  /** The environment isn't answering, or won't list its links here, so this one may have ended. */
   mayBeUsed?: boolean;
   credential: string | undefined;
   defaultShareOpen: boolean;
@@ -505,7 +510,7 @@ type CreatePairingLinkProps = {
   readonly initiallyOpen?: boolean;
   environmentId: EnvironmentId;
   /** `watched`: the dialog that made it stayed open, so nothing else is on screen by now. */
-  onPairingLinkCreated: (result: AuthPairingCredentialResult, watched: boolean) => void;
+  onPairingLinkCreated: (link: CreatedPairingLink, watched: boolean) => void;
   delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
 };
 
@@ -559,7 +564,18 @@ export const CreatePairingLink = memo(function CreatePairingLink({
     });
     if (result._tag === "Success") {
       const watched = dialogSession === pairingDialogSessionRef.current;
-      onPairingLinkCreated(result.value, watched);
+      const { id, credential, label, expiresAt } = result.value;
+      onPairingLinkCreated(
+        {
+          id,
+          credential,
+          ...(label === undefined ? {} : { label }),
+          scopes: selectedScopes,
+          createdAt: new Date().toISOString(),
+          expiresAt: DateTime.formatIso(expiresAt),
+        },
+        watched,
+      );
       if (watched) handlePairingDialogOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
