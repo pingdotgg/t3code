@@ -1249,15 +1249,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : environmentLabel !== undefined
         ? `${projectTitle} · ${environmentLabel}`
         : projectTitle);
-  const header =
-    titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
+  // The Duo's buttons sit outside the title's row, and UIKit cuts the title there itself.
+  const duo = posture.startsWith("duo");
+  const fitted =
+    titleMenu && Platform.OS === "ios"
       ? iosThreadMenuTitle(
           title,
           subtitle,
           contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
+          duo ? 0 : headerActions.length + 1 + Number(terminalMenuItems.length > 0),
         )
       : { title, subtitle };
+  const header = duo ? { title, subtitle } : fitted;
 
   const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
   const openThreadReview = useCallback(
@@ -1382,7 +1385,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title={{
             text: header.title,
             subtitle: header.subtitle,
-            ...(titleMenu ? { menu: titleMenu } : {}),
+            ...(titleMenu
+              ? {
+                  menu: {
+                    ...titleMenu,
+                    // A shortened title is readable in full as the menu's header.
+                    ...(fitted.title === title ? {} : { title }),
+                  },
+                }
+              : {}),
           }}
           {...(inspectorPreview !== undefined
             ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }

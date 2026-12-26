@@ -105,6 +105,9 @@ private constructor(
       dirty = true
     }
 
+  // Android ellipsizes the title natively and heads the menu with it when cut off.
+  override var titleMenuTitle: String? = null
+
   // Android places Compose in the floating FAB or Material NavigationRail, never in the top header.
   override var railCompose: Boolean = false
   override var materialBackground: Boolean = false
@@ -410,11 +413,6 @@ private constructor(
         else -> "$label, $subtitle"
       }
       setPadding(0, dp(context, 6f), dp(context, 8f), dp(context, 6f))
-      setOnClickListener { anchor ->
-        T3Menu.show(anchor, filterMenuSections(titleMenu.toList())) { id ->
-          onTitleMenuSelected?.callAndForget(id)
-        }
-      }
     }
     val text = TextView(context).apply {
       this.text = label
@@ -424,6 +422,18 @@ private constructor(
       letterSpacing = -0.02f
       maxLines = 1
       ellipsize = TextUtils.TruncateAt.END
+    }
+    row.setOnClickListener { anchor ->
+      // A cut-off title is readable in full as the menu's header.
+      val shortened = (text.layout?.getEllipsisCount(0) ?: 0) > 0
+      T3Menu.show(
+        anchor,
+        filterMenuSections(titleMenu.toList()),
+        title = if (shortened) label else null,
+        wrapsTitle = true,
+      ) { id ->
+        onTitleMenuSelected?.callAndForget(id)
+      }
     }
     if (subtitle == null) {
       row.addView(text)
