@@ -355,6 +355,49 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     continueThreadsAfterServerUpdate: false,
   });
 
+  it.effect.each([{ stopped: false }, { stopped: true }])(
+    "sends a result the parent accepted but had not read at a restart again, once, unless stopped ($stopped)",
+    ({ stopped }) => {
+      const parent = Thread.ref("unread-parent");
+      const child = Thread.ref("unread-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.assistantMessage(child, "REVIEW_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /REVIEW_RESULT/ }),
+        Story.emit(Provider.steerUpdated(parent, { status: "pending" })),
+        Story.succeed(Provider.steerTurn),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+        }),
+        ...(stopped
+          ? [
+              Story.when(Thread.stop(parent)),
+              Story.call(Provider.interruptTurn, { threadId: parent }),
+            ]
+          : []),
+        Story.reconcile("startup", { abortInFlightCalls: true }),
+        ...(stopped
+          ? []
+          : [
+              Story.turnStarts(parent, /REVIEW_RESULT/),
+              Story.emit(Provider.turnCompleted(parent)),
+            ]),
+        Story.reconcile("startup"),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.runs, stopped ? 1 : 2);
+          // Nothing stays pending for a later restart to find.
+          assert.deepEqual(
+            p.turnItems.flatMap((item) => (item.type === "notification" ? [item.status] : [])),
+            stopped ? ["cancelled"] : ["interrupted", "completed"],
+          );
+        }),
+      );
+    },
+  );
+
   it.effect(
     "[PR #15323] holds a restart-cancelled child for its continuation's result before waking the parent",
     () => {
