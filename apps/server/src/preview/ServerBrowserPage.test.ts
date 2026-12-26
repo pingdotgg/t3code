@@ -464,6 +464,114 @@ describe("server browser element refs", () => {
     await expect(ServerBrowserPage.click(page, { locator })).rejects.toThrow(/stale/);
   });
 
+  it("keeps refs through history updates and iframe churn, revoking only a replaced iframe's", async () => {
+    await page.setContent(`
+      <button onclick="this.dataset.hit = 'yes'">outer</button>
+      <iframe id="child" srcdoc="<button>inner</button>"></iframe>
+      <iframe id="ad" style="display:none" srcdoc="ad"></iframe>`);
+    await page.frameLocator("#child").getByRole("button").waitFor();
+    const ariaSnapshot = page.ariaSnapshot.bind(page);
+    const spy = vi.spyOn(page, "ariaSnapshot").mockImplementation(async (options) => {
+      await page.evaluate("history.replaceState(null, '', '#during')");
+      return ariaSnapshot(options);
+    });
+    const { accessibilityTree } = await takeSnapshot();
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    await page.evaluate(
+      "history.pushState(null, '', '#after'); document.querySelector('#ad').remove()",
+    );
+    await ServerBrowserPage.click(page, { locator: buttonLocator(accessibilityTree, "inner") });
+    await page.evaluate("document.querySelector('#child').srcdoc = '<button>inner</button><p>new'");
+    await page.frameLocator("#child").getByText("new").waitFor();
+    await expect(
+      ServerBrowserPage.click(page, { locator: buttonLocator(accessibilityTree, "inner") }),
+    ).rejects.toThrow(/stale/);
+    await ServerBrowserPage.click(page, { locator: buttonLocator(accessibilityTree, "outer") });
+    expect(await page.getByRole("button", { name: "outer" }).getAttribute("data-hit")).toBe("yes");
+  });
+
+  it("captures while hidden iframes are replaced and a visible one updates its history", async () => {
+    await page.route("http://parent.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: route.request().url().endsWith("/child")
+          ? "<button>inner</button>"
+          : `<p>first-pass second-pass</p><iframe src="/child"></iframe>
+            <iframe class="ad" style="display:none" srcdoc="<input type=password value=first-pass>"></iframe>`,
+      }),
+    );
+    await page.goto("http://parent.test/");
+    await takeSnapshot();
+    const child = page.frames().find((frame) => frame.url().endsWith("/child"))!;
+    const ariaSnapshot = page.ariaSnapshot.bind(page);
+    vi.spyOn(page, "ariaSnapshot").mockImplementation(async (options) => {
+      await child.evaluate("history.pushState(null, '', '#' + Math.random())");
+      await page.evaluate(`document.querySelector(".ad").remove();
+        document.body.insertAdjacentHTML("beforeend", '<iframe class="ad" style="display:none" srcdoc="<input type=password value=second-pass>"></iframe>')`);
+      await page.frameLocator(".ad").locator("input").waitFor({ state: "attached" });
+      return ariaSnapshot(options);
+    });
+    const { accessibilityTree, visibleText } = await takeSnapshot();
+    expect(accessibilityTree).toContain('button "inner"');
+    expect(visibleText).toContain("•••••••• ••••••••");
+    expect(accessibilityTree).not.toMatch(/first-pass|second-pass/);
+  });
+
+  it("drops text a hidden iframe's password was copied to when both are gone before it is read", async () => {
+    await page.setContent(
+      `<p></p><button>Go</button><iframe style="display:none" srcdoc="<input type=password>"></iframe>`,
+    );
+    await page.frameLocator("iframe").locator("input").waitFor({ state: "attached" });
+    const ariaSnapshot = page.ariaSnapshot.bind(page);
+    vi.spyOn(page, "ariaSnapshot").mockImplementationOnce(async (options) => {
+      await page.evaluate(`document.querySelector("iframe").contentDocument.querySelector("input").value =
+        document.querySelector("p").textContent = "brief-pass"`);
+      const tree = await ariaSnapshot(options);
+      expect(tree).toContain("brief-pass");
+      await page.evaluate(`document.querySelector("p").textContent = "";
+        document.querySelector("iframe").remove()`);
+      return tree;
+    });
+    const { accessibilityTree, visibleText } = await takeSnapshot();
+    expect(accessibilityTree).toContain('button "Go"');
+    expect(`${accessibilityTree}${visibleText}`).not.toContain("brief-pass");
+  });
+
+  it("accepts history updates but not a replaced document in a desktop cross-site iframe", async () => {
+    await page.route("http://*.test/**", (route) => {
+      const { hostname, pathname } = new URL(route.request().url());
+      const body =
+        hostname === "parent.test"
+          ? '<iframe src="http://child.test/"></iframe>'
+          : pathname === "/password"
+            ? "<input type=password value=brief-pass>"
+            : "<button>inner</button>";
+      return route.fulfill({ contentType: "text/html", body });
+    });
+    await page.goto("http://parent.test/");
+    const child = page.frames()[1]!;
+    // The desktop relay attaches to the page only.
+    vi.spyOn(context, "newCDPSession").mockRejectedValue(
+      new Error("Only this preview tab's page can be attached."),
+    );
+    const ariaSnapshot = page.ariaSnapshot.bind(page);
+    const spy = vi.spyOn(page, "ariaSnapshot").mockImplementation(async (options) => {
+      await child.evaluate("history.replaceState(null, '', '#' + Math.random())");
+      return ariaSnapshot(options);
+    });
+    expect((await takeSnapshot()).accessibilityTree).toContain('button "inner"');
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    spy.mockImplementation(async (options) => {
+      await child.goto("http://child.test/password");
+      const tree = await ariaSnapshot(options);
+      await child.goto("http://child.test/");
+      return tree;
+    });
+    await expect(takeSnapshot()).rejects.toThrow("The page changed while capturing its snapshot");
+  });
+
   it("does not allow native refs to bypass generation validation", async () => {
     await page.setContent("<button>continue</button>");
     await takeSnapshot();
