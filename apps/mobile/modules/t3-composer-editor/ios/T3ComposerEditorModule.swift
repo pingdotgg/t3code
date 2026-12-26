@@ -33,10 +33,13 @@ enum T3ComposerClipboard {
 
   private static func hasContextFragmentAttribute(_ html: String) -> Bool {
     html.range(
-      of: #"^(?:\s*<!DOCTYPE[^>]*>)?\s*<(?:html|div|pre)\b[^>]*\bdata-t3-context-fragment=(?:"[^"]+"|'[^']+')"#,
+      of: #"^(?:\s*<!DOCTYPE[^>]*>)?(?:\s*<meta\b[^>]*>)?\s*<(?:html|div|pre)\b[^>]*\bdata-t3-context-fragment=(?:"[^"]+"|'[^']+')"#,
       options: [.regularExpression, .caseInsensitive]
     ) != nil
   }
+
+  // Without a declared charset, iOS decodes the bytes as a legacy encoding and rich-text pastes garble non-ASCII text.
+  private static let charsetDeclaration = #"<meta charset="UTF-8">"#
 
   private static func htmlWithFragment(_ existingHtml: String?, text: String, attribute: String) -> Data {
     if let html = existingHtml, !html.isEmpty {
@@ -48,10 +51,10 @@ enum T3ComposerClipboard {
         updated.replaceSubrange(range, with: "\(html[range]) data-t3-context-fragment=\"\(attribute)\"")
         return Data(updated.utf8)
       }
-      return Data("<div data-t3-context-fragment=\"\(attribute)\">\(html)</div>".utf8)
+      return Data("\(charsetDeclaration)<div data-t3-context-fragment=\"\(attribute)\">\(html)</div>".utf8)
     }
     let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-    return Data("<pre data-t3-context-fragment=\"\(attribute)\">\(escaped)</pre>".utf8)
+    return Data("\(charsetDeclaration)<pre data-t3-context-fragment=\"\(attribute)\">\(escaped)</pre>".utf8)
   }
 
   static func write(text: String, fragment: String) {
