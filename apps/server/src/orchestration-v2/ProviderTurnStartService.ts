@@ -673,6 +673,8 @@ export const layer: Layer.Layer<
                 const request = turnItems.find((item) => item.type === "run_interrupt_request");
                 return request?.type === "run_interrupt_request" ? request.message : undefined;
               }),
+              // A missed Stop request leaves a `closeSessionOnStop` session open.
+              Effect.retry({ times: 2 }),
               Effect.catchCause(() => Effect.undefined),
             ),
       };

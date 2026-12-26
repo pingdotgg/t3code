@@ -2377,18 +2377,20 @@ export const layer: Layer.Layer<
             const { onPromptAccepted } = input;
             // Some providers report the turn before a send that can still be refused.
             if (onPromptAccepted && !(yield* Deferred.await(promptAccepted))) return;
-            // Stop plans under this lock from stored turns. Storing the first turn and rechecking
-            // the attempt under it means Stop either saw the turn or already settled the run.
+            // Stop plans under this lock from stored turns, so checking the attempt and storing the
+            // first turn here means Stop either saw the turn or already settled the run. If the read
+            // keeps failing, fail ingestion: it interrupts the turn and settles the run, where
+            // guessing would outrun Stop or interrupt a live run without settling it.
             const storeTurn = Effect.all([
+              shouldStartProviderTurn().pipe(Effect.retry({ times: 2 })),
               ingestDelivered(event, deliveredEvent),
-              shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
             ]);
-            const [stored, owned] = yield* threadCommands.withLock(
+            const [owned, stored] = yield* threadCommands.withLock(
               input.run.threadId,
               onPromptAccepted === undefined
                 ? storeTurn
                 : eventSink.withProviderBatch(
-                    Effect.tap(storeTurn, ([, owned]) => (owned ? onPromptAccepted : Effect.void)),
+                    Effect.tap(storeTurn, ([owned]) => (owned ? onPromptAccepted : Effect.void)),
                   ),
             );
             storedEventCount = stored;
