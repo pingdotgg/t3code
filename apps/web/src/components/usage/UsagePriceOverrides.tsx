@@ -322,6 +322,7 @@ export function UsagePriceOverrides({
   return (
     <Dialog
       open
+      disablePointerDismissal
       onOpenChange={(open) => {
         if (!pending) onOpenChange(open);
       }}

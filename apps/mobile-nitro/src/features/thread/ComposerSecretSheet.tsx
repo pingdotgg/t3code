@@ -33,6 +33,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useSheetDiscardGuard } from "../../ui/uikit.ts";
 import { Chip } from "./AgentRequestCards.tsx";
 import { RequestField } from "./RequestCards.tsx";
 
@@ -119,6 +120,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
+  useSheetDiscardGuard(hasValue || reference.trim() !== "" || name !== "");
   const filled = source === null ? hasValue : reference.trim() !== "";
   // Both fields are uncontrolled and remount on a switch, so what they held is dropped with them.
   const selectSource = (id: SecretProviderId | null) => {

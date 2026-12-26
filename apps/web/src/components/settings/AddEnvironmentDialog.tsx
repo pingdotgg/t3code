@@ -664,7 +664,7 @@ export function AddEnvironmentDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} disablePointerDismissal onOpenChange={handleOpenChange}>
       <SharedTooltipTrigger
         render={
           <DialogTrigger

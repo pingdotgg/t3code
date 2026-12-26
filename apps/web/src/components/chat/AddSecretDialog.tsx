@@ -97,7 +97,7 @@ export function AddSecretDialog(props: {
     props.close();
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && props.close()}>
+    <Dialog open disablePointerDismissal onOpenChange={(open) => !open && props.close()}>
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>

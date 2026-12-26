@@ -70,8 +70,10 @@ export function McpServerSheet(props: {
   const m = useMessages();
   const { mode, environmentIds } = props.form;
   const environments = useAllToolsEnvironments();
-  const [choice, setChoice] = useState<ToolFormChoice>(() => environmentFormChoice(environmentIds));
-  const [draft, setDraft] = useState(() => toolFormDraft(mode, environments, environmentIds));
+  const [initialChoice] = useState<ToolFormChoice>(() => environmentFormChoice(environmentIds));
+  const [choice, setChoice] = useState(initialChoice);
+  const [initial] = useState(() => toolFormDraft(mode, environments, environmentIds));
+  const [draft, setDraft] = useState(initial);
   const saving = choice.saving.size > 0;
   const targets = toolFormTargets(mode, environments, environmentIds, draft, choice);
   const { listed, chosen, waiting, canSetStartup, fixed } = targets;
@@ -152,10 +154,11 @@ export function McpServerSheet(props: {
       : undefined;
   const leaveVariable = (id: number) => {
     setVariableId((current) => (current === id ? null : current));
-    setDraft((current) => ({
-      ...current,
-      variables: current.variables.filter((entry) => entry.id !== id || !isBlankVariable(entry)),
-    }));
+    setDraft((current) =>
+      current.variables.some((entry) => entry.id === id && isBlankVariable(entry))
+        ? { ...current, variables: current.variables.filter((entry) => entry.id !== id) }
+        : current,
+    );
   };
   return (
     <Sheet
@@ -169,6 +172,13 @@ export function McpServerSheet(props: {
       fullHeight
       open={finished === null}
       dismissDisabled={saving && finished === null}
+      // Every edit makes a new draft or set of environments, so nothing is compared while typing.
+      // Nothing is lost once every chosen environment has the server.
+      unsaved={
+        finished === null &&
+        !targets.complete &&
+        (draft !== initial || choice.picked !== initialChoice.picked)
+      }
       confirm={{
         label: mode.kind === "edit" ? gt`Save` : gt`Add server`,
         disabled: removed || (chosen.length === 0 && waiting.length > 0),

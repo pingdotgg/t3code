@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { pairingDraftAtom } from "@t3tools/client-runtime/pairing-draft";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
@@ -53,8 +54,13 @@ export function AddEnvironmentScreen() {
   const params = useRoute().params as SettingsRoutes["AddEnvironment"];
   const linkedPairingUrl = params?.pairingUrl ?? "";
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
-  const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
-  const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
+  const [initial] = useState(() =>
+    linkedPairingUrl === ""
+      ? (appAtomRegistry.get(pairingDraftAtom) ?? { host: "", code: "" })
+      : parsePairingUrl(linkedPairingUrl),
+  );
+  const [host, setHost] = useState(initial.host);
+  const [code, setCode] = useState(initial.code);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -82,12 +88,24 @@ export function AddEnvironmentScreen() {
     }
   }
 
+  // Kept outside the form, so leaving it doesn't lose what was typed.
+  const keepDraft = (next: { readonly host: string; readonly code: string }) =>
+    appAtomRegistry.set(
+      pairingDraftAtom,
+      next.host || next.code ? { host: next.host, code: next.code, target: null } : null,
+    );
+
   const onHostChange = (value: string) => {
     // Split a pasted link only: refilling remounts the fields, which would end typing mid-link.
     const pasted = value.length - host.length > 1;
     const pairing = parsePairingUrl(value);
-    if (pasted && pairing.code) fill(pairing);
-    else setHost(value);
+    if (pasted && pairing.code) {
+      fill(pairing);
+      keepDraft(pairing);
+    } else {
+      setHost(value);
+      keepDraft({ host: value, code });
+    }
     setError(null);
   };
 
@@ -109,7 +127,9 @@ export function AddEnvironmentScreen() {
   const onScan = (data: string) => {
     if (scannerPaused) return;
     try {
-      fill(parsePairingUrl(extractPairingUrlFromQrPayload(data)));
+      const pairing = parsePairingUrl(extractPairingUrlFromQrPayload(data));
+      fill(pairing);
+      keepDraft(pairing);
       setScannerPaused(true);
       setError(null);
     } catch (scanError) {
@@ -130,6 +150,7 @@ export function AddEnvironmentScreen() {
     setError(null);
     void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
       (result) => {
+        if (result._tag === "Success") appAtomRegistry.set(pairingDraftAtom, null);
         if (!mountedRef.current) return;
         setConnecting(false);
         if (result._tag !== "Success") {
@@ -288,6 +309,7 @@ export function AddEnvironmentScreen() {
               defaultValue={code}
               onChange={(value) => {
                 setCode(value);
+                keepDraft({ host, code: value });
                 setError(null);
               }}
             />

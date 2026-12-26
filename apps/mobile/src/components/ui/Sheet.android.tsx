@@ -8,6 +8,7 @@ import { BottomSheetContext } from "./BottomSheetContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { ScreenContent } from "./ScreenContent";
 import { SheetOpenContext } from "./SheetOpenContext";
+import { useConfirmDiscard } from "./useConfirmDiscard";
 import type { SheetProps } from "./Sheet.types";
 export type { SheetProps } from "./Sheet.types";
 
@@ -21,18 +22,19 @@ export function Sheet(props: SheetProps) {
   const close = props.dismissDisabled
     ? undefined
     : (props.onCloseRequest ?? (() => setKept(false)));
+  const confirmDiscard = useConfirmDiscard();
+  // One question at most: an owner that takes over closing asks for itself.
+  const askFirst =
+    props.onCloseRequest ??
+    (props.unsaved ? () => confirmDiscard(() => setKept(false)) : undefined);
   return (
     <FormSheet
       isOpen={isOpen}
       detents={props.fullHeight ? [0.9] : [0.5, 0.9]}
       prefersGrabberVisible={false}
       // Back and a swipe leave the pushed page first.
-      preventNativeDismiss={
-        props.dismissDisabled || page !== undefined || props.onCloseRequest !== undefined
-      }
-      onNativeDismissPrevented={
-        page ? page.onBack : props.dismissDisabled ? undefined : props.onCloseRequest
-      }
+      preventNativeDismiss={props.dismissDisabled || page !== undefined || askFirst !== undefined}
+      onNativeDismissPrevented={page ? page.onBack : props.dismissDisabled ? undefined : askFirst}
       nativeContainerStyle={containerStyle}
       onDidAppear={props.onShown}
       onDismiss={props.onClose}

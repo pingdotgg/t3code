@@ -14,7 +14,8 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
+import { pairingDraftAtom } from "@t3tools/client-runtime/pairing-draft";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
@@ -59,12 +60,13 @@ export function ConnectionsNewRouteScreen({
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
   const Form = hasCloudPublicConfig() && params.mode !== "direct" ? CloudPairingForm : PairingForm;
-  // A new prefill link replaces whatever the form held.
+  const routeFor = params.routeFor ?? linked?.environmentId;
+  // A new prefill link or target replaces whatever the form held.
   return (
     <Form
-      key={`${routePairingUrl}:${linked?.environmentId ?? ""}`}
+      key={`${routePairingUrl}:${routeFor ?? ""}`}
       routePairingUrl={routePairingUrl}
-      routeFor={params.routeFor ?? linked?.environmentId}
+      routeFor={routeFor}
       linked={linked}
     />
   );
@@ -94,12 +96,17 @@ function PairingForm({
 }: PairingFormProps & { readonly account?: "loading" | "signed-in" | "signed-out" }) {
   const m = useMessages();
   const gt = useGT();
-  const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
-    useRemoteConnections();
+  const { onConnectPress } = useRemoteConnections();
+  const target = routeFor ?? null;
+  const [pairingDraft, setPairingDraft] = useAtom(pairingDraftAtom);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
-  const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
+  const [initialPairing] = useState(() => {
+    if (routePairingUrl) return parsePairingUrl(routePairingUrl);
+    if (pairingDraft?.target === target) return pairingDraft;
+    return { host: linked?.host ?? "", code: "" };
+  });
+  const [hostInput, setHostInput] = useState(initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -138,19 +145,22 @@ function PairingForm({
     setOwnAttempt(true);
   };
 
+  // Kept outside the form: Android's routed sheet can't refuse a stray tap.
+  const changeInputs = (host: string, code: string) => {
+    setHostInput(host);
+    setCodeInput(code);
+    setPairingDraft(host || code ? { host, code, target } : null);
+  };
+
   const handleHostChange = (value: string) => {
     const pairing = parsePairingUrl(value);
-    if (pairing.code) {
-      setHostInput(pairing.host);
-      setCodeInput(pairing.code);
-    } else {
-      setHostInput(value);
-    }
+    if (pairing.code) changeInputs(pairing.host, pairing.code);
+    else changeInputs(value, codeInput);
     clearError();
   };
 
   const handleCodeChange = (value: string) => {
-    setCodeInput(value);
+    changeInputs(hostInput, value);
     clearError();
   };
 
@@ -181,9 +191,7 @@ function PairingForm({
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
       const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
-      onChangeConnectionPairingUrl(pairingUrl);
+      changeInputs(host, code);
       setScannerPaused(true);
       setScannerLocked(false);
     } catch (error) {
@@ -205,7 +213,6 @@ function PairingForm({
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
-    onChangeConnectionPairingUrl(pairingUrl);
     const outcome = await onConnectPress(pairingUrl, routeFor);
     if (!mountedRef.current) return;
     setIsSubmitting(false);

@@ -529,6 +529,7 @@ export function AddProviderInstanceDialog({
   return (
     <Dialog
       open={open}
+      disablePointerDismissal
       onOpenChange={(next) => {
         if (!next) close();
       }}

@@ -53,6 +53,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useSheetDiscardGuard } from "../../ui/uikit.ts";
 import { reconnectEnvironment } from "../settings/EnvironmentRows.tsx";
 import {
   Card,
@@ -325,6 +326,7 @@ function LinkRequestSheet(props: {
   // dropped during render rather than counted again when the user comes back to it.
   if (codedFor !== null && codedFor !== targetKey) setCodedFor(null);
   const hasCode = codedFor === targetKey;
+  useSheetDiscardGuard(hasCode || address.trim() !== (item.url ?? "").trim());
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
     machine,

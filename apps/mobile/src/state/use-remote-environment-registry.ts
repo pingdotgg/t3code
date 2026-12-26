@@ -24,6 +24,7 @@ import {
   createRemoteEnvironmentProjectionAtoms,
   createSavedEnvironmentLabelsAtom,
 } from "./remote-environment-projections";
+import { pairingDraftAtom } from "@t3tools/client-runtime/pairing-draft";
 import { serverEnvironment } from "./server";
 import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
@@ -34,11 +35,6 @@ const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration,
   unregistered: msg`It's no longer on your ${{ connect: "T3 Connect" }} account.`,
   unknown: msg`This doesn't change your ${{ connect: "T3 Connect" }} account. To deregister it there, use ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }}.`,
 };
-
-const connectionPairingUrlAtom = Atom.make("").pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:connection-pairing-url"),
-);
 
 type PendingConnectionError = string | { readonly resolve: (m: M) => string } | null;
 const pendingConnectionErrorAtom = Atom.make<PendingConnectionError>(null).pipe(
@@ -69,7 +65,7 @@ export async function pairEnvironment(
     { reportFailure: false },
   );
   if (AsyncResult.isSuccess(result)) {
-    appAtomRegistry.set(connectionPairingUrlAtom, "");
+    appAtomRegistry.set(pairingDraftAtom, null);
     return { ok: true, error: null };
   }
   const error = Cause.squash(result.cause);
@@ -174,15 +170,10 @@ export function useRemoteConnectionStatus() {
 export function useRemoteConnections() {
   const m = useMessages();
   const controller = useConnectionController();
-  const connectionPairingUrl = useAtomValue(connectionPairingUrlAtom);
   const { connectedEnvironments, connectionError, connectionState } = useRemoteConnectionStatus();
 
-  const onChangeConnectionPairingUrl = (pairingUrl: string) => {
-    appAtomRegistry.set(connectionPairingUrlAtom, pairingUrl);
-  };
-
-  const onConnectPress = (pairingUrl?: string, expectedEnvironmentId?: EnvironmentId) =>
-    pairEnvironment(pairingUrl ?? connectionPairingUrl, expectedEnvironmentId);
+  const onConnectPress = (pairingUrl: string, expectedEnvironmentId?: EnvironmentId) =>
+    pairEnvironment(pairingUrl, expectedEnvironmentId);
 
   const onReconnectEnvironment = useRetryEnvironment();
   const onSetEnvironmentEnabled = (environmentId: EnvironmentId, enabled: boolean) =>
@@ -239,12 +230,10 @@ export function useRemoteConnections() {
   };
 
   return {
-    connectionPairingUrl,
     connectionState,
     connectionError,
     connectedEnvironments,
     connectedEnvironmentCount: connectedEnvironments.length,
-    onChangeConnectionPairingUrl,
     onConnectPress,
     onReconnectEnvironment,
     onSetEnvironmentEnabled,

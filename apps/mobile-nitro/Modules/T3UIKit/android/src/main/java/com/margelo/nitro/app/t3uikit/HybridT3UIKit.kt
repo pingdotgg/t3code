@@ -147,7 +147,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       // The React content paints the app theme, so the native header around it uses the same palette.
       val palette = AndroidNavigationChrome.paletteFor(activity)
 
-      val dialog = object : BottomSheetDialog(activity) {
+      val dialog = object : GuardedSheetDialog(activity) {
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
           if (handleHardwareKeyEvent(event)) return true
           return super.dispatchKeyEvent(event)
@@ -415,6 +415,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun dismissSheet() {
     mainHandler.post { dismissActiveSheet() }
+  }
+
+  override fun setOnSheetDismissPrevented(listener: Callback<() -> Unit>?) {
+    mainHandler.post {
+      (activeSheet as? GuardedSheetDialog)?.onDismissPrevented =
+        listener?.let { { it.callAndForget() } }
+    }
   }
 
   // A sheet left open across an activity recreation (a theme change) has lost its window, and

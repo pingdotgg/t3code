@@ -20,6 +20,8 @@ export declare class ModalScreen extends View {
   detents: number[];
   /** The user closed it: swiped it down or pressed the close button. It stays up until unmounted. */
   setOnDismiss(listener: (() => void) | undefined): void;
+  /** While set, a user's dismissal, except the close button's, calls this and it stays up. */
+  setOnDismissPrevented(listener: (() => void) | undefined): void;
   /** Dismisses it showing a snapshot of its content, which React is about to unmount. */
   dismiss(): void;
 }

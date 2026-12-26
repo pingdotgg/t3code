@@ -10,6 +10,7 @@ import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
 import type { AppBarConfirm } from "./AppBar.types";
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SheetOpenContext } from "./SheetOpenContext";
+import { useConfirmDiscard } from "./useConfirmDiscard";
 
 const HEADER_SCROLL_EDGE_EFFECTS = nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version);
 
@@ -40,6 +41,11 @@ export function Sheet(props: SheetProps) {
     if (props.onCloseRequest) props.onCloseRequest();
     else setKept(false);
   };
+  const confirmDiscard = useConfirmDiscard();
+  // One question at most: an owner that takes over closing asks for itself.
+  const askFirst =
+    props.onCloseRequest ??
+    (props.unsaved ? () => confirmDiscard(() => setKept(false)) : undefined);
 
   const { confirm, pages = [] } = props;
   const confirmItems = (action: AppBarConfirm, id: string) =>
@@ -74,8 +80,8 @@ export function Sheet(props: SheetProps) {
       isOpen={isOpen}
       detents={props.fullHeight ? [1] : formSheetDetents(0.5, 0.9)}
       prefersGrabberVisible
-      preventNativeDismiss={props.dismissDisabled || props.onCloseRequest !== undefined}
-      onNativeDismissPrevented={props.dismissDisabled ? undefined : props.onCloseRequest}
+      preventNativeDismiss={props.dismissDisabled || askFirst !== undefined}
+      onNativeDismissPrevented={props.dismissDisabled ? undefined : askFirst}
       // The header holds the close button, so the Duo needs no rail inside this sheet.
       prefersHorizontalBars
       nativeContainerStyle={containerStyle}

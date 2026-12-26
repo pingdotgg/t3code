@@ -43,6 +43,7 @@
     "./composer-model-mentions": "./src/composerModelMentions.ts",
     "./contract-labels": "./src/contractLabels.ts",
     "./mcp-server-form": "./src/mcpServerForm.ts",
+    "./pairing-draft": "./src/pairingDraft.ts",
     "./typed-text": "./src/typedText.ts",
     "./argument-rows": "./src/argumentRows.ts",
     "./custom-model-editor": "./src/customModelEditor.ts",

@@ -2,8 +2,10 @@ import { type ImageViewerItem, T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
+import { useLayoutEffect } from "react";
 
 import { m } from "../i18n/messages.ts";
+import type { SheetDismissNavigation } from "../navigation/createSheetStackNavigator.tsx";
 import { copyText as copyPlatformText, t3Platform } from "../platform/native.ts";
 
 let native: T3UIKit | undefined;
@@ -131,6 +133,48 @@ export async function confirmAlert(input: {
     { title: input.confirmTitle, style: input.destructive === true ? "destructive" : "default" },
   ]);
   return index === 1;
+}
+
+/** Asks before unsaved input is dropped; resolves whether to drop it. */
+async function confirmDiscard(): Promise<boolean> {
+  const index = await showAlert(
+    m(msg("Discard changes?")),
+    m(msg("Your unsaved changes will be lost.")),
+    [
+      { title: m(msg("Keep editing")), style: "cancel" },
+      { title: m(msg("Discard changes")), style: "destructive" },
+    ],
+  );
+  return index === 1;
+}
+
+/** While `unsaved`, a tap outside or a swipe can't drop what was typed in the open sheet. */
+export function useSheetDiscardGuard(unsaved: boolean): void {
+  useLayoutEffect(() => {
+    if (!unsaved) return;
+    const kit = (native ??= new T3UIKit());
+    kit.setOnSheetDismissPrevented(() => {
+      void confirmDiscard().then((discard) => {
+        if (discard) kit.dismissSheet();
+      });
+    });
+    return () => kit.setOnSheetDismissPrevented(undefined);
+  }, [unsaved]);
+}
+
+/** `useSheetDiscardGuard` for a route presented as a sheet. */
+export function useRouteDiscardGuard(navigation: SheetDismissNavigation, unsaved: boolean): void {
+  useLayoutEffect(() => {
+    if (!unsaved) return;
+    navigation.setOptions({
+      onDismissPrevented: (dismiss) => {
+        void confirmDiscard().then((discard) => {
+          if (discard) dismiss();
+        });
+      },
+    });
+    return () => navigation.setOptions({ onDismissPrevented: undefined });
+  }, [navigation, unsaved]);
 }
 
 export async function showCameraError(title: string, error: unknown): Promise<void> {

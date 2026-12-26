@@ -121,6 +121,7 @@ export function UsageLimitSourceDialog({
   return (
     <Dialog
       open
+      disablePointerDismissal
       onOpenChange={(open) => {
         if (!open) onClose();
       }}

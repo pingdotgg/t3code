@@ -29,11 +29,12 @@ import { View } from "nitro-ui-renderer";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
+import type { SheetDismissNavigation } from "../../navigation/createSheetStackNavigator.tsx";
 import type { SettingsRoutes } from "../../routes.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
+import { dismissKeyboard, useRouteDiscardGuard } from "../../ui/uikit.ts";
 import { ActionRow, ChoiceRow, FieldRow, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   closeMcpServerEditor,
@@ -65,7 +66,7 @@ export function McpServerScreen() {
 function McpServerForm({ editor }: { readonly editor: Editor }) {
   const m = useMessages();
   const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes> & SheetDismissNavigation>();
   const { id, mode, draft, choice } = editor;
   const saving = choice.saving.size > 0;
   const targets = editorTargets(editor, useAllToolsEnvironments());
@@ -80,6 +81,8 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
   if (!removed && targets.removed) setRemoved(true);
   const problem = editor.attempted ? targets.problem : undefined;
   useEffect(() => () => closeMcpServerEditor(id), [id]);
+  // Nothing is lost once every chosen environment has the server.
+  useRouteDiscardGuard(navigation, editor.edited && !targets.complete);
 
   const update = (patch: Partial<McpServerDraft>) => updateMcpServerDraft(id, () => patch);
   const updateOauth = (patch: Partial<McpServerDraft["oauth"]>) =>
@@ -263,6 +266,7 @@ function McpServerForm({ editor }: { readonly editor: Editor }) {
                 onPress={() =>
                   patchMcpServerEditor(id, {
                     choice: toggleFormEnvironment(choice, environmentId),
+                    edited: true,
                   })
                 }
               />

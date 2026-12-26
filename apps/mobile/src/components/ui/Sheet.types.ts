@@ -28,6 +28,11 @@ export interface SheetProps {
    * entered is lost. The caller then closes the sheet with `open`.
    */
   readonly onCloseRequest?: (() => void) | undefined;
+  /**
+   * Holds input that closing loses, so a tap outside, a swipe or Back asks first. The close button
+   * still closes at once. Not used with `onCloseRequest`, which asks for itself.
+   */
+  readonly unsaved?: boolean;
   /** The trailing action of a form, such as Save. The close button then leads and cancels. */
   readonly confirm?: AppBarConfirm;
   /** Opens at full height, for a long form. */

@@ -122,6 +122,12 @@ export declare class T3UIKit extends HybridObject {
   dismissSheet(): void;
 
   /**
+   * While set, a tap outside the topmost sheet, a swipe or Back leaves it open. The listener is
+   * called for a swipe on iOS and for all three on Android. The close button still closes it.
+   */
+  setOnSheetDismissPrevented(listener: (() => void) | undefined): void;
+
+  /**
    * Replaces the app's UITabBar with apps/mobile's phone tab bar: a glass capsule of icon tabs
    * (each labelled with its tab title for VoiceOver) and a glass compose circle beside it that
    * calls `onPress`. `selectedSystemImages` holds each tab's selected-state symbol, or "" for none.
