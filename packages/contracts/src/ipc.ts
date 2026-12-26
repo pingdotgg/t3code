@@ -1144,6 +1144,9 @@ export type DesktopThreadNotificationEvent =
     };
 
 export interface DesktopBridge {
+  socialDock: {
+    clearStorageData: () => Promise<void>;
+  };
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;
