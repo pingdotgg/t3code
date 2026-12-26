@@ -1530,6 +1530,40 @@ export const layer: Layer.Layer<
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;
+        const eventArrivals = yield* Queue.sliding<void>(1);
+        // From the first held write on, later events of this stream can be stale when stored too.
+        let writesDelayed = false;
+        const retryStorageUnavailable = <A, E, R>(
+          write: Effect.Effect<A, E, R>,
+          logMessage: string,
+          retryDelayMs = 1_000,
+        ): Effect.Effect<A, E, R> =>
+          write.pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause) && isStorageUnavailable(cause),
+              (cause) =>
+                Effect.gen(function* () {
+                  // One warning per held write: repeating it would flood the same full disk.
+                  if (retryDelayMs === 1_000) {
+                    yield* Effect.logWarning(logMessage, {
+                      runId: input.run.id,
+                      retrying: true,
+                      cause,
+                    });
+                  }
+                  writesDelayed = true;
+                  yield* Effect.raceFirst(
+                    Effect.sleep(Duration.millis(retryDelayMs)),
+                    Queue.take(eventArrivals),
+                  );
+                  return yield* retryStorageUnavailable(
+                    write,
+                    logMessage,
+                    Math.min(retryDelayMs * 2, 30_000),
+                  );
+                }),
+            ),
+          );
         const workspaceHandedOff = Effect.suspend(() =>
           input.shouldFinalizeRun === undefined || input.hasWorkspaceMoved === undefined
             ? Effect.succeed(false)
@@ -1604,10 +1638,16 @@ export const layer: Layer.Layer<
           // for it: the run completes, while its native subagents still settle
           // as interrupted. The completed write refuses in the same transaction
           // as a stored Stop request, so a racing Stop stays authoritative.
-          const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
-          if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
-            yield* writeTerminal(terminal);
-          }
+          const settle = Effect.gen(function* () {
+            const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
+            if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
+              yield* writeTerminal(terminal);
+            }
+          });
+          yield* retryStorageUnavailable(
+            settle,
+            "orchestration V2 root run finalization write failed",
+          );
           if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());
             idleFlushClosed = true;
@@ -2081,40 +2121,32 @@ export const layer: Layer.Layer<
           return { event, accepted };
         });
         const timedRetries = new Map<string, number>();
-        const eventArrivals = yield* Queue.sliding<void>(1);
-        // From the first held write on, later events of this stream can be stale when stored too.
-        let writesDelayed = false;
-        // A finalized run can no longer be failed, and ending its consumer would strand the
-        // children it still tracks. Hold the stream on a write that can succeed later, so order is
-        // kept, and pass over one that never can.
-        const outliveFailedWrite = <E, R>(
+        // Once the provider has ended the root turn (or the run has finalized), a transient
+        // storage outage holds the stream in order instead of failing a completed turn or
+        // stranding children it still tracks; after finalization, permanent write errors are skipped.
+        // Untraced: wraps every delivered provider event.
+        const outliveFailedWrite = Effect.fnUntraced(function* <E, R>(
           write: Effect.Effect<number, E, R>,
-          retryDelayMs = 1_000,
-        ): Effect.Effect<number, E, R> =>
-          write.pipe(
+        ) {
+          const finalized = yield* Ref.get(rootRunFinalized);
+          if (!finalized && (yield* Ref.get(terminalEvent)) === null) {
+            return yield* write;
+          }
+          const logMessage = finalized
+            ? "orchestration V2 provider event write failed after its run ended"
+            : "orchestration V2 terminal event write failed";
+          return yield* retryStorageUnavailable(write, logMessage).pipe(
             Effect.catchCauseIf(
-              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) => !Cause.hasInterruptsOnly(cause) && finalized,
               (cause) =>
-                Effect.gen(function* () {
-                  if (!(yield* Ref.get(rootRunFinalized))) return yield* Effect.failCause(cause);
-                  const retrying = isStorageUnavailable(cause);
-                  // One warning per held write: repeating it would flood the same full disk.
-                  if (!retrying || retryDelayMs === 1_000) {
-                    yield* Effect.logWarning(
-                      "orchestration V2 provider event write failed after its run ended",
-                      { runId: input.run.id, retrying, cause },
-                    );
-                  }
-                  if (!retrying) return 0;
-                  writesDelayed = true;
-                  yield* Effect.raceFirst(
-                    Effect.sleep(Duration.millis(retryDelayMs)),
-                    Queue.take(eventArrivals),
-                  );
-                  return yield* outliveFailedWrite(write, Math.min(retryDelayMs * 2, 30_000));
-                }),
+                Effect.logWarning(logMessage, {
+                  runId: input.run.id,
+                  retrying: false,
+                  cause,
+                }).pipe(Effect.as(0)),
             ),
           );
+        });
         // Per-event ingestion avoids adding a span for every provider snapshot.
         const storeDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
@@ -2545,12 +2577,14 @@ export const layer: Layer.Layer<
               }),
             ),
             // Server shutdown interrupts the subscription and leaves the run to
-            // restart recovery; every other failure fails the run.
+            // restart recovery; every other failure settles the run (keeping an
+            // already-seen provider terminal if one arrived before the failure).
             Effect.catchCauseIf(
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) =>
                 Effect.gen(function* () {
-                  yield* launches.finish(input.attempt.id, false);
+                  const terminal = yield* Ref.get(terminalEvent);
+                  yield* launches.finish(input.attempt.id, terminal?.status === "completed");
                   const completedAt = yield* DateTime.now;
                   const routing = yield* Ref.get(eventRouting);
                   const latestTurn = yield* Ref.get(latestRootProviderTurn);
@@ -2617,7 +2651,7 @@ export const layer: Layer.Layer<
                     return;
                   }
                   const providerThread = yield* Ref.get(latestProviderThread);
-                  const terminal = yield* Ref.get(terminalEvent);
+                  const rootTerminalPersisted = yield* Ref.get(rootTerminalSeen);
                   const pendingTurn = flushingUsage ?? usage.finish()?.providerTurn;
                   // Stop background work too; the failed consumer cannot persist terminal events.
                   const abandonedProviderTurn =
@@ -2655,13 +2689,24 @@ export const layer: Layer.Layer<
                               };
                             }),
                           )
-                      : terminal && pendingTurn?.id === terminal.providerTurnId
-                        ? {
-                            ...pendingTurn,
-                            status: terminal.status,
-                            completedAt,
-                            ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
-                          }
+                      : terminal !== null
+                        ? pendingTurn?.id === terminal.providerTurnId
+                          ? {
+                              ...pendingTurn,
+                              status: terminal.status,
+                              completedAt,
+                              ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
+                            }
+                          : rootProviderTurn !== null &&
+                              !isTerminalProviderTurnStatus(rootProviderTurn.status) &&
+                              !rootTerminalPersisted
+                            ? {
+                                ...rootProviderTurn,
+                                status: terminal.status,
+                                completedAt,
+                                ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
+                              }
+                            : null
                         : null;
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
                   const openSubagents = yield* Ref.get(openRunOwnedSubagents);
@@ -2684,6 +2729,19 @@ export const layer: Layer.Layer<
                       )
                     : [];
                   let nextRetryWarningAt = completedAt;
+                  const settledTerminal = terminal ?? {
+                    ...makeFailedTerminalEvent(
+                      makeProviderFailure({
+                        cause: squashed,
+                        message:
+                          knownProviderFailureMessage(squashed) ??
+                          userFacingDatabaseErrorMessage(squashed),
+                        class: "unknown",
+                      }),
+                      latestItemOrdinal + 1,
+                    ),
+                    ...(droppedPrompt ? { promptDropped: true as const } : {}),
+                  };
                   const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
                     writeFinalRunEvents({
                       run: input.run,
@@ -2702,20 +2760,9 @@ export const layer: Layer.Layer<
                         : { restoredHandoffs: recoveredHandoffs }),
                       lostToolCalls,
                       completedAt,
-                      terminal: {
-                        ...makeFailedTerminalEvent(
-                          makeProviderFailure({
-                            cause: squashed,
-                            message:
-                              knownProviderFailureMessage(squashed) ??
-                              userFacingDatabaseErrorMessage(squashed),
-                            class: "unknown",
-                          }),
-                          latestItemOrdinal + 1,
-                        ),
-                        ...(droppedPrompt ? { promptDropped: true as const } : {}),
-                      },
-                      failureItemPersisted: false,
+                      terminal: settledTerminal,
+                      failureItemPersisted:
+                        terminal !== null && terminal.status === "failed" && rootTerminalPersisted,
                       refreshAfterTurn,
                     });
                   yield* writeFailedRun(abandonedProviderTurn).pipe(

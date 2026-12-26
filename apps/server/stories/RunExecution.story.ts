@@ -824,6 +824,69 @@ describe("Regressions: Run Execution", () => {
   );
 
   it.effect(
+    "[#66172] a completed turn settles as completed and keeps tracking its child after a transient storage error",
+    () => {
+      const parent = Thread.ref("terminal-write-retry-parent");
+      const child = Thread.ref("terminal-write-retry-child");
+      return story(
+        Story.runningTurn(parent, "spawn and finish"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.failWrites(true),
+        Story.emit(Provider.noWait(Provider.turnCompleted(parent))),
+        Story.failWrites(false),
+        Story.advance("30 seconds"),
+        Story.runs(parent, ["completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.providerTurns[0]?.status, "completed");
+          assert.equal(p.turnItems.filter((item) => item.type === "error").length, 0);
+        }),
+        Story.emit(Provider.nativeChild(parent, { child, status: "completed" })),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "completed");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66172] a completed turn survives a transient storage error during finalization and runs queued follow-ups",
+    () => {
+      const t1 = Thread.ref("finalize-write-retry-queue");
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.turnStarts(t1, "first"),
+        Story.when(Thread.queue(t1, "follow-up")),
+        // Without a running provider_turn row, ingestDelivered writes nothing and the first
+        // storage write is finalizeRootRun's writeIfRunCurrent.
+        Story.failWrites(true),
+        Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+        Story.failWrites(false),
+        Story.advance("30 seconds"),
+        Story.turnStarts(t1, "follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect("[#66172] Stop still wins over a completed turn whose terminal write was held", () => {
+    const t1 = Thread.ref("terminal-write-held-stop");
+    return story(
+      Story.runningTurn(t1, "finish the task"),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+      Story.failWrites(false),
+      Story.advance("100 millis"),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("30 seconds"),
+      Story.runs(t1, ["interrupted"]),
+    );
+  });
+
+  it.effect(
     "[PR #21615] a superseded attempt's late terminal cannot overwrite its replacement or cascade into its children",
     () => {
       const t1 = Thread.ref("stale-attempt");
