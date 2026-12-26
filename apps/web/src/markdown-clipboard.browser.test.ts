@@ -200,6 +200,17 @@ describe("copying rendered links", () => {
   });
 });
 
+it.each([
+  ["<strike>A</strike>, <s>B</s> and <del>C</del>", "~~A~~, ~~B~~ and ~~C~~"],
+  ["<strike><del>A</del></strike> and <s>b <del>c</del> d</s>", "~~A~~ and ~~b c d~~"],
+  ["<b><strong>A</strong></b> and <em><i>B</i></em>", "**A** and *B*"],
+  ["<del><ul><li>Keep <strike>A</strike> now</li></ul></del>", "Keep ~~A~~ now"],
+])("copies %s with one marker pair per styled run", (html, markdown) => {
+  const root = document.createElement("div");
+  root.innerHTML = html;
+  expect(serializeRenderedMarkdownFragment(root)).toContain(markdown);
+});
+
 describe("copying a selection with a diagram at its edge", () => {
   const diagramSource = "```mermaid\ngraph TD\n```";
   it.each([

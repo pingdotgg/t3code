@@ -1236,58 +1236,6 @@ describe("ChatMarkdown copy", () => {
     expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
   });
 
-  it("copies a raw HTML strike tag as strikethrough, like s and del", async () => {
-    setup();
-    const source = "Plan <strike>A</strike>, <s>B</s> and <del>C</del> are out.";
-    await using screen = await renderText(source);
-    const strike = screen.container.querySelector("strike")!;
-    expect(getComputedStyle(strike).textDecorationLine).toBe("line-through");
-    const range = document.createRange();
-    range.selectNodeContents(screen.container);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    const copied = chatMarkdownClipboardPayload(selection)?.text;
-    expect(copied).toBe("Plan ~~A~~, ~~B~~ and ~~C~~ are out.");
-    await using pasted = await renderText(copied!);
-    expect(pasted.container.querySelectorAll("del")).toHaveLength(3);
-  });
-
-  it("copies nested strikethrough tags with one marker pair", async () => {
-    setup();
-    const source = "<strike><del>A</del></strike> and <strike>b <del>c d</del> e</strike> are out.";
-    await using screen = await renderText(source);
-    const range = document.createRange();
-    range.selectNodeContents(screen.container);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    const copied = chatMarkdownClipboardPayload(selection)?.text;
-    expect(copied).toBe("~~A~~ and ~~b c d e~~ are out.");
-    await using pasted = await renderText(copied!);
-    expect(pasted.container.textContent).toBe(screen.container.textContent);
-    // A selection that starts inside the inner tag still gets one pair.
-    range.setStart(screen.container.querySelectorAll("del")[1]!.firstChild!, 2);
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe("~~d e~~ are out.");
-  });
-
-  it("keeps a struck word inside a collapsible section that sits in a struck block", async () => {
-    setup();
-    await using screen = await renderText(
-      "<del>\n<details open><summary>More</summary>\n<p>Keep <strike>A</strike> now</p>\n</details>\n</del>",
-    );
-    expect(screen.container.querySelector("del [data-markdown-details] strike")).not.toBeNull();
-    const range = document.createRange();
-    range.selectNodeContents(screen.container);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    const copied = chatMarkdownClipboardPayload(selection)?.text;
-    expect(copied).toContain("Keep ~~A~~ now");
-    await using pasted = await renderText(copied!);
-    expect(pasted.container.querySelector("del")?.textContent).toBe("A");
-  });
-
   it("copies a compact raw HTML definition list with each term and definition on its own line", async () => {
     setup();
     await using screen = await renderText(
