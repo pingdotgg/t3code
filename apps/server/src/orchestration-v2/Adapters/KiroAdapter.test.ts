@@ -1083,6 +1083,48 @@ describe("KiroAdapter MCP tools", () => {
   );
 });
 
+describe("KiroAdapter steering note", () => {
+  // Frame shapes from fixtures/kiro_message_steering; the reply text is synthetic.
+  it.effect("keeps a steered reply's trailing '[' when the turn ends", () => {
+    const steerId = "steer-00000000-0000-4000-9000-000000000003";
+    const kiroInfo = (kiro: Record<string, unknown>) =>
+      update({ sessionUpdate: "session_info_update", _meta: { kiro } });
+    return runKiroScript({
+      scenario: "steering-trailing-bracket",
+      frames: [
+        ...openSessionFrames({
+          initialize: KIRO_V3_INITIALIZE,
+          configOptions: [modeOption, autopilotOption("on")],
+        }),
+        turnPrompt,
+        kiroInfo({ kind: "steering_injected", messageId: steerId, content: "Use a bracket" }),
+        update({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Fill in the blank: x = [" },
+        }),
+        kiroInfo({ kind: "turn_end", stopReason: "end_turn" }),
+        kiroInfo({ kind: "steering_cleared", messageIds: [steerId] }),
+        answer("session/prompt", { stopReason: "end_turn" }),
+        ...closeSession,
+      ],
+      drive: ({ events, startTurn }) =>
+        Effect.gen(function* () {
+          yield* startTurn;
+          const turn = yield* collectTurn(events);
+          const reply = turn
+            .flatMap((event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"
+                ? [event.turnItem.text]
+                : [],
+            )
+            .at(-1);
+          assert.equal(terminalStatus(turn), "completed");
+          assert.equal(reply, "Fill in the blank: x = [");
+        }),
+    }).pipe(Effect.provide(testLayer));
+  });
+});
+
 describe("KiroAdapter unknown model", () => {
   // Recorded live from Kiro 2.27.0 with the thread on a model id the account
   // lacks. Kiro has not advertised `model` yet, so T3 sends the id; Kiro
