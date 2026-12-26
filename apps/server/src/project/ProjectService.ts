@@ -1,4 +1,5 @@
 import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -201,6 +202,13 @@ export class ProjectService extends Context.Service<
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectOperationError>;
+    /**
+     * Repository identities of `paths` that are registered tracked folders. Unregistered paths and
+     * folders without a resolvable remote are skipped.
+     */
+    readonly listTrackedRepositories: (
+      paths: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<RepositoryIdentity>>;
     /** Monotonic counter bumped whenever projects or their workspace/tracked folders change. */
     readonly topologyRevision: Effect.Effect<number>;
   }
@@ -1104,6 +1112,25 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const listTrackedRepositories: ProjectService["Service"]["listTrackedRepositories"] = Effect.fn(
+    "ProjectService.listTrackedRepositories",
+  )(function* (paths) {
+    const shells = yield* Effect.result(projects.listShells());
+    if (Result.isFailure(shells)) {
+      yield* Effect.logWarning("Could not list projects for tracked repositories", shells.failure);
+      return [];
+    }
+    const tracked = new Set(
+      shells.success.flatMap(({ trackedFolders }) => trackedFolders?.map((f) => f.path) ?? []),
+    );
+    const identities = yield* Effect.forEach(
+      new Set(paths.filter((path) => tracked.has(path))),
+      projectEnrichment.readRepositoryIdentity,
+      { concurrency: 4 },
+    );
+    return identities.filter((identity) => identity !== null);
+  });
+
   return ProjectService.of({
     create,
     bootstrap,
@@ -1117,6 +1144,7 @@ export const make = Effect.gen(function* () {
     listPage,
     getShell,
     listShells,
+    listTrackedRepositories,
     topologyRevision: Effect.sync(() => topologyRevision),
   });
 });
