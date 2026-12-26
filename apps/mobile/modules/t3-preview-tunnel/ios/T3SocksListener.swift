@@ -148,6 +148,7 @@ private final class T3SocksConnection {
   // Both swap on every connection, since a page under one name can load from the other.
   private var toServer = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) })
   private var toPage = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.value, to: $0.key) })
+  private var hasReply = false
 
   init(
     connection: NWConnection,
@@ -274,6 +275,17 @@ private final class T3SocksConnection {
     return toServer.isEnabled ? toServer.apply(data) : data
   }
 
+  /// A WebSocket's messages can carry any data, so an address in them stays as it is. `localhost`
+  /// still swaps there, since a page can open the URLs it is sent.
+  private func swapToPage(_ data: Data) -> Data {
+    guard toPage.isEnabled else { return data }
+    if !hasReply {
+      hasReply = true
+      if data.starts(with: "HTTP/1.1 101".utf8) { toPage.keepNamesOnly() }
+    }
+    return toPage.apply(data)
+  }
+
   // Each direction asks for the next chunk only after the previous one is written, so a slow
   // side slows the other instead of piling up in memory.
   private func pumpToTunnel(_ tunnel: URLSessionWebSocketTask) {
@@ -314,7 +326,7 @@ private final class T3SocksConnection {
           @unknown default: data = Data()
           }
           self.connection.send(
-            content: self.toPage.isEnabled ? self.toPage.apply(data) : data,
+            content: self.swapToPage(data),
             completion: .contentProcessed { [weak self] error in
               self?.queue.async {
                 guard let self, !self.closed else { return }
@@ -328,11 +340,13 @@ private final class T3SocksConnection {
   }
 }
 
+private func isDigit(_ byte: UInt8?) -> Bool { byte.map { (0x30...0x39).contains($0) } ?? false }
+
 /// Swaps strings for others of the same length within each chunk. Holding back a partial
 /// match could stall a reply ending in its first letters, so one split across chunks is missed;
 /// the Host header always arrives whole.
 struct T3HostSwap {
-  private let swaps: [(from: [UInt8], to: [UInt8])]
+  private var swaps: [(from: [UInt8], to: [UInt8])]
   private(set) var isDecided = false
   private(set) var isEnabled = false
 
@@ -347,14 +361,21 @@ struct T3HostSwap {
     isEnabled = enabled
   }
 
+  mutating func keepNamesOnly() {
+    swaps.removeAll { isDigit($0.from.last) }
+  }
+
   func apply(_ data: Data) -> Data {
     var bytes = [UInt8](data)
     var index = 0
     scan: while index < bytes.count {
       for (from, to) in swaps where bytes[index] == from[0] && index + from.count <= bytes.count {
-        if bytes[index..<(index + from.count)].elementsEqual(from) {
-          bytes.replaceSubrange(index..<(index + from.count), with: to)
-          index += from.count
+        let end = index + from.count
+        if bytes[index..<end].elementsEqual(from) {
+          // 127.0.0.1 also starts 127.0.0.10, another address.
+          if isDigit(from.last), end < bytes.count, isDigit(bytes[end]) { continue }
+          bytes.replaceSubrange(index..<end, with: to)
+          index = end
           continue scan
         }
       }
