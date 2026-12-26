@@ -60,7 +60,7 @@ export function AboutVersionTitle() {
                 <Button
                   size="icon-micro"
                   variant="ghost-muted"
-                  className="-mt-1 pointer-coarse:after:translate-x-1"
+                  className="-mt-1 pointer-coarse:after:-start-1.5"
                   aria-label={isCopied ? gt`Copied` : gt`Copy version ${{ version: APP_VERSION }}`}
                   onClick={() => copyToClipboard(APP_VERSION, undefined)}
                 />
