@@ -250,6 +250,8 @@ export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
     readonly entry: { readonly target: { readonly label: string } };
+    /** Absent when the caller reads its own environment, which counts as connected. */
+    readonly connection?: { readonly phase: string };
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
@@ -396,6 +398,8 @@ export interface LimitAccount {
     readonly label: string;
   }>;
   readonly sourceLabel: string | null;
+  /** Whether any environment reporting this account is connected, so its reading can refresh. */
+  readonly connected: boolean;
   readonly redeem: {
     readonly environmentId: EnvironmentId;
     readonly input: ProviderConsumeResetCreditInput;
@@ -430,6 +434,10 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
         ? `${[...environmentLabels][0]} · ${source.label}`
         : source.label,
   }));
+}
+
+function isConnected({ connection }: { readonly connection?: { readonly phase: string } }) {
+  return connection === undefined || connection.phase === "connected";
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
@@ -496,6 +504,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
+      connected: previous.connected || next.connected,
       redeem:
         hubRedeems.get(key)?.redeem ??
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
@@ -522,6 +531,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         accentColor: provider.accentColor,
         environments: [{ environmentId, label }],
         sourceLabel: null,
+        connected: isConnected(presentation),
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
         limits: provider.usageLimits,
       });
@@ -548,6 +558,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           accentColor: undefined,
           environments: [],
           sourceLabel,
+          connected: isConnected(presentation),
           redeem: account.usageLimits.resetCredits?.nextCreditId
             ? {
                 environmentId,
@@ -640,13 +651,13 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
     total !== undefined &&
     auto !== undefined &&
     total.members.length === auto.members.length &&
+    // Compare pooled members on both sides, so a lapsed reset clears both totals alike.
     total.members.every(({ account, window }) =>
-      account.limits.windows.some(
+      auto.members.some(
         (candidate) =>
-          candidate.id === auto.id &&
-          candidate.kind === auto.kind &&
-          candidate.usedPercent === window.usedPercent &&
-          candidate.resetsAt === window.resetsAt,
+          candidate.account === account &&
+          candidate.window.usedPercent === window.usedPercent &&
+          candidate.window.resetsAt === window.resetsAt,
       ),
     )
   );
@@ -797,11 +808,24 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
     : `${window.kind}:${window.id}`;
 }
 
-function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
+function hasLapsed(window: ServerProviderUsageWindow, now: number): boolean {
+  const at = resetMillis(window);
+  return at !== null && at <= now;
+}
+
+// A snapshot taken before its window reset reports spend that no longer applies, and the next
+// reset is unknown until the account reports again.
+function currentWindow(window: ServerProviderUsageWindow, now: number): ServerProviderUsageWindow {
+  return hasLapsed(window, now) ? { ...window, usedPercent: 0, resetsAt: undefined } : window;
+}
+
+function poolMember(account: LimitAccount, raw: ServerProviderUsageWindow, now: number) {
+  const reported = currentWindow(raw, now);
   const spentWeekly =
     reported.kind === "session"
       ? account.limits.windows.find(
           (window) =>
+            !hasLapsed(window, now) &&
             window.usedPercent >= 100 &&
             (account.driver === "claudeAgent"
               ? window.id === "seven_day"
@@ -855,10 +879,15 @@ function compensatedSum(values: readonly number[]): number {
 
 function poolWindows(accounts: readonly LimitAccount[], now: number): readonly LimitPoolWindow[] {
   const byKey = new Map<string, LimitPoolMember[]>();
+  const unrefreshable = new Set<LimitPoolMember>();
+  const live = new Set<LimitPoolMember>();
   for (const account of accounts) {
     for (const reported of account.limits.windows) {
       const member = poolMember(account, reported, now);
       const { window } = member;
+      if (!hasLapsed(reported, now)) {
+        if (account.connected) live.add(member);
+      } else if (!account.connected) unrefreshable.add(member);
       const pooled = poolKey(account.driver, window);
       const key = byKey.get(pooled)?.some((member) => member.account === account)
         ? `${window.kind}:${window.id}`
@@ -868,7 +897,12 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       else byKey.set(key, [member]);
     }
   }
-  const pools = [...byKey].map(([key, members]): LimitPoolWindow => {
+  const pools = [...byKey].map(([key, reported]): LimitPoolWindow => {
+    // An offline environment may hold an unidentified copy of an account reported live elsewhere,
+    // so its lapsed window must not add unused allowance beside a live reading.
+    const members = reported.some((member) => live.has(member))
+      ? reported.filter((member) => !unrefreshable.has(member))
+      : reported;
     const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
     const first = members[0]!.window;
     const id = members[0]!.account.driver === "codex" ? key : first.id;
