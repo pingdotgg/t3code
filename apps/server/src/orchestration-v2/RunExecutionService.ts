@@ -31,6 +31,7 @@ import {
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -83,7 +84,7 @@ export interface ProviderEventRoutingState {
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
   readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
-  readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, OrchestrationV2Run["id"]>;
+  readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, InheritedBackgroundTurnItemRoute>;
   readonly rootProviderTurnId: ProviderTurnId | null;
 }
 
@@ -97,6 +98,7 @@ export interface ProviderEventRouteIdentity {
 export interface InheritedBackgroundTurnItemRoute {
   readonly id: TurnItemId;
   readonly runId: OrchestrationV2Run["id"];
+  readonly nodeId: NodeId | null;
 }
 
 type ProviderTerminalEvent = Extract<
@@ -164,7 +166,7 @@ export function selectInheritedBackgroundTurnItems(input: {
     settledPriorRunIds.has(turnItem.runId) &&
     backgroundCapableTurnItemTypes.has(turnItem.type) &&
     !isSettledTurnItemStatus(turnItem.status)
-      ? [{ id: turnItem.id, runId: turnItem.runId }]
+      ? [{ id: turnItem.id, runId: turnItem.runId, nodeId: turnItem.nodeId }]
       : [],
   );
 }
@@ -419,7 +421,7 @@ export function makeProviderEventRoutingState(input: {
         ? new Map()
         : new Map([[input.providerTurnId, input.identity.providerThreadId]]),
     inheritedBackgroundTurnItems: new Map(
-      (input.inheritedBackgroundTurnItems ?? []).map((item) => [item.id, item.runId]),
+      (input.inheritedBackgroundTurnItems ?? []).map((item) => [item.id, item]),
     ),
     rootProviderTurnId: input.providerTurnId,
   };
@@ -553,7 +555,12 @@ export function routeProviderEvent(
         ownsRun(event.node.runId) ||
         ownsChildThread(event.node.threadId) ||
         ((event.node.kind === "todo_list" || event.node.kind === "plan") &&
-          adoptsEarlierPlan(event.node.threadId));
+          adoptsEarlierPlan(event.node.threadId)) ||
+        // Adapters send an item's node before the item, whose settlement ends this route.
+        (event.node.threadId === input.threadId &&
+          state.inheritedBackgroundTurnItems
+            .values()
+            .some((item) => item.nodeId === event.node.id && item.runId === event.node.runId));
       if (!belongs || event.node.providerThreadId === null) {
         return [belongs, state];
       }
@@ -622,7 +629,7 @@ export function routeProviderEvent(
       ) {
         return [true, state];
       }
-      const inheritedRunId = state.inheritedBackgroundTurnItems.get(event.turnItem.id);
+      const inheritedRunId = state.inheritedBackgroundTurnItems.get(event.turnItem.id)?.runId;
       const isInheritedBackgroundItem =
         event.turnItem.threadId === input.threadId &&
         event.turnItem.runId !== null &&
@@ -788,6 +795,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterError
   >;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
+  /** Joins the write that stores the provider's turn, which then waits until the prompt is taken. */
+  readonly onPromptAccepted?: Effect.Effect<
+    void,
+    EventSink.EventSinkV2Error | IdAllocator.IdAllocatorV2Error | ProjectionStoreV2Error
+  >;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
 }
@@ -1516,6 +1528,7 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        const promptAccepted = yield* Deferred.make<boolean>();
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
@@ -2361,14 +2374,22 @@ export const layer: Layer.Layer<
           const shouldStartProviderTurn = input.shouldStartProviderTurn;
           if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
             rootTurnOwnershipChecked = true;
+            const { onPromptAccepted } = input;
+            // Some providers report the turn before a send that can still be refused.
+            if (onPromptAccepted && !(yield* Deferred.await(promptAccepted))) return;
             // Stop plans under this lock from stored turns. Storing the first turn and rechecking
             // the attempt under it means Stop either saw the turn or already settled the run.
+            const storeTurn = Effect.all([
+              ingestDelivered(event, deliveredEvent),
+              shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
+            ]);
             const [stored, owned] = yield* threadCommands.withLock(
               input.run.threadId,
-              Effect.all([
-                ingestDelivered(event, deliveredEvent),
-                shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
-              ]),
+              onPromptAccepted === undefined
+                ? storeTurn
+                : eventSink.withProviderBatch(
+                    Effect.tap(storeTurn, ([, owned]) => (owned ? onPromptAccepted : Effect.void)),
+                  ),
             );
             storedEventCount = stored;
             if (!owned) {
@@ -2867,6 +2888,13 @@ export const layer: Layer.Layer<
                     ),
                   );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          // An interrupted send may have arrived, so only an error counts as a refusal.
+          Effect.onExit((exit) =>
+            Deferred.succeed(
+              promptAccepted,
+              Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause),
+            ),
+          ),
           Effect.tap(() => launches.accepted(input.attempt.id)),
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
