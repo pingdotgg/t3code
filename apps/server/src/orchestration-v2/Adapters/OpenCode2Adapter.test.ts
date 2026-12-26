@@ -5329,6 +5329,80 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each(["before", "after"] as const)(
+    "[#65509] interrupts a turn OpenCode started by itself %s another provider took over",
+    (started) =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["wake"]);
+        const interrupted = yield* Deferred.make<void>();
+        const offers = yield* Queue.unbounded<void>();
+        const [ended, report, start, taken] = bgWake("msg_report", "CHILD_OK");
+        const { thread, session } = yield* openResumed(
+          [
+            ...bgLaunch(CHILD),
+            execOk(),
+            ended!,
+            report!,
+            started === "after"
+              ? ev("session.execution.started", { sessionID: SESSION }, "wake")
+              : start!,
+            taken!,
+            ...interruptSeq(),
+            execInt(),
+            ...promptSeq(),
+            execStart(),
+            execOk(),
+          ],
+          {
+            replayGate: gate,
+            beforeResponse: (path) =>
+              path.endsWith("/interrupt")
+                ? Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+        ).pipe(offerLayer(() => Queue.offer(offers, undefined).pipe(Effect.asVoid)));
+        yield* thread.turn("hi");
+        if (started === "before") yield* Queue.take(offers);
+        yield* session.handOffThread!(threadId);
+        if (started === "after") gate.release("wake");
+        yield* Deferred.await(interrupted);
+        yield* TestClock.adjust(0);
+        assert.equal((yield* thread.turn("back")).terminal.status, "completed");
+        assert.equal(yield* Queue.size(offers), 0);
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      }),
+  );
+
+  it.effect("[#65509] repeats a failed interrupt of a handed-off turn", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["wake"]);
+      const interrupted = yield* Queue.unbounded<void>();
+      const { thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ev("session.execution.started", { sessionID: SESSION }, "wake"),
+          ...req("session.interrupt", { sessionID: SESSION }, { status: 500, body: {} }),
+          ...interruptSeq(),
+          execInt(),
+        ],
+        {
+          replayGate: gate,
+          beforeResponse: (path) =>
+            path.endsWith("/interrupt")
+              ? Queue.offer(interrupted, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+        },
+      );
+      yield* thread.turn("hi");
+      yield* session.handOffThread!(threadId);
+      gate.release("wake");
+      yield* Queue.take(interrupted);
+      yield* Queue.take(interrupted);
+    }),
+  );
+
   it.effect("shows external prompts sent while a continuation was pending", () =>
     Effect.gen(function* () {
       const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];

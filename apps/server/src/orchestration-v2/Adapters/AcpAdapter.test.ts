@@ -3976,6 +3976,26 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("[#65509] declines what policy would allow once another provider took over", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtimeMode: "full-access",
+        continuation: true,
+        flavor: { followAgentWorkState: true },
+        runtime: { onPrompt: () => Effect.succeed(END_TURN) },
+      });
+      const ask = () =>
+        acp.controller().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "tool-call-1", title: "Run cmd", kind: "execute" },
+          options: [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }],
+        });
+      assert.deepEqual(yield* ask(), { outcome: { outcome: "selected", optionId: "allow-once" } });
+      yield* acp.harness.session.handOffThread!(acp.thread.appThread.id);
+      assert.deepEqual(yield* ask(), { outcome: { outcome: "cancelled" } });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("holds the inactivity timeout while the agent waits on an approval", () =>
     Effect.gen(function* () {
       const acp = yield* openInactivityHarness({

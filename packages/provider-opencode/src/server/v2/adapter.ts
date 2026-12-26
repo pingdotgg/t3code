@@ -349,6 +349,8 @@ interface ThreadState {
       }
     | undefined;
   readonly wakes: Array<Wake>;
+  /** Another provider has the thread, so a turn OpenCode starts by itself is interrupted. */
+  handedOff?: boolean;
   readonly reports: Map<
     string,
     {
@@ -2867,7 +2869,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         messageId: wake.messageId,
         ...(notification === null ? {} : { notification }),
         dispatchIfCurrent: (dispatch) =>
-          wake.dropped ? Effect.succeedNone : Effect.asSome(dispatch),
+          wake.dropped || state.handedOff ? Effect.succeedNone : Effect.asSome(dispatch),
       });
     });
 
@@ -3808,6 +3810,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     });
 
+    const interruptOwnTurn = Effect.fnUntraced(function* (state: ThreadState) {
+      markUnsettled(state);
+      const interrupt = client.session
+        .interrupt({ sessionID: Session.ID.make(state.sessionId) })
+        .pipe(
+          Effect.asVoid,
+          Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
+          Effect.timeout(INTERRUPT_TIMEOUT),
+          Effect.tapError((cause) =>
+            Effect.logWarning("OpenCode did not confirm an interrupt.", { cause }),
+          ),
+        );
+      const interrupted = yield* Effect.exit(interrupt);
+      if (Exit.isSuccess(interrupted) || !state.handedOff) return;
+      // Nobody sees this turn to stop it, so keep trying until it ends or the thread returns.
+      yield* Effect.suspend(() =>
+        state.handedOff && state.unsettled ? interrupt : Effect.void,
+      ).pipe(
+        Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 60 }),
+        Effect.ignore,
+        Effect.forkIn(sessionScope),
+      );
+    });
+
     const takeReports = Effect.fnUntraced(function* (state: ThreadState) {
       const delivered = [...state.reports.values()];
       state.reports.clear();
@@ -3815,18 +3841,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         delivered.length > 0 &&
         delivered.every((entry) => state.stoppedChildren.has(entry.childId));
       for (const entry of delivered) state.stoppedChildren.delete(entry.childId);
-      if (stopped) {
-        markUnsettled(state);
-        yield* client.session
-          .interrupt({ sessionID: Session.ID.make(state.sessionId) })
-          .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
-      }
+      if (stopped) yield* interruptOwnTurn(state);
       return { delivered, stopped };
     });
 
     const onWake = Effect.fnUntraced(function* (state: ThreadState) {
       const { delivered, stopped } = yield* takeReports(state);
       if (stopped) return;
+      if (state.handedOff) return yield* interruptOwnTurn(state);
       const route = state.providerThread.appThreadId;
       // History begins at whichever OpenCode queued first: a report or another client's prompt.
       // A prompt leads only this wake, so one dropped undelivered cannot move a later boundary.
@@ -6056,6 +6078,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    // Callers hold lock and then stop the strays.
+    const dropWakes = Effect.fnUntraced(function* (state: ThreadState) {
+      const running = state.wakes.some((wake) => wake.running);
+      discardWakes(state, state.wakes.splice(0));
+      yield* syncRosterAncestors(state);
+      if (running) yield* interruptOwnTurn(state);
+    });
+
     const stopBackground = Effect.fnUntraced(function* (state: ThreadState) {
       for (const [id, shell] of shells) {
         if (shell.running && sessionsOf(state).includes(shell.state))
@@ -6123,15 +6153,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               caller.stoppedChildren.add(report.childId);
             }
           }
-          const running = state.wakes.some((wake) => wake.running);
-          discardWakes(state, state.wakes.splice(0));
-          yield* syncRosterAncestors(state);
-          if (running) {
-            markUnsettled(state);
-            yield* client.session
-              .interrupt({ sessionID: Session.ID.make(state.sessionId) })
-              .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
-          }
+          yield* dropWakes(state);
         }),
       );
       yield* stopStrays(state);
@@ -6359,6 +6381,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const state = nativeId == null ? undefined : threads.get(nativeId);
           return state !== undefined && (hasBackground(state) || state.leftovers.size > 0);
         }),
+      handOffThread: (threadId) =>
+        Effect.forEach(
+          threads.values(),
+          (state) => {
+            if (state.providerThread.appThreadId !== threadId) return Effect.void;
+            state.handedOff = true;
+            if (state.wakes.length === 0) return Effect.void;
+            return lock
+              .withPermit(
+                Effect.suspend(() =>
+                  state.handedOff && state.active === undefined ? dropWakes(state) : Effect.void,
+                ),
+              )
+              .pipe(Effect.andThen(stopStrays(state)), Effect.forkIn(sessionScope));
+          },
+          { discard: true },
+        ),
       getModelContextWindow: (selection, cwd) =>
         selection.instanceId === instanceId
           ? windowOf(cwd === undefined ? session.cwd : cwd, selection.model)
@@ -6533,6 +6572,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   reason: "previous_turn_active",
                 });
               }
+              state.handedOff = false;
               if (isContinuation(turnInput)) return yield* runWake(state, turnInput);
               const afterUnsettled = state.unsettled;
               let stillStopping = false;

@@ -1830,6 +1830,56 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect.each(["before", "after"] as const)(
+    "[#65509] cancels a wake that began %s another provider took over",
+    (began) =>
+      Effect.gen(function* () {
+        const agy = yield* openRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
+        yield* agy.thread.turn("chart");
+        const cancels = agy.controller().cancels();
+        const handOff = agy.harness.session.handOffThread!(agy.threadId);
+        if (began === "after") yield* handOff;
+        yield* agy.send(u.cmdDone(agy.command));
+        const permission = yield* agy
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: { toolCallId: "call_next", kind: "execute", title: "ls", status: "pending" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        if (began === "before") yield* handOff;
+        assert.deepEqual(yield* Fiber.join(permission), { outcome: { outcome: "cancelled" } });
+        yield* TestClock.adjust(0);
+        assert.isAbove(agy.controller().cancels(), cancels);
+        assert.lengthOf(agy.offers, began === "before" ? 1 : 0);
+        if (began === "before") {
+          assert.isTrue(
+            Option.isNone(yield* agy.offers[0]!.dispatchIfCurrent!(Effect.succeed("run"))),
+          );
+        }
+        assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("[#65509] cancels a handed-off agent's tool call as it starts", () =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
+      yield* agy.thread.turn("chart");
+      yield* agy.harness.session.handOffThread!(agy.threadId);
+      const cancels = agy.controller().cancels();
+      yield* agy.send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_next",
+        kind: "execute",
+        title: "ls",
+        status: "in_progress",
+      });
+      yield* TestClock.adjust(0);
+      assert.equal(agy.controller().cancels(), cancels + 1);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   const abortAfter = (reason: string) =>
     `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
     "x".repeat(180000);

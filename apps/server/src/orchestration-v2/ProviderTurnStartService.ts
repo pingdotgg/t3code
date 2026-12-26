@@ -1661,6 +1661,17 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      // A handoff keeps a replaced session up while its background work runs.
+      for (const replaced of projection.providerSessions) {
+        if (
+          replaced.providerInstanceId === run.providerInstanceId ||
+          replaced.status === "stopped" ||
+          replaced.status === "error"
+        )
+          continue;
+        const live = yield* providerSessions.get(replaced.id, { touchActivity: false });
+        if (Option.isSome(live)) yield* live.value.handOffThread?.(threadId) ?? Effect.void;
+      }
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );

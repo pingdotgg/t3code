@@ -242,6 +242,30 @@ describe("CopilotAdapter", () => {
       }),
     );
 
+    it.effect("[#65509] aborts what Copilot starts by itself once another provider took over", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundAgent });
+          const { turn } = yield* thread.turn("Launch an agent");
+          yield* harness.session.handOffThread!(turn.threadId);
+          const aborted = Promise.withResolvers<void>();
+          copilot.onAbort = () => aborted.resolve();
+          finishBackgroundAgent(copilot.session);
+          yield* Effect.promise(() => aborted.promise);
+
+          copilot.onSend = (session, message) => {
+            session.readPrompt(message);
+            session.say("Back");
+            session.idle();
+          };
+          const back = yield* thread.turn("Continue here");
+          assert.equal(harness.assistantText(back.turn), "Back");
+          assert.notInclude(harness.assistantText(), "two files");
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        }),
+      ),
+    );
+
     it.effect("interrupting the answer keeps its background agent and delivers the result", () =>
       Effect.scoped(
         Effect.gen(function* () {

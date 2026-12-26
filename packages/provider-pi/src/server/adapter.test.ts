@@ -605,6 +605,26 @@ describe("PiAdapter", () => {
       }),
   );
 
+  piEach(
+    ["before", "after"] as const,
+    "[#65509] stops a turn Pi started by itself %s another provider took over",
+    (started) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread, offers } = yield* openPi({ withOffers: true });
+        const fresh = afterEvents(harness);
+        const handOff = harness.session.handOffThread!(thread.currentProviderThread().appThreadId!);
+        if (started === "after") yield* handOff;
+        yield* fake.emit(pi.agentStart);
+        if (started === "before") {
+          const offer = yield* Queue.take(offers);
+          yield* handOff;
+          yield* awaitSession(harness, "stopped", fresh);
+          assert.isFalse(yield* wasDispatched(offer));
+        } else yield* awaitSession(harness, "stopped", fresh);
+        assert.equal(yield* Queue.size(offers), 0);
+      }),
+  );
+
   piTest(
     "settles a completed wake before a slash command turn",
     Effect.gen(function* () {

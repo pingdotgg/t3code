@@ -593,6 +593,8 @@ interface OpenCodeThreadState {
   nextChildTurnOrdinal: number | null;
   nextAdmissionGeneration: number;
   wake: OpenCodeWake | null;
+  /** Another provider has the thread, so work OpenCode begins by itself is aborted. */
+  handedOff?: boolean;
   readonly lifecyclePermit: Semaphore.Semaphore;
   permission: PermissionRuleset;
   /** Parent rules last written into this child's `permission`; empty for root sessions. */
@@ -3437,6 +3439,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               eventPermit.withPermit(
                 Effect.suspend(() =>
                   state.wake === wake &&
+                  !state.handedOff &&
                   !wake.cancelling &&
                   !closing &&
                   nativeStreamFailure === null
@@ -3519,7 +3522,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               wake.offered = true;
               yield* Deferred.succeed(wake.admission, true);
               const threadId = owner.providerThread.appThreadId;
-              if (threadId !== null) yield* offerWake(owner, wake, threadId);
+              // Aborting waits for later events, which this caller delivers.
+              if (owner.handedOff) yield* stopWake(owner, wake).pipe(Effect.forkIn(scope));
+              else if (threadId !== null) yield* offerWake(owner, wake, threadId);
             }
             return;
           }
@@ -4848,6 +4853,18 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               busySessionIds.size > 0 ||
               Array.from(threads.values()).some((state) => state.wake?.offered === true),
           ),
+          handOffThread: (threadId) =>
+            Effect.forEach(
+              threads.values(),
+              (state) => {
+                if (state.providerThread.appThreadId !== threadId) return Effect.void;
+                state.handedOff = true;
+                return state.wake === null
+                  ? Effect.void
+                  : stopWake(state, state.wake).pipe(Effect.forkIn(scope));
+              },
+              { discard: true },
+            ),
           ensureThread: Effect.fn("OpencodeAdapter.ensureThread")(
             function* (threadInput) {
               if (threadInput.existingProviderThread?.nativeThreadRef != null) {
@@ -5110,6 +5127,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                       const wake = state.wake;
                       if (!continuation) turn.priorWakeSettled = wake?.settled ?? null;
                       state.wake = null;
+                      state.handedOff = false;
                       state.appThread = turnInput.appThread;
                       state.activeTurn = turn;
                       state.providerTurns.set(String(providerTurnId), providerTurn);

@@ -287,6 +287,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       let wake:
         | { readonly nativeId: string; readonly events: Array<[string, unknown]> }
         | undefined;
+      // Another provider has the thread, so a turn Muse starts by itself is interrupted.
+      let handedOff = false;
+      let handedOffTurn: string | undefined;
       const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
         Queue.offer(events, event).pipe(Effect.asVoid);
       const decode = <A, I>(schema: Schema.Codec<A, I>, data: unknown) =>
@@ -330,6 +333,21 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               return yield* protocolError(`Muse ${method} timed out; its host was closed`, cause);
             }),
           }),
+        );
+      // Muse's reply can wait for events the caller still has to handle.
+      const interruptHandedOffTurn = (turnId: string) =>
+        Effect.suspend(() => {
+          handedOffTurn = turnId;
+          return request("turn/interrupt", { turnId });
+        }).pipe(
+          // Nobody sees this turn to stop it, so one that goes on ends with its host.
+          Effect.catch((cause) =>
+            eventPermit.withPermits(1)(
+              Effect.suspend(() => (handedOffTurn === turnId ? failHost(cause) : Effect.void)),
+            ),
+          ),
+          Effect.forkIn(scope),
+          Effect.asVoid,
         );
       const updateSession = Effect.fnUntraced(function* (
         status: OrchestrationV2ProviderSession["status"],
@@ -1388,7 +1406,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           params.turnId !== wake?.nativeId
         ) {
           if (active && !active.compact) active.joined.add(params.turnId);
-          else if (!active && !wake) {
+          else if (handedOff && !active) {
+            finishedBackground.length = 0;
+            yield* interruptHandedOffTurn(params.turnId);
+          } else if (!active && !wake) {
             const held = { nativeId: params.turnId, events: [] };
             wake = held;
             const notification = backgroundWorkNotification(finishedBackground.splice(0));
@@ -1420,6 +1441,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             return;
           }
         }
+        if (method === "turn/completed" && params.turnId === handedOffTurn)
+          handedOffTurn = undefined;
         const turn = active;
         if (!turn) return;
         if (typeof params.turnId === "string" && !owns(turn, params.turnId) && !turn.compact)
@@ -2138,6 +2161,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           compact,
         };
         yield* Effect.gen(function* () {
+          handedOff = false;
+          handedOffTurn = undefined;
           thread = turnInput.providerThread;
           active = turn;
           yield* emit({
@@ -2285,6 +2310,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         hasPendingBackgroundWork: Effect.sync(
           () => observedChildren.size > 0 || wake !== undefined,
         ),
+        handOffThread: () =>
+          Effect.suspend(() => {
+            handedOff = true;
+            if (active || !wake) return Effect.void;
+            const { nativeId } = wake;
+            wake = undefined;
+            return interruptHandedOffTurn(nativeId);
+          }),
         ensureThread: (args) =>
           register(args).pipe(
             commands.withPermits(1),

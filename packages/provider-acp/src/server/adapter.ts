@@ -3645,6 +3645,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const continuationRequested = yield* Ref.make<false | "worker" | "provider">(false);
         const continuationGeneration = yield* Ref.make(0);
         const continuationPermit = yield* Semaphore.make(1);
+        // Another provider has the thread, so a turn the agent starts by itself is cancelled.
+        let handedOff = false;
         const continuationClosed = yield* Ref.make(false);
         // Quarantine stopped-run events so they cannot wake or attach to later runs.
         const stoppedRunQuarantine = yield* Ref.make(false);
@@ -7640,11 +7642,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           });
 
+        const cancelHandedOffWake = Effect.gen(function* () {
+          yield* continuationPermit.withPermit(
+            Effect.gen(function* () {
+              yield* Ref.update(continuationGeneration, (value) => value + 1);
+              yield* Ref.set(wakeBuffer, []);
+              yield* Ref.set(wakeReports, noWakeReports);
+              yield* Ref.set(continuationRequested, false);
+            }),
+          );
+          // A prompt sent after the thread returned must not be cancelled.
+          yield* Effect.suspend(() => (handedOff ? runtime.cancel : Effect.void)).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.acp-handed-off-cancel-failed", {
+                driver,
+                providerSessionId: input.providerSessionId,
+                cause,
+              }),
+            ),
+            // The caller can be the message handler a cancel waits for.
+            Effect.forkIn(sessionScope),
+          );
+        });
+
         const offerContinuationRun = Effect.fnUntraced(function* (
           sessionId: string,
           source: "worker" | "provider" = "provider",
         ) {
           if (continuationRequests === undefined) {
+            return false;
+          }
+          if (handedOff) {
+            yield* cancelHandedOffWake;
             return false;
           }
           const pending = yield* continuationPermit.withPermit(
@@ -7718,7 +7747,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* clearOwner;
                     return Option.none();
                   }
-                  if ((yield* Ref.get(continuationGeneration)) !== generation) {
+                  if (handedOff || (yield* Ref.get(continuationGeneration)) !== generation) {
                     return Option.none();
                   }
                   if (!(yield* Ref.get(continuationRequested))) return Option.none();
@@ -7870,7 +7899,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return {
             buffered: !projectedDetachedUnawaitedTool,
-            offerContinuation: acpPostSettleContinuationOfferEvidence(notification, flavor),
+            offerContinuation:
+              acpPostSettleContinuationOfferEvidence(notification, flavor) ||
+              // Cancel a handed-off agent's tool as it starts, not once it finished.
+              (handedOff &&
+                !projectedDetachedUnawaitedTool &&
+                notification.update.sessionUpdate === "tool_call"),
             stopProcessing: true,
             detachedAwaitedEnded,
           };
@@ -8066,6 +8100,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 const sessionId = yield* Ref.get(activeSessionId);
                 if (sessionId !== null) yield* offerContinuationRun(sessionId);
+                if (handedOff) return false;
                 return turnAttached;
               }),
             );
@@ -9694,6 +9729,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const admitted = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.gen(function* () {
+                  if (handedOff && (yield* Ref.get(activeTurn)) === null) {
+                    yield* cancelHandedOffWake;
+                    return { _tag: "Immediate" as const, response: permissionOutcome(undefined) };
+                  }
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
@@ -12648,6 +12687,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             yield* recordPickerModel(yield* runtime.getConfigOptions);
             yield* validateModelSelection(turnInput.modelSelection);
+            handedOff = false;
             yield* Ref.set(lastTurnRoute, {
               threadId: turnInput.threadId,
               providerThreadId: turnInput.providerThread.id,
@@ -13544,6 +13584,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ...(flavor.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: flavor.idleTimeoutMs }),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           hasPendingBackgroundWork: sessionHasPendingBackgroundWork,
+          handOffThread: () =>
+            Effect.suspend(() => {
+              handedOff = true;
+              return runtimeCallbackPermit
+                .withPermit(
+                  Effect.gen(function* () {
+                    if (!handedOff || (yield* Ref.get(activeTurn)) !== null) return;
+                    if (
+                      (yield* Ref.get(continuationRequested)) === false &&
+                      (yield* Ref.get(wakeBuffer)).length === 0
+                    )
+                      return;
+                    yield* cancelPendingRuntimeRequests();
+                    yield* cancelHandedOffWake;
+                  }),
+                )
+                .pipe(Effect.forkIn(sessionScope), Effect.asVoid);
+            }),
           ...(flavor.postSettleCommandHold === undefined
             ? {}
             : {
