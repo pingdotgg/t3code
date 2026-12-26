@@ -56,6 +56,7 @@ import {
   useIssueIntentPrefetch,
 } from "~/components/issue/useIssueIntentPrefetch";
 import {
+  DEFAULT_ISSUE_LIST_PREFERENCES,
   issueListPreferences,
   writeIssueListPreferences,
   type IssueListPreferences,
@@ -864,6 +865,7 @@ export function IssuesPage() {
                 <SavedViewsMenu
                   kind={ISSUE_SAVED_VIEWS}
                   preferences={search}
+                  defaultPreferences={DEFAULT_ISSUE_LIST_PREFERENCES}
                   onApply={(view) =>
                     // Explicit clears replace the old list scope; the selected issue stays open.
                     updateSearch({

@@ -1,5 +1,5 @@
 import { T, useGT, useMessages, select } from "gt-react";
-import { BookmarkIcon, CheckIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
+import { BookmarkIcon, CheckIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
 import { useId, useState } from "react";
 import type * as Schema from "effect/Schema";
 import {
@@ -55,23 +55,27 @@ export interface SavedViewsKind<Preferences extends Stored, Stored, Encoded> {
 export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
   kind,
   preferences,
+  defaultPreferences,
   onApply,
 }: {
   kind: SavedViewsKind<Preferences, Stored, Encoded>;
   preferences: Preferences;
+  defaultPreferences?: Preferences;
   onApply: (preferences: Preferences) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [views, setViews] = useLocalStorage(kind.storageKey, kind.empty, kind.schema);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null | false>(null);
   const [editor, setEditor] = useState<{ id?: string; name: string } | null>(null);
   const inputId = useId();
   const errorId = useId();
   const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
     kind.matches(view, preferences),
   );
-  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
+  if (selectedId !== false && (selectedView?.id ?? null) !== selectedId) {
+    setSelectedId(selectedView?.id ?? null);
+  }
   const nameError = editor ? savedViewNameError(editor.name, views, editor.id, messages) : null;
   const savedViewsLabel = gt`${select(
     { list: kind.list },
@@ -192,6 +196,17 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
               <MenuItemLabel dir={textDirection(view.name)}>{view.name}</MenuItemLabel>
             </SharedTooltipTrigger>
           ))}
+          {selectedView && defaultPreferences ? (
+            <MenuItem
+              onClick={() => {
+                setSelectedId(false);
+                onApply(defaultPreferences);
+              }}
+            >
+              <XIcon aria-hidden />
+              <T>Clear view</T>
+            </MenuItem>
+          ) : null}
           {views.length > 0 ? <MenuSeparator /> : null}
           <MenuItem onClick={() => setEditor({ name: messages(kind.suggestedName(preferences)) })}>
             <PlusIcon aria-hidden />

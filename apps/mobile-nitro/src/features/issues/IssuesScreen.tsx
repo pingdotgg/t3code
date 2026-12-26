@@ -498,6 +498,22 @@ export function IssuesScreen() {
       resetPages();
     },
   );
+  const applyView = (view: IssueSavedViewScope) => {
+    setState(view.state);
+    setInvolvement(view.involvement);
+    setProject(
+      view.projectId !== undefined && view.projectEnvironmentId !== undefined
+        ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
+        : null,
+    );
+    setSort(view.sort);
+    setFilters({ labels: view.labels, assignee: view.assignee });
+    const viewQuery = view.query.trim();
+    searchField.setText(viewQuery);
+    setQuery(viewQuery);
+    resetPages();
+  };
+
   // apps/mobile's issue filter row: saved views, state, involvement, project, labels, assignee, sort.
   const filtersNode = (
     <ChipRow>
@@ -515,21 +531,17 @@ export function IssuesScreen() {
           projectEnvironmentId: project?.environmentId,
         }}
         suggestedName={involvement === "assigned" ? m(msg("Issues Assigned to Me")) : ""}
-        onApply={(view) => {
-          setState(view.state);
-          setInvolvement(view.involvement);
-          setProject(
-            view.projectId !== undefined && view.projectEnvironmentId !== undefined
-              ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
-              : null,
-          );
-          setSort(view.sort);
-          setFilters({ labels: view.labels, assignee: view.assignee });
-          const viewQuery = view.query.trim();
-          searchField.setText(viewQuery);
-          setQuery(viewQuery);
-          resetPages();
-        }}
+        onClear={() =>
+          applyView({
+            query: "",
+            state: "open",
+            involvement: "all",
+            sort: "updated",
+            labels: [],
+            assignee: null,
+          })
+        }
+        onApply={applyView}
       />
       <FilterMenuChip
         label={label(states, state)}
