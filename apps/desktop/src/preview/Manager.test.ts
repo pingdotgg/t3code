@@ -212,8 +212,8 @@ const managerLayer = (
         mainRendererGone: Stream.empty,
       }),
     ),
-    Layer.provideMerge(DesktopBrowserHost.layer),
     Layer.provideMerge(browserSession),
+    Layer.provideMerge(DesktopBrowserHost.layer),
     Layer.provideMerge(
       Layer.mock(ElectronDialog.ElectronDialog)({
         showMessageBoxSync: (options) => Effect.sync(() => showMessageBoxSync(options)),
