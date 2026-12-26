@@ -10,6 +10,7 @@ import { translatableError, errorDisplayMessage } from "@t3tools/client-runtime/
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
   ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
+  attachmentUploadAdvice,
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -168,12 +169,16 @@ function uploadBytes(input: {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
       } else {
-        reject(translatableError(msg`Upload rejected (${{ status: xhr.status }})`));
+        reject(
+          translatableError(
+            attachmentUploadAdvice(xhr.status) ?? msg`Upload rejected (${{ status: xhr.status }})`,
+          ),
+        );
       }
     });
     xhr.addEventListener("error", () => {
       input.onTransportFailure();
-      reject(translatableError(msg("Upload failed")));
+      reject(translatableError(msg("Check the connection and try again.")));
     });
     xhr.addEventListener("timeout", () => {
       input.onTransportFailure();

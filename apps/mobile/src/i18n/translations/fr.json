@@ -3936,6 +3936,8 @@
   "7998b80e7bd5c098": [["host"], " a envoyé une mise à jour de la configuration du serveur que ce client n’a pas pu lire."],
   "0c2ec130fcde3ee4": [["host"], " a envoyé une configuration de serveur incompatible."],
   "e64a058cde21bcdc": "Mettez à jour le client et le serveur vers des versions compatibles.",
+  "5fb7334533a92221": "Fichier trop volumineux. Essayez un fichier plus petit.",
+  "34a48077ac17fa02": "Espace disque insuffisant. Libérez de l’espace sur le serveur et réessayez.",
   "2682ac8c9cb59733": "Échec de l’envoi. Touchez pour réessayer.",
   "e8e07f50232cd188": "0 octet",
   "355422b3b11276a5": [["size"], " Ko"],

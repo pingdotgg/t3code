@@ -13,6 +13,13 @@ import * as Semaphore from "effect/Semaphore";
 
 import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
 
+/** What fixes a refused upload, or null when the status does not say. */
+export function attachmentUploadAdvice(status: number): string | null {
+  if (status === 413) return msg("File too large. Try a smaller file.");
+  if (status === 507) return msg("Not enough disk space. Free up space on the server and retry.");
+  return null;
+}
+
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
   { message: Schema.String, i18nMessage: Schema.optionalKey(MarkedText), cause: Schema.Defect() },

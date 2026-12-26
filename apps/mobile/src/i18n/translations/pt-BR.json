@@ -3943,6 +3943,8 @@
   "7998b80e7bd5c098": [["host"], " enviou uma atualização da configuração do servidor que este cliente não conseguiu ler."],
   "0c2ec130fcde3ee4": [["host"], " enviou uma configuração de servidor incompatível."],
   "e64a058cde21bcdc": "Atualize o cliente e o servidor para versões compatíveis.",
+  "5fb7334533a92221": "Arquivo muito grande. Tente usar um arquivo menor.",
+  "34a48077ac17fa02": "Espaço em disco insuficiente. Libere espaço no servidor e tente novamente.",
   "2682ac8c9cb59733": "Falha no envio. Toque para tentar novamente.",
   "e8e07f50232cd188": "0 bytes",
   "355422b3b11276a5": [["size"], " KB"],

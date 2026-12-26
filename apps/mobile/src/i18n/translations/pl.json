@@ -4233,6 +4233,8 @@
   "7998b80e7bd5c098": [["host"], " wysłał aktualizację konfiguracji serwera, której ten klient nie potrafi odczytać."],
   "0c2ec130fcde3ee4": [["host"], " wysłał niezgodną konfigurację serwera."],
   "e64a058cde21bcdc": "Zaktualizuj klienta i serwer do zgodnych wersji.",
+  "5fb7334533a92221": "Plik jest za duży. Spróbuj użyć mniejszego pliku.",
+  "34a48077ac17fa02": "Za mało miejsca na dysku. Zwolnij miejsce na serwerze i spróbuj ponownie.",
   "2682ac8c9cb59733": "Nie udało się wysłać. Dotknij, aby spróbować ponownie.",
   "e8e07f50232cd188": "0 bajtów",
   "355422b3b11276a5": [["size"], " KB"],

@@ -1171,6 +1171,7 @@ export const Composer = memo(function Composer(props: {
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
     uploadStatuses,
+    m,
   );
   const reviewCommentCount = useAtomValue(pendingReviewCommentsAtom(props.threadRef), (comments) =>
     props.run === undefined ? 0 : comments.length,

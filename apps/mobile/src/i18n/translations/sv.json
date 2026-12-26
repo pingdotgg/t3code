@@ -3937,6 +3937,8 @@
   "7998b80e7bd5c098": [["host"], " skickade en uppdatering av serverkonfigurationen som den här klienten inte kunde läsa."],
   "0c2ec130fcde3ee4": [["host"], " skickade en inkompatibel serverkonfiguration."],
   "e64a058cde21bcdc": "Uppdatera klienten och servern till kompatibla versioner.",
+  "5fb7334533a92221": "Filen är för stor. Prova med en mindre fil.",
+  "34a48077ac17fa02": "Det finns inte tillräckligt med diskutrymme. Frigör utrymme på servern och försök igen.",
   "2682ac8c9cb59733": "Uppladdningen misslyckades. Tryck för att försöka igen.",
   "e8e07f50232cd188": "0 byte",
   "355422b3b11276a5": [["size"], " kB"],

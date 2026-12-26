@@ -859,6 +859,8 @@
   "7998b80e7bd5c098": [["host"], " envió una actualización de la configuración del servidor que este cliente no pudo leer."],
   "0c2ec130fcde3ee4": [["host"], " envió una configuración del servidor incompatible."],
   "e64a058cde21bcdc": "Actualiza el cliente y el servidor a versiones compatibles.",
+  "5fb7334533a92221": "El archivo es demasiado grande. Prueba con uno más pequeño.",
+  "34a48077ac17fa02": "No hay suficiente espacio en disco. Libera espacio en el servidor y vuelve a intentarlo.",
   "2682ac8c9cb59733": "Error al subir. Toca para reintentar.",
   "e8e07f50232cd188": "0 bytes",
   "355422b3b11276a5": [["size"], " KB"],
