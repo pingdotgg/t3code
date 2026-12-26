@@ -73,6 +73,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
+import { oversizedSessionMessage } from "./oversizedSession.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -3793,10 +3794,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* endExecution(state, turn, { status: "interrupted" });
         case "session.execution.failed": {
           const { type, message, status, response } = event.data.error;
+          const oversized = oversizedSessionMessage({
+            errorType: type,
+            lastStepTokens:
+              turn.lastStep === undefined
+                ? undefined
+                : turn.lastStep.input +
+                  turn.lastStep.cache.read +
+                  turn.lastStep.cache.write +
+                  turn.lastStep.output,
+            windowTokens: windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model),
+          });
           return yield* endExecution(state, turn, {
             status: "failed",
             failure: makeProviderFailure({
-              message: readableProviderErrorMessage(message, status, response?.body),
+              message: oversized ?? readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
               resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
