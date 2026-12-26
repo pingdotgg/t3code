@@ -664,8 +664,12 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
         });
+      // A task delegated over a link does have a parent: `runtimeMode` is already that thread's
+      // mode, capped by the link's access.
       let startedRuntimeMode =
-        projectDefaults !== undefined && input.runtimeMode === undefined
+        projectDefaults !== undefined &&
+        input.runtimeMode === undefined &&
+        (linkOrigin === undefined || input.delegatedFrom === undefined)
           ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
               Effect.orElseSucceed(() => runtimeMode),
             )
