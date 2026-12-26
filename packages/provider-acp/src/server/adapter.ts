@@ -11059,7 +11059,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
             readonly keepsBackgroundWork?: boolean;
-            readonly modelCooldown?: AcpTurnModelCooldown;
+            readonly modelCooldown?: AcpTurnModelCooldown | undefined;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -11839,9 +11839,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? undefined
                   : {
                       threadDisposition: failed.threadDisposition,
-                      ...(failed.modelCooldown === undefined
-                        ? {}
-                        : { modelCooldown: failed.modelCooldown }),
+                      modelCooldown: failed.modelCooldown,
                     },
               );
               return "retired" as const;
@@ -12380,9 +12378,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
                               childTurnsContinue: hasSurvivingBackgroundWork(context),
                               threadDisposition: hiddenFailure.threadDisposition,
-                              ...(hiddenFailure.modelCooldown === undefined
-                                ? {}
-                                : { modelCooldown: hiddenFailure.modelCooldown }),
+                              modelCooldown: hiddenFailure.modelCooldown,
                             });
                           }),
                         ),
@@ -12441,9 +12437,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ? {}
                         : {
                             threadDisposition: hiddenFailure.threadDisposition,
-                            ...(hiddenFailure.modelCooldown === undefined
-                              ? {}
-                              : { modelCooldown: hiddenFailure.modelCooldown }),
+                            modelCooldown: hiddenFailure.modelCooldown,
                           }),
                     });
                     return;

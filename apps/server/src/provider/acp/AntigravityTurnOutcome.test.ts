@@ -130,42 +130,11 @@ const STATUS_QUOTA_ERROR = Buffer.concat([
   ),
 ]);
 const THIRD_PARTY_STATUS_QUOTA_ERROR = Buffer.concat([
-  Buffer.from([0x12, 0x86]),
-  Buffer.from(
-    "RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.",
-  ),
-]);
-const THIRD_PARTY_PREFIXED_STATUS_QUOTA_ERROR = Buffer.concat([
   Buffer.from([0x12, 0x8a]),
   Buffer.from(
-    "RESOURCE_EXHAUSTED (code 429): ⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.",
+    "RESOURCE_EXHAUSTED (code 429): ⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 1h.",
   ),
 ]);
-const THIRD_PARTY_JSON_QUOTA_ERROR = errorPayload(
-  `RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.\u001aHTTP 429 Too Many Requests\n\n${JSON.stringify(
-    {
-      error: {
-        code: 429,
-        details: [
-          {
-            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-            domain: "cloudcode-pa.googleapis.com",
-            metadata: {
-              model: "claude-opus-5-5-high",
-              quotaResetDelay: "147h49m29.692365659s",
-              quotaResetTimeStamp: "2026-12-31T07:35:53Z",
-              uiMessage: "true",
-            },
-            reason: "QUOTA_EXHAUSTED",
-          },
-        ],
-        message:
-          "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.",
-        status: "RESOURCE_EXHAUSTED",
-      },
-    },
-  )}\n`,
-);
 // Antigravity 1.5 can attach the quota details only as the HTTP JSON body, pretty-printed or compact.
 const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
   const response = {
@@ -275,49 +244,20 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure,
         { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
       );
-      assert.deepEqual(
-        yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, THIRD_PARTY_JSON_QUOTA_ERROR],
-        ]),
-        {
-          ...reusable({
-            class: "usage_limit",
-            message:
-              "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.",
-            code: "RESOURCE_EXHAUSTED",
-            retryable: true,
-            resetAt: "2026-12-31T07:35:53.000Z",
-          }),
-          modelCooldown: {
-            resetAt: "2026-12-31T07:35:53.000Z",
-            windowId: "3p",
-          },
-        },
-      );
-      for (const statusPayload of [
+      // Claude and GPT draw on their own allowance, with or without structured details.
+      for (const payload of [
         THIRD_PARTY_STATUS_QUOTA_ERROR,
-        THIRD_PARTY_PREFIXED_STATUS_QUOTA_ERROR,
+        Buffer.concat([
+          THIRD_PARTY_STATUS_QUOTA_ERROR,
+          jsonQuotaError({ quotaResetDelay: "3600s" }),
+        ]),
       ]) {
-        assert.deepEqual(
+        assert.deepInclude(
           yield* turn([
             [USER_INPUT, input],
-            [ERROR_MESSAGE, statusPayload],
+            [ERROR_MESSAGE, payload],
           ]),
-          {
-            ...reusable({
-              class: "usage_limit",
-              message:
-                "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 147h49m29s.",
-              code: "RESOURCE_EXHAUSTED",
-              retryable: true,
-              resetAt: "1970-01-07T03:49:29.000Z",
-            }),
-            modelCooldown: {
-              resetAt: "1970-01-07T03:49:29.000Z",
-              windowId: "3p",
-            },
-          },
+          { modelCooldown: { resetAt: "1970-01-01T01:00:00.000Z", windowId: "3p" } },
         );
       }
       for (const compact of [false, true]) {

@@ -152,7 +152,6 @@ interface Job {
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
-  resolvedModel: string | undefined;
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
@@ -216,35 +215,25 @@ function updateLogin(account: Account, report: UsageReport) {
   account.login = { auth: switched ? auth : { ...previous?.auth, ...auth }, at };
 }
 
-function matchingScopedWindow(
+function scopedWindow(
   windows: readonly ServerProviderUsageWindow[],
-  model: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">,
+  model: NonNullable<QuotaHold["model"]>,
   now: number,
-): ServerProviderUsageWindow | undefined {
-  const candidates =
+) {
+  const matches = windows.filter((window) =>
     typeof model === "string"
-      ? windows.filter(
-          (candidate) => !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model),
-        )
-      : model.id === ANTIGRAVITY_THIRD_PARTY_POOL_WINDOW_ID
-        ? windows.filter((candidate) => candidate.id.startsWith(`${model.id}-`))
-        : windows.filter((candidate) => candidate.id === model.id);
-  if (candidates.length === 0) return undefined;
-  // A pool can report a healthy or disabled 5h window ahead of an exhausted weekly one,
-  // and an exhausted window with no reset time must outrank any finite reset.
-  let blocking: ServerProviderUsageWindow | undefined;
-  let blockingReset = -Infinity;
-  for (const candidate of candidates) {
-    if (candidate.usedPercent < 100) continue;
-    const reset = Date.parse(candidate.resetsAt ?? "");
-    if (Number.isFinite(reset) && reset <= now) continue;
-    const effectiveReset = Number.isFinite(reset) ? reset : Infinity;
-    if (!blocking || effectiveReset > blockingReset) {
-      blocking = candidate;
-      blockingReset = effectiveReset;
-    }
-  }
-  return blocking ?? candidates[0];
+      ? !windowLimitsModel(window, null) && windowLimitsModel(window, model)
+      : window.id === model.id ||
+        (model.id === ANTIGRAVITY_THIRD_PARTY_POOL_WINDOW_ID &&
+          window.id.startsWith(`${model.id}-`)),
+  );
+  // A pool reopens only when all its windows do. One without a reset time outlasts any dated one.
+  const resetOf = (window: ServerProviderUsageWindow) =>
+    Date.parse(window.resetsAt ?? "") || Infinity;
+  const exhausted = matches
+    .filter((window) => window.usedPercent >= 100 && resetOf(window) > now)
+    .sort((a, b) => resetOf(b) - resetOf(a));
+  return exhausted[0] ?? matches[0];
 }
 
 function reconcileQuota(
@@ -278,7 +267,7 @@ function reconcileQuota(
     const window =
       model === undefined
         ? exhaustedUsageWindow(provider, now, null)
-        : matchingScopedWindow(usageLimits.windows, model, now);
+        : scopedWindow(usageLimits.windows, model, now);
     // A workspace lists its Go plan and all budgets. A gateway needs an explicit refill.
     if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
@@ -287,17 +276,14 @@ function reconcileQuota(
       if (confirmed) next = undefined;
       continue;
     }
-    const effectiveReset = model !== undefined && !Number.isFinite(reset) ? Infinity : reset;
-    if (
-      (model === undefined && !Number.isFinite(effectiveReset)) ||
-      (!confirmed && effectiveReset <= (next?.reset ?? 0))
-    )
-      continue;
+    if (!Number.isFinite(reset) || (!confirmed && reset <= (next?.reset ?? 0))) continue;
     next = {
       at: confirmedAt,
       auth,
-      reset: effectiveReset,
-      ...(model !== undefined && { model: typeof model === "string" ? model : window }),
+      reset,
+      ...(model !== undefined && {
+        model: typeof model === "string" || model.id !== window.id ? model : window,
+      }),
     };
   }
   return next;
@@ -347,41 +333,28 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function resolveModelSlug(provider: ServerProvider | undefined, model: string | undefined) {
-  if (!model || !provider) return model;
-  return provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-}
-
-function modelBlocked(
-  { modelResets }: Account,
-  model: string | undefined,
-  resolvedModel?: string | undefined,
-) {
-  const candidates = resolvedModel && resolvedModel !== model ? [model, resolvedModel] : [model];
+function modelBlocked({ modelResets }: Account, model: string | undefined) {
   return (
-    modelResets.size > 0 &&
-    candidates.some(
-      (candidate) =>
-        candidate !== undefined &&
-        (modelResets.has(candidate) ||
-          modelResets
-            .values()
-            .some(
-              ({ model: window }) =>
-                typeof window === "object" &&
-                (window.modelIds?.includes(candidate) ?? windowLimitsModel(window, candidate)),
-            )),
-    )
+    model &&
+    modelResets.size &&
+    (modelResets.has(model) ||
+      modelResets
+        .values()
+        .some(
+          ({ model: window }) =>
+            typeof window === "object" &&
+            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
+        ))
   );
 }
 
-function nextJob(account: Account, waiting: ReadonlySet<string>) {
+function nextJob(account: Account, waiting: ReadonlySet<string>, held: ReadonlySet<Job>) {
   // Siblings can inherit different rotation positions when two login queues merge.
   const heads = new Map<ThreadId, Job>();
   let retry: Job | undefined;
   for (const job of account.pending) {
     if (job.checkout && waiting.has(job.checkout)) continue;
-    if (modelBlocked(account, job.model, job.resolvedModel)) continue;
+    if (held.has(job)) continue;
     if (job.grantOrder !== undefined) {
       if (job.grantOrder < (retry?.grantOrder ?? Infinity)) retry = job;
       continue;
@@ -511,6 +484,20 @@ const make = Effect.gen(function* () {
     return account;
   };
 
+  // Resolved on every check: a default alias can move to another model while the run waits.
+  const modelHeld = Effect.fn("DelegateLaunches.modelHeld")(function* (
+    account: Account,
+    id: ProviderInstanceId,
+    model: string | undefined,
+  ) {
+    if (!model || !account.modelResets.size) return false;
+    if (modelBlocked(account, model)) return true;
+    const instance = yield* instances.getInstance(id);
+    if (!instance) return false;
+    const { models } = yield* instance.snapshot.getSnapshot;
+    return modelBlocked(account, models.find(({ aliases }) => aliases?.includes(model))?.slug);
+  });
+
   // The driver can see a new login before the registry publishes it. Move older
   // waiters before granting a new arrival the checkout under the new login.
   const movePending = (bindingFor: (id: ProviderInstanceId) => string | undefined) => {
@@ -613,13 +600,8 @@ const make = Effect.gen(function* () {
     for (const [key, hold] of modelResets) {
       since = Math.min(since, hold.at);
       const next = reconcileQuota(hold, reports, now);
-      if (next) {
-        const nextKey = typeof next.model === "object" ? next.model.id : key;
-        if (nextKey !== key) modelResets.delete(key);
-        const existing = modelResets.get(nextKey);
-        if (!existing || nextKey === key || next.reset >= existing.reset)
-          modelResets.set(nextKey, next);
-      } else {
+      if (next) modelResets.set(key, next);
+      else {
         modelResets.delete(key);
         if (account.pending.size) limit(account, now);
       }
@@ -672,12 +654,6 @@ const make = Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           const { sources, latest } = yield* accountSnapshots(snapshots);
           movePending((id) => sources.get(id)?.key);
-          for (const account of accounts.values()) {
-            for (const job of account.pending) {
-              const source = sources.get(job.instanceId);
-              if (source) job.resolvedModel = resolveModelSlug(source.provider, job.model);
-            }
-          }
           for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
@@ -774,7 +750,11 @@ const make = Effect.gen(function* () {
           continue;
         }
       }
-      const job = nextJob(account, waiting);
+      const held = new Set<Job>();
+      for (const job of account.modelResets.size ? pending : []) {
+        if (yield* modelHeld(account, job.instanceId, job.model)) held.add(job);
+      }
+      const job = nextJob(account, waiting, held);
       if (!job) continue;
       const local = starting.get(account) ?? 0;
       if (occupied >= job.slot.capacity || local >= job.slot.capacity) continue;
@@ -803,26 +783,6 @@ const make = Effect.gen(function* () {
   });
   yield* dispatch.pipe(Effect.forever, Effect.forkScoped);
 
-  const resolveModelForInstance = (
-    id: ProviderInstanceId,
-    provider: ServerProvider | undefined,
-    model: string | undefined,
-  ) => {
-    if (!model) return Effect.undefined;
-    if (provider) return Effect.succeed(resolveModelSlug(provider, model));
-    return instances
-      .getInstance(id)
-      .pipe(
-        Effect.flatMap((instance) =>
-          instance
-            ? instance.snapshot.getSnapshot.pipe(
-                Effect.map((snapshot) => resolveModelSlug(snapshot, model)),
-              )
-            : Effect.succeed(model),
-        ),
-      );
-  };
-
   return DelegateLaunches.of({
     quotaBlocks: Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -841,7 +801,12 @@ const make = Effect.gen(function* () {
         for (const { slug, aliases = [] } of (yield* snapshot.getSnapshot).models)
           for (const model of [slug, ...aliases]) {
             const pool = accounts.get(launchKey(key, model));
-            if (pool && (quotaDeadline(pool.quota) > now || modelBlocked(pool, model, slug)))
+            if (
+              pool &&
+              (quotaDeadline(pool.quota) > now ||
+                modelBlocked(pool, model) ||
+                modelBlocked(pool, slug))
+            )
               blocked.push([instanceId, model]);
           }
       }
@@ -851,7 +816,6 @@ const make = Effect.gen(function* () {
       function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
-        const resolvedModel = yield* resolveModelForInstance(instanceId, provider, model);
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             movePending((id) => (id === instanceId ? key : undefined));
@@ -863,7 +827,6 @@ const make = Effect.gen(function* () {
               parentTurn: sequence,
               instanceId,
               model,
-              resolvedModel,
               account,
               attemptId,
               slot,
@@ -895,30 +858,22 @@ const make = Effect.gen(function* () {
         yield* wait;
         const retry = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
-          const resolvedModel = yield* resolveModelForInstance(instanceId, current.provider, model);
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
           movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
-          job.resolvedModel = resolvedModel;
           job.ready = Deferred.makeUnsafe<void>();
           job.account.pending.add(job);
           yield* wait;
         });
         const valid = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
-          const resolvedModel = yield* resolveModelForInstance(instanceId, current.provider, model);
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
           if (current.provider) updateLogin(account, current.provider);
+          const held = yield* modelHeld(account, instanceId, model);
           const launch = account.launches.get(attemptId);
-          if (
-            !launch ||
-            launch.phase === "stale" ||
-            account.quota?.reset ||
-            modelBlocked(account, model, resolvedModel)
-          )
-            return false;
+          if (!launch || launch.phase === "stale" || account.quota?.reset || held) return false;
           if (launch.phase === "starting") return true;
           const now = yield* Clock.currentTimeMillis;
           const { pressure } = account;
@@ -1013,13 +968,9 @@ const make = Effect.gen(function* () {
       };
       if (modelCooldown) {
         const { model, resetAt, windowId } = modelCooldown;
-        const parsed = resetAt ? Date.parse(resetAt) : Number.NaN;
-        // Keep a scoped backoff when a pool-only cooldown arrives without a reset timestamp.
-        const end = Number.isFinite(parsed)
-          ? parsed
-          : !checkQuota
-            ? Math.max(until, now + BACKOFF_MS)
-            : 0;
+        // Without a reset time, back off this scope alone unless the account is held as well.
+        const end =
+          Date.parse(resetAt ?? "") || (checkQuota ? 0 : Math.max(until, now + BACKOFF_MS));
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
           account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });

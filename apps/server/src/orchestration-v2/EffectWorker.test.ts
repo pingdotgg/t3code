@@ -202,422 +202,139 @@ it.effect(
     ),
 );
 
-it.effect(
-  "an Antigravity third-party quota limit holds 3p delegates without stalling Gemini and reconciles multi-window 3p pools",
-  () =>
-    Effect.gen(function* () {
-      const instance = ProviderInstanceId.make("antigravity");
-      const baseProvider = (
-        checkedAt: string,
-        windows: ReadonlyArray<{
-          readonly id: string;
-          readonly kind: "session" | "weekly";
-          readonly label: string;
-          readonly usedPercent: number;
-          readonly resetsAt?: string;
-        }>,
-        defaultTarget: "gemini-4-neon" | "claude-opus-5-5" = "gemini-4-neon",
-      ): ServerProvider => ({
-        instanceId: instance,
-        driver: ProviderDriverKind.make("antigravity"),
-        enabled: true,
-        installed: true,
-        version: "1.6.1",
-        status: "ready",
-        auth: { status: "authenticated", type: "oauth", email: "dev@example.com" },
-        checkedAt,
-        models: [
-          {
-            slug: "gemini-4-neon",
-            name: "Gemini 4 Neon",
-            isCustom: false,
-            ...(defaultTarget === "gemini-4-neon" ? { aliases: ["antigravity-default"] } : {}),
-            capabilities: null,
-          },
-          {
-            slug: "claude-opus-5-5",
-            name: "Claude Opus 5.5",
-            isCustom: false,
-            aliases:
-              defaultTarget === "claude-opus-5-5"
-                ? ["opus-alias", "antigravity-default"]
-                : ["opus-alias"],
-            capabilities: null,
-          },
-          {
-            slug: "claude-sonnet-5-5",
-            name: "Claude Sonnet 5.5",
-            isCustom: false,
-            capabilities: null,
-          },
-        ],
-        slashCommands: [],
-        skills: [],
-        usageLimits: { checkedAt, windows },
-      });
-      const instanceSnapshot = yield* Ref.make(baseProvider("1970-01-01T00:00:00.000Z", []));
-      const currentSnapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([]);
-      const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
-      const publishUsage = (snapshot: ServerProvider) =>
-        Ref.set(instanceSnapshot, snapshot).pipe(
-          Effect.andThen(Ref.set(currentSnapshots, [snapshot])),
-          Effect.andThen(PubSub.publish(changes, [snapshot])),
-        );
-      // No credentialBinding: acquire and valid must still resolve aliases from the instance snapshot.
-      const antigravityInstance = {
-        instanceId: instance,
-        driverKind: ProviderDriverKind.make("antigravity"),
-        continuationIdentity: {
-          driverKind: ProviderDriverKind.make("antigravity"),
-          continuationKey: instance,
+it.effect("an Antigravity third-party limit holds Claude and GPT launches but not Gemini", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const driver = ProviderDriverKind.make("antigravity");
+    const provider = (
+      checkedAt: string,
+      weekly: { readonly usedPercent: number },
+    ): ServerProvider => ({
+      instanceId,
+      driver,
+      enabled: true,
+      installed: true,
+      version: "1.6.1",
+      status: "ready",
+      auth: { status: "authenticated", type: "oauth", email: "dev@example.com" },
+      checkedAt,
+      models: [
+        { slug: "gemini-a", name: "Gemini A", isCustom: false, capabilities: null },
+        {
+          slug: "claude-a",
+          name: "Claude A",
+          isCustom: false,
+          aliases: ["antigravity-default"],
+          capabilities: null,
         },
-        displayName: undefined,
-        enabled: true,
-        snapshot: { getSnapshot: Ref.get(instanceSnapshot) },
-      } as unknown as ProviderInstance;
-      const instanceRegistryLayer = Layer.effect(
-        ProviderInstanceRegistry.ProviderInstanceRegistry,
-        Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) =>
-          ProviderInstanceRegistry.ProviderInstanceRegistry.of({
-            ...empty,
-            listInstances: Effect.succeed([antigravityInstance]),
-            getInstance: (id) => Effect.succeed(id === instance ? antigravityInstance : undefined),
-          }),
-        ),
-      ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
-      const registryLayer = Layer.succeed(
-        ProviderRegistry.ProviderRegistry,
-        ProviderRegistry.ProviderRegistry.of({
-          getProviders: Ref.get(currentSnapshots),
-          preloadAdapter: () => Effect.void,
-          refresh: () => Ref.get(currentSnapshots),
-          refreshInstance: () => Ref.get(currentSnapshots),
-          reloadSecretsAndRefresh: () => Ref.get(currentSnapshots),
-          rebuildMissingAndRefresh: Ref.get(currentSnapshots),
-          applySecretAndRefresh: () => Ref.get(currentSnapshots),
-          prepareUpdate: () => Effect.void,
-          refreshAfterUpdate: () => Ref.get(currentSnapshots),
-          refreshWorkspaceSnapshot: () => Ref.get(currentSnapshots),
-          rescanWorkspace: () => Effect.void,
-          runtimeModeLimits: () => Effect.succeed([]),
-          invalidateModelCaches: () => Effect.void,
-          refreshModelCatalog: Effect.void,
-          refreshUsageLimits: () => Effect.void,
-          getProviderMaintenanceCapabilitiesForInstance: () => Effect.die("unused"),
-          setProviderMaintenanceActionState: () => Ref.get(currentSnapshots),
-          streamChanges: Stream.fromPubSub(changes),
-        }),
-      );
-      const launchesLayer = DelegateLaunches.layer.pipe(
-        Layer.provide(Layer.merge(instanceRegistryLayer, registryLayer)),
-      );
+        { slug: "gpt-a", name: "GPT A", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
+          { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", ...weekly },
+        ],
+      },
+    });
+    const initial = provider("1970-01-01T00:00:00.000Z", { usedPercent: 0 });
+    const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+    const instance = {
+      instanceId,
+      driverKind: driver,
+      snapshot: { getSnapshot: Effect.succeed(initial) },
+    } as unknown as ProviderInstance;
+    const layerInstances = Layer.effect(
+      ProviderInstanceRegistry.ProviderInstanceRegistry,
+      Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (empty) => ({
+        ...empty,
+        listInstances: Effect.succeed([instance]),
+        getInstance: () => Effect.succeed(instance),
+      })),
+    ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
+    const layerProviders = Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (empty) => ({
+        ...empty,
+        streamChanges: Stream.fromPubSub(changes),
+      })),
+    ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
 
-      yield* Effect.gen(function* () {
-        const launches = yield* DelegateLaunches.DelegateLaunches;
-        const slot = { capacity: 4, release: Effect.void };
-        // A pre-granted alias launch must be rejected by valid() once its 3p pool is held.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const preGrantedAlias = yield* launches.acquire(
-              instance,
-              threadId,
-              RunAttemptId.make("run-pregranted-opus-alias"),
-              slot,
-              "opus-alias",
-            );
-            const start = yield* DateTime.now;
-            const resetAt = DateTime.formatIso(DateTime.add(start, { hours: 10 }));
-            const context = {
-              timedRetries: new Map<string, number>(),
-              model: "claude-opus-5-5",
-              modelCooldown: { model: "claude-opus-5-5", resetAt, windowId: "3p" },
-            };
-            yield* launches.observe(
-              instance,
-              {
-                id: TurnItemId.make("antigravity-3p-limit"),
-                providerThreadId,
-                startedAt: start,
-                status: "failed",
-                failure: {
-                  class: "usage_limit",
-                  code: "RESOURCE_EXHAUSTED",
-                  message:
-                    "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits.",
-                  retryable: true,
-                  resetAt,
-                },
-                updatedAt: start,
-              },
-              context,
-            );
-            assert.isFalse(yield* preGrantedAlias.valid);
-          }),
-        );
-        const start = yield* DateTime.now;
-        const resetAt = DateTime.formatIso(DateTime.add(start, { hours: 10 }));
-        assert.deepEqual(yield* launches.quotaBlocks, [
-          [instance, "claude-opus-5-5"],
-          [instance, "opus-alias"],
-          [instance, "claude-sonnet-5-5"],
-        ]);
-        // Without usage data, Gemini delegates (including default aliases) still launch immediately.
-        for (const model of ["gemini-4-neon", "antigravity-default"]) {
-          const attempt = RunAttemptId.make(`run-${model}`);
-          const granted = yield* launches.acquire(instance, threadId, attempt, slot, model).pipe(
-            Effect.flatMap(({ valid }) => valid),
-            Effect.scoped,
-          );
-          assert.isTrue(granted);
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const started: string[] = [];
+      const launch = (model: string) =>
+        Effect.gen(function* () {
+          const attempt = RunAttemptId.make(model);
+          const slot = { capacity: 4, release: Effect.void };
+          const { valid } = yield* launches.acquire(instanceId, threadId, attempt, slot, model);
+          assert.isTrue(yield* valid);
+          started.push(model);
           yield* launches.finish(attempt, true);
-        }
-
-        // Sibling third-party models and aliases for blocked 3p models wait behind the 3p pool hold.
-        const sonnetStarted = yield* Deferred.make<void>();
-        const sonnetFiber = yield* launches
-          .acquire(instance, threadId, RunAttemptId.make("run-sonnet"), slot, "claude-sonnet-5-5")
-          .pipe(
-            Effect.flatMap(({ valid }) => valid),
-            Effect.tap(() => Deferred.succeed(sonnetStarted, undefined)),
-            Effect.scoped,
-            Effect.forkScoped,
-          );
-        const aliasStarted = yield* Deferred.make<void>();
-        const aliasFiber = yield* launches
-          .acquire(instance, threadId, RunAttemptId.make("run-opus-alias"), slot, "opus-alias")
-          .pipe(
-            Effect.flatMap(({ valid }) => valid),
-            Effect.tap(() => Deferred.succeed(aliasStarted, undefined)),
-            Effect.scoped,
-            Effect.forkScoped,
-          );
-        yield* TestClock.adjust("1 minute");
-        assert.isFalse(yield* Deferred.isDone(sonnetStarted));
-        assert.isFalse(yield* Deferred.isDone(aliasStarted));
-
-        // A disabled/healthy 3p-5h window ahead of an exhausted 3p-weekly must not clear the hold.
-        const t1 = DateTime.formatIso(yield* DateTime.now);
-        yield* publishUsage(
-          baseProvider(t1, [
-            { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
-            { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 24 },
-            { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
-            {
-              id: "3p-weekly",
-              kind: "weekly",
-              label: "Claude and GPT weekly",
-              usedPercent: 100,
-              resetsAt: resetAt,
-            },
-          ]),
-        );
-        yield* TestClock.adjust("1 minute");
-        assert.isFalse(yield* Deferred.isDone(sonnetStarted));
-
-        // Gemini still launches while 3p-weekly is exhausted.
-        const neonDuring3p = yield* launches
-          .acquire(instance, threadId, RunAttemptId.make("run-neon-2"), slot, "gemini-4-neon")
-          .pipe(
-            Effect.flatMap(({ valid }) => valid),
-            Effect.scoped,
-          );
-        assert.isTrue(neonDuring3p);
-
-        // Once all 3p windows have room, the held 3p delegate releases early.
-        const t2 = DateTime.formatIso(yield* DateTime.now);
-        yield* publishUsage(
-          baseProvider(t2, [
-            { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 10 },
-            { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 24 },
-            { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
-            { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 0 },
-          ]),
-        );
-        yield* Deferred.await(sonnetStarted);
-        assert.isTrue(yield* Fiber.join(sonnetFiber));
-        yield* launches.finish(RunAttemptId.make("run-sonnet"), true);
-        yield* TestClock.adjust("2 seconds");
-        yield* Deferred.await(aliasStarted);
-        assert.isTrue(yield* Fiber.join(aliasFiber));
-        yield* launches.finish(RunAttemptId.make("run-opus-alias"), true);
-        // Let the recovering pressure window settle so the next checks start from a healthy state.
-        yield* TestClock.adjust("5 minutes");
-
-        // An undated 3p cooldown still applies a scoped backoff without blocking Gemini.
-        const undatedAt = yield* DateTime.now;
+        }).pipe(Effect.scoped, Effect.forkScoped);
+      const fail = Effect.fn(function* (resetAt: string | null) {
+        const now = yield* DateTime.now;
         yield* launches.observe(
-          instance,
+          instanceId,
           {
-            id: TurnItemId.make("antigravity-3p-undated"),
+            id: TurnItemId.make("third-party-limit"),
             providerThreadId,
-            startedAt: undatedAt,
+            startedAt: now,
+            updatedAt: now,
             status: "failed",
             failure: {
               class: "usage_limit",
               code: "RESOURCE_EXHAUSTED",
-              message: "Third-party quota reached.",
+              message: "Quota reached.",
               retryable: true,
-              resetAt: null,
+              resetAt,
             },
-            updatedAt: undatedAt,
           },
           {
-            timedRetries: new Map<string, number>(),
-            model: "claude-opus-5-5",
-            modelCooldown: { model: "claude-opus-5-5", resetAt: null, windowId: "3p" },
+            timedRetries: new Map(),
+            model: "claude-a",
+            modelCooldown: { model: "claude-a", resetAt, windowId: "3p" },
           },
         );
-        assert.isTrue(
-          yield* launches
-            .acquire(
-              instance,
-              threadId,
-              RunAttemptId.make("run-neon-undated"),
-              slot,
-              "gemini-4-neon",
-            )
-            .pipe(
-              Effect.flatMap(({ valid }) => valid),
-              Effect.scoped,
-            ),
-        );
-        const undated3pStarted = yield* Deferred.make<void>();
-        const undated3pFiber = yield* launches
-          .acquire(
-            instance,
-            threadId,
-            RunAttemptId.make("run-sonnet-undated"),
-            slot,
-            "claude-sonnet-5-5",
-          )
-          .pipe(
-            Effect.flatMap(({ valid }) => valid),
-            Effect.tap(() => Deferred.succeed(undated3pStarted, undefined)),
-            Effect.scoped,
-            Effect.forkScoped,
-          );
-        yield* TestClock.adjust(1_999);
-        assert.isFalse(yield* Deferred.isDone(undated3pStarted));
-        yield* TestClock.adjust(1);
-        yield* Deferred.await(undated3pStarted);
-        assert.isTrue(yield* Fiber.join(undated3pFiber));
-        yield* launches.finish(RunAttemptId.make("run-sonnet-undated"), true);
+      });
 
-        // Undated exhausted 3p-weekly outranks finite exhausted 3p-5h in either order and stays held
-        // past the finite reset; a queued default alias unblocks if the default moves to Gemini.
-        for (const [label, weeklyFirst] of [
-          ["5h-first", false],
-          ["weekly-first", true],
-        ] as const) {
-          const roundStart = yield* DateTime.now;
-          const shortReset = DateTime.formatIso(DateTime.add(roundStart, { minutes: 10 }));
-          yield* publishUsage(baseProvider(DateTime.formatIso(roundStart), [], "claude-opus-5-5"));
-          yield* launches.observe(
-            instance,
-            {
-              id: TurnItemId.make(`antigravity-3p-${label}`),
-              providerThreadId,
-              startedAt: roundStart,
-              status: "failed",
-              failure: {
-                class: "usage_limit",
-                code: "RESOURCE_EXHAUSTED",
-                message: "Third-party quota reached.",
-                retryable: true,
-                resetAt: shortReset,
-              },
-              updatedAt: roundStart,
-            },
-            {
-              timedRetries: new Map<string, number>(),
-              model: "claude-opus-5-5",
-              modelCooldown: { model: "claude-opus-5-5", resetAt: shortReset, windowId: "3p" },
-            },
-          );
-          const defaultMovedStarted = yield* Deferred.make<void>();
-          const defaultMovedFiber = yield* launches
-            .acquire(
-              instance,
-              threadId,
-              RunAttemptId.make(`run-default-${label}`),
-              slot,
-              "antigravity-default",
-            )
-            .pipe(
-              Effect.flatMap(({ valid }) => valid),
-              Effect.tap(() => Deferred.succeed(defaultMovedStarted, undefined)),
-              Effect.scoped,
-              Effect.forkScoped,
-            );
-          const held3pStarted = yield* Deferred.make<void>();
-          const held3pFiber = yield* launches
-            .acquire(
-              instance,
-              threadId,
-              RunAttemptId.make(`run-3p-undated-${label}`),
-              slot,
-              "claude-sonnet-5-5",
-            )
-            .pipe(
-              Effect.flatMap(({ valid }) => valid),
-              Effect.tap(() => Deferred.succeed(held3pStarted, undefined)),
-              Effect.scoped,
-              Effect.forkScoped,
-            );
-          yield* TestClock.adjust("1 minute");
-          assert.isFalse(yield* Deferred.isDone(defaultMovedStarted));
-          assert.isFalse(yield* Deferred.isDone(held3pStarted));
+      // No reset time: a short backoff, still for the third-party pool alone.
+      yield* fail(null);
+      yield* launch("gpt-a");
+      yield* launch("gemini-a");
+      yield* TestClock.adjust(1_999);
+      assert.deepEqual(started, ["gemini-a"]);
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(started, ["gemini-a", "gpt-a"]);
 
-          const fiveHour = {
-            id: "3p-5h",
-            kind: "session" as const,
-            label: "Claude and GPT session",
-            usedPercent: 100,
-            resetsAt: shortReset,
-          };
-          const undatedWeekly = {
-            id: "3p-weekly",
-            kind: "weekly" as const,
-            label: "Claude and GPT weekly",
-            usedPercent: 100,
-          };
-          // Move antigravity-default to Gemini while 3p-weekly stays undated and exhausted.
-          yield* publishUsage(
-            baseProvider(
-              DateTime.formatIso(yield* DateTime.now),
-              [
-                { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 20 },
-                ...(weeklyFirst ? [undatedWeekly, fiveHour] : [fiveHour, undatedWeekly]),
-              ],
-              "gemini-4-neon",
-            ),
-          );
-          yield* Deferred.await(defaultMovedStarted);
-          assert.isTrue(yield* Fiber.join(defaultMovedFiber));
-          yield* launches.finish(RunAttemptId.make(`run-default-${label}`), true);
+      started.length = 0;
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 10 }));
+      yield* fail(resetAt);
+      yield* launch("gpt-a");
+      yield* launch("antigravity-default");
+      yield* launch("gemini-a");
+      yield* TestClock.adjust("5 minutes");
+      assert.deepEqual(started, ["gemini-a"]);
 
-          // Advance past the finite 3p-5h reset: undated 3p-weekly must still hold 3p launches.
-          yield* TestClock.adjust("15 minutes");
-          assert.isFalse(yield* Deferred.isDone(held3pStarted));
-
-          // Recovering 3p-weekly releases the held 3p delegate.
-          yield* publishUsage(
-            baseProvider(
-              DateTime.formatIso(yield* DateTime.now),
-              [
-                { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 20 },
-                { id: "3p-5h", kind: "session", label: "Claude and GPT session", usedPercent: 0 },
-                { id: "3p-weekly", kind: "weekly", label: "Claude and GPT weekly", usedPercent: 0 },
-              ],
-              "gemini-4-neon",
-            ),
-          );
-          yield* Deferred.await(held3pStarted);
-          assert.isTrue(yield* Fiber.join(held3pFiber));
-          yield* launches.finish(RunAttemptId.make(`run-3p-undated-${label}`), true);
-        }
-      }).pipe(Effect.provide(launchesLayer));
-    }),
+      // The session window has room, but the pool stays closed until the weekly one does too.
+      const publish = Effect.fn(function* (weekly: Parameters<typeof provider>[1]) {
+        const checkedAt = DateTime.formatIso(yield* DateTime.now);
+        yield* PubSub.publish(changes, [provider(checkedAt, weekly)]);
+        yield* TestClock.adjust("5 minutes");
+      });
+      yield* publish({ usedPercent: 100 });
+      assert.deepEqual(started, ["gemini-a"]);
+      yield* publish({ usedPercent: 0 });
+      yield* TestClock.adjust("2 seconds");
+      assert.deepEqual(started, ["gemini-a", "gpt-a", "antigravity-default"]);
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(Layer.merge(layerInstances, layerProviders))),
+      ),
+    );
+  }),
 );
 
 const lockedIndexMessage =

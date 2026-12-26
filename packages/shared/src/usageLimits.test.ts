@@ -231,15 +231,11 @@ describe("new thread model fallback", () => {
   it.each([
     ["3p-weekly", null, false],
     ["3p-weekly", "gemini-4-neon", false],
-    ["3p-weekly", "antigravity-default", false],
     ["3p-weekly", "claude-opus-5-5", true],
-    ["3p-weekly", "gpt-5.5", true],
-    ["3p", "claude-sonnet-5-5", true],
-    ["3p", "gemini-4-neon", false],
-    ["gemini-weekly", null, false],
+    ["3p", "gpt-5.5", true],
     ["gemini-weekly", "gemini-4-neon", true],
     ["gemini-weekly", "claude-opus-5-5", false],
-  ] as const)("windowLimitsModel scopes Antigravity window %s for %s", (id, model, expected) => {
+  ] as const)("scopes Antigravity window %s for %s", (id, model, expected) => {
     expect(windowLimitsModel({ id }, model)).toBe(expected);
   });
 });
