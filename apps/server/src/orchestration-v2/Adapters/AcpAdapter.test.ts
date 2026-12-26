@@ -5094,6 +5094,28 @@ describe("AcpAdapter", () => {
   );
 
   it.effect(
+    "[#65641] sends a listed grouped command as typed on a new session, and a path with instructions",
+    () =>
+      Effect.gen(function* () {
+        const prompts: Array<string> = [];
+        const open = () =>
+          openAcpHarness({
+            runtime: () => ({
+              onPrompt: (payload) =>
+                Effect.sync(() => {
+                  prompts.push(promptText(payload));
+                  return END_TURN;
+                }),
+            }),
+          });
+        yield* (yield* open()).thread.turn("/git/hello WORLD", { listedCommand: true });
+        assert.equal(prompts.at(-1), "/git/hello WORLD");
+        yield* (yield* open()).thread.turn("/etc/hosts looks wrong");
+        assert.include(prompts.at(-1), "<user_request>\n/etc/hosts looks wrong\n</user_request>");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
     "delivers MCP appContext once per session, skips slash commands, and resends after unsuccessful turns, compaction, or runtime restart",
     () =>
       Effect.gen(function* () {

@@ -139,6 +139,11 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
+  /**
+   * The provider lists the command that opens `text`, though its name holds a slash and reads as a
+   * path, such as `/git/hello`. An adapter that wraps prompts sends this one as typed.
+   */
+  listedCommand: Schema.optional(Schema.Literal(true)),
 });
 export type ProviderAdapterTurnMessage = typeof ProviderAdapterTurnMessage.Type;
 

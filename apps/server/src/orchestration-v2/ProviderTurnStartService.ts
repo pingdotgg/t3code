@@ -97,6 +97,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
+  groupedCommandName,
   isSlashCommandMessage,
   scheduledResponseContext,
   withInlineContext,
@@ -1181,6 +1182,11 @@ export const layer: Layer.Layer<
       const slashCommandMessageIds = new Set(
         projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
       );
+      // This run is left out: each of its attempts decides again what it still owes.
+      for (const source of projection.runs) {
+        if (source.commandHeldContext === true && source.id !== run.id)
+          slashCommandMessageIds.add(source.userMessageId);
+      }
       let deliveredRuns: ReadonlySet<RunId> | undefined;
       const deliveredRunIds = () =>
         (deliveredRuns ??= new Set(
@@ -1984,6 +1990,22 @@ export const layer: Layer.Layer<
         if (!settled.committed) return EARLIER_TURN_ENDED;
         return CUT_TURN_SETTLED;
       }
+      const groupedName =
+        providerMessage.role === "user" ? groupedCommandName(providerMessage.text) : undefined;
+      const listingProvider =
+        groupedName === undefined || Option.isNone(providerRegistry)
+          ? undefined
+          : (yield* providerRegistry.value.getProviders).find(
+              (candidate) => candidate.instanceId === run.providerInstanceId,
+            );
+      // The list the composer offers, already in memory. Unlisted, the text stays a path.
+      const groupedCommand =
+        (
+          listingProvider?.workspaceSnapshots?.find(
+            (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
+          ) ?? listingProvider
+        )?.slashCommands.some((command) => command.name === groupedName) === true;
+      const slashCommand = isSlashCommandMessage(providerMessage) || groupedCommand;
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
@@ -2015,7 +2037,7 @@ export const layer: Layer.Layer<
           ),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"
-            : isSlashCommandMessage(providerMessage)
+            : slashCommand
               ? "other_slash"
               : "normal",
           run,
@@ -2048,7 +2070,6 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -2175,11 +2196,7 @@ export const layer: Layer.Layer<
         projection.providerTurns,
         projection.attempts,
       );
-      let compactionMessageIdSet: ReadonlySet<string> | undefined;
-      const compactionMessageIds = () =>
-        (compactionMessageIdSet ??= new Set(
-          projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
-        ));
+      const compactionMessageIds = (): ReadonlySet<string> => slashCommandMessageIds;
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
         runs: projection.runs,
         providerTurns: projection.providerTurns,
@@ -2457,14 +2474,12 @@ export const layer: Layer.Layer<
           // until a later run's is accepted. Slash command starts carry none. A missed run's
           // own accepted attempt predates its unsent steering input, so it does not count.
           const runsById = new Map(projection.runs.map((source) => [source.id, source]));
-          const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
           let lastPromptOrdinal = 0;
           for (const attempt of acceptedAttempts) {
             if (missedRunIds.has(attempt.runId)) continue;
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
-            const message = messagesById.get(source.userMessageId);
-            if (message !== undefined && isSlashCommandMessage(message)) continue;
+            if (slashCommandMessageIds.has(source.userMessageId)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>
@@ -3328,9 +3343,12 @@ export const layer: Layer.Layer<
         createdAt: providerThread.createdAt,
         updatedAt: now,
       };
+      const { commandHeldContext: _earlierAttempt, ...startingRun } = run;
+      const commandHoldsContext = groupedCommand && carriesPendingContext;
       const runningRun: OrchestrationV2Run = {
-        ...run,
+        ...startingRun,
         ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
+        ...(commandHoldsContext ? { commandHeldContext: true as const } : {}),
         status: "running",
         startedAt: run.startedAt ?? now,
       };
@@ -3544,6 +3562,7 @@ export const layer: Layer.Layer<
         deliveredItemIds,
         retryHandoff,
       };
+      let holdsContext = slashCommand;
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
@@ -3552,7 +3571,7 @@ export const layer: Layer.Layer<
           const unstoredHandoffIds = new Set(retryHandoffIds);
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
-            deferInline: compact || slashCommand,
+            deferInline: compact || holdsContext,
             providerThread: targetThread,
             runId: run.id,
             budget: deliveryTarget.budget,
@@ -3586,7 +3605,7 @@ export const layer: Layer.Layer<
           const redeliveredSideChatHandoff =
             activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
           const deferSideChatContext =
-            activeSideChatHandoff !== undefined && (compact || slashCommand);
+            activeSideChatHandoff !== undefined && (compact || holdsContext);
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
             activeSideChatHandoff === undefined || deferSideChatContext
@@ -3609,7 +3628,7 @@ export const layer: Layer.Layer<
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           const missedAttachments =
-            compact || slashCommand
+            compact || holdsContext
               ? []
               : pendingAttachments(retryHandoff).filter(
                   (missed) =>
@@ -3622,7 +3641,7 @@ export const layer: Layer.Layer<
           const ownText = turnInput.resume ? userText : turnInput.message.text;
           const requestText =
             turnInput.resume && prompted && ownText === "" ? RESUME_PROMPT : ownText;
-          const text = slashCommand ? ownText : withInlineContext(context, requestText);
+          const text = holdsContext ? ownText : withInlineContext(context, requestText);
           let offerRecorded = false;
           const onPromptOffer = Effect.suspend(() => {
             // An adapter can send the same prompt again, also after its delivery was recorded.
@@ -3841,6 +3860,8 @@ export const layer: Layer.Layer<
           if (!recoveryWrite.committed) return undefined;
           resumeFellBack = true;
           effectiveHandoffs = withRecoveryHandoff(handoff);
+          // The run did not record holding context back, so the recovery history goes with the prompt.
+          if (groupedCommand && !commandHoldsContext) holdsContext = false;
           deliveryTarget = {
             providerThread: recoveredThread,
             budget: freshContext.budget,
@@ -3951,6 +3972,7 @@ export const layer: Layer.Layer<
           text: prompt.promptText,
           attachments: prompt.attachments,
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
+          ...(groupedCommand ? { listedCommand: true as const } : {}),
           createdBy: message.createdBy,
           creationSource: message.creationSource,
           ...(message.scheduledTaskId === undefined
