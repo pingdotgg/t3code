@@ -452,3 +452,32 @@ it("gives the image back to a custom answer restored with undo, which keeps its 
     threadContexts: [reference],
   });
 });
+
+it("selects an option's text on drag without answering, and still answers from the keyboard", async () => {
+  const onToggleOption = vi.fn(() => true);
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[
+        { ...prompt, questions: [{ ...prompt.questions[0]!, multiSelect: true }] },
+      ]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      onToggleOption={onToggleOption}
+      onAdvance={() => {}}
+      onDismiss={() => {}}
+    />,
+  );
+  const label = screen.getByText("Incremental");
+  await userEvent.dragAndDrop(label, label, {
+    sourcePosition: { x: 1, y: 10 },
+    targetPosition: { x: 60, y: 10 },
+  });
+  expect(window.getSelection()!.toString()).not.toBe("");
+  expect(onToggleOption).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Enter}");
+  expect(onToggleOption).toHaveBeenCalledTimes(1);
+});

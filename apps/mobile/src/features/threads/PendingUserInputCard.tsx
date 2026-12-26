@@ -307,9 +307,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                             optionValue,
                           )
                         }
+                        // A long press selects the text, so its release must not also answer.
+                        onLongPress={() => undefined}
                       >
                         <View className="min-w-0 flex-1 gap-0.5">
                           <Text
+                            selectable
                             textRole="body"
                             style={proseDirectionStyle(option.label, setDirection)}
                           >
@@ -317,6 +320,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                           </Text>
                           {description ? (
                             <Text
+                              selectable
                               textRole="footnote"
                               className="text-foreground-secondary"
                               style={proseDirectionStyle(description, setDirection)}

@@ -1,4 +1,5 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -239,4 +240,46 @@ it("shows the next question from the top after the previous one was scrolled", a
 
   const current = document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
   expect(current.scrollTop).toBe(0);
+});
+
+it("copies a question with its options, each label and description on its own line", async () => {
+  const twoOptions: PendingUserInput = {
+    ...prompt,
+    questions: [
+      {
+        ...prompt.questions[0]!,
+        multiSelect: false,
+        options: [
+          { label: "Incremental", description: "One module at a time" },
+          { label: "All at once", description: "One release" },
+        ],
+      },
+    ],
+  };
+  await using screen = await render(
+    <ComposerPendingUserInputPanel
+      pendingUserInputs={[twoOptions]}
+      cwd={undefined}
+      threadRef={threadRef}
+      respondingRequestIds={[]}
+      answers={{}}
+      questionIndex={0}
+      onToggleOption={vi.fn(() => true)}
+      onAdvance={vi.fn()}
+      onDismiss={vi.fn()}
+    />,
+  );
+  const question = screen.getByText("How should this ship?").element();
+  const lastDescription = screen.getByText("One release").element();
+  await expect.element(lastDescription).toBeVisible();
+  const range = document.createRange();
+  range.setStart(question.firstChild!, 0);
+  range.setEnd(lastDescription.firstChild!, lastDescription.textContent!.length);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+    "How should this ship?\n\nIncremental\nOne module at a time\nAll at once\nOne release",
+  );
 });
