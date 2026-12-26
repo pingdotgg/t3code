@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import { DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -547,6 +548,38 @@ describe("DesktopUpdates", () => {
         yield* TestClock.adjust("5 seconds");
         assert.isTrue((yield* updates.install).accepted);
         assert.equal(harness.checkCount(), checks);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("can check again after a downloaded release's details fail to decode", () => {
+    // An unquoted YAML date reaches both events as a Date, and only the first check is well formed.
+    let releaseDate: unknown = "2026-12-26T00:00:00.000Z";
+    const harness = makeHarness({
+      checkForUpdates: Effect.sync(() =>
+        harness.emit("update-available", { version: "1.2.4", releaseDate }),
+      ),
+      downloadUpdate: Effect.sync(() => {
+        harness.emit("download-progress", { percent: 100 });
+        harness.emit("update-downloaded", { version: "1.2.4", releaseDate });
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("poll");
+        yield* flushCallbacks;
+
+        releaseDate = DateTime.toDateUtc(DateTime.makeUnsafe(0));
+        yield* updates.download;
+        yield* flushCallbacks;
+        assert.notEqual((yield* updates.getState).status, "downloading");
+
+        const checks = harness.checkCount();
+        yield* updates.check("menu");
+        assert.equal(harness.checkCount(), checks + 1);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
