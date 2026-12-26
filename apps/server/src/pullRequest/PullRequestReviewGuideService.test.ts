@@ -11,6 +11,7 @@ import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { TextGenerationError } from "@t3tools/contracts/git";
 import type { PullRequestActivity, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -182,30 +183,40 @@ const makeService = (input: {
   readonly stored: Deferred.Deferred<void>;
   readonly activity?: PullRequestActivity;
   readonly detail?: Partial<ProviderChangeRequestDetail>;
+  readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly identity?: RepositoryIdentity;
   readonly locator?: RepositoryIdentity["locator"];
   readonly worktreesDirectory?: string;
   readonly gitDriver?: GitVcsDriver.GitVcsDriver["Service"];
 }) =>
   Effect.gen(function* () {
+    const identity = {
+      rootPath: input.workspace,
+      ...(input.identity ?? ACME_APP),
+      locator: input.locator ?? { ...ACME_APP.locator, remoteUrl: input.remote },
+    };
     const prHarness = yield* makePullRequestServiceHarness({
-      projects: [
+      resolveRepositoryIdentity: (path) =>
+        Effect.succeed(
+          path === input.workspace || path.startsWith(`${input.workspace}/`) ? identity : null,
+        ),
+      projects: input.projects ?? [
         {
           id: projectId,
           title: "App",
           workspaceRoot: input.workspace,
           defaultModelSelection: null,
           scripts: [],
-          repositoryIdentity: {
-            ...(input.identity ?? ACME_APP),
-            locator: input.locator ?? { ...ACME_APP.locator, remoteUrl: input.remote },
-          },
+          repositoryIdentity: identity,
           createdAt: "2026-07-01T00:00:00.000Z",
           updatedAt: "2026-07-01T00:00:00.000Z",
         },
       ],
       providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        fakePullRequestProvider(identity.provider ?? "github", {
+          ...(identity.provider === "azure-devops" && {
+            repositoryKey: ({ canonicalKey }) => canonicalKey,
+          }),
           getChangeRequest: () =>
             Effect.succeed({ ...changeRequestDetail(input.headSha), ...input.detail }),
           getChangeRequestActivity: () => Effect.succeed(input.activity ?? activity),
@@ -472,6 +483,125 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
         { path: "feature.txt", side: "new", start: 1, end: 3, caption: "" },
       ]);
     }),
+  );
+
+  it.effect.each(["this", "another"] as const)(
+    "writes the guide from a checkout tracked by %s project",
+    (owner) =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const root = {
+          id: projectId,
+          title: "Other",
+          workspaceRoot: repositories.root,
+          repositoryIdentity: {
+            ...ACME_APP,
+            canonicalKey: "github.com/acme/other",
+            displayName: "acme/other",
+            name: "other",
+            locator: { ...ACME_APP.locator, remoteUrl: "https://github.com/acme/other.git" },
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-07-01T00:00:00.000Z",
+          updatedAt: "2026-07-01T00:00:00.000Z",
+        };
+        const trackedFolders = ["frontend", "backend"].map((name) => ({
+          name,
+          path: `${repositories.workspace}/${name}`,
+        }));
+        const fs = yield* FileSystem.FileSystem;
+        for (const folder of trackedFolders) yield* fs.makeDirectory(folder.path);
+        const other = {
+          ...root,
+          id: ProjectId.make("project-2"),
+          workspaceRoot: repositories.remote,
+          repositoryIdentity: null,
+          trackedFolders,
+        };
+        const service = yield* makeService({
+          ...repositories,
+          projects: owner === "this" ? [{ ...root, trackedFolders }] : [root, other],
+          stored: yield* Deferred.make<void>(),
+          generate: () => Effect.succeed({ stops: [] }),
+        });
+        const runs = yield* watchRuns;
+        yield* runs.generate(service, reference);
+        const result = yield* runs.settled(service, reference);
+        assert.strictEqual(result.guide?.headSha, repositories.headSha);
+        assert.deepStrictEqual(result.guide?.stops[0]?.files, [{ path: "feature.txt" }]);
+        const wrong = yield* service
+          .generate({ ...reference, host: "elsewhere.example" })
+          .pipe(Effect.flip);
+        assert.strictEqual(wrong._tag, "PullRequestOperationError");
+      }),
+  );
+
+  it.effect(
+    "stores separate guides for a tracked Azure repository's bare list reference and its origin fork",
+    () =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const identity = (name: string): RepositoryIdentity => ({
+          canonicalKey: `dev.azure.com/acme/demo/_git/${name}`,
+          locator: {
+            ...ACME_APP.locator,
+            remoteUrl: `https://dev.azure.com/acme/demo/_git/${name}`,
+          },
+          provider: SourceControlProviderKind.make("azure-devops"),
+          name,
+        });
+        const upstream = `${repositories.root}/upstream`;
+        yield* git(repositories.root, [
+          "clone",
+          "--quiet",
+          "--bare",
+          repositories.remote,
+          upstream,
+        ]);
+        yield* git(repositories.workspace, ["remote", "add", "upstream", upstream]);
+        const service = yield* makeService({
+          ...repositories,
+          identity: {
+            ...identity("app"),
+            origin: {
+              canonicalKey: identity("app-fork").canonicalKey,
+              remoteUrl: repositories.remote,
+            },
+          },
+          locator: { source: "git-remote", remoteName: "upstream", remoteUrl: upstream },
+          projects: [
+            {
+              id: projectId,
+              title: "Other",
+              workspaceRoot: repositories.root,
+              repositoryIdentity: identity("other"),
+              trackedFolders: [{ name: "app", path: repositories.workspace }],
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: "2026-07-01T00:00:00.000Z",
+              updatedAt: "2026-07-01T00:00:00.000Z",
+            },
+          ],
+          stored: yield* Deferred.make<void>(),
+          generate: () => Effect.succeed({ stops: [] }),
+        });
+        const ref = { ...reference, host: "dev.azure.com", repository: "app" };
+        const runs = yield* watchRuns;
+        yield* runs.generate(service, ref);
+        const saved = yield* runs.settled(service, ref);
+        assert.strictEqual(saved.guide?.headSha, repositories.headSha);
+        const full = yield* service.get({ ...ref, repository: "acme/demo/_git/app" });
+        assert.deepStrictEqual(full.guide, saved.guide);
+
+        const fork = { ...ref, repository: "acme/demo/_git/app-fork" };
+        assert.isNull((yield* service.get(fork)).guide);
+        yield* runs.generate(service, fork);
+        assert.strictEqual(
+          (yield* runs.settled(service, fork)).guide?.headSha,
+          repositories.headSha,
+        );
+      }),
   );
 
   it.effect("writes a guide for a pull request on a fork whose canonical key is its upstream", () =>

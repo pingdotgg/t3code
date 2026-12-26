@@ -55,10 +55,6 @@ import {
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import { reviewPositionsInPatch } from "../../../pullRequest/pullRequestReviewPosition.ts";
-import {
-  ownPullRequestRepositories,
-  pullRequestSyncKey,
-} from "../../../pullRequest/pullRequestSyncKey.ts";
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
@@ -333,28 +329,6 @@ function listThreadPullRequests(
       })),
     nextCursor: after.length > page.length ? page.at(-1)!.position : null,
   };
-}
-
-function projectForPullRequest(
-  projects: ReadonlyArray<OrchestrationProjectShell>,
-  target: { readonly host: string; readonly repository: string },
-  preferred: OrchestrationProjectShell | undefined,
-): OrchestrationProjectShell | undefined {
-  // Match the guide service's host-level repository key, including Azure DevOps org/project/_git/repo.
-  const matches = (project: OrchestrationProjectShell) => {
-    const own = pullRequestSyncKey(
-      { projectId: project.id, host: target.host, repository: target.repository, number: 1 },
-      project.repositoryIdentity ?? undefined,
-    );
-    return (
-      own !== null &&
-      ownPullRequestRepositories(project.repositoryIdentity).some(
-        ({ key }) => own.host === key.host && own.repository === key.repository,
-      )
-    );
-  };
-  if (preferred !== undefined && matches(preferred)) return preferred;
-  return projects.find(matches);
 }
 
 const isPushHooksUnapproved = Schema.is(GitManager.GitPushHooksUnapprovedError);
@@ -642,6 +616,7 @@ const make = Effect.gen(function* () {
 
   const locateAll = Effect.fn("PullRequestsToolkit.locateAll")(function* (
     targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
+    operation: "read" | "write",
   ) {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const callerThread =
@@ -660,25 +635,55 @@ const make = Effect.gen(function* () {
         : yield* pullRequests
             .addressedProject(callerThread.projectId)
             .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    // A pull request named by host and repository builds its URL through the project that holds
-    // it, which need not be the caller's.
-    const urlProject = (input: PullRequestTargetInput) =>
-      input.url === undefined && input.host !== undefined && input.repository !== undefined
-        ? (projectForPullRequest(
-            known,
-            { host: input.host, repository: input.repository },
-            callerProject,
-          ) ?? callerProject)
-        : callerProject;
+    const callerCheckouts = yield* Effect.cached(
+      pullRequests.projectCheckouts(callerProject ? [callerProject] : []),
+    );
+    const allCheckouts = yield* Effect.cached(pullRequests.projectCheckouts(known));
+    const guideProject = Effect.fnUntraced(function* (
+      target: Pick<ResolvedTarget, "host" | "repository">,
+    ) {
+      const checkout = (project: OrchestrationProjectShell) =>
+        PullRequestReviewGuideService.checkoutFor(project, target);
+      type Matches = ReadonlyArray<NonNullable<ReturnType<typeof checkout>>>;
+      // A bare Azure name can match distinct repositories.
+      const oneRepository = (matches: Matches) =>
+        matches.every(
+          ({ key }) =>
+            key.host === matches[0]?.key.host && key.repository === matches[0].key.repository,
+        );
+      // Reading a stored guide needs only one repository; writing one also needs one checkout.
+      const settled = (matches: Matches) =>
+        oneRepository(matches) &&
+        (operation === "read" ||
+          !PullRequestReviewGuideService.hasMultipleCheckouts(
+            matches.map(({ project }) => project),
+          ));
+      if (callerProject && checkout(callerProject)) return callerProject;
+      const local = (yield* callerCheckouts).map(checkout).filter((match) => match !== undefined);
+      if (local[0] && settled(local)) return local[0].project;
+      const root = oneRepository(local) ? known.find(checkout) : undefined;
+      if (root) return root;
+      const matches = (yield* allCheckouts).map(checkout).filter((match) => match !== undefined);
+      if (settled(matches)) return matches[0]?.project;
+      return yield* new PullRequestGuideFailedError({
+        detail: PullRequestReviewGuideService.AMBIGUOUS_CHECKOUT,
+      });
+    });
     return yield* Effect.forEach(targets, (input) =>
-      resolveTarget(input, urlProject(input)).pipe(
-        Effect.map((target) => ({
-          input,
-          target,
-          project: projectForPullRequest(known, target, callerProject),
-          callerProject,
-          failure: null,
-        })),
+      Effect.gen(function* () {
+        // Host and repository alone need the matching checkout to build the forge's URL.
+        const urlProject =
+          input.url === undefined && input.host !== undefined && input.repository !== undefined
+            ? yield* guideProject({ host: input.host, repository: input.repository })
+            : undefined;
+        const target = yield* resolveTarget(input, urlProject ?? callerProject);
+        return yield* guideProject(target).pipe(
+          Effect.map((project) => ({ input, target, project, callerProject, failure: null })),
+          Effect.catch(({ message }) =>
+            Effect.succeed({ input, target, project: undefined, callerProject, failure: message }),
+          ),
+        );
+      }).pipe(
         Effect.catch((error) =>
           Effect.succeed({
             input,
@@ -1307,7 +1312,7 @@ const make = Effect.gen(function* () {
     unwatch_pull_request: writesThread((input) => setWatching(input, false)),
     write_pull_request_guides: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
-        const located = yield* locateAll(input.pullRequests);
+        const located = yield* locateAll(input.pullRequests, "write");
         const guides = yield* Effect.forEach(
           located,
           (entry) =>
@@ -1332,9 +1337,10 @@ const make = Effect.gen(function* () {
                 return {
                   ...identity,
                   outcome: "failed" as const,
-                  detail: new PullRequestProjectNotFoundError({
-                    repository: entry.target.repository,
-                  }).message,
+                  detail:
+                    entry.failure ??
+                    new PullRequestProjectNotFoundError({ repository: entry.target.repository })
+                      .message,
                 };
               }
               return yield* reviewGuides.generate(guideReference(entry.project, entry.target)).pipe(
@@ -1365,9 +1371,9 @@ const make = Effect.gen(function* () {
           const thread = yield* requireThread(PullRequestForgeError, undefined, false);
           named = yield* branchTarget(thread, yield* projectOf(thread, PullRequestForgeError));
         }
-        const [entry] = yield* locateAll([named]);
-        if (entry !== undefined && entry.target === null) {
-          return yield* new PullRequestGuideFailedError({ detail: entry.failure ?? "" });
+        const [entry] = yield* locateAll([named], "read");
+        if (entry !== undefined && entry.failure !== null) {
+          return yield* new PullRequestGuideFailedError({ detail: entry.failure });
         }
         // Hosts readable without a checkout (GitHub, Bitbucket, Forgejo) are read through the
         // caller's project; PullRequestService decides whether the host allows that.

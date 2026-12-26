@@ -120,6 +120,7 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
+import { pullRequestOrigin } from "./pullRequestSyncKey.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
@@ -308,6 +309,9 @@ export class PullRequestService extends Context.Service<
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
     /** Whether the project's checkout is on a forge T3 reads change requests from. */
     readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    readonly projectCheckouts: (
+      projects: ReadonlyArray<OrchestrationProjectShell>,
+    ) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>>;
     /** The project as `servesProject` sees it: identity resolved, its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
@@ -431,6 +435,8 @@ export interface SupportedProject {
   /** Unlike Azure repository names, remotes are unique across an organization. */
   readonly remote: string;
   readonly repositoryKey: string | null;
+  /** A fork's bare provider selector cannot be routed back through the primary repo index. */
+  readonly originRef?: PullRequestRefreshRepository;
   /**
    * Which credential the repository is read with (the provider's `credentialScope`), empty for a
    * provider with one account per host. Repositories with one share a viewer and batched reads.
@@ -1230,6 +1236,42 @@ const make = Effect.gen(function* () {
       Effect.succeed("")
     ).pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
 
+  const projectCheckouts = Effect.fn("PullRequestService.projectCheckouts")(function* (
+    rawShells: ReadonlyArray<OrchestrationProjectShell>,
+  ) {
+    const withIdentities = yield* Effect.forEach(
+      rawShells,
+      (project) =>
+        project.repositoryIdentity != null
+          ? Effect.succeed(project)
+          : repositoryIdentities.resolve(project.workspaceRoot).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
+            ),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    );
+    // A multi-repository project's folder is usually not a repository itself: each tracked
+    // repository stands in as the project, checked out at its own folder.
+    return (yield* Effect.forEach(
+      withIdentities,
+      (project) =>
+        Effect.forEach(
+          project.trackedFolders ?? [],
+          (folder) =>
+            repositoryIdentities.resolve(folder.path).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((repositoryIdentity) =>
+                repositoryIdentity === null
+                  ? []
+                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
+              ),
+            ),
+          { concurrency: REPOSITORY_CONCURRENCY },
+        ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
+      { concurrency: REPOSITORY_CONCURRENCY },
+    )).flat();
+  });
+
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
@@ -1251,37 +1293,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    const withIdentities = yield* Effect.forEach(
-      rawShells,
-      (project) =>
-        project.repositoryIdentity != null
-          ? Effect.succeed(project)
-          : repositoryIdentities.resolve(project.workspaceRoot).pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
-            ),
-      { concurrency: REPOSITORY_CONCURRENCY },
-    );
-    // A multi-repository project's folder is usually not a repository itself: each tracked
-    // repository stands in as the project, checked out at its own folder.
-    const expanded = (yield* Effect.forEach(
-      withIdentities,
-      (project) =>
-        Effect.forEach(
-          project.trackedFolders ?? [],
-          (folder) =>
-            repositoryIdentities.resolve(folder.path).pipe(
-              Effect.orElseSucceed(() => null),
-              Effect.map((repositoryIdentity) =>
-                repositoryIdentity === null
-                  ? []
-                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
-              ),
-            ),
-          { concurrency: REPOSITORY_CONCURRENCY },
-        ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
-      { concurrency: REPOSITORY_CONCURRENCY },
-    )).flat();
+    const expanded = yield* projectCheckouts(rawShells);
     const remoteHosts = yield* resolveRemoteHosts(expanded, filter);
     const supported: Array<Omit<SupportedProject, "credentialScope">> = [];
     const unimplemented = new Map<
@@ -1434,6 +1446,44 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // Consult forks only after primary repositories. Two checkouts of the same upstream
+  // can have different origins, so search the checkouts before list deduplication.
+  const findKeyedOrigin = (
+    checkouts: ReadonlyArray<OrchestrationProjectShell>,
+    api: PullRequestProviderApi,
+    repositoryKey: string,
+  ) => {
+    if (!api.repositoryKey) return undefined;
+    for (const project of checkouts) {
+      const identity = project.repositoryIdentity;
+      if (!identity?.origin || identity.provider !== api.kind) continue;
+      const origin = pullRequestOrigin(identity);
+      if (!origin) continue;
+      const remote = api.repositoryKey({ canonicalKey: origin.canonicalKey });
+      if (
+        !remote ||
+        sourceControlDefinitions.canonicalRepositoryKey(remote.toLowerCase()) !== repositoryKey
+      )
+        continue;
+      const repository = sourceControlDefinitions.repositorySelector(origin);
+      const host = sourceControlDefinitions.changeRequestHost(origin, api.kind);
+      const originRef = splitRepositoryKey(repositoryKey);
+      if (!originRef || repository === null || api.servesHost?.(host) === false) continue;
+      return {
+        project: { ...project, repositoryIdentity: origin },
+        originRef,
+        api: withRateLimitBackoff(api, host, rateLimits),
+        kind: api.kind,
+        cursorKey: listCursorKey(host, remote),
+        repository,
+        host,
+        remote,
+        repositoryKey,
+      };
+    }
+    return undefined;
+  };
+
   // Azure derives organization from the checkout; require the matching repository.
   const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
@@ -1466,7 +1516,7 @@ const make = Effect.gen(function* () {
         return listWorkspaceProjects(
           sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host },
         ).pipe(
-          Effect.flatMap(({ supported }) => {
+          Effect.flatMap(({ supported, projects: checkouts }) => {
             const onHost = supported.filter((candidate) => candidate.host === host);
             const route =
               supported.find(
@@ -1517,6 +1567,8 @@ const make = Effect.gen(function* () {
                   !readable.readsPublicHostWithoutCheckout &&
                   readable.servesHost?.(host) !== false
                 ) {
+                  const origin = findKeyedOrigin(checkouts, readable, repositoryKey);
+                  if (origin) return yield* withCredentialScope(origin);
                   // Without repository keys, any checkout on the host routes the read.
                   return yield* new PullRequestUnavailableError(
                     readable.repositoryKey === undefined
@@ -1551,8 +1603,8 @@ const make = Effect.gen(function* () {
       ref: {
         ...input,
         projectId: project.project.id,
-        host: project.host,
-        repository: project.repository,
+        host: project.originRef?.host ?? project.host,
+        repository: project.originRef?.repository ?? project.repository,
       },
     };
   });
@@ -5400,6 +5452,7 @@ const make = Effect.gen(function* () {
     changes,
     servesProject,
     addressedProject,
+    projectCheckouts,
     preview: credentialCached(preview),
     threadComments,
     diff: credentialCached(diff),

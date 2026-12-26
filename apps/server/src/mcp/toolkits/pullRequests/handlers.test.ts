@@ -799,13 +799,65 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             }),
             id: ProjectId.make("project-fork"),
           };
-          const harness = yield* makeHarness({ projects: [makeProject(), other, fork] });
+          const docs = {
+            ...makeProject({
+              canonicalKey: "github.com/acme/docs",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/acme/docs.git",
+              },
+              provider: SourceControlProviderKind.make("github"),
+              displayName: "acme/docs",
+              owner: "acme",
+              name: "docs",
+            }),
+            id: ProjectId.make("project-docs"),
+          };
+          const caller = {
+            ...makeProject(),
+            // Two checkouts of acme/web, which is also another project's root.
+            trackedFolders: ["docs", "web", "web-2"].map((name) => ({
+              name,
+              path: `/caller/${name}`,
+            })),
+          };
+          const tools = {
+            ...makeProject(null),
+            id: fork.id,
+            workspaceRoot: "/tools",
+            trackedFolders: [{ name: "web", path: "/tools/web" }],
+          };
+          const identities = new Map([
+            ["/caller/docs", docs.repositoryIdentity],
+            ["/caller/web", other.repositoryIdentity],
+            ["/caller/web-2", other.repositoryIdentity],
+            ["/tools/web", fork.repositoryIdentity],
+          ]);
+          const harness = yield* makeHarness({
+            project: caller,
+            projects: [caller, other, docs, tools],
+            pullRequests: {
+              projectCheckouts: (projects) =>
+                Effect.succeed(
+                  projects.flatMap((project) => [
+                    project,
+                    ...(project.trackedFolders ?? []).map(({ path }) => ({
+                      ...project,
+                      workspaceRoot: path,
+                      repositoryIdentity: identities.get(path) ?? null,
+                    })),
+                  ]),
+                ),
+            },
+          });
           const result = yield* harness.call("write_pull_request_guides", {
             pullRequests: [
               { url: "https://github.com/acme/web/pull/7" },
               { repository: "t3tools/t3code", number: 12 },
               { url: "https://github.com/someone/else/pull/1" },
               { url: "https://github.com/someone/web/pull/3" },
+              { url: "https://github.com/acme/docs/pull/5" },
             ],
           });
           expect(
@@ -815,6 +867,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             ["t3tools/t3code", 12, "started"],
             ["someone/else", 1, "failed"],
             ["someone/web", 3, "started"],
+            ["acme/docs", 5, "started"],
           ]);
           expect(result.guides[2]?.detail).toContain("No project in this environment");
           expect(
@@ -823,6 +876,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             ["project-web", 7],
             [PROJECT_ID, 12],
             ["project-fork", 3],
+            [PROJECT_ID, 5],
           ]);
         }),
     );

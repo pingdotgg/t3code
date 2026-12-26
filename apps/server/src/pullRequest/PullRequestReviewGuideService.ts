@@ -13,6 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
   type PullRequestDetail,
@@ -76,6 +77,31 @@ export class PullRequestReviewGuideService extends Context.Service<
   }
 >()("t3/pullRequest/PullRequestReviewGuideService") {}
 
+export const AMBIGUOUS_CHECKOUT =
+  "More than one checkout matches this repository. Open the checkout you want as a project to write the guide.";
+
+export function hasMultipleCheckouts(projects: ReadonlyArray<OrchestrationProjectShell>) {
+  const roots = projects.map(
+    (project) => project.repositoryIdentity?.rootPath ?? project.workspaceRoot,
+  );
+  return new Set(roots).size > 1;
+}
+
+export function checkoutFor(
+  project: OrchestrationProjectShell,
+  target: Pick<PullRequestRef, "host" | "repository">,
+) {
+  const key = pullRequestSyncKey(
+    { projectId: project.id, host: target.host, repository: target.repository, number: 1 },
+    project.repositoryIdentity,
+  );
+  if (!key) return undefined;
+  const own = ownPullRequestRepositories(project.repositoryIdentity).find(
+    (candidate) => candidate.key.host === key.host && candidate.key.repository === key.repository,
+  );
+  return own && { project, ...own };
+}
+
 const keyString = (key: ThreadPullRequestKey) => `${key.host}/${key.repository}#${key.number}`;
 
 const nowIso = Clock.currentTimeMillis.pipe(
@@ -99,38 +125,83 @@ const make = Effect.gen(function* () {
   // Serialize claims and guide writes so a newer claim cannot steal ownership between checking and storing.
   const ownership = yield* Semaphore.make(1);
 
+  const matchingCheckouts = Effect.fn("PullRequestReviewGuideService.matchingCheckouts")(function* (
+    shells: ReadonlyArray<OrchestrationProjectShell>,
+    target: Pick<PullRequestRef, "host" | "repository">,
+  ) {
+    const all = yield* pullRequests.projectCheckouts(shells);
+    return all.map((item) => checkoutFor(item, target)).filter((item) => item !== undefined);
+  });
+
   const keyFor = Effect.fn("PullRequestReviewGuideService.keyFor")(function* (
     input: PullRequestRef,
   ) {
     const project = Option.getOrUndefined(
       yield* projects.getShell(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
     );
-    const key = pullRequestSyncKey(input, project?.repositoryIdentity ?? undefined);
+    // Azure lists a bare name. Only its checkout identifies the organization and project.
+    if (project && !input.repository.includes("/") && !checkoutFor(project, input)) {
+      const matches = yield* matchingCheckouts([project], input);
+      const [first] = matches;
+      if (first) {
+        if (
+          matches.some(
+            ({ key }) => key.host !== first.key.host || key.repository !== first.key.repository,
+          )
+        ) {
+          return yield* new PullRequestOperationError({
+            operation: "reviewGuide",
+            detail: AMBIGUOUS_CHECKOUT,
+          });
+        }
+        return {
+          key: { ...first.key, number: input.number },
+          project: matches.length === 1 ? first.project : project,
+        };
+      }
+    }
+    const key = pullRequestSyncKey(input, project?.repositoryIdentity);
     if (key === null || project === undefined) {
       return yield* new PullRequestOperationError({
         operation: "reviewGuide",
         detail: "Could not identify this pull request's host.",
       });
     }
-    return { key, workspaceRoot: project.workspaceRoot, identity: project.repositoryIdentity };
+    return { key, project };
   });
 
-  const requireOwnRepository = Effect.fn("PullRequestReviewGuideService.requireOwnRepository")(
-    function* (key: ThreadPullRequestKey, identity: RepositoryIdentity | null | undefined) {
-      const own = ownPullRequestRepositories(identity).find(
-        (candidate) =>
-          candidate.key.host === key.host && candidate.key.repository === key.repository,
+  const requireCheckout = Effect.fn("PullRequestReviewGuideService.requireCheckout")(function* (
+    key: ThreadPullRequestKey,
+    project: OrchestrationProjectShell,
+  ) {
+    const root = checkoutFor(project, key);
+    if (root) return root;
+    let matches = yield* matchingCheckouts([project], key);
+    if (matches.length === 0) {
+      const shells = yield* projects.listShells().pipe(
+        Effect.mapError(
+          (cause) =>
+            new PullRequestOperationError({
+              operation: "generateReviewGuide",
+              detail: "The project list could not be read.",
+              cause,
+            }),
+        ),
       );
-      if (own === undefined) {
-        return yield* new PullRequestOperationError({
-          operation: "generateReviewGuide",
-          detail:
-            "Guides are written from this project's checkout, and this pull request is in another repository. Write it from a project that is a checkout of that repository.",
-        });
-      }
-      return own.locator;
-    },
-  );
+      matches = yield* matchingCheckouts(
+        shells.filter((shell) => shell.id !== project.id),
+        key,
+      );
+    }
+    const [first] = matches;
+    if (first && !hasMultipleCheckouts(matches.map((match) => match.project))) return first;
+    return yield* new PullRequestOperationError({
+      operation: "generateReviewGuide",
+      detail: first
+        ? AMBIGUOUS_CHECKOUT
+        : "To write a guide, add this repository as a project or track its checkout in a project.",
+    });
+  });
 
   const readStored = (key: ThreadPullRequestKey) =>
     guides.get(key).pipe(
@@ -542,8 +613,11 @@ const make = Effect.gen(function* () {
         detail: "Review guides are off. Turn them on in Settings → Source control & issues.",
       });
     }
-    const { key, workspaceRoot, identity } = yield* keyFor(input);
-    const locator = yield* requireOwnRepository(key, identity);
+    const { key, project } = yield* keyFor(input);
+    const {
+      project: { workspaceRoot },
+      locator,
+    } = yield* requireCheckout(key, project);
     const runKey = keyString(key);
     yield* pullRequests.invalidate({ reference: input });
     const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
