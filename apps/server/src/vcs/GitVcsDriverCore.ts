@@ -10969,10 +10969,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const uncheckedPaths = states
           .filter(({ state }) => state === "unchecked")
           .map(({ submodulePath }) => submodulePath);
-        if (uncheckedPaths.length > 0) {
-          yield* updateSubmodules(uncheckedPaths, repositoryPath);
-        }
+        // Checkout can fetch missing objects, but an index lock must not keep a
+        // clone borrowing its source's objects when repacking can still succeed.
+        const checkout = yield* Effect.result(
+          uncheckedPaths.length > 0
+            ? updateSubmodules(uncheckedPaths, repositoryPath)
+            : Effect.void,
+        );
         if (repositoryPath === worktreePath) yield* finishReference;
+        if (Result.isFailure(checkout)) return yield* checkout.failure;
         // Reference just this top-level clone. The normal update below handles
         // nested modules and any paths for which a local copy is unavailable.
         if (

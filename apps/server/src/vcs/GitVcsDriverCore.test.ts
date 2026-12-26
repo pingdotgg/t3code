@@ -9558,10 +9558,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const edit = pathService.join(worktreePath, "lib1", "README.md");
         yield* fileSystem.writeFileString(edit, "local edit\n");
 
+        // A lock can block checkout without preventing the clone from copying its objects.
+        const lock = pathService.join(admin, "modules", "lib[1]", "index.lock");
+        yield* fileSystem.writeFileString(lock, "busy");
         yield* driver.updateWorktreeSubmodules(worktreePath);
-
+        assert.equal(yield* fileSystem.readFileString(lock), "busy");
         assert.isFalse(yield* fileSystem.exists(alternates));
         yield* git(stopped, ["fsck", "--full"]);
+
+        yield* fileSystem.remove(lock);
+        yield* driver.updateWorktreeSubmodules(worktreePath);
         assert.equal(yield* fileSystem.exists(pathService.join(stopped, "README.md")), true);
         assert.equal(yield* fileSystem.exists(pathService.join(nested, "README.md")), true);
         assert.equal(yield* fileSystem.readFileString(edit), "local edit\n");
