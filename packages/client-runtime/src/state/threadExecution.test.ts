@@ -10,6 +10,7 @@ import {
   RuntimeRequestId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
@@ -145,7 +146,7 @@ describe("thread execution presentation", () => {
     expect(source({ runs: starting, providerSessions: [session("Plan limit reached")] })).toBe(
       "limit-error@2026-07-28T10:00:00.000Z",
     );
-    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
+    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection), null)).toBe(failed.id);
     expect(
       deriveThreadRuntime({
         ...projection,
@@ -178,23 +179,35 @@ describe("thread execution presentation", () => {
       delivered: true,
       resumes: true,
     },
-  ])("offers to resume an interrupted run on $name", ({ nativeResume, delivered, resumes }) => {
-    const providerThreadId = ProviderThreadId.make("stopped-thread");
-    const sessionId = ProviderSessionId.make("stopped-session");
-    const attemptId = RunAttemptId.make("stopped-attempt");
-    const stopped = { ...run("stopped", 1, "interrupted"), providerThreadId };
-    const projection = {
-      ...v2Projection,
-      runs: [stopped],
-      attempts: [{ id: attemptId, runId: stopped.id, attemptOrdinal: 1, reason: "initial" }],
-      providerTurns: delivered ? [{ runAttemptId: attemptId }] : [],
-      providerThreads: [{ id: providerThreadId, providerSessionId: sessionId }],
-      providerSessions: [
-        { id: sessionId, capabilities: { turns: { supportsNativeResume: nativeResume } } },
-      ],
-    } as unknown as typeof v2Projection;
-    expect(deriveResumableRunId(projection, null)).toBe(resumes ? stopped.id : null);
-  });
+    {
+      name: "another model than the one without native resume",
+      nativeResume: false,
+      delivered: true,
+      picked: { instanceId: ProviderInstanceId.make("other"), model: "other-model" },
+      resumes: true,
+    },
+  ])(
+    "offers to resume an interrupted run on $name",
+    ({ nativeResume, delivered, picked, resumes }) => {
+      const providerThreadId = ProviderThreadId.make("stopped-thread");
+      const sessionId = ProviderSessionId.make("stopped-session");
+      const attemptId = RunAttemptId.make("stopped-attempt");
+      const stopped = { ...run("stopped", 1, "interrupted"), providerThreadId };
+      const projection = {
+        ...v2Projection,
+        runs: [stopped],
+        attempts: [{ id: attemptId, runId: stopped.id, attemptOrdinal: 1, reason: "initial" }],
+        providerTurns: delivered ? [{ runAttemptId: attemptId }] : [],
+        providerThreads: [{ id: providerThreadId, providerSessionId: sessionId }],
+        providerSessions: [
+          { id: sessionId, capabilities: { turns: { supportsNativeResume: nativeResume } } },
+        ],
+      } as unknown as typeof v2Projection;
+      expect(deriveResumableRunId(projection, null, picked ?? null)).toBe(
+        resumes ? stopped.id : null,
+      );
+    },
+  );
 
   it("keeps a subscription limit visible while later messages stay queued", () => {
     const failed = {
@@ -235,7 +248,7 @@ describe("thread execution presentation", () => {
       lastError: "Plan limit reached",
       lastErrorClass: "usage_limit",
     });
-    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(failed.id);
+    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection), null)).toBe(failed.id);
     const cancelledQueued = {
       ...run("cancelled-queued", 3, "cancelled"),
       startedAt: null,
@@ -255,7 +268,21 @@ describe("thread execution presentation", () => {
       status: "queued",
       lastErrorClass: null,
     });
-    expect(deriveResumableRunId(providerError, deriveThreadRuntime(providerError))).toBeNull();
+    expect(
+      deriveResumableRunId(providerError, deriveThreadRuntime(providerError), null),
+    ).toBeNull();
+    const picked = { ...failed.modelSelection, model: "another-model" };
+    expect(deriveResumableRunId(providerError, null, picked)).toBe(failed.id);
+    const setupFailed = {
+      ...projection,
+      turnItems: [
+        {
+          ...item,
+          failure: { ...item.failure, code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE },
+        },
+      ],
+    };
+    expect(deriveResumableRunId(setupFailed, null, picked)).toBeNull();
     const workspaceMissing = {
       ...projection,
       turnItems: [
@@ -269,9 +296,9 @@ describe("thread execution presentation", () => {
         },
       ],
     };
-    expect(deriveResumableRunId(workspaceMissing, deriveThreadRuntime(workspaceMissing))).toBe(
-      failed.id,
-    );
+    expect(
+      deriveResumableRunId(workspaceMissing, deriveThreadRuntime(workspaceMissing), null),
+    ).toBe(failed.id);
   });
 
   it("keeps live activity attached to an executing run when a newer run is queued", () => {
@@ -332,7 +359,9 @@ describe("thread execution presentation", () => {
       status: "interrupted",
       activeRunId: null,
     });
-    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection))).toBe(interrupted.id);
+    expect(deriveResumableRunId(projection, deriveThreadRuntime(projection), null)).toBe(
+      interrupted.id,
+    );
 
     const resumed = { ...projection, runs: [interrupted, { ...held, queueHeld: false }] };
     expect(deriveThreadRuntime(resumed)).toMatchObject({ status: "queued" });

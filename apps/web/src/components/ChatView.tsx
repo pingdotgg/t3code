@@ -131,6 +131,7 @@ import {
   selectThreadStartCheckpointInFullHistory,
   selectThreadStartCheckpointInPagedHistory,
 } from "./chat/threadSelections";
+import { useResumableRunId } from "./chat/useResumableRunId";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
@@ -1142,10 +1143,6 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
       true;
-  const resumableRunId = isServerThread ? (serverRunState?.resumableRunId ?? null) : null;
-  const canResume =
-    serverProjection !== null &&
-    canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
   // Workflow threads open with a script; their replacement plan lives on the parent's coordinator row.
   const workflowOpeningParentId =
     serverProjection === null
@@ -1679,6 +1676,23 @@ export default function ChatView(props: ChatViewProps) {
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
+  const resumableRunId = useResumableRunId(
+    isServerThread ? routeThreadDetailRef : null,
+    serverRuntime?.lastErrorClass,
+    // An unavailable pick is not what the composer sends, so it cannot offer Resume.
+    composerModelSelectionApplies &&
+      providerInstanceEntries.some(
+        (entry) =>
+          entry.instanceId === composerSelectedModelSelection?.instanceId &&
+          entry.enabled &&
+          entry.isAvailable,
+      )
+      ? composerSelectedModelSelection
+      : null,
+  );
+  const canResume =
+    serverProjection !== null &&
+    canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const activeUsageModel =
     [

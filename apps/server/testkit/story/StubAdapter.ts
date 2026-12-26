@@ -36,6 +36,8 @@ export interface StoryProviderConfig {
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  /** Handoff history goes into the native session, so the prompt does not carry it. */
+  readonly injectsHistory?: true;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
@@ -228,6 +230,7 @@ export const make = (input: {
           }
           return providerThread;
         }),
+        ...(input.config.injectsHistory ? { injectHistory: () => Effect.succeed(true) } : {}),
         ...(input.config.supportsResumeTurn
           ? {
               resumeTurn: Effect.fn("Story.StubAdapter.resumeTurn")(function* (

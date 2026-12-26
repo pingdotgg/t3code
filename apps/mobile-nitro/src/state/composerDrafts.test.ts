@@ -53,6 +53,7 @@ vi.mock("../platform/native.ts", () => ({
   }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
+vi.mock("./server.ts", () => ({}));
 
 const savedNewChat = (text: string, id: string) => ({
   text,

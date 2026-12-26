@@ -475,8 +475,12 @@ export function useThreadComposerState(input: {
     () => (structure: ThreadStructure | null) =>
       structure === null
         ? null
-        : deriveResumableRunId(structure, lastErrorClass === undefined ? null : { lastErrorClass }),
-    [lastErrorClass],
+        : deriveResumableRunId(
+            structure,
+            lastErrorClass === undefined ? null : { lastErrorClass },
+            handoffSelection,
+          ),
+    [lastErrorClass, handoffSelection],
   );
   const resumableRunId = useThreadStructureValue(selectedThreadDetailRef, selectResumableRunId);
   const canResume = selectedThreadProjection

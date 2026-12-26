@@ -6,7 +6,6 @@ import type {
 import {
   deriveLatestThreadRun,
   deriveProviderSubagentStatus,
-  deriveResumableRunId,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadPendingBackgroundTasks,
@@ -34,7 +33,6 @@ function deriveRunState(structure: ThreadStructure | null, providers: ProviderDr
     runtime,
     runlessWorkStartedAt: deriveRunlessWorkStartedAt(structure),
     providerSubagentStatus: deriveProviderSubagentStatus(structure),
-    resumableRunId: deriveResumableRunId(structure, runtime),
   };
 }
 
