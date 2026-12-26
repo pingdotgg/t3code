@@ -11036,25 +11036,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const currentSettings =
               Option.isSome(serverSettings) &&
               statuses.some(
-                (status) =>
-                  status.scope !== "claudeai" &&
-                  status.name !== CLAUDE_T3_MCP_SERVER &&
-                  (status.status === "needs-auth" || status.status === "failed"),
+                ({ scope, status }) =>
+                  scope !== "claudeai" && (status === "needs-auth" || status === "failed"),
               )
-                ? yield* (serverSettings.value.getSourceSettings ?? serverSettings.value.getSettings).pipe(
+                ? yield* serverSettings.value.getSettings.pipe(
                     Effect.orElseSucceed(() => undefined),
                   )
                 : undefined;
             const configuredServers =
-              currentSettings === undefined
-                ? undefined
-                : new Set(
-                    resolveAgentTools(
-                      currentSettings,
-                      context.input.appThread.projectId,
-                      context.input.appThread.toolOverrides,
-                    ).servers.map((server) => server.name),
-                  );
+              currentSettings &&
+              new Set(
+                resolveAgentTools(
+                  currentSettings,
+                  context.input.appThread.projectId,
+                  context.input.appThread.toolOverrides,
+                ).servers.map((server) => server.name),
+              );
             for (const status of statuses) {
               if (status.scope === "claudeai" || status.name === CLAUDE_T3_MCP_SERVER) continue;
               const suppliedByT3 = Boolean(liveQuery.options.mcpServers?.[status.name]);
@@ -11084,16 +11081,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   null,
                 );
               if (status.status !== "needs-auth" && status.status !== "failed") continue;
-              // A running Claude process keeps servers from query open; skip reporting failures
-              // for servers the user has since removed or disabled in settings.
+              // The process keeps the servers it opened with, even ones since removed or turned off.
               if (
-                currentSettings !== undefined &&
+                currentSettings &&
                 (suppliedByT3
-                  ? !configuredServers!.has(status.name)
+                  ? !configuredServers?.has(status.name)
                   : isAgentMcpServerOff(currentSettings, status.name))
-              ) {
+              )
                 continue;
-              }
               const threadId = context.input.threadId;
               const signIn =
                 status.status === "needs-auth" ||

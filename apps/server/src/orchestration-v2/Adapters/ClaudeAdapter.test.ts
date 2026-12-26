@@ -91,7 +91,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
-import { agentTools } from "../../mcp/resolveAgentTools.ts";
+import { agentTools, resolveAgentTools } from "../../mcp/resolveAgentTools.ts";
 import { StdioRoutes } from "../../mcp/StdioMcp.ts";
 import { prepareClaudeStdio } from "./ClaudeStdio.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
@@ -6152,59 +6152,42 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
-        // Removing a server from settings stops a running process from re-reporting its failure
+        // A running process reports a removed server again, but only the kept one still counts
         yield* Effect.scoped(
           Effect.gen(function* () {
             const sessions = yield* McpProviderSessions.McpProviderSessions;
             const settings = yield* ServerSettings.ServerSettingsService;
+            const transport = { type: "stdio" as const, command: "mcp", args: [], env: [] };
             yield* settings.updateSettings({
               mcpServers: {
-                removed: {
-                  enabled: true,
-                  transport: { type: "stdio", command: "removed-mcp", args: [], env: [] },
-                },
+                kept: { enabled: true, transport },
+                removed: { enabled: true, transport },
               },
             });
+            const failed = [
+              { name: "kept", status: "failed" as const },
+              { name: "removed", status: "failed" as const },
+            ];
             const h = yield* makeClaudeHarness({
-              query: {
-                mcp: {
-                  mcpServerStatus: Effect.succeed([{ name: "removed", status: "failed" }]),
-                },
-              },
+              query: { mcp: { mcpServerStatus: Effect.succeed(failed) } },
             });
             yield* sessions.set(
               makeMcpSession(h.threadId, {
-                tools: agentTools(
-                  [
-                    {
-                      name: "removed",
-                      transport: { type: "stdio", command: "removed-mcp", args: [], env: [] },
-                    },
-                  ],
-                  [],
-                ),
+                tools: resolveAgentTools(yield* settings.getSettings, null),
               }),
             );
-            yield* h.startTurn("First turn");
-            yield* h.claude.emitAndWait(
-              F.init({ mcp_servers: [{ name: "removed", status: "failed" }] }),
-            );
-            yield* h.finishTurn();
-            assert.deepEqual(
-              (yield* sessions.startupFailures).map(({ name }) => name),
-              ["removed"],
-            );
+            const failuresAfterTurn = Effect.fnUntraced(function* () {
+              yield* h.startTurn("Read docs");
+              yield* h.claude.emitAndWait(F.init({ mcp_servers: failed }));
+              yield* h.finishTurn();
+              return (yield* sessions.startupFailures).map(({ name }) => name);
+            });
+            assert.deepEqual(yield* failuresAfterTurn(), ["kept", "removed"]);
 
             yield* settings.updateSettings({ mcpServers: { removed: null } });
-            yield* sessions.clearStartupFailures((entry) => entry.name === "removed");
-            assert.deepEqual(yield* sessions.startupFailures, []);
-
-            yield* h.startTurn("Second turn on same process");
-            yield* h.claude.emitAndWait(
-              F.init({ mcp_servers: [{ name: "removed", status: "failed" }] }),
-            );
-            yield* h.finishTurn();
-            assert.deepEqual(yield* sessions.startupFailures, []);
+            yield* sessions.clearStartupFailures(() => true);
+            assert.deepEqual(yield* failuresAfterTurn(), ["kept"]);
+            assert.lengthOf(h.claude.openedInputs(), 1);
           }),
         ).pipe(Effect.provide(Layer.merge(layerAdapterTest, ServerSettings.layerTest())));
       }),
