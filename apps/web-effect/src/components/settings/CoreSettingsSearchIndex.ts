@@ -1097,7 +1097,10 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Agent browser access"),
     to: "browser",
     scope: "project-defaults",
-    searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
+    searchTerms: [
+      msg("Agent access"),
+      msg("allow disable enable open drive preview tools sessions project override"),
+    ],
   },
   {
     id: "device-sources",
@@ -1155,7 +1158,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     to: "browser",
     searchTerms: [msg("preview color scheme light dark system os")],
   },
-  { id: "browser-recording-frame-rate", title: msg("Browser recording frame rate"), to: "browser" },
+  {
+    id: "browser-recording-frame-rate",
+    title: msg("Browser recording frame rate"),
+    to: "browser",
+    searchTerms: [msg("Recordings")],
+  },
   {
     id: "browser-recording-key-presses",
     title: msg("Show key presses in recordings"),
@@ -1178,7 +1186,10 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "browser-search-engine",
     title: msg("Search engine"),
     to: "browser",
-    searchTerms: [msg("address bar duckduckgo google bing brave kagi ecosia custom url")],
+    searchTerms: [
+      msg("Custom search URL"),
+      msg("address bar duckduckgo google bing brave kagi ecosia custom url"),
+    ],
   },
   {
     id: "pull-request-links-open-in-app",
