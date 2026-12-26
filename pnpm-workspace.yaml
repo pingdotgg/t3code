@@ -363,6 +363,9 @@ patchedDependencies:
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
   # The SDK spawns the CLI itself. The hook reports that process, so an agent scope can hold and reap it.
   "@microsoft/copilot-sdk@2.0.16": patches/@microsoft__copilot-sdk@2.0.16.patch
+  # Small compressed messages skip libuv's thread pool, so slow file reads no longer hold up
+  # pings and other short RPC messages.
+  ws@8.22.0: patches/ws@8.22.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
