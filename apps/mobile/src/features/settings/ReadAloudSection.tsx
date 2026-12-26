@@ -13,6 +13,7 @@ import {
   READ_ALOUD_SPEEDS,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   WORD_TIMING_MODEL_ID,
+  readAloudSendsMarkdown,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
 } from "@t3tools/contracts/readAloud";
@@ -36,12 +37,14 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { CatalogPicker } from "./CatalogPicker";
+import { CustomSpeechServerSection } from "./CustomSpeechServerSection";
 import { runSpeech } from "../voice-input/voiceDestination";
 import { readAloudController } from "../read-aloud/playback";
 import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
@@ -130,7 +133,7 @@ export function ReadAloudSection() {
     if (!prepared || settings.provider === "system" || settings.provider === "off") return;
     const abort = new AbortController();
     const keys =
-      settings.provider === "local"
+      settings.provider === "local" || settings.provider === "custom"
         ? null
         : runSpeech(getCloudSpeechKeys(prepared), abort.signal).catch(() => null);
     void Promise.all([
@@ -268,6 +271,8 @@ export function ReadAloudSection() {
       },
     );
   };
+  const customServer = settings.provider === "custom";
+  const sendsMarkdown = readAloudSendsMarkdown(settings);
   return (
     <>
       <ListSection
@@ -283,7 +288,9 @@ export function ReadAloudSection() {
                 ? gt({ context: "read aloud disabled" })`Off`
                 : settings.provider === "system"
                   ? gt`System voices`
-                  : gt`${{ provider: READ_ALOUD_LABELS[settings.provider] }} via ${{ environment: providerEnvironment?.label ?? gt`unavailable environment` }}`
+                  : customServer
+                    ? gt`Custom server via ${{ environment: providerEnvironment?.label ?? gt`unavailable environment` }}`
+                    : gt`${{ provider: READ_ALOUD_LABELS[settings.provider] }} via ${{ environment: providerEnvironment?.label ?? gt`unavailable environment` }}`
           }
           onPress={() => {
             setSheet("source");
@@ -300,6 +307,26 @@ export function ReadAloudSection() {
                   onPress={() => setSheet("model")}
                 />
               )}
+            {customServer && (
+              <>
+                <ListInputRow
+                  label={gt({ context: "text-to-speech model setting" })`Model`}
+                  accessibilityLabel={gt`Read-aloud model`}
+                  placeholder={gt({ context: "a field that can be left empty" })`Optional`}
+                  keyboard="verbatim"
+                  value={settings.model}
+                  onChangeText={(model) => change({ model: model.slice(0, 160) })}
+                />
+                <ListInputRow
+                  label={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
+                  accessibilityLabel={gt`Read-aloud voice`}
+                  placeholder={gt({ context: "a field that can be left empty" })`Optional`}
+                  keyboard="verbatim"
+                  value={settings.voice}
+                  onChangeText={(voice) => change({ voice: voice.slice(0, 160) })}
+                />
+              </>
+            )}
             {(settings.provider === "system" ||
               (catalog.supportsVoiceSelection && catalog.models.length > 0)) && (
               <ListActionRow
@@ -322,11 +349,21 @@ export function ReadAloudSection() {
               value={settings.backgroundPlayback}
               onValueChange={(backgroundPlayback) => change({ backgroundPlayback })}
             />
-            <ListToggleRow
-              label={gt`Skip code blocks`}
-              value={settings.skipCodeBlocks}
-              onValueChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
-            />
+            {customServer && (
+              <ListToggleRow
+                label={gt`Send original Markdown`}
+                description={gt`For a server that prepares the text itself. Spoken words are not highlighted.`}
+                value={settings.sendMarkdown}
+                onValueChange={(sendMarkdown) => change({ sendMarkdown })}
+              />
+            )}
+            {!sendsMarkdown && (
+              <ListToggleRow
+                label={gt`Skip code blocks`}
+                value={settings.skipCodeBlocks}
+                onValueChange={(skipCodeBlocks) => change({ skipCodeBlocks })}
+              />
+            )}
             <ListActionRow
               label={
                 state.id === "preview" && state.status !== "error"
@@ -346,6 +383,14 @@ export function ReadAloudSection() {
           </>
         )}
       </ListSection>
+      {customServer && prepared && providerEnvironment && (
+        <CustomSpeechServerSection
+          // A key typed for one address must not be saved with another that another client set.
+          key={`${providerEnvironment.environmentId} ${providerEnvironment.serverConfig?.settings.customSpeechServer?.baseUrl ?? ""}`}
+          environment={providerEnvironment}
+          onSaved={() => setCatalogVersion((value) => value + 1)}
+        />
+      )}
       {install && prepared && selectedModel && (
         <ListSection
           title={gt`Local model`}
@@ -380,7 +425,7 @@ export function ReadAloudSection() {
           )}
         </ListSection>
       )}
-      {wordTiming && prepared && settings.provider !== "off" && (
+      {wordTiming && prepared && settings.provider !== "off" && !sendsMarkdown && (
         <ListSection
           title={gt`Word timing`}
           footer={gt`Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only.`}
@@ -566,6 +611,34 @@ export function ReadAloudSection() {
                         }}
                       />
                     ))}
+                    {environments
+                      .filter(
+                        ({ serverConfig }) =>
+                          serverConfig?.environment.capabilities.customSpeechServer === true,
+                      )
+                      .map((environment) => (
+                        <ListChoiceRow
+                          key={`custom:${environment.environmentId}`}
+                          label={gt`Custom server via ${{ environment: environment.label }}`}
+                          selected={
+                            customServer && settings.environmentId === environment.environmentId
+                          }
+                          onPress={() => {
+                            setSheet(null);
+                            if (
+                              customServer &&
+                              settings.environmentId === environment.environmentId
+                            )
+                              return;
+                            change({
+                              provider: "custom",
+                              environmentId: environment.environmentId,
+                              model: "",
+                              voice: "",
+                            });
+                          }}
+                        />
+                      ))}
                   </ListSection>
                 )}
                 {environments.map((environment) => (

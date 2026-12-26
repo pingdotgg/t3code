@@ -127,6 +127,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `{ update }` text generator entries; older servers reject them. */
   textGeneratorUpdates: Schema.optionalKey(Schema.Boolean),
+  /** Reads aloud through `customSpeechServer`; older servers have no such provider. */
+  customSpeechServer: Schema.optionalKey(Schema.Boolean),
   agentMcpServerUpdates: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `setProjectMcpServer`; older servers drop it. */
   projectMcpServerEdits: Schema.optionalKey(Schema.Boolean),

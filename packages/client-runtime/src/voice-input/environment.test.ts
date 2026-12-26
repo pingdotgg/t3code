@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   type EnvironmentSpeechModel,
@@ -15,6 +16,7 @@ import {
   type PreparedConnection,
 } from "../connection/model.ts";
 import { errorI18nMessage } from "../errors/translatable.ts";
+import { createEnvironmentReadAloud } from "../readAloud.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import {
   downloadSpeechSynthesisModel,
@@ -143,6 +145,47 @@ describe("startSpeechSynthesis", () => {
       expect(error.message).toBe("Download a local speech model in Settings → Voice.");
     }),
   );
+});
+
+describe("createEnvironmentReadAloud", () => {
+  it("says that a custom server's text is Markdown, and no other voice's", async () => {
+    const flags: unknown[] = [];
+    const client = HttpClient.make((request) => {
+      if (request.body._tag === "Uint8Array")
+        flags.push(JSON.parse(new TextDecoder().decode(request.body.body)).markdown);
+      const answer =
+        request.method === "POST"
+          ? { token: "stream-token" }
+          : {
+              defaultModel: "",
+              apiKeyProvider: null,
+              supportsModelSelection: true,
+              supportsVoiceSelection: true,
+              speedAppliedByProvider: false,
+              models: [],
+            };
+      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(answer)));
+    });
+    const readAloud = createEnvironmentReadAloud({
+      connection: () => SPEECH_PREPARED,
+      run: (effect) =>
+        // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Clients pass their Promise runtime here.
+        Effect.runPromise(Effect.provideService(effect, HttpClient.HttpClient, client)),
+    });
+    for (const provider of ["custom", "elevenlabs"] as const)
+      await readAloud.start(
+        "| a |",
+        {
+          ...DEFAULT_READ_ALOUD_SETTINGS,
+          provider,
+          environmentId: SPEECH_PREPARED.environmentId,
+          sendMarkdown: true,
+        },
+        new AbortController().signal,
+        undefined,
+      );
+    expect(flags).toEqual([true, undefined]);
+  });
 });
 
 describe("isSpeechModelBusyError", () => {

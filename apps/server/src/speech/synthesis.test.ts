@@ -368,6 +368,93 @@ it.effect("places ElevenLabs word timings of later pieces after the earlier piec
   }),
 );
 
+it.effect("sends a custom server the reply, whole when it is Markdown, and plays its PCM", () =>
+  Effect.gen(function* () {
+    let contentType = "audio/pcm";
+    let audio = new Uint8Array(4_800);
+    const upstream = vi.fn<typeof fetch>(
+      async () => new Response(audio, { headers: { "content-type": contentType } }),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* CloudSpeech.CloudSpeech;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const synthesize = (request: Partial<Parameters<typeof service.stream>[1]>) =>
+        service
+          .stream("custom", {
+            text: "Hi.",
+            model: "",
+            voice: "",
+            speed: 1,
+            language: "en",
+            ...request,
+          })
+          .pipe(
+            Stream.runCollect,
+            Effect.map((parts) =>
+              parts.reduce(
+                (size, part) => size + (part instanceof Uint8Array ? part.length : 0),
+                0,
+              ),
+            ),
+          );
+      const sent = () =>
+        upstream.mock.calls.splice(0).map(([url, init]) => ({
+          url: String(url),
+          authorization: new Headers(init?.headers).get("authorization"),
+          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        }));
+      expect(yield* Effect.flip(synthesize({}))).toMatchObject({ reason: "missing-server" });
+      expect((yield* service.synthesisModels("custom")).error).toContain("Settings → Voice");
+
+      yield* settings.updateSettings({
+        customSpeechServer: { baseUrl: "http://localhost:8880/v1/", apiKey: "" },
+      });
+      expect((yield* service.synthesisModels("custom")).error).toBeUndefined();
+      const table = `| Model | Time |\n| --- | --- |\n${"| small | 2 s. |\n".repeat(100)}`.trim();
+      expect(yield* synthesize({ text: table, markdown: true })).toBeGreaterThan(0);
+      expect(sent()).toEqual([
+        {
+          url: "http://localhost:8880/v1/audio/speech",
+          authorization: null,
+          body: { input: table, response_format: "pcm" },
+        },
+      ]);
+
+      yield* settings.updateSettings({
+        customSpeechServer: { baseUrl: "https://speech.test/v1", apiKey: "own-key" },
+      });
+      yield* synthesize({ text: "One sentence. ".repeat(100), model: "tts", voice: "nova" });
+      const pieces = sent();
+      expect(pieces.length).toBeGreaterThan(1);
+      expect(pieces[0]).toMatchObject({
+        url: "https://speech.test/v1/audio/speech",
+        authorization: "Bearer own-key",
+        body: { model: "tts", voice: "nova" },
+      });
+
+      // A long reply sent whole may have more audio than one piece of text may.
+      contentType = "audio/mpeg";
+      audio = new Uint8Array(33 * 1024 * 1024);
+      expect(yield* synthesize({ text: table, markdown: true })).toBe(audio.length);
+      expect(yield* Effect.flip(synthesize({}))).toMatchObject({ reason: "unavailable" });
+
+      contentType = "audio/wav";
+      expect(yield* Effect.flip(synthesize({}))).toMatchObject({ reason: "unsupported-audio" });
+    }).pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(FetchHttpClient.layer),
+        ),
+      ),
+      Effect.provideService(FetchHttpClient.Fetch, upstream),
+    );
+  }),
+);
+
 it.effect.each(["xai", "openrouter"] as const)(
   "synthesizes with %s without leaking keys to another destination",
   (provider) =>

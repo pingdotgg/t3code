@@ -6,10 +6,13 @@ import { CloudSpeechProvider } from "./speech.ts";
 /** Hosted read-aloud APIs. OpenAI is left out: its speech models shut down on 6 January 2027. */
 export const CloudSpeechSynthesisProvider = Schema.Literals(["xai", "openrouter", "elevenlabs"]);
 export type CloudSpeechSynthesisProvider = typeof CloudSpeechSynthesisProvider.Type;
-/** `local` runs a downloaded model on the selected environment; the rest are hosted APIs. */
+/**
+ * `local` runs a downloaded model on the selected environment, `custom` is the speech server set
+ * there as `customSpeechServer`, and the rest are hosted APIs.
+ */
 export const SpeechSynthesisProvider = Schema.Union([
   CloudSpeechSynthesisProvider,
-  Schema.Literal("local"),
+  Schema.Literals(["local", "custom"]),
 ]);
 export type SpeechSynthesisProvider = typeof SpeechSynthesisProvider.Type;
 export const READ_ALOUD_LABELS = {
@@ -19,6 +22,7 @@ export const READ_ALOUD_LABELS = {
   xai: "Grok TTS",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
+  custom: "Custom server",
 } as const;
 
 export const ReadAloudSettings = Schema.Struct({
@@ -31,9 +35,10 @@ export const ReadAloudSettings = Schema.Struct({
     "xai",
     "openrouter",
     "elevenlabs",
+    "custom",
   ]).pipe(
     Schema.decodeTo(
-      Schema.Literals(["off", "system", "local", "xai", "openrouter", "elevenlabs"]),
+      Schema.Literals(["off", "system", "local", "xai", "openrouter", "elevenlabs", "custom"]),
       SchemaTransformation.transform({
         decode: (value) => (value === "chatgpt" || value === "openai" ? ("off" as const) : value),
         encode: (value) => value,
@@ -46,9 +51,15 @@ export const ReadAloudSettings = Schema.Struct({
   speed: Schema.Number.check(Schema.isBetween({ minimum: 0.7, maximum: 1.5 })),
   language: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(16)),
   skipCodeBlocks: Schema.Boolean,
+  /** Sends a custom server the reply as written, for a server that prepares its own text. */
+  sendMarkdown: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   backgroundPlayback: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type ReadAloudSettings = typeof ReadAloudSettings.Type;
+/** Whether replies go out as written; hosted and local voices always get prepared text. */
+export const readAloudSendsMarkdown = (
+  settings: Pick<ReadAloudSettings, "provider" | "sendMarkdown">,
+) => settings.provider === "custom" && settings.sendMarkdown;
 /** The speeds clients offer, within the settings' range. */
 export const READ_ALOUD_SPEEDS = [0.75, 1, 1.25, 1.5] as const;
 export const DEFAULT_READ_ALOUD_SETTINGS: ReadAloudSettings = {
@@ -59,6 +70,7 @@ export const DEFAULT_READ_ALOUD_SETTINGS: ReadAloudSettings = {
   speed: 1,
   language: "auto",
   skipCodeBlocks: true,
+  sendMarkdown: false,
   backgroundPlayback: true,
 };
 export const ReadAloudPreference = ReadAloudSettings.pipe(
@@ -79,6 +91,11 @@ export const SpeechSynthesisRequest = Schema.Struct({
    * voice picking up mid-sentence reads in context; its audio and timings are dropped.
    */
   from: Schema.optionalKey(NonNegativeInt),
+  /**
+   * `text` is Markdown for a custom server to prepare. It is sent in one piece, so no table or
+   * code block is cut in two, and its words are not timed, since the server may say others.
+   */
+  markdown: Schema.optionalKey(Schema.Boolean),
 });
 export type SpeechSynthesisRequest = typeof SpeechSynthesisRequest.Type;
 /** Single-purpose credential for `SPEECH_SYNTHESIS_AUDIO_PATH`, so media elements need no headers. */
@@ -217,6 +234,8 @@ export class SpeechSynthesisError extends Schema.TaggedError<SpeechSynthesisErro
       "unavailable",
       "model-unavailable",
       "missing-model",
+      "missing-server",
+      "unsupported-audio",
     ]),
   },
   { httpApiStatus: 422 },
@@ -238,8 +257,14 @@ export class SpeechSynthesisError extends Schema.TaggedError<SpeechSynthesisErro
         return `Choose an available ${name} speech model in Settings → Voice.`;
       case "missing-model":
         return "Download a local speech model in Settings → Voice.";
+      case "missing-server":
+        return "Add your speech server’s address in Settings → Voice.";
+      case "unsupported-audio":
+        return "The speech server must answer with PCM or MP3 audio.";
       case "unavailable":
-        return `${name} could not generate speech. Try again later.`;
+        return this.provider === "custom"
+          ? "Your speech server could not read this reply. Check that it is running and its address is right."
+          : `${name} could not generate speech. Try again later.`;
     }
   }
 }

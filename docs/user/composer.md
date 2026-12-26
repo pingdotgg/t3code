@@ -133,6 +133,24 @@ instead of pasting a key: OpenRouter creates a key for your environment after yo
 your environment isn't reachable over HTTPS or on this computer, OpenRouter shows a code to paste
 back into T3 Code instead.
 
+**Custom server** reads replies with a speech server of your own, such as one on the same machine.
+Enter its base URL, for example `http://localhost:8880/v1` (`localhost` is the environment's
+machine), and an API key if it needs one. For each reply, your environment sends OpenAI's speech
+request to `/audio/speech` at that URL:
+
+```json
+{ "input": "Text to read", "model": "tts-1", "voice": "nova", "response_format": "pcm" }
+```
+
+`model` and `voice` are sent only when you fill them in. The server answers with `audio/pcm`
+(16-bit little-endian, 24 kHz mono unless the content type adds `;rate=` or `;channels=`) or
+`audio/mpeg`. Reading starts with the first audio, so stream it if you can.
+
+To prepare the text yourself, put a script in front of any speech engine and turn on **Send original
+Markdown**. `input` is then the reply as written, with its tables and code, in one request of up to
+32,000 characters. Spoken words are not highlighted, and reading from a place you pick starts at that
+paragraph, list, or table.
+
 **Local model** reads replies on your selected environment, so the text never leaves it.
 Download a model once from the same settings page. After a T3 Code update, the first playback
 may need an internet connection to update the speech engine. It reuses your downloaded models.

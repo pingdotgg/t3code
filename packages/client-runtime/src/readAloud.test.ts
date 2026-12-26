@@ -487,6 +487,44 @@ it("starts at the block a user picks, keeps its markdown offsets, and ignores a 
   expect(controller.jump("1", 0)).toBeNull();
 });
 
+it("reads a reply as written for a custom server, picking up only at whole blocks", async () => {
+  const markdown = "Results:\n\n| Model | Time |\n| --- | --- |\n| small | 2 s |\n\nDone.";
+  const texts: string[] = [];
+  const words = vi.fn(() => () => {});
+  const controller = createReadAloudController(
+    async (text) => {
+      texts.push(text);
+      const finished = deferred<void>();
+      return {
+        play: async () => {},
+        pause: () => {},
+        stop: () => finished.resolve(),
+        finished: finished.promise,
+        words,
+      };
+    },
+    undefined,
+    undefined,
+    { bufferedChunkSize: async () => 18 },
+  );
+  const settings = {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "custom" as const,
+    sendMarkdown: true,
+    speed: 1.25,
+  };
+  const run = controller.start("1", markdown, settings);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  // A word picked inside the table reads the table from its header.
+  const picked = controller.seek("1", markdown.indexOf("small"));
+  await run;
+  await vi.waitFor(() => expect(texts).toEqual([markdown, markdown.slice(markdown.indexOf("|"))]));
+  // The server may say other words, so none is highlighted.
+  expect(words).not.toHaveBeenCalled();
+  controller.stop();
+  await picked;
+});
+
 it("seeks to a picked word in the audio when its time is known, else reads from that word", async () => {
   const markdown = "First paragraph here.\n\nSecond **bold** one.";
   const texts: string[] = [];

@@ -709,6 +709,8 @@ const SETTINGS_SEARCH_ITEMS = [
       msg({ context: "text-to-speech model setting" })`Model`,
       msg("Speed"),
       msg("Skip code blocks"),
+      msg("Custom speech server"),
+      msg("Send original Markdown"),
       msg({ context: "noun, a sample of the voice" })`Preview`,
       msg("Word timing"),
     ],

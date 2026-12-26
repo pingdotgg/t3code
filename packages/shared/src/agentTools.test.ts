@@ -140,6 +140,10 @@ describe("mcpServers patches", () => {
         projectSettingsOverrides: { [projectId]: { mcpServers: { linear: { enabled: false } } } },
       }),
     ).toEqual([AuthSettingsWriteScope]);
+    // Like a server, an address the environment sends text and a key to.
+    expect(requiredScopesForServerSettingsPatch({ customSpeechServer: null })).toEqual([
+      AuthProvidersManageScope,
+    ]);
     expect(requiredScopesForServerSettingsPatch({ disabledSkills: ["grill-me"] })).toEqual([
       AuthSettingsWriteScope,
     ]);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
@@ -172,6 +173,18 @@ describe("mobile connection storage", () => {
         yield* savePreferencesPatch({ codeWordBreak: true });
         expect(yield* loadPreferences).toEqual({ baseFontSize: 19, codeWordBreak: true });
       }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("keeps read-aloud preferences saved before a setting was added", () =>
+    Effect.gen(function* () {
+      const { sendMarkdown: _, ...saved } = {
+        ...DEFAULT_READ_ALOUD_SETTINGS,
+        provider: "elevenlabs",
+        voice: "narrator",
+      };
+      mocks.setPreferencesJson(JSON.stringify({ readAloud: saved }), 10);
+      expect((yield* loadPreferences).readAloud).toEqual({ ...saved, sendMarkdown: false });
+    }).pipe(Effect.provide(PreferencesLayer)),
   );
 
   it.effect("persists tab order locally and retains it when another preference changes", () =>

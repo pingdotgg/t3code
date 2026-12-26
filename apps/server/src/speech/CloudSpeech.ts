@@ -1,4 +1,5 @@
 import {
+  SPEECH_SYNTHESIS_MAX_TEXT,
   SpeechSynthesisError,
   type CloudSpeechSynthesisProvider,
   type SpeechSynthesisProvider,
@@ -173,12 +174,25 @@ function synthesisErrorReason(status: number): SpeechSynthesisError["reason"] {
       : "unavailable";
 }
 
+/** The provider's audio as PCM, or undefined when it answered with encoded audio instead. */
+function responsePcmFormat(response: HttpClientResponse.HttpClientResponse) {
+  const contentType = response.headers["content-type"] ?? "";
+  if (!/^audio\/(?:pcm|l16)\b/i.test(contentType)) return undefined;
+  const rate = Number(/(?:^|;)\s*rate\s*=([^;]*)/i.exec(contentType)?.[1] ?? "24000");
+  const channels = Number(/(?:^|;)\s*channels\s*=([^;]*)/i.exec(contentType)?.[1] ?? "1");
+  return { rate, channels };
+}
+
+/** Everything this service speaks with: the hosted APIs and the environment's own server. */
+type RemoteSynthesisProvider = Exclude<SpeechSynthesisProvider, "local">;
+
 type SynthesisBackend = {
   catalog: Omit<SpeechSynthesisCatalog, "models" | "error">;
   models: Effect.Effect<
     { models: SpeechSynthesisCatalog["models"] },
     SpeechSynthesisError | ServerSettingsError
   >;
+  /** The request without its key, which is added as it is sent. */
   request: (
     input: SpeechSynthesisRequest,
   ) => Effect.Effect<
@@ -283,11 +297,11 @@ export class CloudSpeech extends Context.Service<
   CloudSpeech,
   {
     readonly synthesisModels: (
-      provider: CloudSpeechSynthesisProvider,
+      provider: RemoteSynthesisProvider,
     ) => Effect.Effect<SpeechSynthesisCatalog, SpeechSynthesisError | ServerSettingsError>;
     /** MP3 that streams through as the provider produces it, with word timings where it has them. */
     readonly stream: (
-      provider: CloudSpeechSynthesisProvider,
+      provider: RemoteSynthesisProvider,
       request: SpeechSynthesisRequest,
     ) => Stream.Stream<SpeechSynthesisPart, SpeechSynthesisError | ServerSettingsError>;
     readonly configured: (
@@ -541,14 +555,8 @@ export const layer = Layer.effect(
             }),
           );
         }),
-        pcmFormat: (response) => {
-          const contentType = response.headers["content-type"] ?? "";
-          // A model that answers with encoded audio anyway plays as it is, without word timings.
-          if (!/^audio\/(?:pcm|l16)\b/i.test(contentType)) return undefined;
-          const rate = Number(/(?:^|;)\s*rate\s*=([^;]*)/i.exec(contentType)?.[1] ?? "24000");
-          const channels = Number(/(?:^|;)\s*channels\s*=([^;]*)/i.exec(contentType)?.[1] ?? "1");
-          return { rate, channels };
-        },
+        // A model that answers with encoded audio anyway plays as it is, without word timings.
+        pcmFormat: responsePcmFormat,
         errorReason: synthesisErrorReason,
       },
       elevenlabs: {
@@ -592,9 +600,69 @@ export const layer = Layer.effect(
           ),
       },
     } satisfies Record<CloudSpeechSynthesisProvider, SynthesisBackend>;
-    const synthesisModels = Effect.fn("CloudSpeech.synthesisCatalog")(function* (
-      provider: CloudSpeechSynthesisProvider,
+    const customSynthesis = {
+      pcmFormat: responsePcmFormat,
+      errorReason: synthesisErrorReason,
+    };
+    // The address and its key come from one read of the settings, so a key never goes elsewhere.
+    const customSpeechRequest = Effect.fn("CloudSpeech.customSpeechRequest")(function* (
+      input: SpeechSynthesisRequest,
     ) {
+      const { customSpeechServer: server } = yield* settings.getSettings;
+      if (!server)
+        return yield* new SpeechSynthesisError({ provider: "custom", reason: "missing-server" });
+      const request = HttpClientRequest.post(
+        `${server.baseUrl.replace(/\/+$/, "")}/audio/speech`,
+      ).pipe(
+        HttpClientRequest.bodyJsonUnsafe({
+          input: input.text,
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.voice ? { voice: input.voice } : {}),
+          response_format: "pcm",
+        }),
+      );
+      if (!server.apiKey) return request;
+      const key = yield* resolveKey(
+        server.apiKey,
+        (reason, cause) => new SpeechSynthesisError({ provider: "custom", reason, cause }),
+      );
+      return request.pipe(HttpClientRequest.bearerToken(Redacted.make(key)));
+    });
+    const cloudSpeechRequest = Effect.fn("CloudSpeech.cloudSpeechRequest")(function* (
+      provider: CloudSpeechSynthesisProvider,
+      input: SpeechSynthesisRequest,
+    ) {
+      const source = (yield* credentials)[provider];
+      const request = yield* synthesisBackends[provider].request(input);
+      // Resolved per piece and after building, which may fetch a catalog, so the key sent is
+      // never older than the vault's state at send time.
+      const key = yield* resolveKey(
+        source,
+        (reason, cause) => new SpeechSynthesisError({ provider, reason, cause }),
+      );
+      const current = (yield* credentials)[provider];
+      if (!current || !source || !sameCredential(source, current))
+        return yield* new SpeechSynthesisError({ provider, reason: "key-changed" });
+      return request.pipe(authorize(provider, key));
+    });
+    const synthesisModels = Effect.fn("CloudSpeech.synthesisCatalog")(function* (
+      provider: RemoteSynthesisProvider,
+    ) {
+      if (provider === "custom") {
+        const { customSpeechServer } = yield* settings.getSettings;
+        // OpenAI's speech API lists no voices, so the model and voice are typed in.
+        return {
+          defaultModel: "",
+          apiKeyProvider: null,
+          supportsModelSelection: true,
+          supportsVoiceSelection: true,
+          speedAppliedByProvider: false,
+          models: [],
+          ...(customSpeechServer
+            ? {}
+            : { error: new SpeechSynthesisError({ provider, reason: "missing-server" }).message }),
+        };
+      }
       const backend = synthesisBackends[provider];
       return yield* backend.models.pipe(
         Effect.map(({ models }) => ({
@@ -613,38 +681,38 @@ export const layer = Layer.effect(
       );
     });
     const synthesizePiece = Effect.fn("CloudSpeech.synthesizePiece")(
-      function* (provider: CloudSpeechSynthesisProvider, input: SpeechSynthesisRequest) {
+      function* (provider: RemoteSynthesisProvider, input: SpeechSynthesisRequest) {
         const unavailable = (cause?: unknown) =>
           isSynthesisError(cause)
             ? cause
             : new SpeechSynthesisError({ provider, reason: "unavailable", cause });
-        const source = (yield* credentials)[provider];
-        const backend: SynthesisBackend = synthesisBackends[provider];
-        const synthesisRequest = yield* backend.request(input);
-        // Resolved per piece and after building, which may fetch a catalog, so the key sent is
-        // never older than the vault's state at send time.
-        const key = yield* resolveKey(
-          source,
-          (reason, cause) => new SpeechSynthesisError({ provider, reason, cause }),
-        );
-        const current = (yield* credentials)[provider];
-        if (!current || !source || !sameCredential(source, current))
-          return yield* new SpeechSynthesisError({ provider, reason: "key-changed" });
-        const response = yield* execute(synthesisRequest.pipe(authorize(provider, key))).pipe(
-          Effect.mapError(unavailable),
-        );
+        const backend: Pick<SynthesisBackend, "pcmFormat" | "errorReason" | "alignedAudio"> =
+          provider === "custom" ? customSynthesis : synthesisBackends[provider];
+        const request = yield* provider === "custom"
+          ? customSpeechRequest(input)
+          : cloudSpeechRequest(provider, input);
+        const response = yield* execute(request).pipe(Effect.mapError(unavailable));
         if (response.status < 200 || response.status >= 300)
           return yield* new SpeechSynthesisError({
             provider,
             reason: backend.errorReason(response.status),
           });
         const format = backend.pcmFormat?.(response, input);
+        if (
+          provider === "custom" &&
+          !format &&
+          !/^audio\/(?:mpeg|mp3)\b/i.test(response.headers["content-type"] ?? "")
+        )
+          return yield* new SpeechSynthesisError({ provider, reason: "unsupported-audio" });
+        // Markdown is sent whole, so it may have the audio of as many pieces as it would make.
+        const maxBytes =
+          MAX_SYNTHESIS_BYTES * Math.ceil(input.text.length / CLOUD_SYNTHESIS_TEXT_LIMIT);
         let size = 0;
         const limited = <A extends Uint8Array>(chunks: Stream.Stream<A, unknown>) =>
           chunks.pipe(
             Stream.mapError(unavailable),
             Stream.mapEffect((chunk) =>
-              (size += chunk.byteLength) > MAX_SYNTHESIS_BYTES
+              (size += chunk.byteLength) > maxBytes
                 ? Effect.fail(unavailable())
                 : Effect.succeed(chunk),
             ),
@@ -707,7 +775,7 @@ export const layer = Layer.effect(
         return parts.pipe(
           Stream.mapError(unavailable),
           Stream.mapEffect((part) =>
-            part instanceof Uint8Array && (size += part.byteLength) > MAX_SYNTHESIS_BYTES
+            part instanceof Uint8Array && (size += part.byteLength) > maxBytes
               ? Effect.fail(unavailable())
               : Effect.succeed(part),
           ),
@@ -729,11 +797,14 @@ export const layer = Layer.effect(
     );
     // Pieces play back to back as one stream; each is requested once the last one ends. A piece's
     // words move to its place in the request text and to where its audio starts.
-    const stream = (provider: CloudSpeechSynthesisProvider, request: SpeechSynthesisRequest) =>
+    const stream = (provider: RemoteSynthesisProvider, request: SpeechSynthesisRequest) =>
       Stream.suspend(() => {
         let elapsed = 0;
         return Stream.fromIterable(
-          splitReadAloudSpans(request.text, CLOUD_SYNTHESIS_TEXT_LIMIT),
+          splitReadAloudSpans(
+            request.text,
+            request.markdown ? SPEECH_SYNTHESIS_MAX_TEXT : CLOUD_SYNTHESIS_TEXT_LIMIT,
+          ),
         ).pipe(
           // Some providers return audio only once a whole piece is spoken, so the next piece is
           // requested while this one plays.

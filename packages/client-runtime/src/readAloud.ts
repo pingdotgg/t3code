@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   SPEECH_SYNTHESIS_MAX_TEXT,
+  readAloudSendsMarkdown,
   speechSpeedAppliedByProvider,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
@@ -20,6 +21,7 @@ import {
 import {
   READ_ALOUD_LEVEL_INTERVAL_MS,
   readAloudBlockFrom,
+  readAloudMarkdown,
   readAloudPosition,
   readAloudSentenceEnds,
   readAloudSentenceStart,
@@ -417,6 +419,7 @@ export function createEnvironmentReadAloud(options: {
           speed: settings.speed,
           language: settings.language,
           ...(from === undefined ? {} : { from }),
+          ...(readAloudSendsMarkdown(settings) ? { markdown: true } : {}),
         }),
         signal,
       );
@@ -609,9 +612,10 @@ export function createReadAloudController(
   ) => {
     const request = ++requests;
     if (settings.provider !== "off" && settings.provider !== "system") platform.primeAudio?.();
+    const sendsMarkdown = readAloudSendsMarkdown(settings);
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
-    const pendingMath = prepareMath(markdown);
-    const pendingEmoji = prepareReadAloudEmoji(markdown);
+    const pendingMath = sendsMarkdown ? undefined : prepareMath(markdown);
+    const pendingEmoji = sendsMarkdown ? undefined : prepareReadAloudEmoji(markdown);
     const words: ReadAloudWords = {
       math: pendingMath instanceof Promise ? await pendingMath.catch(() => undefined) : pendingMath,
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
@@ -619,11 +623,13 @@ export function createReadAloudController(
       appOrigins: host.appOrigins,
     };
     if (request !== requests) return;
-    const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
+    const speech = sendsMarkdown
+      ? readAloudMarkdown(markdown)
+      : readAloudSpeech(markdown, settings.skipCodeBlocks, words);
     const offset =
       from === undefined
         ? 0
-        : fromWord
+        : fromWord && !sendsMarkdown
           ? spokenWordStart(speech, from, resumeAt)
           : readAloudBlockFrom(speech, from)?.spokenStart;
     // Nothing is read after `from`, such as in a skipped closing code block: keep reading.
@@ -636,7 +642,7 @@ export function createReadAloudController(
     // Environments make speech picked up mid-sentence from the sentence's start, for context.
     // Platform engines cannot start partway into their audio, so they start at the word.
     const leadIn =
-      fromWord && settings.provider !== "system"
+      fromWord && !sendsMarkdown && settings.provider !== "system"
         ? readAloudSentenceStart(speech.text, offset)
         : offset;
     spokenAt = offset;
@@ -646,7 +652,13 @@ export function createReadAloudController(
     let ahead: Promise<SpeechPlayback> | undefined;
     try {
       let bufferedSize: number | undefined;
-      if (platform.bufferedChunkSize && settings.provider !== "system" && settings.speed !== 1) {
+      // Short pieces would cut tables and code blocks in two.
+      if (
+        platform.bufferedChunkSize &&
+        !sendsMarkdown &&
+        settings.provider !== "system" &&
+        settings.speed !== 1
+      ) {
         publish({ id, status: paused ? "paused" : "loading" });
         bufferedSize = await platform.bufferedChunkSize(settings, owner.signal);
         if (active !== owner) return;
@@ -678,7 +690,8 @@ export function createReadAloudController(
         chunkStart = chunk.start;
         chunkFrom = chunk.start + from;
         chunkEnd = chunk.start + chunk.text.length;
-        if (next.words)
+        // A server that prepares its own text does not say the reply's words one by one.
+        if (next.words && !sendsMarkdown)
           unfollow = next.words((word) => {
             if (word) spokenAt = chunk.start + word.start;
             const position =

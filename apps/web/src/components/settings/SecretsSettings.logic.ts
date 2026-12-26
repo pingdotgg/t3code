@@ -1,5 +1,6 @@
 import { EasDeviceHostConfig, SimlockDeviceHostConfig } from "@t3tools/contracts/device";
 import {
+  CustomSpeechServer,
   type ServerSettings,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
@@ -29,6 +30,7 @@ type SecretUseSettings = Pick<
   | "easDeviceHosts"
   | "simlockDeviceHosts"
   | "cloudSpeechCredentials"
+  | "customSpeechServer"
 >;
 
 interface SecretProviderUse {
@@ -115,6 +117,12 @@ export function secretProviderUses(
     ),
     ...settings.simlockDeviceHosts.flatMap((host) =>
       uses({ settingsSchema: SimlockDeviceHostConfig }, `simlock:${host.id}`, host.label, host),
+    ),
+    ...uses(
+      { settingsSchema: CustomSpeechServer },
+      "voice:custom",
+      resolve(msg("Custom speech server")),
+      settings.customSpeechServer,
     ),
     ...CloudSpeechProvider.literals.flatMap((provider) => {
       const credential = settings.cloudSpeechCredentials[provider];
