@@ -78,10 +78,8 @@ import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
 import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
 import { ThreadQueueSheet } from "./features/threads/ThreadQueueControl";
-import {
-  FullscreenThreadRouteScreen,
-  ThreadRouteScreen,
-} from "./features/threads/ThreadRouteScreen";
+import { FullscreenThreadRouteScreen } from "./features/threads/ThreadRouteScreen";
+import { ThreadWorkspaceScreen } from "./features/layout/ThreadWorkspaceScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
@@ -766,7 +764,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: SEARCH_SHEET_ROUTE,
     }),
     Thread: createNativeStackScreen({
-      screen: ThreadRouteScreen,
+      screen: ThreadWorkspaceScreen,
       linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),

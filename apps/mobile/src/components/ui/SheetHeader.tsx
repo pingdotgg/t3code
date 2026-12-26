@@ -6,6 +6,8 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import { AppText } from "./AppText";
 import { SymbolView } from "./AppSymbol";
 import { IconButton } from "./IconButton";
+import { Menu } from "./Menu";
+import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
 import { Toolbar } from "./Toolbar";
 import { createNativeHeaderMenu } from "./nativeHeaderMenu.ios";
 import { useControlTheme } from "./useControlTheme";
@@ -162,7 +164,7 @@ function InlineSheetHeader(props: SheetHeaderProps) {
   );
   const confirm = props.confirm ? <InlineConfirmation confirmation={props.confirm} /> : null;
   const trailing =
-    props.trailing || confirm || props.actions?.length ? (
+    props.trailing || confirm || props.actions?.length || props.menus?.length ? (
       <View className="flex-row items-center gap-2">
         {props.actions?.map((action) => (
           <IconButton
@@ -172,6 +174,22 @@ function InlineSheetHeader(props: SheetHeaderProps) {
             disabled={action.disabled || action.loading}
             onPress={action.onPress}
           />
+        ))}
+        {props.menus?.map((menu) => (
+          <Menu
+            key={menu.title}
+            accessibilityLabel={menu.title}
+            accessibilityRole="button"
+            actions={menuActionsFromAppBarItems(menu.items)}
+            onPressAction={({ nativeEvent }) => {
+              const item = findAppBarMenuItem(menu.items, nativeEvent.event);
+              if (item && !item.disabled) item.onPress();
+            }}
+          >
+            <View className="size-11 items-center justify-center">
+              <SymbolView name={menu.icon} size={22} tintColorClassName="accent-foreground" />
+            </View>
+          </Menu>
         ))}
         {props.trailing}
         {confirm}

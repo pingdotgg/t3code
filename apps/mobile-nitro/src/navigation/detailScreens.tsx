@@ -50,7 +50,7 @@ import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.ts
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
-import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
+import { ThreadSplitView } from "../features/thread/ThreadSplitView.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
@@ -106,7 +106,7 @@ export function detailScreens(m: MessageResolver) {
       {addProjectScreens(m)}
       <DetailStack.Screen
         name="Thread"
-        component={ThreadScreen}
+        component={ThreadSplitView}
         getId={({ params }) => `${params.environmentId}:${params.threadId}`}
         options={({ route }) => ({ title: route.params.title })}
       />

@@ -1,6 +1,8 @@
+import { parseScopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
+import { canOpenSplit, setStacked, splitDropLayout, splitWith } from "../../threadSplitStore";
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 
 export const THREAD_CONTEXT_DROP_EVENT = "t3-thread-context-drop";
@@ -64,23 +66,35 @@ export function useThreadContextDragGhost(): ThreadContextDragGhost | null {
 
 let overTarget: HTMLElement | null = null;
 
-function findDropTarget(point: { x: number; y: number }): HTMLElement | null {
-  return (
-    document
-      .elementFromPoint(point.x, point.y)
-      ?.closest<HTMLElement>(`[${DROP_TARGET_ATTRIBUTE}]`) ?? null
-  );
+function findDropTarget(point: { x: number; y: number }, threads: readonly ThreadContextDropRef[]) {
+  // The composer inside a split row still accepts context, including multi-selection.
+  const target = document
+    .elementFromPoint(point.x, point.y)
+    ?.closest<HTMLElement>(`[${DROP_TARGET_ATTRIBUTE}], [data-thread-split-main]`);
+  if (!target) return null;
+  const key = target.dataset.threadSplitMain;
+  if (!key) return { target, split: null, hint: "true" };
+  const main = parseScopedThreadKey(key);
+  const [other] = threads;
+  if (!main || !other || threads.length !== 1 || !canOpenSplit(main, other, other.splitEligible))
+    return null;
+  const split = { main, other, ...splitDropLayout(main, target, point.y) };
+  return { target, split, hint: split.stacked ? "below" : "split" };
 }
 
 export function moveThreadContextDrag(
   point: { x: number; y: number },
   label: { title: string; count: number },
+  threads: readonly ThreadContextDropRef[] = [],
 ) {
-  const target = findDropTarget(point);
+  const drop = findDropTarget(point, threads);
+  const target = drop?.target ?? null;
   if (target !== overTarget) {
     overTarget?.removeAttribute(DROP_OVER_ATTRIBUTE);
-    target?.setAttribute(DROP_OVER_ATTRIBUTE, "true");
     overTarget = target;
+  }
+  if (drop && drop.target.getAttribute(DROP_OVER_ATTRIBUTE) !== drop.hint) {
+    drop.target.setAttribute(DROP_OVER_ATTRIBUTE, drop.hint);
   }
   setGhost({ x: point.x, y: point.y, ...label });
 }
@@ -95,9 +109,15 @@ export function dropThreadContext(
   point: { x: number; y: number },
   threads: ReadonlyArray<ThreadContextDropRef>,
 ): boolean {
-  const target = findDropTarget(point);
-  if (!target || threads.length === 0) return false;
-  target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
+  const drop = findDropTarget(point, threads);
+  if (!drop || threads.length === 0) return false;
+  if (drop.split) {
+    const { main, other, stacked, canSwitch } = drop.split;
+    if (canSwitch) setStacked(stacked);
+    splitWith(main, scopeThreadRef(other.environmentId, other.threadId));
+  } else {
+    drop.target.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
+  }
   return true;
 }
 

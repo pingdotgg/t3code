@@ -1,3 +1,4 @@
+import { splitCandidates } from "@t3tools/client-runtime/state/thread-split";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -105,10 +106,17 @@ export const PALETTE_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> =
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ];
 
-export const commandPaletteOpenAtom = Atom.make(false).pipe(
+interface ThreadPicker {
+  readonly placeholder: string;
+  readonly excluded: readonly ScopedThreadRef[];
+  readonly onSelect: (ref: ScopedThreadRef) => void;
+}
+
+const paletteModeAtom = Atom.make<"commands" | ThreadPicker | null>(null).pipe(
   Atom.keepAlive,
-  Atom.withLabel("nitro:command-palette-open"),
+  Atom.withLabel("nitro:command-palette-mode"),
 );
+export const commandPaletteOpenAtom = Atom.map(paletteModeAtom, (mode) => mode !== null);
 
 const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 const openedAtAtom = Atom.make(0).pipe(Atom.keepAlive);
@@ -293,10 +301,13 @@ function closeWithAction(action?: () => void) {
 
 /** The sheet's root outlives a dismissal; its content mounts only while open, so nothing subscribes after. */
 function CommandPaletteContent() {
-  return useAtomValue(commandPaletteOpenAtom) ? <OpenCommandPaletteContent /> : null;
+  const mode = useAtomValue(paletteModeAtom);
+  return mode === null ? null : (
+    <OpenCommandPaletteContent picker={mode === "commands" ? null : mode} />
+  );
 }
 
-function OpenCommandPaletteContent() {
+function OpenCommandPaletteContent({ picker }: { readonly picker: ThreadPicker | null }) {
   const theme = useTheme();
   const m = useMessages();
   const projectOrder = useAtomValue(projectOrderFamily(m));
@@ -629,7 +640,10 @@ function OpenCommandPaletteContent() {
         };
       });
 
-    const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
+    const candidates = picker
+      ? splitCandidates(threads, searchEnvironmentIds, picker.excluded)
+      : filterSearchableThreads(threads);
+    const threadItems: CommandPaletteItem[] = candidates.map((thread) => {
       const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
       const environment =
         labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
@@ -651,12 +665,11 @@ function OpenCommandPaletteContent() {
         ...(thread.environmentId === activeThread?.environmentId && thread.id === activeThread.id
           ? { secondary: true }
           : {}),
-        run: () =>
-          openAppLink({
-            kind: "thread",
-            environmentId: thread.environmentId,
-            threadId: thread.id,
-          }),
+        run: () => {
+          const ref = { environmentId: thread.environmentId, threadId: thread.id };
+          if (picker) picker.onSelect(ref);
+          else openAppLink({ kind: "thread", ...ref });
+        },
       };
     });
 
@@ -665,7 +678,7 @@ function OpenCommandPaletteContent() {
         (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
         (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
     );
-    return [...actions, ...projectItems, ...threadItems];
+    return picker ? threadItems : [...actions, ...projectItems, ...threadItems];
   }, [
     activeThread,
     activeThreadRef,
@@ -675,9 +688,11 @@ function OpenCommandPaletteContent() {
     canTriage,
     labelByEnvironmentId,
     m,
+    picker,
     presentations.length,
     projectOrder,
     projects,
+    searchEnvironmentIds,
     threads,
     triageEnvironmentId,
   ]);
@@ -915,7 +930,7 @@ function OpenCommandPaletteContent() {
           <TextInput
             ref={inputRef}
             defaultValue={query}
-            placeholder={m(msg("Search commands, projects, and threads…"))}
+            placeholder={picker?.placeholder ?? m(msg("Search commands, projects, and threads…"))}
             onTextChanged={(change) => {
               appAtomRegistry.set(queryAtom, change.text);
               appAtomRegistry.set(selectionAtom, null);
@@ -977,12 +992,12 @@ export function handleCommandPaletteKey(command: HardwareKeyboardCommand): boole
   return true;
 }
 
-export function openCommandPalette(): void {
+export function openCommandPalette(picker?: ThreadPicker): void {
   if (appAtomRegistry.get(commandPaletteOpenAtom)) return;
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(selectionAtom, null);
   appAtomRegistry.set(openedAtAtom, Date.now());
-  appAtomRegistry.set(commandPaletteOpenAtom, true);
+  appAtomRegistry.set(paletteModeAtom, picker ?? "commands");
   if (paletteController === undefined) {
     paletteController = new ViewController();
     renderRoot(
@@ -998,7 +1013,7 @@ export function openCommandPalette(): void {
     "",
     () => {},
     () => {
-      appAtomRegistry.set(commandPaletteOpenAtom, false);
+      appAtomRegistry.set(paletteModeAtom, null);
       appAtomRegistry.set(queryAtom, "");
       const next = pendingAfterDismiss;
       pendingAfterDismiss = null;
