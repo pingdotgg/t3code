@@ -1775,6 +1775,16 @@ describe("AcpAdapter", () => {
       expectedAssistants: ["First sentence done. Second sentence continues cleanly. Final tail."],
     },
     {
+      label: "a later message ID replaces an unfinished code span after a tool",
+      steps: [
+        u.msg("Check `config"),
+        u.tc("read", "Read config.json", "read", "completed"),
+        u.msg(" ", "reply"),
+        u.msgAuth("reply", "Done"),
+      ],
+      expectedAssistants: ["Done"],
+    },
+    {
       label: "a clean preamble precedes a sequential tool call and follow-up reply",
       steps: [
         u.msg("Let me check the config file."),

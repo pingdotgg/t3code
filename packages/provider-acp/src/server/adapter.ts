@@ -1997,14 +1997,15 @@ interface ActiveTextSegment {
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
-  // Unnamed code may stay open across a tool. It becomes a closing reply only if it continues.
-  lengthAtLastTool?: number;
+  // Unnamed code may stay open across a tool. The next update can append or replace it.
+  textAtLastTool?: string;
   finalAnswer?: boolean;
 }
 
-const hasReplyAfterTool = (segment: ActiveTextSegment): boolean =>
-  segment.lengthAtLastTool === undefined ||
-  /\S/u.test(segment.text.slice(segment.lengthAtLastTool));
+function hasReplyAfterTool({ text, textAtLastTool }: ActiveTextSegment): boolean {
+  if (textAtLastTool === undefined) return true;
+  return /\S/u.test(text.startsWith(textAtLastTool) ? text.slice(textAtLastTool.length) : text);
+}
 
 interface ActiveTextStream {
   current: ActiveTextSegment | null;
@@ -4843,7 +4844,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ) {
               yield* closeTextStream(context, kind);
             } else if (kind === "assistant" && segment !== null) {
-              segment.lengthAtLastTool = segment.text.length;
+              segment.textAtLastTool = segment.text;
             }
           }
           yield* closeTextStream(context, "user");
