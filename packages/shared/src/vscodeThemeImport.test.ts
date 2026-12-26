@@ -143,7 +143,7 @@ describe("VS Code theme import", () => {
       tokenColors: [
         { scope: "keyword", settings: { foreground: "#ff00ff" } },
         { scope: "keyword.control", settings: { foreground: "#ff0000" } },
-        { scope: ["string", "source.ts comment"], settings: { foreground: "#00ff00" } },
+        { scope: ["string.quoted", "source.ts comment"], settings: { foreground: "#00ff00" } },
         { scope: "comment", settings: { foreground: "#ffff0080", fontStyle: "italic bold" } },
         { scope: "markup.heading", settings: { fontStyle: "bold" } },
         { scope: "variable", settings: { fontStyle: "italic bold" } },

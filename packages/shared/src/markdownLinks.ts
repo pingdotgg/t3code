@@ -854,10 +854,13 @@ export function visitMarkdownLines(
     boundary?: "start" | "around",
     containerLine?: number,
   ) => void,
+  blankHtmlComments = false,
 ) {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
   let fence: { marker: string; indented: boolean } | null = null;
+  // An HTML block comment runs to its `-->`, past blank lines and fences.
+  let comment = false;
   // Whether the previous line left a paragraph open, and whether indented code is still open:
   // micromark lets neither be interrupted by an empty list item or one not numbered 1.
   let paragraph = false;
@@ -867,6 +870,12 @@ export function visitMarkdownLines(
   // Depth of an item that has only its marker so far; a blank line next ends it.
   let emptyItemDepth = 0;
   let lineStart = 0;
+  const visitComment = (line: string, start: number, from: number) => {
+    const end = line.indexOf("-->", from);
+    comment = end < 0;
+    visit(comment ? line : line.slice(0, end + 3), start, true, "start");
+    paragraph = false;
+  };
   const lines = text.split("\n");
   for (const [index, line] of lines.entries()) {
     const previousTable = table;
@@ -886,6 +895,14 @@ export function visitMarkdownLines(
       content = source.slice(position + indent);
     };
     readIndent();
+
+    if (comment) {
+      if (matched === containers.length) {
+        visitComment(line, start, 0);
+        continue;
+      }
+      comment = false;
+    }
 
     if (fence) {
       if (matched === containers.length) {
@@ -911,6 +928,7 @@ export function visitMarkdownLines(
       if (
         paragraph &&
         content !== "" &&
+        !(blankHtmlComments && indent <= 3 && content.startsWith("<!--")) &&
         containers.lastIndexOf(RECOVERED_LIST_CODE) < matched &&
         (indent >= 4 ||
           (!PARAGRAPH_INTERRUPTION_PATTERN.test(content) &&
@@ -950,6 +968,11 @@ export function visitMarkdownLines(
       if (opener) {
         fence = { marker: opener, indented: false };
         visit(line, start, true);
+        break;
+      }
+      if (blankHtmlComments && content.startsWith("<!--")) {
+        // `<!-->` closes itself, so the closer is searched from just after `<!`.
+        visitComment(line, start, line.indexOf("<!--") + 2);
         break;
       }
       if (content[0] === ">") {
@@ -1125,21 +1148,31 @@ const LINK_SCAN_BLOCK_PATTERN =
   / {4}|\t|```|~~~|#|>|\||:-|-:|[-*_=] *(?:[\r\n]|$)|(?:^|\n) {0,3}(?:[-+*]|\d{1,9}[.)])(?: |[\r\n]|$)|\[\^/;
 
 // Code blocks keep their offsets; block boundaries end inline labels and code spans.
-function linkScanSource(text: string) {
+function linkScanSource(text: string, blankHtmlComments = false) {
   const boundaries: number[] = [];
-  if (!LINK_SCAN_BLOCK_PATTERN.test(text)) return { markdown: text, boundaries };
+  const skipComments = blankHtmlComments && text.includes("<!--");
+  if (!skipComments && !LINK_SCAN_BLOCK_PATTERN.test(text)) {
+    return { markdown: text, boundaries, skipComments };
+  }
   let blanked = "";
   let copied = 0;
-  visitMarkdownLines(text, (line, start, code, boundary) => {
-    if (boundary === "around") boundaries.push(start, start + line.length);
-    else if (boundary === "start") boundaries.push(start);
-    if (!code) return;
-    const mask = line.includes("\r") ? line.replace(/[^\r]/g, " ") : " ".repeat(line.length);
-    blanked += text.slice(copied, start) + mask;
-    copied = start + line.length;
-  });
-  return { markdown: blanked + text.slice(copied), boundaries };
+  visitMarkdownLines(
+    text,
+    (line, start, code, boundary) => {
+      if (boundary === "around") boundaries.push(start, start + line.length);
+      else if (boundary === "start") boundaries.push(start);
+      if (!code) return;
+      const mask = line.includes("\r") ? line.replace(/[^\r]/g, " ") : " ".repeat(line.length);
+      blanked += text.slice(copied, start) + mask;
+      copied = start + line.length;
+    },
+    skipComments,
+  );
+  return { markdown: blanked + text.slice(copied), boundaries, skipComments };
 }
+
+// Only punctuation forms an escape pair. A newline still starts a paragraph break.
+const INLINE_TOKEN_PATTERN = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/;
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
@@ -1147,10 +1180,11 @@ function visitLinkTails(
   text: string,
   visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
+  { markdown, boundaries, skipComments } = linkScanSource(text),
 ) {
-  const { markdown, boundaries } = linkScanSource(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
+  const commentEnd = markdownRunEndFinder(markdown, /-->|\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
   const closersByLength = new Map<number, { ends: number[]; next: number }>();
   for (const run of markdown.matchAll(/`+/g)) {
@@ -1158,8 +1192,10 @@ function visitLinkTails(
     closers.ends.push(run.index + run[0].length);
     closersByLength.set(run[0].length, closers);
   }
-  // Only punctuation forms an escape pair. A newline still starts a paragraph break.
-  const bracket = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/g;
+  const bracket = new RegExp(
+    skipComments ? `${INLINE_TOKEN_PATTERN.source}|<!--` : INLINE_TOKEN_PATTERN,
+    "g",
+  );
   const openers: Array<{ start: number; generation?: number }> = [];
   let generation = 0;
   let boundaryIndex = 0;
@@ -1170,7 +1206,11 @@ function visitLinkTails(
     }
     const nextBoundary = boundaries[boundaryIndex] ?? markdown.length;
     if (match[0].startsWith("\\")) continue;
-    if (match[0].startsWith("`")) {
+    if (match[0] === "<!--") {
+      // `<!-->` closes itself, so the closer is searched from just after `<!`.
+      const end = commentEnd(match.index + 2);
+      if (end < nextBoundary && markdown.startsWith("-->", end)) bracket.lastIndex = end + 3;
+    } else if (match[0].startsWith("`")) {
       const length = match[0].length;
       const closers = closersByLength.get(length) ?? { ends: [], next: 0 };
       while ((closers.ends[closers.next] ?? Infinity) - length < bracket.lastIndex) closers.next++;
@@ -1214,6 +1254,19 @@ export function maskMultilineCodeSpans(text: string): string {
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
+/** Blank code blocks, code spans and HTML block comments, keeping every offset. */
+export function blankMarkdownCode(text: string): string {
+  const source = linkScanSource(normalizeLoneCarriageReturns(text), true);
+  let blanked = "";
+  let cursor = 0;
+  const visitCode = (start: number, end: number) => {
+    blanked += source.markdown.slice(cursor, start) + " ".repeat(end - start);
+    cursor = end;
+  };
+  visitLinkTails(text, undefined, visitCode, source);
+  return blanked + source.markdown.slice(cursor);
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
