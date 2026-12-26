@@ -7,7 +7,7 @@ import {
   textGeneratorKeyNote,
   textGeneratorKeyProblem,
 } from "@t3tools/client-runtime/text-generators";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { secretForUrl } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -96,7 +96,8 @@ export function MachineTextGenerators() {
   const { environments } = useEnvironments();
   const providers = useEnvironmentProvidersIgnoringCheckedAt();
   const machines = connectedEnvironments.filter(SETTINGS_TARGET_SUPPORT["text-generators"].on);
-  const writableIds = useEnvironmentsWithScope(machines, AuthSettingsWriteScope);
+  const manageableIds = useEnvironmentsWithScope(machines, AuthProvidersManageScope);
+  const settingsWritableIds = useEnvironmentsWithScope(machines, AuthSettingsWriteScope);
   const [picked, setPicked] = useState<string | null>(null);
   const shown =
     machines.find(({ environmentId }) => environmentId === picked) ??
@@ -110,7 +111,8 @@ export function MachineTextGenerators() {
       environmentId={shown.environmentId}
       environmentLabel={label}
       providers={providers.get(shown.environmentId) ?? EMPTY_SERVER_PROVIDERS}
-      readOnly={!writableIds.has(shown.environmentId)}
+      readOnly={!manageableIds.has(shown.environmentId)}
+      canPickDefaults={settingsWritableIds.has(shown.environmentId)}
       machine={
         machines.length > 1 ? (
           <Select value={shown.environmentId} onValueChange={setPicked}>
@@ -139,12 +141,15 @@ function TextGeneratorsSettings({
   environmentLabel,
   providers,
   readOnly,
+  canPickDefaults,
   machine,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly readOnly: boolean;
+  /** Whether this connection may switch the machine's text tasks to a generator. */
+  readonly canPickDefaults: boolean;
   readonly machine: ReactNode;
 }) {
   const setting = useSearchableSetting();
@@ -224,9 +229,11 @@ function TextGeneratorsSettings({
           );
         })}
       </SettingsSection>
-      {editing !== null ? (
+      {editing !== null && !readOnly ? (
         <TextGeneratorWizard
           environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          canPickDefaults={canPickDefaults}
           editing={editing}
           generators={settings.textGenerators}
           providers={providers}
@@ -287,6 +294,8 @@ const TASKS = [
  */
 function TextGeneratorWizard({
   environmentId,
+  environmentLabel,
+  canPickDefaults,
   editing,
   generators,
   providers,
@@ -295,6 +304,8 @@ function TextGeneratorWizard({
   newId,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly canPickDefaults: boolean;
   readonly editing: Editing;
   readonly generators: Readonly<Record<ProviderInstanceId, TextGeneratorConfig>>;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -382,7 +393,7 @@ function TextGeneratorWizard({
     const saved = await onSave(id, savedId === null ? config.value : { update: config.value });
     setChecking(false);
     if (!saved) return;
-    if (!config.value.enabled) {
+    if (!config.value.enabled || !canPickDefaults) {
       // Pickers leave out a generator that is off, so there is nothing to switch to it.
       onClose();
       toastManager.add({ type: "success", title: gt`Saved ${{ name }}` });
@@ -409,7 +420,7 @@ function TextGeneratorWizard({
           }
           description={gt`Your API key is stored on this environment.`}
         >
-          {existing?.enabled === false ? null : (
+          {existing?.enabled === false || !canPickDefaults ? null : (
             <WizardSteps
               steps={STEPS.map((step) => messages(step))}
               currentStep={step}
@@ -555,6 +566,9 @@ function TextGeneratorWizard({
                   },
                 )}`}
               </p>
+              <p className="text-sm text-muted-foreground">
+                {gt`These are the defaults for every project on ${{ environment: environmentLabel }}.`}
+              </p>
               {/* One grid for all rows, so pickers and Test buttons line up in columns. */}
               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-4 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
                 {TASKS.map((task) => (
@@ -595,7 +609,7 @@ function TextGeneratorWizard({
                   ? gt`Connecting`
                   : existing === null
                     ? gt`Connect`
-                    : existing.enabled
+                    : existing.enabled && canPickDefaults
                       ? gt`Save and continue`
                       : gt`Save`}
               </Button>

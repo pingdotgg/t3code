@@ -226,9 +226,9 @@ export function SettingsBackButton({ onNavigate }: { readonly onNavigate: () => 
         <SidebarMenuButton
           variant="page"
           className="pointer-coarse:min-h-11"
-          onClick={() => {
+          onClick={(event) => {
             onNavigate();
-            void navigateToMainApp();
+            void navigateToMainApp({ fromKeyboard: event.detail === 0 });
           }}
         >
           <ArrowLeftIcon />

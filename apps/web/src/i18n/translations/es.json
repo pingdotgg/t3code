@@ -10991,6 +10991,7 @@
   "88f5cba93a760f4f": "Clave de API (opcional)",
   "ffbf921b3789f430": "p. ej., Mi modelo local",
   "bae6d4da2ef6cb25": [["count", "plural", { "one": [["name"], " está conectado y ofrece ", ["count"], " modelo. Cambia cualquiera de estos a él o mantén lo que usan ahora."], "other": [["name"], " está conectado y ofrece ", ["count"], " modelos. Cambia cualquiera de estos a él o mantén lo que usan ahora."] }]],
+  "63f4fc4a34ca1362": ["These are the defaults for every project on ", ["environment"], "."],
   "62ed9af1f3e53073": "Guardar y continuar",
   "a08041ce01ad26cd": "Buscar modelos",
   "9ad488fdfbc6d6b0": ["No se pudieron cargar los modelos de ", ["name"]],

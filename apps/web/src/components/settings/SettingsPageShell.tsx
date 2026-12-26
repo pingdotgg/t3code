@@ -8,6 +8,7 @@ import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { isElectron } from "../../env";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { closeOpenPopups } from "../ui/open-popups";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -105,7 +106,7 @@ export function SettingsPageShell({
       if (detail) detail.onBack();
       else if (parentPath) void router.navigate({ to: parentPath });
       else if (layout === "overview" && !isOverview) void router.navigate({ to: "/settings" });
-      else void navigateToMainApp();
+      else void navigateToMainApp({ fromKeyboard: true });
       return;
     }
     const keys = resolveEventKeys(event);
@@ -128,6 +129,8 @@ export function SettingsPageShell({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before a keyboard shortcut opened Settings would stay drawn above it
+  useEffect(closeOpenPopups, []);
   // Leaving through a shortcut or Navigation: Back unmounts a focused field during a commit,
   // when React no longer delivers its blur, so commit-on-blur rows would drop what was typed.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- router listener that blurs a field before navigation unmounts it
@@ -158,7 +161,7 @@ export function SettingsPageShell({
                   size="sm"
                   variant="ghost-muted"
                   className="[-webkit-app-region:no-drag]"
-                  onClick={() => void navigateToMainApp()}
+                  onClick={(event) => void navigateToMainApp({ fromKeyboard: event.detail === 0 })}
                 >
                   <ArrowLeftIcon />
                   <T>Back</T>

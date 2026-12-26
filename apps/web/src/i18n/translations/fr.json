@@ -11049,6 +11049,7 @@
       { "one": [["name"], " est connecté et propose ", ["count"], " modèle. Basculez l’un de ces usages vers lui, ou gardez ce qu’ils utilisent actuellement."], "other": [["name"], " est connecté et propose ", ["count"], " modèles. Basculez l’un de ces usages vers lui, ou gardez ce qu’ils utilisent actuellement."] }
     ]
   ],
+  "63f4fc4a34ca1362": ["These are the defaults for every project on ", ["environment"], "."],
   "62ed9af1f3e53073": "Enregistrer et continuer",
   "a08041ce01ad26cd": "Rechercher des modèles",
   "9ad488fdfbc6d6b0": ["Impossible de charger les modèles ", ["name"]],

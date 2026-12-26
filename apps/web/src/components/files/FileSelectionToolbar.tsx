@@ -2,6 +2,7 @@ import type { EditorSelection } from "@pierre/diffs/edit";
 import { useGT } from "gt-react";
 import { MessageCircleIcon, QuoteIcon } from "lucide-react";
 import {
+  use,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -9,6 +10,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { HiddenThreadContext } from "../chat/backgroundThread";
 import { createPortal } from "react-dom";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -143,6 +145,7 @@ export function FileSelectionToolbar({
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const gt = useGT();
   const view = useOwnerWindow();
+  const hiddenThread = use(HiddenThreadContext);
   const portalContainer = usePortalContainer();
 
   const isStale =
@@ -219,7 +222,7 @@ export function FileSelectionToolbar({
     };
   }, [container, disabled, resetKey, view, watchKeyboard]);
 
-  if (!selection || disabled) return null;
+  if (!selection || disabled || hiddenThread) return null;
 
   const dismiss = () => {
     actionsRef.current?.cancel();

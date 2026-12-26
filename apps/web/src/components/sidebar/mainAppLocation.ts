@@ -1,7 +1,9 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
+import { getCommandPaletteOpener } from "../../commandPaletteStore";
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
+import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
 export function isSettingsPage(pathname: string) {
   return pathname === "/settings" || pathname.startsWith("/settings/");
@@ -33,6 +35,7 @@ export function isShellLessPage(pathname: string) {
 
 let mainAppHref: string | null = null;
 let settingsOrigin: { href: string; index: number } | null = null;
+let settingsOpener: HTMLElement | null = null;
 
 /** Remembers the page the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
@@ -50,15 +53,45 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     if (!isSidebarUtilityPage(pathname)) mainAppHref = cleanHref;
   };
   record();
-  return router.subscribe("onResolved", record);
+  const unsubscribeLoad = router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
+    if (!isSettingsPage(toLocation.pathname)) return;
+    if (fromLocation && isSettingsPage(fromLocation.pathname)) return;
+    settingsOpener =
+      getCommandPaletteOpener() ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  });
+  const unsubscribeResolved = router.subscribe("onResolved", record);
+  return () => {
+    unsubscribeLoad();
+    unsubscribeResolved();
+  };
+}
+
+/** Gives focus back to what opened Settings, else to its part of the window. */
+function restoreSettingsOpenerFocus() {
+  const opener = settingsOpener;
+  settingsOpener = null;
+  if (!opener?.isConnected || opener === document.body) return requestWorkspaceContentFocus();
+  opener.focus({ preventScroll: true });
+  if (document.activeElement === opener) return;
+  const area = opener.closest<HTMLElement>("[data-workspace-area]")?.dataset.workspaceArea;
+  if (area) requestWorkspaceFocus({ area });
+  else requestWorkspaceContentFocus();
 }
 
 export function useNavigateToMainApp() {
   const navigate = useNavigate();
   const router = useRouter();
-  return () => {
+  return ({ fromKeyboard = false }: { readonly fromKeyboard?: boolean } = {}) => {
     const { pathname, state } = router.state.location;
     if (!isSettingsPage(pathname)) return navigate({ href: mainAppHref ?? "/" });
+    // After a click this would draw a focus ring nobody asked for.
+    if (fromKeyboard) {
+      const unsubscribe = router.subscribe("onResolved", () => {
+        unsubscribe();
+        window.requestAnimationFrame(restoreSettingsOpenerFocus);
+      });
+    }
     // Settings can open from another utility page and push several detail entries.
     if (settingsOrigin && settingsOrigin.index >= 0 && settingsOrigin.index < state.__TSR_index) {
       return router.history.go(settingsOrigin.index - state.__TSR_index);
