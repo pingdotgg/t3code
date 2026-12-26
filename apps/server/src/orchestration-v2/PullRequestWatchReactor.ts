@@ -373,6 +373,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const readFailures = new Map<string, number>();
   /** The last sweep's groups, whose pull requests get host change feeds. */
   let currentGroups: ReadonlyArray<WatchGroup> = [];
+  /** Host change feeds by pull request. One that ends or is refused leaves the map. */
+  let connectedFeeds: FiberMap.FiberMap<string> | undefined;
   // A pass reads watches and records new ones, so passes must not overlap.
   const passes = Semaphore.makeUnsafe(1);
   const lastReads = new Map<string, LastRead>();
@@ -924,6 +926,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     });
   });
 
+  const pullRequestOf = (group: WatchGroup) => threadPullRequestKeyOf(group.targets[0]!.link);
+
   const pollChecks = Effect.fn("PullRequestWatchReactor.pollChecks")(function* (group: WatchGroup) {
     const last = lastReads.get(group.key);
     if (
@@ -931,6 +935,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       !group.targets.some(({ watch }) => watch.checksPending)
     )
       return;
+    // A connected feed reports finished checks itself.
+    if (connectedFeeds && (yield* FiberMap.has(connectedFeeds, pullRequestOf(group)))) return;
     // GitLab's fingerprint sees pipeline changes before its cached detail and checks expire.
     if (last.status !== null) {
       const fingerprint = yield* fingerprintOf(group);
@@ -1090,8 +1096,6 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   // Each watched pull request resolves its project, so one sweep reads the project list once.
   const sweep = pullRequests.withSharedProjectReads(sweepPass);
 
-  const pullRequestOf = (group: WatchGroup) => threadPullRequestKeyOf(group.targets[0]!.link);
-
   const readOnChange = (pullRequest: string) =>
     pass({ pullRequest }).pipe(
       Effect.catchCause(logFailure("pull request watch change read failed", { pullRequest })),
@@ -1185,6 +1189,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
     // One feed per pull request: the host keeps one subscription per pull request and account.
     const feeds = yield* FiberMap.make<string>();
+    connectedFeeds = feeds;
     const follow = Effect.gen(function* () {
       const wanted = new Map(currentGroups.map((group) => [pullRequestOf(group), group]));
       const stale = Array.from(feeds, ([pullRequest]) => pullRequest).filter(
