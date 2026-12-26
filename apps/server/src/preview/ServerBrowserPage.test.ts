@@ -469,10 +469,10 @@ describe("server browser element refs", () => {
       const path = new URL(route.request().url()).pathname;
       const body =
         path === "/"
-          ? `<button onclick="this.textContent = 'done'">go</button><iframe src="/shown"></iframe><iframe id="ad" hidden src="/ad"></iframe>`
+          ? `<button onclick="this.textContent = 'done'">go</button><iframe src="/shown"></iframe><iframe src="/shown"></iframe><iframe id="ad" hidden src="/ad"></iframe>`
           : path === "/login"
             ? `<input type="password" value="hunter2-in-a-frame"><button>inner</button>`
-            : "<button>inner</button>";
+            : `<button onclick="this.textContent = 'done'">inner</button>`;
       return route.fulfill({ contentType: "text/html", body });
     });
   /** Runs `change` in the page after the first value read and before each tree read. */
@@ -496,10 +496,13 @@ describe("server browser element refs", () => {
 
   it("snapshots through history updates and hidden iframes that come and go, keeping refs", async () => {
     await serveFrames();
+    // Playwright prefixes the main document's refs too from its second document on.
+    await page.goto("http://app.test/?first");
     await page.goto("http://app.test/");
     const trees = duringCapture(
       (step) => `new Promise((resolve) => {
         history.replaceState({}, "", "/?step=${step}");
+        frames[0].history.pushState({}, "", "/shown?step=${step}");
         const ad = document.querySelector("#ad");
         ad.addEventListener("load", () => resolve(), { once: true });
         ad.src = "/ad?${step}";
@@ -511,21 +514,17 @@ describe("server browser element refs", () => {
     );
     const { accessibilityTree } = await takeSnapshot();
     expect(trees()).toBe(1);
-    expect(accessibilityTree).toContain('button "inner"');
-    await page.evaluate(`history.pushState({}, "", "/?later")`);
+    await page.evaluate(
+      `history.pushState({}, "", "/?later"), frames[0].history.pushState({}, "", "/shown?later")`,
+    );
     await loadFrame("/ad?later");
     await ServerBrowserPage.click(page, { locator: buttonLocator(accessibilityTree, "go") });
+    const inner = buttonLocator(accessibilityTree, "inner");
+    await ServerBrowserPage.click(page, { locator: inner });
     expect(await page.getByRole("button", { name: "done" }).count()).toBe(1);
-  });
-
-  it("reads iframes that share a URL in one pass", async () => {
-    await page.setContent(
-      `<iframe srcdoc="<button>one</button>"></iframe><iframe srcdoc="<button>two</button>"></iframe>`,
-    );
-    await page.frameLocator("iframe").last().getByRole("button").waitFor();
-    const trees = duringCapture(() => "0");
-    expect((await takeSnapshot()).accessibilityTree).toMatch(/button "one"[^]*button "two"/);
-    expect(trees()).toBe(1);
+    expect(await page.frames()[1]!.getByRole("button", { name: "done" }).count()).toBe(1);
+    await page.frames()[1]!.goto("http://app.test/shown?next");
+    await expect(ServerBrowserPage.click(page, { locator: inner })).rejects.toThrow(/stale/);
   });
 
   it.each([
