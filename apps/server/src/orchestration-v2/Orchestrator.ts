@@ -21653,9 +21653,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
+          const previous = thread.limitRecovery;
           if (
-            thread.limitRecovery?.runId === input.limitRecovery.runId &&
-            thread.limitRecovery.resetAt === input.limitRecovery.resetAt
+            previous?.runId === input.limitRecovery.runId &&
+            previous.resetAt === input.limitRecovery.resetAt
           )
             return;
           // An automatic arm never shortens a snooze the user chose.
@@ -21669,6 +21670,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? { ...input.limitRecovery, snooze: false }
               : input.limitRecovery,
           } as const;
+          // A child reply starts another run of the same work. Carry the opt-out
+          // to that run without changing snooze or a different provider's limit.
+          if (
+            previous?.resetAt === input.limitRecovery.resetAt &&
+            !previous.autoResume &&
+            input.limitRecovery.autoResume
+          ) {
+            const { runs } = yield* projectionStore
+              .getThreadRecords(input.threadId, ["runs"], {
+                runIds: [previous.runId, input.limitRecovery.runId],
+              })
+              .pipe(mapDispatchError(command));
+            const prior = runs.find((run) => run.id === previous.runId);
+            const wake = runs.find((run) => run.id === input.limitRecovery.runId);
+            if (
+              prior &&
+              wake?.workStartedAt &&
+              wake.providerInstanceId === prior.providerInstanceId &&
+              DateTime.Equivalence(wake.workStartedAt, orchestrationV2RunWorkStartedAt(prior))
+            ) {
+              command = {
+                ...command,
+                limitRecovery: { ...command.limitRecovery, autoResume: false },
+              };
+            }
+          }
           const receipt = yield* commandReceipts
             .getByCommandId(input.commandId)
             .pipe(mapDispatchError(command));
