@@ -1236,6 +1236,7 @@ export const Composer = memo(function Composer(props: {
     text: string,
     records: ReturnType<typeof composerDraftContext>,
     sendingReviewCommentIds: NonNullable<Parameters<typeof takeReviewComments>[2]>,
+    keepFocus?: boolean,
   ) => {
     setError(null);
     const approvals = props.run?.approvals ?? [];
@@ -1389,7 +1390,7 @@ export const Composer = memo(function Composer(props: {
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
     if (readComposerDraft(draftKey).text === typed) clearDraft();
-    editor.current?.blur();
+    if (!keepFocus) editor.current?.blur();
     if (sideChat) {
       const reviewComments = takeReviewComments(
         props.threadRef,
@@ -1497,7 +1498,7 @@ export const Composer = memo(function Composer(props: {
     }
     settle(failure, failure !== null ? reviewComments.restore : undefined);
   };
-  const send = async (followUp?: ActiveTurnComposerAction) => {
+  const send = async (followUp?: ActiveTurnComposerAction, keepFocus?: boolean) => {
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
     const typed = draftRef.current;
@@ -1521,8 +1522,15 @@ export const Composer = memo(function Composer(props: {
     let handOffSucceeded = false;
     try {
       handOffSucceeded =
-        (await performSend(followUp, sending, typed, text, records, sendingReviewCommentIds)) ===
-        true;
+        (await performSend(
+          followUp,
+          sending,
+          typed,
+          text,
+          records,
+          sendingReviewCommentIds,
+          keepFocus,
+        )) === true;
     } finally {
       if (!handOffSucceeded) {
         sendInFlightRef.current = false;
@@ -1534,10 +1542,11 @@ export const Composer = memo(function Composer(props: {
   const queuedFollowUp = useRef<{
     readonly draftKey: string;
     readonly followUp: ActiveTurnComposerAction | undefined;
+    readonly keepFocus: boolean | undefined;
   } | null>(null);
-  const sendDictation = (followUp?: ActiveTurnComposerAction) => {
+  const sendDictation = (followUp?: ActiveTurnComposerAction, keepFocus?: boolean) => {
     if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
-      queuedFollowUp.current = { draftKey, followUp };
+      queuedFollowUp.current = { draftKey, followUp, keepFocus };
     }
   };
   // Cancel only the queued send so the transcript can still reach the editable draft.
@@ -1553,7 +1562,7 @@ export const Composer = memo(function Composer(props: {
     if (!dictation.takeQueuedSend()) return;
     queuedFollowUp.current = null;
     if (queued !== null && queued.draftKey !== draftKey) return;
-    void send(queued?.followUp);
+    void send(queued?.followUp, queued?.keepFocus);
   });
   // Wait until the render includes both the voice result and any late imports.
   useEffect(() => {
@@ -2130,6 +2139,8 @@ export const Composer = memo(function Composer(props: {
                     alternate && presentation.alternate !== null
                       ? presentation.alternate
                       : undefined,
+                    // Android's soft keyboard Send also submits here and should still dismiss.
+                    Platform.OS === "ios",
                   )
                 }
                 onPasteImages={(fileURLs, loading, providerFailed) => {
