@@ -159,7 +159,7 @@ const CACHE_RESUME_MAX_AGE_MILLIS = 12 * 60 * 60 * 1000;
  * Maximum idle wait for a live session's shell subscription to emit `synchronized` before
  * reloading. Bounds stalls where the socket's ping/pong stays alive while `subscribeShell` hangs.
  */
-const SHELL_SYNC_COMPLETION_TIMEOUT = "30 seconds";
+const SHELL_SYNC_COMPLETION_TIMEOUT_SECONDS = 30;
 
 type ShellOriginIdentity = Omit<Persistence.ShellCacheOrigin, "snapshotAt">;
 
@@ -465,7 +465,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
     const token = {};
     const fiber = yield* Effect.gen(function* () {
-      yield* Effect.sleep(SHELL_SYNC_COMPLETION_TIMEOUT);
+      // One long sleep would also count the time a phone suspends the app. The timeout would then
+      // fire on resume, before the dead socket is reported, and drop a cursor that can still resume.
+      yield* Effect.sleep("1 second").pipe(
+        Effect.repeat({ times: SHELL_SYNC_COMPLETION_TIMEOUT_SECONDS - 1 }),
+      );
       const timedOut = yield* snapshotWriteLock.withPermit(
         Effect.gen(function* () {
           const [waiting, active, readySession] = yield* Effect.all([
