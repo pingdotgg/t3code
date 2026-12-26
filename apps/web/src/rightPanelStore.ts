@@ -291,7 +291,11 @@ interface RightPanelStoreState {
   /** Agent-driven activation. Not a user action, so it does not move keyboard focus. */
   revealSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
-  closeSurfaces: (ref: ScopedThreadRef, surfaceIds: readonly string[]) => void;
+  closeSurfaces: (
+    ref: ScopedThreadRef,
+    surfaceIds: readonly string[],
+    canActivateFallback?: (surface: RightPanelSurface) => boolean,
+  ) => void;
   closeOtherSurfaces: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeSurfacesToRight: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeAllSurfaces: (ref: ScopedThreadRef) => void;
@@ -744,20 +748,26 @@ const userActionOnThread = (
 const withoutSurfaces = (
   current: ThreadRightPanelState,
   closing: ReadonlySet<string>,
+  canActivateFallback?: (surface: RightPanelSurface) => boolean,
 ): ThreadRightPanelState => {
   const surfaces = current.surfaces.filter((surface) => !closing.has(surface.id));
   if (surfaces.length === current.surfaces.length) return current;
   let activeSurfaceId = current.activeSurfaceId;
+  let isOpen = current.isOpen && surfaces.length > 0;
   if (activeSurfaceId !== null && closing.has(activeSurfaceId)) {
     const activeIndex = current.surfaces.findIndex((surface) => surface.id === activeSurfaceId);
-    const fallbackIndex = current.surfaces
-      .slice(0, activeIndex)
-      .filter((surface) => !closing.has(surface.id)).length;
-    activeSurfaceId = surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? null;
+    const eligible = (surface: RightPanelSurface) =>
+      !closing.has(surface.id) && (canActivateFallback?.(surface) ?? true);
+    const fallback =
+      current.surfaces.slice(activeIndex + 1).find(eligible) ??
+      current.surfaces.slice(0, activeIndex).findLast(eligible);
+    // Keep a retained selection for reopening after its environment becomes available.
+    activeSurfaceId = fallback?.id ?? surfaces[0]?.id ?? null;
+    isOpen = isOpen && fallback !== undefined;
   }
   return {
     ...current,
-    isOpen: surfaces.length > 0 && current.isOpen,
+    isOpen,
     surfaces,
     activeSurfaceId,
   };
@@ -1546,10 +1556,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           automaticUpdate(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
         ),
       closeSurface: (ref, surfaceId) => get().closeSurfaces(ref, [surfaceId]),
-      closeSurfaces: (ref, surfaceIds) => {
+      closeSurfaces: (ref, surfaceIds, canActivateFallback) => {
         const closing = new Set(surfaceIds);
         set((state) =>
-          closeAction(state, scopedThreadKey(ref), (current) => withoutSurfaces(current, closing)),
+          closeAction(state, scopedThreadKey(ref), (current) =>
+            withoutSurfaces(current, closing, canActivateFallback),
+          ),
         );
       },
       closeOtherSurfaces: (ref, surfaceId) =>

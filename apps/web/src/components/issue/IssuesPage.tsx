@@ -226,7 +226,9 @@ export function IssuesPage() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
   const capableEnvironments = environments.filter(
-    (environment) => environment.serverConfig?.environment.capabilities.issues === true,
+    (environment) =>
+      environment.entry.enabled &&
+      environment.serverConfig?.environment.capabilities.issues === true,
   );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
   const filterProjects = issueFilterProjects(
@@ -521,17 +523,17 @@ export function IssuesPage() {
   const urlNamedIssueRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the URL-linked issue into the right panel store, hiding it when history clears the selection
   useEffect(() => {
-    const wasNamed = urlNamedIssueRef.current;
-    urlNamedIssueRef.current = false;
-    if (rightPanelRef === null) return;
     if (!search.tracker || !search.scope || !search.key || !search.selectedProjectId) {
-      // Back past the first selection: hide the issue, keeping its tab and any open pull request.
+      if (!urlNamedIssueRef.current) return;
+      urlNamedIssueRef.current = false;
+      // Back still hides the saved issue when every Issues environment is off.
       const store = useRightPanelStore.getState();
-      const active = selectActiveRightPanelSurface(store.byThreadKey, rightPanelRef);
-      if (wasNamed && active?.kind === "issue") store.close(rightPanelRef);
+      const active = selectActiveRightPanelSurface(store.byThreadKey, ISSUES_PANEL_REF);
+      if (active?.kind === "issue") store.close(ISSUES_PANEL_REF);
       return;
     }
     urlNamedIssueRef.current = true;
+    if (rightPanelRef === null) return;
     useRightPanelStore.getState().openIssue(rightPanelRef, {
       ...(search.selectedEnvironmentId === undefined
         ? {}
@@ -552,11 +554,19 @@ export function IssuesPage() {
     search.selectedEnvironmentId,
   ]);
 
+  const isPanelSurfaceEligible = (surface: RightPanelSurface) =>
+    (surface.kind === "issue" || surface.kind === "pull-request") &&
+    (surface.environmentId === undefined ||
+      capableEnvironments.some(
+        (environment) => environment.environmentId === surface.environmentId,
+      ));
+
   const closeSurfaces = (surfaces: readonly RightPanelSurface[]) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().closeSurfaces(
       rightPanelRef,
       surfaces.map((surface) => surface.id),
+      isPanelSurfaceEligible,
     );
     selectSurfaceInUrl(
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, rightPanelRef),
@@ -904,6 +914,9 @@ export function IssuesPage() {
         {presence.present &&
         renderedSurface &&
         panelEnvironmentId !== null &&
+        capableEnvironments.some(
+          (environment) => environment.environmentId === panelEnvironmentId,
+        ) &&
         rightPanelRef !== null ? (
           <RightPanelTabs
             ref={rightPanelTabsRef}
@@ -913,7 +926,13 @@ export function IssuesPage() {
             getShortcutContext={getShortcutContext}
             widthStorageKey="t3code:issue-panel-width"
             defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
-            surfaces={presence.value?.surfaces ?? []}
+            surfaces={
+              presence.value?.surfaces.filter(
+                (surface) =>
+                  (surface.kind !== "issue" && surface.kind !== "pull-request") ||
+                  isPanelSurfaceEligible(surface),
+              ) ?? []
+            }
             environmentId={panelEnvironmentId}
             activeSurfaceId={renderedSurface.id}
             pendingSurfaceIds={EMPTY_SET}

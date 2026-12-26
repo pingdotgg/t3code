@@ -40,6 +40,9 @@ const state = vi.hoisted(() => ({
       }) => Atom.Atom<AsyncResult.AsyncResult<IssueDetail, Error>>)
     | null,
   search: null as Record<string, string> | null,
+  listTargets: [] as ReadonlyArray<{ environmentId: string }>,
+  localEnabled: true,
+  remoteEnabled: false,
   listError: null as string | null,
   reload: vi.fn(),
 }));
@@ -66,6 +69,13 @@ vi.mock(import("~/state/environments"), async (original) => ({
       {
         environmentId: "env-1",
         label: "Local",
+        entry: { enabled: state.localEnabled },
+        serverConfig: { environment: { capabilities: { issues: true } } },
+      },
+      {
+        environmentId: "env-2",
+        label: "Switched off",
+        entry: { enabled: state.remoteEnabled },
         serverConfig: { environment: { capabilities: { issues: true } } },
       },
     ],
@@ -99,16 +109,19 @@ vi.mock(import("~/state/issues"), async (original) => {
         return state.detailAtomFactory?.(target) ?? actual.issueEnvironment.detail(target);
       }) as never,
     },
-    useIssueList: () => ({
-      answers: useAtomValue(answers),
-      readAnswers: () => state.registry.get(answers),
-      isPending: false,
-      awaitingFirstAnswer: false,
-      error: state.listError,
-      refresh: () => {},
-      reload: state.reload,
-      retry: () => {},
-    }),
+    useIssueList: (targets: ReadonlyArray<{ environmentId: string }>) => {
+      state.listTargets = targets;
+      return {
+        answers: useAtomValue(answers),
+        readAnswers: () => state.registry.get(answers),
+        isPending: false,
+        awaitingFirstAnswer: false,
+        error: state.listError,
+        refresh: () => {},
+        reload: state.reload,
+        retry: () => {},
+      };
+    },
     useIssueFilterCandidates: () => ({
       labels: [
         { name: "bug", color: "d73a4a", description: null },
@@ -138,6 +151,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 
 import {
   ISSUES_PANEL_REF,
+  selectActiveRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
@@ -151,6 +165,9 @@ function setup() {
   state.detailReads = [];
   state.detailAtomFactory = null;
   state.search = null;
+  state.listTargets = [];
+  state.localEnabled = true;
+  state.remoteEnabled = false;
   state.listError = null;
   const registry = AtomRegistry.make();
   state.registry = registry;
@@ -203,6 +220,98 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
   };
 }
 
+describe("IssuesPage targets", () => {
+  it("does not read an environment switched off in Settings", async () => {
+    using setupState = setup();
+    state.search = { ...selectedIssue, selectedEnvironmentId: "env-2" };
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    expect(state.listTargets.map((target) => target.environmentId)).toEqual(["env-1"]);
+    expect(state.detailReads.filter((target) => target.includes('"env-2"'))).toEqual([]);
+    state.remoteEnabled = true;
+    await screen.rerender(ui());
+    await vi.waitFor(() => {
+      expect(state.detailReads.some((target) => target.includes('"env-2"'))).toBe(true);
+    });
+
+    state.detailReads = [];
+    state.remoteEnabled = false;
+    state.search = selectedIssue;
+    await screen.rerender(ui());
+    expect(state.detailReads.some((target) => target.includes('"env-1"'))).toBe(true);
+    expect(state.detailReads.some((target) => target.includes('"env-2"'))).toBe(false);
+    expect(
+      panelSurfaces()
+        .filter((surface) => surface.kind === "issue")
+        .map((surface) => surface.environmentId),
+    ).toEqual(["env-2", "env-1"]);
+
+    state.remoteEnabled = true;
+    await screen.rerender(ui());
+    expect(state.detailReads.some((target) => target.includes('"env-2"'))).toBe(true);
+  });
+
+  it("keeps the panel on an enabled issue after closing the active tab", async () => {
+    using setupState = setup();
+    const store = useRightPanelStore.getState();
+    const issue = {
+      environmentId: "env-1",
+      projectId: "project-1",
+      tracker: "github",
+      scope: "owner/repo",
+    };
+    store.openIssue(ISSUES_PANEL_REF, { ...issue, key: "7" });
+    store.openIssue(ISSUES_PANEL_REF, { ...issue, environmentId: "env-2", key: "8" });
+    store.openPullRequest(ISSUES_PANEL_REF, {
+      environmentId: "env-2",
+      projectId: "project-1",
+      repository: "owner/repo",
+      number: 10,
+    });
+    store.openIssue(ISSUES_PANEL_REF, { ...issue, key: "9" });
+    state.search = selectedIssue;
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    const remotePullRequest = screen.getByRole("button", { name: "Close #10" });
+    await expect.element(remotePullRequest).not.toBeInTheDocument();
+    state.remoteEnabled = true;
+    await screen.rerender(ui());
+    await expect.element(remotePullRequest).toBeVisible();
+    state.remoteEnabled = false;
+    await screen.rerender(ui());
+    await expect.element(remotePullRequest).not.toBeInTheDocument();
+
+    const close = screen.getByRole("button", { name: "Close #7" });
+    await act(() => (close.element() as HTMLButtonElement).click());
+
+    const active = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      ISSUES_PANEL_REF,
+    );
+    expect(active).toMatchObject({ kind: "issue", environmentId: "env-1", key: "9" });
+    expect(state.navigate).toHaveBeenLastCalledWith({
+      search: expect.objectContaining({ selectedEnvironmentId: "env-1", key: "9" }),
+    });
+    expect(panelSurfaces()).toContainEqual(
+      expect.objectContaining({ kind: "issue", environmentId: "env-2", key: "8" }),
+    );
+    const fallbackClose = screen.getByRole("button", { name: "Close #9" });
+    await act(() => (fallbackClose.element() as HTMLButtonElement).click());
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF),
+    ).toBeNull();
+    expect(panelSurfaces()).toHaveLength(2);
+  });
+});
+
 describe("IssuesPage selection", () => {
   it("names issues, not pull requests, when the issue list cannot load", async () => {
     using setupState = setup();
@@ -225,9 +334,10 @@ describe("IssuesPage selection", () => {
     setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
     const listOnly = { who: "all", status: "open" };
     state.search = listOnly;
+    let pageKey = 0;
     const ui = () => (
       <RegistryContext value={setupState.registry}>
-        <IssuesPage />
+        <IssuesPage key={pageKey} />
       </RegistryContext>
     );
     await using screen = await render(ui());
@@ -247,6 +357,25 @@ describe("IssuesPage selection", () => {
     await expect.element(row).not.toHaveAttribute("aria-current");
     expect(panelOpen()).toBe(false);
     expect(panelSurfaces()).toEqual(tabs);
+
+    state.search = selectedIssue;
+    await screen.rerender(ui());
+    await expect.element(row).toHaveAttribute("aria-current", "true");
+    expect(panelOpen()).toBe(true);
+
+    state.localEnabled = false;
+    await screen.rerender(ui());
+    pageKey += 1;
+    await screen.rerender(ui());
+    state.search = listOnly;
+    await screen.rerender(ui());
+    expect(panelOpen()).toBe(false);
+    expect(panelSurfaces()).toEqual(tabs);
+
+    state.localEnabled = true;
+    await screen.rerender(ui());
+    await expect.element(row).not.toHaveAttribute("aria-current");
+    expect(panelOpen()).toBe(false);
 
     state.search = selectedIssue;
     await screen.rerender(ui());
