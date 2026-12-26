@@ -176,6 +176,7 @@ import {
   selectRecentTimelineWindow,
   THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS,
   THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES,
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
   type DeferredWorkMode,
@@ -2776,6 +2777,7 @@ export function threadShellFromProjection(
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
+    lastResultAt: projection.thread.lastResultAt ?? null,
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -2813,7 +2815,7 @@ function activeProviderGoalForShell(
   return providerThreads.find((thread) => thread.id === activeProviderThreadId)?.goal ?? null;
 }
 
-function isSilentRunForShell(
+export function isSilentRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
 ): boolean {
@@ -2851,7 +2853,7 @@ function isBackgroundWakeRunForShell(
  * A scheduled task run that completed and said nothing: no text, attachment, steer, output,
  * sent message or rendered page.
  */
-function isQuietRunForShell(
+export function isQuietRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
 ): boolean {
@@ -3059,6 +3061,7 @@ function shellFromState(input: {
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
+    lastResultAt: input.state.thread.lastResultAt ?? null,
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
@@ -4623,6 +4626,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       },
     );
 
+    const oversizedRuns = (threadIds: Statement.Fragment) => sql`
+      SELECT run_key FROM orchestration_v2_projection_turn_item_counts
+      WHERE thread_id IN (${threadIds}) AND run_key <> ''
+        AND item_count > ${THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS}`;
+    const readOversizedRunIds = (threadIds: ReadonlyArray<ThreadId>) =>
+      sql<{ readonly run_key: string }>`${oversizedRuns(
+        sql`SELECT value FROM json_each(${encodeIdList(threadIds)})`,
+      )}`.pipe(Effect.map((rows) => new Set(rows.map((row) => row.run_key))));
+
     // Share selection so counting discarded ancestry preserves payload-read positions.
     const retainedWindowRows = Effect.fn("ProjectionStore.retainedWindowRows")(function* (
       threadId: ThreadId,
@@ -4631,14 +4643,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const deferWorkMode = normalizeDeferredWorkMode(window.deferWork);
       const deferWorkEnabled = deferWorkMode !== undefined;
       const deferTurnEnabled = deferWorkMode === "turn";
+      const foldableSize = (runId: Statement.Fragment) =>
+        sql`${runId} NOT IN (${oversizedRuns(sql`${threadId}`)})`;
       const runCanFold = (runId: Statement.Fragment) => sql`(
-        EXISTS (
+        (EXISTS (
           SELECT 1 FROM orchestration_v2_projection_runs
           WHERE run_id = ${runId} AND status = 'completed'
         ) OR EXISTS (
           SELECT 1 FROM orchestration_v2_projection_run_attempts
           WHERE run_id = ${runId} AND status = 'superseded'
-        )
+        )) AND ${foldableSize(runId)}
       )`;
       const shortRun = (runId: Statement.Fragment) => sql`EXISTS (
         SELECT 1 FROM orchestration_v2_projection_turn_item_counts AS counts
@@ -5011,6 +5025,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM orchestration_v2_projection_turn_item_counts AS counts
             WHERE counts.thread_id = ${threadId} AND counts.run_key <> ''
               AND counts.item_count > ${THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT}
+              AND counts.item_count <= ${THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS}
               AND ${
                 boundedRuns
                   ? runHasItemsSince(sql`${workStart}`)
@@ -5244,8 +5259,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
       }
       const foldableWork = planTurns
-        ? sql`(run_status IS NOT 'completed' AND attempt_status = 'superseded')`
-        : sql`(run_status = 'completed' OR attempt_status = 'superseded')`;
+        ? sql`(run_status IS NOT 'completed' AND attempt_status = 'superseded' AND ${foldableSize(sql`run_id`)})`
+        : sql`((run_status = 'completed' OR attempt_status = 'superseded') AND ${foldableSize(sql`run_id`)})`;
       const keepItem =
         turnOmittedItemIds.length === 0
           ? sql`1`
@@ -7570,6 +7585,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
+          readonly thread_id: string;
           readonly payload_json: string;
           readonly updated_at: string;
           readonly run_id: string;
@@ -7581,7 +7597,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly run_model: string;
           readonly last_error: string | null;
         }>`
-          SELECT t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
+          SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
@@ -7710,8 +7726,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `;
         const candidates: Array<LimitRecoveryRow> = [];
         for (const row of rows) {
-          const thread = yield* decodeThreadRow(row);
-          const item = yield* decodeTurnItemPayload(row.failure_payload_json);
+          // One undecodable thread must not hide the others' limits, or stop the server from starting.
+          const decoded = yield* Effect.all([
+            decodeThreadRow(row),
+            decodeTurnItemPayload(row.failure_payload_json),
+          ]).pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("Skipped an unreadable thread during usage-limit recovery", {
+                threadId: row.thread_id,
+                cause,
+              }),
+            ),
+            Effect.option,
+          );
+          if (Option.isNone(decoded)) continue;
+          const [thread, item] = decoded.value;
           const summary = threadErrorSummary(
             item.type === "error" ? item.failure : null,
             row.last_error,
@@ -11749,6 +11778,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : sql`AND item.ordinal >= ${lower} AND item.ordinal <= ${upper}`,
         );
         const wholeRuns = new Set<string>();
+        const unfoldedRunIds = yield* readOversizedRunIds([threadId]);
         while (true) {
           if (input.workMode === "deferred") {
             // Folding needs every row of a run: its stop and error rows, and its group sizes.
@@ -11756,6 +11786,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const turnCandidates = new Set<string>();
             for (const item of items) {
               if (item.runId === null || wholeRuns.has(item.runId)) continue;
+              if (unfoldedRunIds.has(item.runId)) continue;
               if (item.ordinal > upper || (trusted !== null && item.ordinal < trusted)) continue;
               if (!local.isVisible(item)) continue;
               if (isFoldableWorkItem(item)) {
@@ -12012,6 +12043,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               anchor?: TimelineIndexRow,
             ) {
               const indexed = isDeferredTurnWork ? restoreInheritedTurnFoldRun(rows) : rows;
+              // A jump that cannot leave a gap folds every run, whatever its size.
+              const unfoldedRunIds =
+                workMode === "deferred" && inlineLimit === THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT
+                  ? yield* readOversizedRunIds([
+                      ...new Set(indexed.map((row) => row.sourceThreadId)),
+                    ]).pipe(
+                      Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+                    )
+                  : undefined;
               const policy =
                 workMode === "work"
                   ? OLDER_THREAD_HISTORY_PAGE_POLICY
@@ -12048,6 +12088,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           inlineLimit,
                           retainEntryId,
                           prefix,
+                          unfoldedRunIds,
                         }),
                       catch: (cause) => new ProjectionStoreReadError({ threadId, cause }),
                     });
@@ -12070,6 +12111,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           deferWorkMode,
                           latestStartedRunId,
                           turnFoldRunKeys,
+                          unfoldedRunIds,
                         )
                       : planningRows;
                   // Folding can hide the cursor's row: a snapshot folds no work in a thread with no
