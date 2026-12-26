@@ -1,4 +1,5 @@
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -12,8 +13,11 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
+import { scopeProjectKey } from "../src/components/settings/CoreScopeSentence.ts";
+import type { ProjectItem } from "../src/model.ts";
 import { codex, CODEX_ENCODED, provider } from "../testkit/fixtures/ServerData.ts";
 import {
+  DEFAULT_CAPABILITIES,
   makePlayApp,
   type PlayHost,
   PlayServers,
@@ -627,4 +631,61 @@ it.effect("a browser sign-in offers to copy its link, as apps/web", () =>
       }),
     ),
   ),
+);
+
+const PROJECT = ProjectId.make("proj-1");
+const projectKey = scopeProjectKey({
+  environmentId: PRIMARY_ENVIRONMENT_ID,
+  id: PROJECT,
+  workspaceRoot: "/workspace/codething-mvp",
+} as ProjectItem);
+
+it.effect(
+  "with a project picked, a provider's switch turns it off for that project only, says so, and resets to the device setting, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const overrideOf = () =>
+        host.serverConfig.settings.projectSettingsOverrides[PROJECT]?.providerInstances?.[
+          ProviderInstanceId.make("claudeAgent")
+        ]?.enabled;
+      yield* play.click(providerRow("Claude"));
+      yield* play
+        .expect(
+          Locator.text(
+            "The switch applies to this project. Everything below applies to the whole environment.",
+          ),
+        )
+        .toExist();
+      yield* play.click(HtmlLocator.role("switch", { name: "Enable Claude", checked: true }));
+      yield* play
+        .expect(HtmlLocator.role("switch", { name: "Enable Claude", checked: false }))
+        .toExist();
+      assert.strictEqual(overrideOf(), false);
+      assert.notStrictEqual(
+        host.serverConfig.settings.providerInstances[ProviderInstanceId.make("claudeAgent")]
+          ?.enabled,
+        false,
+      );
+      yield* play.click(
+        HtmlLocator.role("button", {
+          name: "Overridden for this project. Show where this value comes from",
+        }),
+      );
+      yield* play
+        .expect(Locator.inside(HtmlLocator.role("listitem"), Locator.text("Device")))
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Reset Claude enablement to default" }));
+      yield* play
+        .expect(HtmlLocator.role("switch", { name: "Enable Claude", checked: true }))
+        .toExist();
+      assert.strictEqual(overrideOf(), undefined);
+    }).pipe(
+      Effect.provide(
+        providersApp(`/settings/providers?project=${encodeURIComponent(projectKey)}`, {
+          capabilities: { ...DEFAULT_CAPABILITIES, projectProviderInstanceOverrides: true },
+        }),
+      ),
+    ),
 );

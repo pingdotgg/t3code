@@ -1,8 +1,11 @@
 import { newProviderInstance } from "@t3tools/client-runtime/new-provider";
 import {
+  buildProviderInstanceOverridePatch,
   canManageProviderAccount,
+  canWriteProviderOverride,
   missingProviderProgram,
   providerInstanceRemovalPrompt,
+  resolveProviderInstanceEnablement,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import {
   getProviderInstanceSummary,
@@ -38,6 +41,7 @@ import {
   Download,
   EllipsisVertical,
   Info,
+  Layers,
   Plus,
   RefreshCw,
   TriangleAlert,
@@ -132,6 +136,7 @@ import {
 } from "./AgentsProviderUpdates.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { projectScopeMembers } from "./DataProjectScope.ts";
 import { PROVIDER_PRESENTATION } from "../usage/usagePresentation.ts";
 import { usageAccessReadsText } from "../usage/UsageAccess.ts";
 import {
@@ -162,6 +167,7 @@ import {
   ConfirmDialog,
   LucideIcon,
   Menu,
+  Popover,
   Settings,
   Skeleton,
   Spinner,
@@ -846,30 +852,6 @@ function withSecretValue(
   return withEnvironmentField(row.instance, { name: key, sensitive }, value);
 }
 
-function overridePatch(
-  settings: AgentsProviderSettings,
-  project: ProjectId,
-  id: ProviderInstanceId,
-  value: boolean | undefined,
-) {
-  const current = settings.settings.projectSettingsOverrides[project];
-  const instances = { ...current?.providerInstances };
-  const instance = { ...instances[id] };
-  if (value === undefined) delete instance.enabled;
-  else instance.enabled = value;
-  if (Object.keys(instance).length > 0) instances[id] = instance;
-  else delete instances[id];
-  const { providerInstances: _omit, ...rest } = current ?? {};
-  return {
-    projectSettingsOverrides: {
-      [project]:
-        Object.keys(rest).length === 0 && Object.keys(instances).length === 0
-          ? null
-          : { ...rest, providerInstances: instances },
-    },
-  };
-}
-
 const DOT_CLASS = {
   success: "bg-success",
   warning: "bg-warning",
@@ -877,19 +859,75 @@ const DOT_CLASS = {
   muted: "bg-muted-foreground/50",
 } as const;
 
+/** apps/web's switch for a picked project: that project's choice over the device setting. */
+interface ProjectOverride {
+  readonly overridden: boolean;
+  readonly mixed: boolean;
+  readonly effectiveEnabled: boolean;
+  readonly disabled: boolean;
+  /** Why this environment cannot take a choice for the project. */
+  readonly denial: string | undefined;
+}
+
+/** apps/web's resolveProviderInstanceEnablement, or undefined outside a project scope. */
+const projectOverrideOf = (
+  m: M,
+  row: AgentsProviderRow,
+  settings: AgentsProviderSettings | null,
+  members: ReadonlyArray<ProjectId>,
+): ProjectOverride | undefined => {
+  if (settings === null || members.length === 0) return undefined;
+  const enablement = resolveProviderInstanceEnablement(
+    settings.settings,
+    {
+      instanceId: row.instanceId,
+      driver: ProviderDriverKind.make(row.driver),
+      explicitInstance: row.instance,
+      isDefault: row.isDefault,
+    },
+    members,
+    settings.projectProviderOverrides,
+  );
+  const denied = enablement.projectDenial !== undefined;
+  return {
+    overridden: enablement.overridden,
+    mixed: enablement.mixed,
+    effectiveEnabled: enablement.enabled,
+    disabled:
+      denied ||
+      !canWriteProviderOverride(
+        { authenticated: true, scopes: settings.scopes },
+        settings.settings,
+        members,
+        row.instanceId,
+      ),
+    denial: denied
+      ? m(msg("This environment does not support this setting. Update T3 Code on it."))
+      : undefined,
+  };
+};
+
 /** apps/web's providerInstanceView: what the list and the open provider both say about it. */
 const providerView = (
   m: M,
   row: AgentsProviderRow,
   pushed: ServerProvider | undefined,
   dispatching: boolean,
-) => ({
-  tone: providerStatusTone(pushed, row.enabled),
-  summary: getProviderInstanceSummary(pushed, row.enabled, m),
-  versionLabel: installedProviderVersion(pushed),
-  version: providerVersionState(pushed, { enabled: row.enabled, dispatching }, m),
-  hasCompatibilityWarning: row.enabled && hasProviderCompatibilityWarning(pushed),
-});
+  projectOverride: ProjectOverride | undefined,
+) => {
+  const switchedOn = projectOverride?.effectiveEnabled ?? row.enabled;
+  // On in some of a project's checkouts still runs there, so its status shows.
+  const enabled = switchedOn || projectOverride?.mixed === true;
+  return {
+    switchedOn,
+    enabled,
+    tone: providerStatusTone(pushed, enabled),
+    summary: getProviderInstanceSummary(pushed, enabled, m),
+    versionLabel: installedProviderVersion(pushed),
+    version: providerVersionState(pushed, { enabled, dispatching }, m),
+    hasCompatibilityWarning: enabled && hasProviderCompatibilityWarning(pushed),
+  };
+};
 
 const RowIcon = (h: H, row: AgentsProviderRow) =>
   h.span
@@ -959,12 +997,14 @@ const ListRow = (
   selected: boolean,
   dispatching: boolean,
   pushed: ServerProvider | undefined,
+  projectOverride: ProjectOverride | undefined,
 ) => {
-  const { tone, summary, versionLabel, version, hasCompatibilityWarning } = providerView(
+  const { enabled, tone, summary, versionLabel, version, hasCompatibilityWarning } = providerView(
     m,
     row,
     pushed,
     dispatching,
+    projectOverride,
   );
   // Next to a green dot, the plan alone says it is signed in.
   const plan = version.progress === null ? summary.account : undefined;
@@ -982,7 +1022,7 @@ const ListRow = (
     .on("click", Msg.PressedProvider({ instanceId: row.instanceId }))
     .children(
       h.span
-        .class("flex w-8 shrink-0 justify-center", row.enabled ? "" : "opacity-50")
+        .class("flex w-8 shrink-0 justify-center", enabled ? "" : "opacity-50")
         .children(RowIcon(h, row)),
       h.span.class("min-w-0 flex-1").children(
         h.span.class("flex items-baseline gap-2").children(
@@ -990,7 +1030,7 @@ const ListRow = (
             .attr("dir", "auto")
             .class(
               "min-w-0 truncate text-sm font-medium",
-              row.enabled ? "text-foreground" : "text-muted-foreground",
+              enabled ? "text-foreground" : "text-muted-foreground",
             )
             .children(row.displayName),
           versionLabel
@@ -1155,8 +1195,11 @@ const DetailHeader = (
     readonly showEmail: boolean;
     readonly switchDisabled: boolean;
     readonly menuOpen: boolean;
+    readonly projectOverride: ProjectOverride | undefined;
+    readonly inheritanceOpen: boolean;
   },
 ) => {
+  const override = options.projectOverride;
   const email = row.live?.authEmail?.trim();
   const removal = row.isDefault ? (row.isDirty ? "reset" : null) : "remove";
   return h.header.class("flex items-center gap-3 px-3 sm:px-4").children(
@@ -1237,17 +1280,148 @@ const DetailHeader = (
                 ),
               ),
           }),
-      Switch(h, {
-        checked: row.enabled,
-        label: m(msg`Enable ${{ provider: row.displayName }}`),
-        disabled: options.switchDisabled,
-        onToggle: Msg.ToggledProviderEnabled({
-          instanceId: row.instanceId,
-          enabled: !row.enabled,
-        }),
-      }),
+      h.span.class("flex shrink-0 items-center gap-1").children(
+        override?.overridden
+          ? h.span.class("flex items-center").children(
+              OverrideInheritance(h, m, override, row.enabled, options.inheritanceOpen),
+              Settings.ResetButton(h, {
+                label: m(msg`Reset ${{ provider: row.displayName }} enablement to default`),
+                tooltip: m(msg("Reset to the device setting")),
+                resolve: m,
+                onPress: Msg.ChangedProjectOverride({ instanceId: row.instanceId, enabled: null }),
+              }).attr("disabled", override.disabled ? "" : undefined),
+            )
+          : null,
+        EnableSwitch(h, m, row, view, options.switchDisabled, override),
+      ),
     ),
   );
+};
+
+/** apps/web's ProviderEnableControl: on or off, for the picked project when there is one. */
+const EnableSwitch = (
+  h: H,
+  m: M,
+  row: AgentsProviderRow,
+  view: ReturnType<typeof providerView>,
+  // The policy refuses switching it on; switching it off stays the user's call.
+  policyRefusesOn: boolean,
+  override: ProjectOverride | undefined,
+) => {
+  const mixed = override?.mixed === true;
+  const denial = override?.denial;
+  const options = {
+    checked: view.switchedOn,
+    mixed,
+    label: m(msg`Enable ${{ provider: row.displayName }}`),
+    disabled: override
+      ? override.disabled || (!view.switchedOn && !mixed && policyRefusesOn)
+      : policyRefusesOn,
+    focusableWhenDisabled: denial !== undefined,
+    onToggle: override
+      ? Msg.ChangedProjectOverride({ instanceId: row.instanceId, enabled: !view.switchedOn })
+      : Msg.ToggledProviderEnabled({ instanceId: row.instanceId, enabled: !row.enabled }),
+  };
+  return denial === undefined
+    ? Switch(h, options)
+    : Tooltip.Trigger(h, {
+        key: `provider-enable-tip-${row.instanceId}`,
+        label: denial,
+        render: (trigger) => Switch(h, { ...options, element: trigger(h.button) }),
+      });
+};
+
+/** apps/web's ProjectOverrideInheritance: the project's value over the device's. */
+const OverrideInheritance = (
+  h: H,
+  m: M,
+  override: ProjectOverride,
+  deviceEnabled: boolean,
+  open: boolean,
+) => {
+  const state = (enabled: boolean | null) =>
+    enabled === null
+      ? m(msg({ context: "values differ across targets" })`Mixed`)
+      : enabled
+        ? m(msg({ context: "setting state" })`On`)
+        : m(msg({ context: "setting state" })`Off`);
+  const layers = [
+    {
+      key: "project",
+      label: m(msg({ context: "settings layer" })`Project`),
+      value: state(override.mixed ? null : override.effectiveEnabled),
+      effective: true,
+    },
+    {
+      key: "device",
+      label: m(msg({ context: "settings layer" })`Device`),
+      value: state(deviceEnabled),
+      effective: false,
+    },
+  ];
+  return Popover.Root(h, {
+    key: "provider-override-inheritance",
+    props: { open, side: "bottom", align: "end" },
+    onEmit: Popover.events(h, {
+      onOpen: () => Msg.ToggledOverrideInheritance({ open: true }),
+      onClose: () => Msg.ToggledOverrideInheritance({ open: false }),
+    }),
+    view: (popover) =>
+      h.span.class("contents").children(
+        Button(h, {
+          size: "icon-micro",
+          variant: "ghost-muted",
+          element: popover.trigger({ element: h.button }),
+        })
+          .attr(
+            "aria-label",
+            m(msg("Overridden for this project. Show where this value comes from")),
+          )
+          .attr("title", m(msg("Overridden for this project")))
+          .children(LucideIcon(h, Layers, { size: 12 }).attr("class", "size-3 text-primary")),
+        Popover.Content(h, popover, {
+          padding: "none",
+          popupClass: "w-80",
+          children: [
+            h.ol
+              .attr("role", "list")
+              .class("px-3 py-2.5 text-sm")
+              .children(
+                layers.map((layer) =>
+                  h.li
+                    .key(layer.key)
+                    .class(
+                      "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
+                      layer.effective ? "bg-foreground/[0.06]" : "",
+                    )
+                    .children(
+                      h.span
+                        .class(
+                          "min-w-0 truncate",
+                          layer.effective ? "font-medium text-foreground" : "text-muted-foreground",
+                        )
+                        .children(layer.label),
+                      h.span
+                        .class(
+                          "flex items-center gap-1.5",
+                          layer.effective ? "text-foreground" : "text-muted-foreground",
+                        )
+                        .children(
+                          layer.value,
+                          layer.effective
+                            ? LucideIcon(h, Check, { size: 14 }).attr(
+                                "class",
+                                "size-3.5 shrink-0 text-primary",
+                              )
+                            : h.span.attr("aria-hidden", "true").class("size-3.5 shrink-0"),
+                        ),
+                    ),
+                ),
+              ),
+          ],
+        }),
+      ),
+  });
 };
 
 /** apps/web's detail alerts: a problem the account rows don't fix, the version's advice, a restart. */
@@ -1377,10 +1551,11 @@ const Editor = (
   projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>,
   live: ProviderVersionFacts | undefined,
   pushed: ServerProvider | undefined,
+  projectOverride: ProjectOverride | undefined,
 ) => {
   const pushedModels = pushed?.models;
   const dispatching = model.updating.includes(row.instanceId);
-  const view = providerView(m, row, pushed, dispatching);
+  const view = providerView(m, row, pushed, dispatching, projectOverride);
   const removal = model.removal?.instanceId === row.instanceId ? model.removal : null;
   // apps/web's providerInstanceRemovalPrompt: the question, then what it removes.
   const removalPrompt =
@@ -1468,7 +1643,47 @@ const Editor = (
       showEmail: accountRows.length === 0,
       switchDisabled: !row.enabled && !driverAllowed(policy, row.driver),
       menuOpen: model.actionsOpen === row.instanceId,
+      projectOverride,
+      inheritanceOpen: model.overrideInheritanceOpen,
     }),
+    projectOverride
+      ? h.div.class("space-y-3 px-3 sm:px-4").children(
+          h.p
+            .class("text-xs text-muted-foreground")
+            .children(
+              m(
+                msg(
+                  "The switch applies to this project. Everything below applies to the whole environment.",
+                ),
+              ),
+            ),
+          accountRows.length > 0 && !row.enabled
+            ? Alert(h, { variant: "info" })
+                .attr("role", "note")
+                .children(
+                  AlertLayout(h, {
+                    icon: LucideIcon(h, Info),
+                    content: [
+                      AlertDescription(h).children(
+                        m(
+                          msg`${{ provider: row.displayName }} is off for this environment. Turn it on there to install it or sign in.`,
+                        ),
+                      ),
+                    ],
+                    action: Button(h, {
+                      size: "xs",
+                      variant: "outline",
+                      disabled: !driverAllowed(policy, row.driver),
+                      onPress: Msg.ToggledProviderEnabled({
+                        instanceId: row.instanceId,
+                        enabled: true,
+                      }),
+                    }).children(m(msg({ context: "verb, enables a provider" })`Turn on`)),
+                  }),
+                )
+            : null,
+        )
+      : null,
     removal
       ? h.div.class("px-3 sm:px-4").children(
           Alert(h, { variant: "error", size: "sm" })
@@ -1727,7 +1942,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     customModelDraft: null,
     customModelEdit: null,
     modelFilter: "",
-    overrideProjectId: null,
+    overrideInheritanceOpen: false,
     nowMs: 0,
     manualRefresh: null,
   }),
@@ -2460,22 +2675,22 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           }),
         ),
       ),
-    ChangedOverrideProject: ($, { projectId }) => $.evolve({ overrideProjectId: projectId }),
-    ChangedProjectOverride: ($, { instanceId, value }) => {
+    ChangedProjectOverride: ($, { instanceId, enabled }) => {
       const settings = providerSettingsOf($.queries.settings);
-      const projectId = $.model.overrideProjectId ?? $.props.projects[0]?.id;
-      if (settings === null || projectId === undefined) return $.model;
+      const members = projectScopeMembers($.props);
+      if (settings === null || members.length === 0) return $.model;
       return $.run(
-        saveSettings(
-          overridePatch(
-            settings,
-            projectId,
+        saveSettings({
+          projectSettingsOverrides: buildProviderInstanceOverridePatch(
+            settings.settings,
+            members,
             instanceId,
-            value === "inherit" ? undefined : value === "on",
-          ) as Parameters<typeof saveSettings>[0],
-        ),
+            enabled ?? undefined,
+          ),
+        } as Parameters<typeof saveSettings>[0]),
       );
     },
+    ToggledOverrideInheritance: ($, { open }) => $.evolve({ overrideInheritanceOpen: open }),
     PressedAddProvider: ($) => {
       const driver =
         WIZARD_DRIVERS.find((definition) => definition.featured !== false)?.driverKind ??
@@ -2803,6 +3018,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     const m = messagesFor(h.reads.i18n.locale);
     const settings = providerSettingsOf(h.queries.settings);
     const projects = h.props.projects.map((project) => ({ id: project.id, title: project.title }));
+    const members = projectScopeMembers(h.props);
     const policy = settings?.managedPolicy ?? null;
     return Settings.Page(h)
       .class("@container/providers")
@@ -2890,6 +3106,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                                 selected?.instanceId === row.instanceId,
                                 model.updating.includes(row.instanceId),
                                 pushedProviderOf(h.queries.config, environment, row),
+                                projectOverrideOf(m, row, settings, members),
                               ),
                             ),
                           ),
@@ -2913,6 +3130,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                             projects,
                             liveProviderOf(h.queries.config, selected),
                             pushedProviderOf(h.queries.config, environment, selected),
+                            projectOverrideOf(m, selected, settings, members),
                           )
                         : h.p
                             .class("px-3 py-6 text-sm text-muted-foreground sm:px-4")

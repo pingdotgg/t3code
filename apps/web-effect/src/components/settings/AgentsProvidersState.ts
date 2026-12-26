@@ -1,5 +1,4 @@
 import * as UiSchema from "effect/ui/UiSchema";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   SecretProviderId,
@@ -45,7 +44,6 @@ const AddDraft = Schema.Struct({
 });
 
 export const SecretTarget = Schema.Literals(["config", "environment"]);
-export const ProjectOverrideValue = Schema.Literals(["inherit", "on", "off"]);
 
 /** apps/web's SaveFeedback: a field's latest save, shown next to its title. */
 export const SaveMarkState = Schema.Struct({
@@ -147,7 +145,8 @@ export const ProvidersSettingsModel = Schema.Struct({
     }),
   ),
   modelFilter: Schema.String,
-  overrideProjectId: Schema.NullOr(ProjectId),
+  /** The open provider's "Overridden for this project" popover. */
+  overrideInheritanceOpen: Schema.Boolean,
   /** When the "Checked … ago" label was last brought up to date. */
   nowMs: Schema.Number,
   /** The last manual refresh, which the label shows while the server's check stamp stays put. */
@@ -279,8 +278,9 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   CompletedInstall: { ...Instance, state: Schema.NullOr(AgentsInstallState), ...NullableError },
   ReceivedInstallState: { ...Instance, state: AgentsInstallState },
   ChangedCodexSetupMode: { ...Instance, mode: Schema.String },
-  ChangedOverrideProject: { projectId: ProjectId },
-  ChangedProjectOverride: { ...Instance, value: ProjectOverrideValue },
+  /** Null resets the project to the device setting. */
+  ChangedProjectOverride: { ...Instance, enabled: Schema.NullOr(Schema.Boolean) },
+  ToggledOverrideInheritance: { open: Schema.Boolean },
   PressedAddProvider: {},
   PressedCancelAdd: {},
   ChangedAddDriver: { driver: Schema.String },

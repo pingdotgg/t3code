@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  type AuthEnvironmentScope,
 } from "@t3tools/contracts/auth";
 import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -354,7 +355,7 @@ export const make = Effect.gen(function* () {
       rpc.environmentId.pipe(
         Effect.flatMap(environments.sessionGrants),
         Effect.map((grants) => grants.scopes),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        Effect.orElseSucceed((): ReadonlyArray<AuthEnvironmentScope> => []),
       ),
     ]).pipe(
       Effect.map(([config, scopes]) => ({
@@ -362,6 +363,7 @@ export const make = Effect.gen(function* () {
         managedPolicy: config.managedPolicy ?? null,
         projectProviderOverrides:
           config.environment.capabilities.projectProviderInstanceOverrides === true,
+        scopes,
         canManageProviders: scopes.includes(AuthProvidersManageScope),
         canReadThreads: scopes.includes(AuthOrchestrationReadScope),
         canOperateThreads: scopes.includes(AuthOrchestrationOperateScope),

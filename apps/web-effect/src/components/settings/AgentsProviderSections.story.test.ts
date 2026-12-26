@@ -32,6 +32,7 @@ const settingsWith = (patch: unknown): AgentsProviderSettings => ({
   canManageProviders: true,
   canReadThreads: true,
   canOperateThreads: true,
+  scopes: [],
 });
 
 const environment: AgentsEnvironment = {

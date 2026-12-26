@@ -15,7 +15,6 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
-import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type SecretReference } from "@t3tools/contracts/secretReference";
 
 import { Icons } from "../Icons.ts";
@@ -1318,48 +1317,5 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
             size: "compact",
             onPress: Msg.PressedInstall({ instanceId: row.instanceId }),
           }).children(installed ? m(msg("Reinstall")) : m(msg`Install ${{ name }}`)),
-  });
-};
-
-export const ProjectOverrideRow = (
-  h: H,
-  m: M,
-  row: AgentsProviderRow,
-  settings: AgentsProviderSettings,
-  projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>,
-  model: ProvidersSettingsModel,
-) => {
-  const projectId = model.overrideProjectId ?? projects[0]?.id ?? null;
-  if (projectId === null) return null;
-  const override =
-    settings.settings.projectSettingsOverrides[projectId]?.providerInstances?.[row.instanceId]
-      ?.enabled;
-  return Settings.Row(h, {
-    title: m(msg("Project override")),
-    description: m(
-      msg("Turn this provider on or off for one project. Other projects keep the device setting."),
-    ),
-    control: [
-      SettingsSelect(h, {
-        key: `override-project:${row.instanceId}`,
-        label: m(msg({ context: "settings layer" })`Project`),
-        value: projectId,
-        options: projects.map((project) => ({ value: project.id, label: project.title })),
-        onChange: (next) => Msg.ChangedOverrideProject({ projectId: next }),
-        width: "w-40",
-      }),
-      SettingsSelect(h, {
-        key: `override-value:${row.instanceId}`,
-        label: m(msg("Project override")),
-        width: "w-36",
-        value: override === undefined ? "inherit" : override ? "on" : "off",
-        options: [
-          { value: "inherit", label: m(msg("Device setting")) },
-          { value: "on", label: m(msg({ context: "setting state" })`On`) },
-          { value: "off", label: m(msg({ context: "setting state" })`Off`) },
-        ],
-        onChange: (value) => Msg.ChangedProjectOverride({ instanceId: row.instanceId, value }),
-      }),
-    ],
   });
 };
