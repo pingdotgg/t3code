@@ -7573,6 +7573,7 @@
   "d4c37d2d4ca7393d": "Niedostępny",
   "228a4d50a9bcd113": ["Usuń z ulubionych: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Dodaj do ulubionych: ", ["provider"], ", ", ["model"]],
+  "42093d73bd4d337e": "Dostawcę można zmienić po skonfigurowaniu worktree.",
   "fefa1d0b02f85541": [["provider"], ", ", ["count", "plural", { "few": [["count"], " modele"], "many": [["count"], " modeli"], "one": [["count"], " model"], "other": [["count"], " modeli"] }]],
   "de533f3b7a625f7b": "Model niedostępny",
   "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",

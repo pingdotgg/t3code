@@ -6609,6 +6609,7 @@
   "d4c37d2d4ca7393d": "Unavailable",
   "228a4d50a9bcd113": ["Remove from favorites: ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Add to favorites: ", ["provider"], ", ", ["model"]],
+  "42093d73bd4d337e": "Switch providers once the worktree is set up.",
   "fefa1d0b02f85541": [["provider"], ", ", ["count", "plural", { "one": [["count"], " model"], "other": [["count"], " models"] }]],
   "de533f3b7a625f7b": "Model unavailable",
   "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",

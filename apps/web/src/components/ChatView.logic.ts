@@ -1,4 +1,7 @@
-import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  isProviderCheckPending,
+  resolveProviderInstanceDisplayName,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -1451,13 +1454,17 @@ export function makeThreadErrorSetter(input: {
   };
 }
 
-/** Why the model picker should disable a model, or null when it can be chosen. */
+/**
+ * Why the model picker should disable a model, or null when it can be chosen. An empty model asks
+ * about the whole provider, which has a reason here only while it waits for the worktree.
+ */
 export function makeModelDisabledReason(
   context: Omit<
     Parameters<typeof getStartedThreadModelChangeBlockReason>[0],
     "nextModelSelection"
   > | null,
   resolve: MessageResolver = mSource,
+  awaitingWorktree: ReadonlyArray<ServerProvider> = [],
 ) {
   return (instanceId: ProviderInstanceId, model: string): string | null => {
     if (!context) return null;
@@ -1465,7 +1472,12 @@ export function makeModelDisabledReason(
       { ...context, nextModelSelection: { instanceId, model } },
       resolve,
     );
-    return reason
+    const waiting = awaitingWorktree.find((provider) => provider.instanceId === instanceId);
+    if (reason && waiting) {
+      const provider = resolveProviderInstanceDisplayName(waiting);
+      return resolve(msg`${{ provider }} is available once the thread's worktree is set up.`);
+    }
+    return reason && model
       ? resolve(msg`${{ reason: reason.description }} Start a new thread to use this model.`)
       : null;
   };

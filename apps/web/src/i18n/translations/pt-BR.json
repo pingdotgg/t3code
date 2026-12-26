@@ -2938,6 +2938,7 @@
   "7b703205a4518826": "Esta thread não permite trocar de provedor depois de iniciada.",
   "7b4c5b2f6a7cacd3": "A thread mudou. Selecione uma mensagem para voltar novamente.",
   "b4166372ce095fd6": "Tempo esgotado ao aguardar a thread voltar.",
+  "bf072049369a6a96": [["provider"], " estará disponível quando o worktree da thread estiver configurado."],
   "2913733011424704": [["reason"], " Inicie uma nova thread para usar este modelo."],
   "34fd3a406e968395": ["Revisão: ", ["label"]],
   "696b026b87e24dcc": "O editor de mensagens não está pronto",

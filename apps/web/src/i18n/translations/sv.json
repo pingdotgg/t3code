@@ -2744,6 +2744,7 @@
   "7b703205a4518826": "Den här tråden stöder inte byte av leverantör efter att den har startat.",
   "7b4c5b2f6a7cacd3": "Tråden har ändrats. Välj ett meddelande för att spola tillbaka igen.",
   "b4166372ce095fd6": "Tidsgränsen nåddes i väntan på att tråden skulle spolas tillbaka.",
+  "bf072049369a6a96": [["provider"], " blir tillgänglig när trådens worktree har konfigurerats."],
   "2913733011424704": [["reason"], " Starta en ny tråd för att använda den här modellen."],
   "34fd3a406e968395": ["Granskning: ", ["label"]],
   "696b026b87e24dcc": "Inmatningsfältet är inte redo",

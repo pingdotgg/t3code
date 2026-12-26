@@ -3088,6 +3088,7 @@
   "7b703205a4518826": "In diesem Thread kann der Anbieter nach dem Start nicht gewechselt werden.",
   "7b4c5b2f6a7cacd3": "Der Thread hat sich geändert. Wähle eine Nachricht, um erneut zurückzuspulen.",
   "b4166372ce095fd6": "Zeitüberschreitung beim Warten auf das Zurückspulen des Threads.",
+  "bf072049369a6a96": [["provider"], " ist verfügbar, sobald der Worktree des Threads eingerichtet ist."],
   "2913733011424704": [["reason"], " Starte einen neuen Thread, um dieses Modell zu verwenden."],
   "34fd3a406e968395": ["Review: ", ["label"]],
   "696b026b87e24dcc": "Das Eingabefeld ist nicht bereit",

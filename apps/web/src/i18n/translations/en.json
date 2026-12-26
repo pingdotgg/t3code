@@ -2492,6 +2492,7 @@
   "7b703205a4518826": "This thread does not support switching providers after it has started.",
   "7b4c5b2f6a7cacd3": "The thread has changed. Select a message to rewind again.",
   "b4166372ce095fd6": "Timed out waiting for the thread to rewind.",
+  "bf072049369a6a96": [["provider"], " is available once the thread's worktree is set up."],
   "2913733011424704": [["reason"], " Start a new thread to use this model."],
   "34fd3a406e968395": ["Review: ", ["label"]],
   "696b026b87e24dcc": "The composer is not ready",

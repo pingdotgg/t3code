@@ -3440,6 +3440,7 @@
   "7b703205a4518826": "Ten wątek nie obsługuje zmiany dostawców po uruchomieniu.",
   "7b4c5b2f6a7cacd3": "Wątek się zmienił. Wybierz wiadomość, aby cofnąć ponownie.",
   "b4166372ce095fd6": "Upłynął limit czasu oczekiwania na cofnięcie wątku.",
+  "bf072049369a6a96": [["provider"], " będzie dostępne po skonfigurowaniu worktree wątku."],
   "2913733011424704": [["reason"], " Rozpocznij nowy wątek, aby użyć tego modelu."],
   "34fd3a406e968395": ["Przegląd: ", ["label"]],
   "696b026b87e24dcc": "Kompozytor nie jest gotowy",

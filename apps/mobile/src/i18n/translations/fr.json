@@ -7119,6 +7119,7 @@
   "d4c37d2d4ca7393d": "Indisponible",
   "228a4d50a9bcd113": ["Retirer des favoris : ", ["provider"], ", ", ["model"]],
   "aa1e4aeb8bc13a5c": ["Ajouter aux favoris : ", ["provider"], ", ", ["model"]],
+  "42093d73bd4d337e": "Vous pourrez changer de fournisseur une fois le worktree configuré.",
   "fefa1d0b02f85541": [["provider"], ", ", ["count", "plural", { "one": [["count"], " modèle"], "other": [["count"], " modèles"] }]],
   "de533f3b7a625f7b": "Modèle indisponible",
   "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",

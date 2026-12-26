@@ -2974,6 +2974,7 @@
   "7b703205a4518826": "Este hilo no permite cambiar de proveedor una vez iniciado.",
   "7b4c5b2f6a7cacd3": "El hilo ha cambiado. Selecciona un mensaje para volver atrás de nuevo.",
   "b4166372ce095fd6": "Se agotó el tiempo de espera para volver atrás en el hilo.",
+  "bf072049369a6a96": [["provider"], " estará disponible cuando el worktree del hilo esté configurado."],
   "2913733011424704": [["reason"], " Inicia un hilo nuevo para usar este modelo."],
   "34fd3a406e968395": ["Revisión: ", ["label"]],
   "696b026b87e24dcc": "El cuadro de mensaje no está listo",
