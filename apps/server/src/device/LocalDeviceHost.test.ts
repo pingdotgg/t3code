@@ -306,22 +306,43 @@ describe("AgentDevice startup", () => {
   );
 });
 
+interface DiagnoseOptions {
+  readonly realPaths?: Readonly<Record<string, string>>;
+  readonly failingAdb?: ReadonlyArray<string>;
+}
+
+const provideAndroidHost = (
+  files: ReadonlyArray<string>,
+  environment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = "darwin",
+  options?: DiagnoseOptions,
+) =>
+  Layer.mergeAll(
+    Layer.succeed(HostProcess.Environment, environment),
+    Layer.succeed(HostProcess.Platform, platform),
+    Layer.succeed(
+      FileSystem.FileSystem,
+      FileSystem.makeNoop({
+        exists: (file) => Effect.succeed(files.includes(file)),
+        realPath: (file) => Effect.succeed(options?.realPaths?.[file] ?? file),
+      }),
+    ),
+    Layer.succeed(ProcessRunner.ProcessRunner, {
+      run: (input) =>
+        Effect.succeed(processOutput(options?.failingAdb?.includes(input.command) ? 2 : 0)),
+    }),
+    platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix,
+  );
+
 const diagnose = (
   files: ReadonlyArray<string>,
   environment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = "darwin",
+  options?: DiagnoseOptions,
 ) =>
-  LocalDeviceHost.__testing.platformReason("android").pipe(
-    Effect.provideService(HostProcess.Environment, environment),
-    Effect.provideService(HostProcess.Platform, platform),
-    Effect.provideService(
-      FileSystem.FileSystem,
-      FileSystem.makeNoop({
-        exists: (file) => Effect.succeed(files.includes(file)),
-      }),
-    ),
-    Effect.provide(platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix),
-  );
+  LocalDeviceHost.__testing
+    .platformReason("android")
+    .pipe(Effect.provide(provideAndroidHost(files, environment, platform, options)));
 
 describe("device host environment", () => {
   // regression: #51442 agent-device runs a bare `powershell.exe` to read its own start time
@@ -375,6 +396,35 @@ describe("Android SDK availability", () => {
           { HOME: "/test/home", ANDROID_HOME: "/old-sdk" },
         ),
       ).toBeNull();
+    }),
+  );
+
+  it.effect("falls back to a runnable adb on PATH when the default SDK adb cannot execute", () =>
+    Effect.gen(function* () {
+      const brokenAdb = "/test/home/Android/Sdk/platform-tools/adb";
+      const systemAdb = "/usr/lib/android-sdk/platform-tools/adb";
+      const fallbackLayer = provideAndroidHost(
+        [brokenAdb, "/usr/bin/adb", systemAdb],
+        { HOME: "/test/home", PATH: "/test/home/Android/Sdk/platform-tools:/usr/bin" },
+        "linux",
+        {
+          realPaths: { "/usr/bin/adb": systemAdb },
+          failingAdb: [brokenAdb],
+        },
+      );
+      expect(
+        yield* LocalDeviceHost.__testing.androidSdk.pipe(Effect.provide(fallbackLayer)),
+      ).toMatchObject({ root: "/usr/lib/android-sdk", adb: true });
+      expect(
+        yield* LocalDeviceHost.__testing
+          .platformReason("android")
+          .pipe(Effect.provide(fallbackLayer)),
+      ).toBeNull();
+      expect(
+        yield* diagnose([brokenAdb], { HOME: "/test/home", PATH: "" }, "linux", {
+          failingAdb: [brokenAdb],
+        }),
+      ).toContain("adb in /test/home/Android/Sdk failed to run");
     }),
   );
 });
@@ -466,7 +516,10 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
         HttpClient.make(() => Effect.die(new Error("Readiness must not make network requests"))),
       ),
       Effect.provideService(ProcessRunner.ProcessRunner, {
-        run: () => Effect.die("Platform availability must not probe emulator video"),
+        run: (input) =>
+          input.command.endsWith("/adb") && input.args[0] === "version"
+            ? Effect.succeed(processOutput(0))
+            : Effect.die("Platform availability must not probe emulator video"),
       }),
     );
     expect((yield* onTestHost(host.summary)).platforms).toEqual([

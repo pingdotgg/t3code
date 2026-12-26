@@ -110,25 +110,62 @@ interface RunningHost {
   readonly helpers: DeviceHost.DeviceHostReady["helpers"];
 }
 
+interface AndroidSdk {
+  readonly root: string | null;
+  readonly adb: boolean;
+  readonly adbPresent: boolean;
+  readonly emulator: boolean;
+}
+
+const probeAdbBinary = Effect.fnUntraced(function* (adbPath: string) {
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const environment = yield* HostProcess.Environment;
+  return yield* runner
+    .run({
+      command: adbPath,
+      args: ["version"],
+      env: environment,
+      timeout: Duration.seconds(5),
+      timeoutBehavior: "timedOutResult",
+    })
+    .pipe(
+      Effect.map((result) => (result.timedOut ? null : result.code === 0)),
+      Effect.orElseSucceed(() => false),
+    );
+});
+
 const platformReason = Effect.fn("LocalDeviceHost.platformReason")(function* (
   platform: DevicePlatform,
-): Effect.fn.Return<string | null, never, FileSystem.FileSystem | Path.Path> {
+  sdkEffect: Effect.Effect<
+    AndroidSdk,
+    never,
+    FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner
+  > = androidSdk,
+): Effect.fn.Return<
+  string | null,
+  never,
+  FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner
+> {
   const hostPlatform = yield* HostProcess.Platform;
   if (platform === "ios") {
     if (hostPlatform !== "darwin") return "iOS Simulators need macOS with Xcode.";
     if (!(yield* isCommandAvailable("xcrun"))) return "Xcode command line tools were not found.";
     return null;
   }
-  const sdk = yield* androidSdk;
+  const sdk = yield* sdkEffect;
   if (!sdk.root)
     return "Android SDK was not found. Install it with Android Studio or set ANDROID_HOME to your SDK directory.";
   // Connected phones need only adb; emulator tooling gates AVD listing alone.
   if (!sdk.adb)
-    return `Android SDK Platform-Tools are missing from ${sdk.root}. Install them in Android Studio's SDK Manager.`;
+    return sdk.adbPresent
+      ? `adb in ${sdk.root} failed to run. Reinstall Android SDK Platform-Tools.`
+      : `Android SDK Platform-Tools are missing from ${sdk.root}. Install them in Android Studio's SDK Manager.`;
   return null;
 });
 
-const androidSdk = Effect.gen(function* () {
+const resolveAndroidSdk = Effect.fn("LocalDeviceHost.resolveAndroidSdk")(function* (
+  canRunAdb: (adbPath: string) => Effect.Effect<boolean, never, ProcessRunner.ProcessRunner>,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
@@ -140,12 +177,21 @@ const androidSdk = Effect.gen(function* () {
   );
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
   const adbBinary = windows ? "adb.exe" : "adb";
-  const inspect = Effect.fnUntraced(function* (root: string) {
-    const adb = yield* exists(path.join(root, "platform-tools", adbBinary));
+  const inspected = new Map<string, AndroidSdk>();
+  const inspect = Effect.fnUntraced(function* (
+    root: string,
+  ): Effect.fn.Return<AndroidSdk, never, ProcessRunner.ProcessRunner> {
+    const previous = inspected.get(root);
+    if (previous) return previous;
+    const adbPath = path.join(root, "platform-tools", adbBinary);
+    const adbPresent = yield* exists(adbPath);
+    const adb = adbPresent ? yield* canRunAdb(adbPath) : false;
     const emulator = yield* exists(
       path.join(root, "emulator", windows ? "emulator.exe" : "emulator"),
     );
-    return { root, adb, emulator };
+    const sdk: AndroidSdk = { root, adb, adbPresent, emulator };
+    inspected.set(root, sdk);
+    return sdk;
   });
   const candidates = [
     ...explicit,
@@ -153,14 +199,17 @@ const androidSdk = Effect.gen(function* () {
     path.join(home, "Android", "Sdk"),
     path.join(environment.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "Android", "Sdk"),
   ];
-  // A stale ANDROID_HOME can name a partial SDK while a usable one sits elsewhere: prefer a
-  // complete SDK, then one with adb (enough for connected phones), then emulator alone.
-  let adbOnly: { root: string; adb: boolean; emulator: boolean } | undefined;
-  let emulatorOnly: typeof adbOnly;
+  // A stale ANDROID_HOME or wrong-architecture binary (e.g. x86-64 platform-tools on ARM64 Linux)
+  // can shadow a usable SDK elsewhere: prefer a complete SDK with runnable adb, then runnable adb
+  // alone, before falling back to diagnostics for an unusable or partial root.
+  let adbOnly: AndroidSdk | undefined;
+  let unusableAdb: AndroidSdk | undefined;
+  let emulatorOnly: AndroidSdk | undefined;
   for (const root of candidates) {
     const sdk = yield* inspect(root);
     if (sdk.adb && sdk.emulator) return sdk;
     if (sdk.adb) adbOnly ??= sdk;
+    else if (sdk.adbPresent) unusableAdb ??= sdk;
     else if (sdk.emulator) emulatorOnly ??= sdk;
   }
   if (adbOnly) return adbOnly;
@@ -172,13 +221,20 @@ const androidSdk = Effect.gen(function* () {
     if (!(yield* exists(adb))) continue;
     const resolved = yield* fs.realPath(adb).pipe(Effect.orElseSucceed(() => adb));
     const sdk = yield* inspect(path.dirname(path.dirname(resolved)));
-    if (sdk.adb || sdk.emulator) return sdk;
+    if (sdk.adb) return sdk;
+    if (sdk.adbPresent) unusableAdb ??= sdk;
+    else if (sdk.emulator) emulatorOnly ??= sdk;
   }
+  if (unusableAdb) return unusableAdb;
   if (emulatorOnly) return emulatorOnly;
   // No real SDK anywhere: report what the configured root is missing.
   if (explicit[0]) return yield* inspect(explicit[0]);
-  return { root: null, adb: false, emulator: false };
+  return { root: null, adb: false, adbPresent: false, emulator: false };
 });
+
+const androidSdk = resolveAndroidSdk((adbPath) =>
+  probeAdbBinary(adbPath).pipe(Effect.map((result) => result === true)),
+);
 
 const deviceHostEnvironment = (
   environment: NodeJS.ProcessEnv,
@@ -280,10 +336,35 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const environment = yield* HostProcess.Environment;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
   const hostPlatform = yield* HostProcess.Platform;
+  const adbProbeCache = yield* Ref.make(
+    new Map<string, { readonly stamp: string; readonly runnable: boolean }>(),
+  );
+  const cachedProbeAdb = Effect.fnUntraced(function* (adbPath: string) {
+    const info = yield* fs.stat(adbPath).pipe(Effect.option);
+    const stamp = Option.isSome(info)
+      ? `${Option.getOrUndefined(info.value.mtime)?.getTime()}:${info.value.size}`
+      : null;
+    if (stamp !== null) {
+      const cached = (yield* Ref.get(adbProbeCache)).get(adbPath);
+      if (cached && cached.stamp === stamp) return cached.runnable;
+    }
+    const result = yield* probeAdbBinary(adbPath);
+    if (result === null) return false;
+    if (stamp !== null) {
+      yield* Ref.update(adbProbeCache, (entries) => {
+        const next = new Map(entries);
+        next.set(adbPath, { stamp, runnable: result });
+        return next;
+      });
+    }
+    return result;
+  });
+  const resolvedSdk = resolveAndroidSdk(cachedProbeAdb);
   // Resolved per use: the desktop shell snapshot can select another SDK after the host exists.
-  const currentSdk = androidSdk.pipe(
+  const currentSdk = resolvedSdk.pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
+    Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.provideService(HostProcess.Environment, environment),
     Effect.provideService(HostProcess.Platform, hostPlatform),
   );
@@ -298,9 +379,10 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const platformAvailability = Effect.fn("LocalDeviceHost.platformAvailability")(function* (
     platform: DevicePlatform,
   ): Effect.fn.Return<DevicePlatformAvailability> {
-    const reason = yield* platformReason(platform).pipe(
+    const reason = yield* platformReason(platform, resolvedSdk).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
     );
     return reason === null ? { platform, available: true } : { platform, available: false, reason };
   });
