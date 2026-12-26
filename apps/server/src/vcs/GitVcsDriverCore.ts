@@ -1389,11 +1389,16 @@ const decodeUtf8OrLegacy = (
   try {
     return decodeStrictUtf8(bytes, truncated);
   } catch {
-    const fallback =
-      legacy === "euc-kr"
-        ? new TextDecoder("euc-kr", { ignoreBOM: true }).decode(bytes)
-        : gb18030Decoder.decode(bytes);
-    return fallback.includes("\uFFFD") ? lenientUtf8Decoder.decode(bytes) : fallback;
+    const decoder =
+      legacy === "euc-kr" ? new TextDecoder("euc-kr", { ignoreBOM: true }) : gb18030Decoder;
+    if (!truncated) {
+      const fallback = decoder.decode(bytes);
+      return fallback.includes("\uFFFD") ? lenientUtf8Decoder.decode(bytes) : fallback;
+    }
+    // A byte cap can cut the last legacy character too; only the complete ones test the guess.
+    const fallback = decoder.decode(bytes, { stream: true });
+    const cutTail = decoder.decode();
+    return fallback.includes("\uFFFD") ? lenientUtf8Decoder.decode(bytes) : fallback + cutTail;
   }
 };
 

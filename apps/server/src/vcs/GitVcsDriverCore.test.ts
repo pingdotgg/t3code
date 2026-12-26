@@ -365,6 +365,45 @@ describe("Git output collection", () => {
     ),
   );
 
+  it.effect("loses only the cut character when the cap lands inside a GBK or CP949 line", () =>
+    Effect.gen(function* () {
+      const capped = (stdout: Uint8Array, maxOutputBytes: number) =>
+        makeDriver({ stdout }).pipe(
+          Effect.flatMap((driver) =>
+            driver.execute({
+              operation: "test.cappedLegacyOutput",
+              cwd: "/repo",
+              args: ["diff"],
+              maxOutputBytes,
+              appendTruncationMarker: true,
+            }),
+          ),
+        );
+
+      // GBK `简体中文说明` twice after the diff marker, cut inside the second `中`.
+      const gbk = yield* capped(
+        Buffer.from(`2b${"bcf2cce5d6d0cec4cbb5c3f7".repeat(2)}`, "hex"),
+        18,
+      );
+      assert.equal(gbk.stdout, "+简体中文说明简体\uFFFD");
+      assert.isTrue(gbk.stdoutTruncated);
+
+      // CP949 `한국어 설명` twice after the diff marker, cut inside the second `국`.
+      const cp949 = yield* capped(
+        Buffer.from(`2b${"c7d1b1b9beee20bcb3b8ed".repeat(2)}`, "hex"),
+        15,
+      );
+      assert.equal(cp949.stdout, "+한국어 설명한\uFFFD");
+      assert.isTrue(cp949.stdoutTruncated);
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("ends Git output past the cap inside an uninterruptible caller", () =>
     Effect.gen(function* () {
       const driver = yield* makeGitVcsDriverCore();
