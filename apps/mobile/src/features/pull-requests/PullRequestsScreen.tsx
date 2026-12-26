@@ -1,6 +1,10 @@
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
+  pullRequestProjectsSpanRepositories,
+  pullRequestRowsOutliveProject,
+} from "@t3tools/client-runtime/pull-request-list";
+import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
   pullRequestMenuFilters,
@@ -23,7 +27,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
-import { useWorkspaceState } from "../../state/workspace";
+import { environmentProjectsKnownAtom, useWorkspaceState } from "../../state/workspace";
 import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { PullRequestListRow } from "./PullRequestListRow";
@@ -151,6 +155,7 @@ export function PullRequestsScreen(
     selectDetail({ name: "PullRequest", params });
   };
   const allProjects = useProjects();
+  const projectsKnown = useAtomValue(environmentProjectsKnownAtom);
   const savedControls = listControls.controlsFor(environmentId);
   const controls = useMemo(
     () => withoutScratchProjectScope(savedControls, allProjects),
@@ -174,6 +179,15 @@ export function PullRequestsScreen(
     [environments, environmentId, configs, controls, query],
   );
   const result = usePullRequestList(targets);
+  const showRepository =
+    pullRequestProjectsSpanRepositories(
+      allProjects,
+      {
+        environmentId: controls.projectEnvironmentId || environmentId,
+        projectId: controls.projectId,
+      },
+      projectsKnown,
+    ) || pullRequestRowsOutliveProject(result.entries, allProjects);
   const connectedTargets = targets.filter((target) =>
     environments.some(
       (environment) =>
@@ -291,6 +305,7 @@ export function PullRequestsScreen(
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
     <PullRequestListRow
       item={item}
+      showRepository={showRepository}
       onSelect={selectPullRequest}
       getActions={actions}
       onAction={select}
@@ -304,7 +319,7 @@ export function PullRequestsScreen(
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={`${selectedKey}:${busyKey}`}
+        extraData={`${selectedKey}:${busyKey}:${showRepository}`}
         keyExtractor={pullRequestKey}
         itemsAreEqual={pullRequestListRowsAreEqual}
         estimatedItemSize={88}

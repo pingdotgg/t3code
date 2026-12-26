@@ -1,3 +1,4 @@
+import { pullRequestRowBranch } from "@t3tools/client-runtime/pull-request-list";
 import { memo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -70,6 +71,7 @@ const DiffStats = memo(function DiffStats(props: {
 /** apps/mobile's PullRequestListRow: status, repository line, title, then labels and status glyphs. */
 export const PullRequestListRow = memo(function PullRequestListRow(props: {
   readonly entry: EnvironmentPullRequestListEntry;
+  readonly showRepository: boolean;
   readonly nowMs: number;
   readonly selected?: boolean;
   readonly onPress: () => void;
@@ -96,8 +98,9 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
         ) : undefined
       }
       author={entry.author}
-      scope={entry.repository}
+      scope={props.showRepository ? entry.repository : null}
       number={`#${entry.number}`}
+      branch={pullRequestRowBranch(entry)}
       meta={
         <>
           <Icon

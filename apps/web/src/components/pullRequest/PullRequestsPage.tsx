@@ -17,6 +17,7 @@ import {
   applyPullRequestFilterChange,
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
+import { pullRequestRowsOutliveProject } from "@t3tools/client-runtime/pull-request-list";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { Spinner } from "~/components/ui/spinner";
@@ -243,6 +244,7 @@ export function PullRequestsPage() {
     preferredEnvironmentQueries,
     assignmentKey,
     linkedSelection,
+    showRepository,
     expectedHosts,
     projectsKnown,
   } = usePullRequestScope(search, hostReads);
@@ -1411,6 +1413,9 @@ export function PullRequestsPage() {
           environmentLabels={capableEnvironments.length > 1 ? environmentLabels : null}
           query={typedParsed.text}
           selected={selected}
+          showRepository={
+            showRepository || pullRequestRowsOutliveProject(listData?.entries ?? [], projects)
+          }
           showProvider={showProvider}
           statsRef={registerStatsRow}
           onSelect={selectEntry}

@@ -101,6 +101,63 @@ export function pullRequestListKey(
   return `${item.host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
 }
 
+/** The branch a row names. A fork's head can be only the host's synthetic pull ref, which is none. */
+export function pullRequestRowBranch(
+  item: Pick<PullRequestListEntry, "headBranch" | "number" | "provider">,
+): string | null {
+  const syntheticRef = sourceControlClients.get(item.provider).changeRequestHeadRef?.(item.number);
+  return item.headBranch === "" || item.headBranch === syntheticRef ? null : item.headBranch;
+}
+
+/**
+ * Whether a list in this scope can hold more than one repository, so its rows must name theirs.
+ * Decided from the projects, not the loaded rows, so a search never makes the name come and go.
+ */
+export function pullRequestProjectsSpanRepositories(
+  projects: ReadonlyArray<{
+    readonly id: string;
+    readonly environmentId: EnvironmentId;
+    readonly isScratch?: true;
+    readonly repositoryIdentity?:
+      | { readonly canonicalKey?: string | undefined; readonly provider?: string | undefined }
+      | null
+      | undefined;
+    readonly trackedFolders?: ReadonlyArray<{ readonly path: string }> | undefined;
+  }>,
+  scope: { readonly environmentId: string | null; readonly projectId: string | undefined },
+  projectsKnown: boolean,
+): boolean {
+  const repositories = new Set(
+    projects.flatMap((project) => {
+      if (
+        project.isScratch ||
+        (scope.environmentId && project.environmentId !== scope.environmentId) ||
+        (scope.projectId && project.id !== scope.projectId)
+      )
+        return [];
+      const identity = project.repositoryIdentity;
+      // As on the server, a folder without a recognized host lists nothing of its own.
+      const own = identity?.provider ? identity.canonicalKey?.toLowerCase() : undefined;
+      const folders = (project.trackedFolders ?? []).map(
+        (folder) => `${project.environmentId}:${folder.path}`,
+      );
+      return own === undefined ? folders : [own, ...folders];
+    }),
+  );
+  // Until every project is known, a missing name is worse than a repeated one. One machine sends
+  // all its projects at once, so a list of it does not wait for the others.
+  return (!projectsKnown && !scope.environmentId) || repositories.size !== 1;
+}
+
+/** A removed project's rows stay listed until a refresh, so they must still name its repository. */
+export function pullRequestRowsOutliveProject(
+  rows: ReadonlyArray<{ readonly projectId: string; readonly environmentId?: string }>,
+  projects: ReadonlyArray<{ readonly id: string; readonly environmentId: string }>,
+): boolean {
+  const listed = new Set(projects.map((project) => `${project.environmentId}:${project.id}`));
+  return rows.some((row) => !listed.has(`${row.environmentId}:${row.projectId}`));
+}
+
 const FILTER_CHOICE_LIMIT = 100;
 
 /**
@@ -415,6 +472,7 @@ export function pullRequestListRowsAreEqual(
       previous.visibility === next.visibility &&
       previous.isDraft === next.isDraft &&
       previous.mergeability === next.mergeability &&
+      previous.headBranch === next.headBranch &&
       previous.baseBranch === next.baseBranch &&
       previous.updatedAt === next.updatedAt &&
       previous.additions === next.additions &&

@@ -1,3 +1,4 @@
+import { pullRequestRowBranch } from "@t3tools/client-runtime/pull-request-list";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useGT, useMessages, select } from "gt-react-native";
@@ -57,6 +58,7 @@ export function ListRowLabel(props: {
 export const PullRequestListRow = memo(
   function PullRequestListRow(props: {
     readonly item: EnvironmentPullRequestListEntry;
+    readonly showRepository: boolean;
     readonly onSelect: (item: EnvironmentPullRequestListEntry) => void;
     readonly selected: boolean;
     readonly sidebar: boolean;
@@ -85,6 +87,7 @@ export const PullRequestListRow = memo(
     const status = pullRequestStatus(item, m);
     const conflict = pullRequestConflict(item, m);
     const review = pullRequestListReviewStatus(item, m);
+    const branch = pullRequestRowBranch(item);
     const checksSpoken = item.checksState
       ? {
           passing: gt`checks passing`,
@@ -129,6 +132,7 @@ export const PullRequestListRow = memo(
               item.visibility === "private" ? gt`Private` : null,
               conflict ? conflict.label.toLowerCase() : null,
               gt`by ${{ author: item.author?.login ?? gt`unknown author` }}`,
+              branch,
               review ? review.accessibleLabel : null,
               checksSpoken,
               item.stack
@@ -174,9 +178,22 @@ export const PullRequestListRow = memo(
             >
               <View className="flex-row items-center gap-1.5">
                 <PullRequestAvatar actor={item.author} size={16} />
-                <Text className={cn("min-w-0 flex-1 text-xs", mutedForeground)} numberOfLines={1}>
-                  {item.repository} <Text className={tertiaryForeground}>#{item.number}</Text>
-                </Text>
+                <View className="min-w-0 flex-1 flex-row items-center gap-1">
+                  {props.showRepository ? (
+                    <Text className={cn("shrink text-xs", mutedForeground)} numberOfLines={1}>
+                      {item.repository}
+                    </Text>
+                  ) : null}
+                  <Text className={cn("shrink-0 text-xs", tertiaryForeground)}>#{item.number}</Text>
+                  {branch ? (
+                    <Text
+                      className={cn("min-w-0 flex-1 font-mono text-2xs", tertiaryForeground)}
+                      numberOfLines={1}
+                    >
+                      {branch}
+                    </Text>
+                  ) : null}
+                </View>
                 {item.visibility === "private" ? (
                   <View>
                     <SymbolView
@@ -254,6 +271,7 @@ export const PullRequestListRow = memo(
   },
   (previous, next) =>
     pullRequestListRowsAreEqual(previous.item, next.item) &&
+    previous.showRepository === next.showRepository &&
     previous.selected === next.selected &&
     previous.sidebar === next.sidebar &&
     previous.busy === next.busy &&

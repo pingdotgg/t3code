@@ -1,6 +1,7 @@
 import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
+import { pullRequestRowBranch } from "@t3tools/client-runtime/pull-request-list";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { T, useMessages } from "gt-react";
 import { EyeIcon, SearchIcon, type LucideIcon } from "lucide-react";
@@ -210,6 +211,7 @@ function PullRequestRowImpl({
   const m = useMessages();
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   const resolve = useMessages();
+  const headBranch = pullRequestRowBranch(entry);
   return (
     <div
       ref={statsRef}
@@ -334,7 +336,24 @@ function PullRequestRowImpl({
                 className="min-w-3.5 max-w-40"
                 labelClassName="sr-only @xs/pr-row-meta:not-sr-only @xs/pr-row-meta:truncate"
               />
-              {showProjectTitle ? <span className="truncate">{entry.repository}</span> : null}
+              {showProjectTitle ? (
+                <span dir="ltr" className="min-w-0 max-w-max grow basis-12 truncate">
+                  {entry.repository}
+                </span>
+              ) : null}
+              {headBranch ? (
+                <SharedTooltipTrigger
+                  render={
+                    <span
+                      dir="ltr"
+                      className="min-w-0 max-w-max grow basis-12 truncate font-mono"
+                    />
+                  }
+                  label={<bdi dir="ltr">{headBranch}</bdi>}
+                >
+                  {headBranch}
+                </SharedTooltipTrigger>
+              ) : null}
               {environmentLabel ? (
                 <span dir="auto" className="min-w-0 max-w-32 truncate">
                   {environmentLabel}

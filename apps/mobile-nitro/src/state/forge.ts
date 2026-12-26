@@ -17,6 +17,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { createEnvironmentProjectsKnownAtom } from "@t3tools/client-runtime/state/shell";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -44,7 +45,7 @@ import {
   withListedPullRequests,
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
-import { environmentPresentations, environmentShell } from "./environments.ts";
+import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { observePullRequestSummary } from "./pullRequestObservations.ts";
 
 export const pullRequestListPagesKey = (target: {
@@ -319,6 +320,12 @@ export interface ForgeEnvironment {
   readonly issues: boolean;
   readonly issueLinkedThreads: boolean;
 }
+
+export const environmentProjectsKnownAtom = createEnvironmentProjectsKnownAtom({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  stateAtom: environmentCatalog.stateAtom,
+  shellStateValueAtom: environmentShell.stateValueAtom,
+});
 
 let lastForgeEnvironments: ReadonlyArray<ForgeEnvironment> = [];
 
