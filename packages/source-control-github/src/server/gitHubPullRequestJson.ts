@@ -1162,6 +1162,7 @@ export function toPullRequestSummary(
 export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  readonly pendingStatuses: number | null;
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
@@ -1180,6 +1181,15 @@ const stateCounts = (counts: StateCounts) =>
     .map(({ state, count }) => `${state}:${count}`)
     .toSorted()
     .join(",");
+
+const UNFINISHED_STATES = new Set(["EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "WAITING"]);
+
+// GitHub lists each state at zero when a commit has none, so null counts are ones it did not give.
+const unfinishedCount = (counts: StateCounts | undefined) =>
+  counts?.reduce(
+    (total, { state, count }) => (UNFINISHED_STATES.has(state) ? total + count : total),
+    0,
+  ) ?? null;
 
 export function toPullRequestWatchFingerprint(
   pr: WatchedPullRequest,
@@ -1201,6 +1211,11 @@ export function toPullRequestWatchFingerprint(
       newestEdit(pr.reviews),
       pr.reviewThreads.totalCount,
     ].join(" "),
+    // The detail merges a check run and a commit status of one name, so its count can hide the run.
+    pendingStatuses:
+      unfinishedCount(contexts?.checkRunCountsByState) === 0
+        ? unfinishedCount(contexts?.statusContextCountsByState)
+        : null,
   };
 }
 

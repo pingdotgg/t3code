@@ -813,6 +813,143 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
+  // Reading every pull request that waits for an approval on each sweep drains the account's quota.
+  it.effect.each([
+    { held: "a commit status", reads: 1 },
+    { held: "a commit status beside a run without jobs", running: true, reads: 3 },
+    { held: "a commit status beside a workflow approval", gated: true, reads: 3 },
+    { held: "a commit status after a failed approval read", unread: true, reads: 3 },
+    { held: "a commit status after a failed run lookup", unavailable: true, reads: 3 },
+  ])("reads the detail $reads times in 3 sweeps while $held is pending", (scenario) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const id = `pr-watch-held-${scenario.held.replaceAll(" ", "-")}`;
+      const threadId = ThreadId.make(id);
+      const projectId = ProjectId.make(`${id}-project`);
+      yield* seedProject({
+        projectId,
+        title: "Watch held",
+        workspaceRoot: `/workspace/${id}`,
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${id}-create`),
+        threadId,
+        projectId,
+        title: "Watch held",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const watch = (watching: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${id}-watch-${watching}`),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 14,
+          watching,
+          link: { url: "https://github.com/pingdotgg/t3code/pull/14", source: "agent" },
+        });
+      yield* watch(true);
+
+      let approved = false;
+      let runsUnavailable = scenario.unavailable === true;
+      let reads = 0;
+      const check = (name: string, status: "pending" | "action-required" | "success") => ({
+        name,
+        status,
+        description: null,
+        url: null,
+      });
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              watchFingerprint: () =>
+                Effect.sync(() => ({
+                  status: approved ? "approved" : "held",
+                  remarks: "",
+                  pendingStatuses: approved ? 0 : 1,
+                })),
+              detail: () =>
+                Effect.sync(() => {
+                  reads += 1;
+                  return {
+                    ...watchedPullRequestDetail({
+                      projectId,
+                      number: 14,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                    headSha: "ad70160aaa",
+                    ...(runsUnavailable && { unfinishedRunsUnavailable: true as const }),
+                    checks: [
+                      check("lint", "success"),
+                      check("approval", approved ? "success" : "pending"),
+                      ...(scenario.running
+                        ? [check("test", approved ? "success" : "pending")]
+                        : []),
+                      ...(scenario.unread && !approved
+                        ? [{ ...check("approvals", "action-required"), placeholder: true }]
+                        : []),
+                      ...(scenario.gated
+                        ? [check("deploy", approved ? "success" : "action-required")]
+                        : []),
+                    ],
+                  };
+                }),
+              activity: () =>
+                Effect.succeed({
+                  comments: [],
+                  commentCount: 0,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                }),
+            }),
+          ),
+        ),
+      );
+      yield* reactor.sweep;
+      for (const _ of [1, 2]) {
+        yield* TestClock.adjust("2 minutes");
+        yield* reactor.sweep;
+      }
+      assert.strictEqual(reads, scenario.reads);
+      yield* TestClock.adjust("10 minutes");
+      yield* reactor.sweep;
+      assert.strictEqual(reads, scenario.reads + 1);
+
+      approved = true;
+      yield* TestClock.adjust("2 minutes");
+      yield* reactor.sweep;
+      assert.strictEqual(reads, scenario.reads + 2);
+
+      // Once all visible checks pass, only a failed run lookup should prompt another read.
+      const expectedReads = reads + (runsUnavailable ? 1 : 0);
+      runsUnavailable = false;
+      for (const _ of [1, 2]) {
+        yield* TestClock.adjust("2 minutes");
+        yield* reactor.sweep;
+        assert.strictEqual(reads, expectedReads);
+      }
+      yield* worker.drain();
+      const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+      assert.strictEqual(messages.at(-1)?.notification?.summary, "#14: checks passed");
+      yield* watch(false);
+    }),
+  );
+
   it.effect.each(["forgejo", "github"] as const)(
     "polls running checks only without a live feed, even with cached PR detail: %s",
     (kind) =>

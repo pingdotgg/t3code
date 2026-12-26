@@ -1245,7 +1245,7 @@ describe("repository references", () => {
 describe("pull request watch fingerprints", () => {
   it("moves status with checks and queue removals, and remarks with comments, not across", () => {
     const pullRequest = (input: {
-      readonly running: number;
+      readonly running: number | null;
       readonly failed: number;
       readonly commentEditedAt: string | null;
       readonly reviews: number;
@@ -1265,12 +1265,18 @@ describe("pull request watch fingerprints", () => {
             commit: {
               statusCheckRollup: {
                 contexts: {
-                  checkRunCountsByState: [
-                    { state: "IN_PROGRESS", count: input.running },
-                    { state: "FAILURE", count: input.failed },
-                    { state: "SUCCESS", count: 0 },
+                  checkRunCountsByState:
+                    input.running === null
+                      ? null
+                      : [
+                          { state: "IN_PROGRESS", count: input.running },
+                          { state: "FAILURE", count: input.failed },
+                          { state: "SUCCESS", count: 0 },
+                        ],
+                  statusContextCountsByState: [
+                    { state: "PENDING", count: 1 },
+                    { state: "SUCCESS", count: 2 },
                   ],
-                  statusContextCountsByState: null,
                 },
               },
             },
@@ -1293,6 +1299,9 @@ describe("pull request watch fingerprints", () => {
     const summaryEdited = fingerprint({ ...base, commentEditedAt: "2026-10-05T23:47:43Z" });
     const replied = fingerprint({ ...base, reviews: 2 });
 
+    expect(before.pendingStatuses).toBeNull();
+    expect(fingerprint({ ...base, running: 0 }).pendingStatuses).toBe(1);
+    expect(fingerprint({ ...base, running: null }).pendingStatuses).toBeNull();
     expect(checkFinished.status).not.toBe(before.status);
     expect(checkFinished.remarks).toBe(before.remarks);
     expect(summaryEdited.remarks).not.toBe(before.remarks);

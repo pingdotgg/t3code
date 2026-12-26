@@ -93,6 +93,8 @@ const CURSOR_FAILURE_LIMIT = 3;
 const GROUP_READS = 4;
 /** Without fingerprints, reread quiet PRs on snapshot changes or this interval to catch edits. */
 const QUIET_REREAD_MS = 10 * 60_000;
+/** Reread pending commit statuses despite unchanged counts, which miss two that trade states. */
+const STATUS_REREAD_MS = 10 * 60_000;
 /** Reread despite unchanged fingerprints; they miss review-thread comment edits. */
 const FINGERPRINT_REREAD_MS = 30 * 60_000;
 
@@ -140,8 +142,11 @@ interface LastRead {
   readonly pending?: PendingRemarks;
   readonly deferredThrough?: number;
   readonly at: number;
+  readonly detailAt: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
+  /** How many pending checks are all that keeps it in flight, or null when something else does too. */
+  readonly onlyPending: number | null;
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
@@ -254,7 +259,12 @@ function planRead(
       activity ||
       checksDue ||
       last.status !== fingerprint.status ||
-      (last.inFlight && fingerprint.coversDetail !== true),
+      (last.inFlight &&
+        fingerprint.coversDetail !== true &&
+        // A commit status can stay pending for days, such as one that waits for an approval.
+        (last.onlyPending === null ||
+          last.onlyPending !== fingerprint.pendingStatuses ||
+          now - last.detailAt >= STATUS_REREAD_MS)),
     activity,
   };
 }
@@ -868,7 +878,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
-    const running = detail.checks.some((check) => check.status === "pending");
+    const pendingChecks = detail.checks.filter((check) => check.status === "pending").length;
+    const running = pendingChecks > 0;
+    // Until jobs start, the rollup can miss both a run and its approval state.
+    const unsettled =
+      detail.unfinishedRunsUnavailable === true ||
+      detail.mergeability === "unknown" ||
+      detail.checks.some((check) => check.status === "action-required" && !check.placeholder);
     lastReads.set(group.key, {
       ...(pending && { pending }),
       ...(deferredThrough !== undefined && { deferredThrough }),
@@ -876,12 +892,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         plan.activity || last === undefined
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
           : last.at,
+      detailAt: now,
       fingerprint: group.fingerprint,
-      // GitHub's rollup can miss approval changes until the workflow creates jobs.
-      inFlight:
-        detail.mergeability === "unknown" ||
-        running ||
-        detail.checks.some((check) => check.status === "action-required" && !check.placeholder),
+      inFlight: unsettled || running,
+      onlyPending:
+        unsettled || detail.checks.some((check) => check.placeholder) ? null : pendingChecks,
       ...(running &&
         pullRequests.pollsChecks(detail.provider) && {
           pendingChecks: checksFingerprint(detail.checks),
