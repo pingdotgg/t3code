@@ -2772,6 +2772,11 @@ function ComposerPromptEditorTiptapInner(
           <div
             className={cn(
               "relative grid grid-cols-[minmax(0,1fr)] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)",
+              // Chromium snaps the editor's scrollbar to device pixels and can leave under half a pixel
+              // of editor, and its I-beam, beyond it. A hairline border is one device pixel wide, so
+              // moving it by half covers that sliver at any zoom without covering the scrollbar.
+              // oxlint-disable-next-line shadcn/no-arbitrary-values -- a browser rounding unit, not a design size
+              "after:absolute after:-inset-y-1 after:left-[calc(100%+var(--spacing))] after:translate-x-1/2 after:cursor-default after:border-l-[0.01px] after:border-transparent",
               containerClassName,
             )}
           >

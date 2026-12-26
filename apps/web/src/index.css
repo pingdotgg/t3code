@@ -2139,11 +2139,14 @@ code {
 
 :where(:not(iframe))::-webkit-scrollbar-track {
   background: transparent;
+  /* Without its own cursor, a styled scrollbar part takes the scroller's: an I-beam over text. */
+  cursor: default;
 }
 
 :where(:not(iframe))::-webkit-scrollbar-thumb {
   background: var(--app-scrollbar-thumb);
   border-radius: 3px;
+  cursor: default;
 }
 
 :where(:not(iframe))::-webkit-scrollbar-thumb:hover {
