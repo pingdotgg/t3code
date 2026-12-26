@@ -16,7 +16,11 @@ import { lazyPanel } from "../../lib/lazyPanel";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
 import { isMacPlatform } from "../../lib/utils";
-import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import {
+  nextFileRevealRequestId,
+  rightPanelHostRef,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   closeThreadOverlay,
@@ -39,7 +43,6 @@ const filePreviewDialogAtom = makeThreadOverlayAtom<{
   readonly line: number | undefined;
   readonly revealRequestId: number;
 }>("file-preview-dialog");
-let lastRevealRequestId = 0;
 
 interface Opener {
   readonly element: Element | null;
@@ -109,7 +112,7 @@ export function openFileLinkFromChat(
   panels.markUserAction(hostRef);
   appAtomRegistry.set(filePreviewDialogAtom, {
     threadKey: scopedThreadKey(hostRef),
-    value: { relativePath, line, revealRequestId: ++lastRevealRequestId },
+    value: { relativePath, line, revealRequestId: nextFileRevealRequestId() },
   });
 }
 
