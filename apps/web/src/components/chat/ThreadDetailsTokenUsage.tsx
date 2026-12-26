@@ -68,10 +68,15 @@ export function ThreadDetailsTokenUsage({ environmentId, threadId }: ScopedThrea
                 <>
                   <span className="text-foreground">{label}</span>
                   <span className="text-muted-foreground">
-                    {cached > 0
-                      ? gt`Input: ${{ tokens: row.inputTokens.toLocaleString(locale) }}, ${{ cached: cached.toLocaleString(locale) }} cached`
-                      : gt`Input: ${{ tokens: row.inputTokens.toLocaleString(locale) }}`}
+                    {gt`Input: ${{ tokens: row.inputTokens.toLocaleString(locale) }}`}
                   </span>
+                  {cached > 0 ? (
+                    <span className="text-muted-foreground">
+                      {gt({
+                        context: "input tokens read from the cache",
+                      })`Cached: ${{ tokens: cached.toLocaleString(locale) }}`}
+                    </span>
+                  ) : null}
                   <span className="text-muted-foreground">
                     {gt`Output: ${{ tokens: row.outputTokens.toLocaleString(locale) }}`}
                   </span>
