@@ -340,22 +340,22 @@ describe("Spec: Queue and Holds", () => {
       Story.when(Thread.queue(t1, "wake-1", backgroundWake)),
       Story.emit(Provider.turnFailed(t1, poolCooldown503)),
       Story.advance("14 seconds"),
-      Story.runs(t1, ["failed", "starting"]),
+      Story.runs(t1, ["failed", "queued"]),
       Story.advance("1 second"),
       Story.turnStarts(t1, "wake-1"),
       Story.emit(Provider.turnFailed(t1, poolCooldown503)),
 
-      // The second failure in a row waits longer, and a further wake stays queued behind it.
+      // The second failure in a row waits longer, also for a lone wake that arrives during the wait.
+      Story.advance("1 second"),
       Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
-      Story.when(Thread.queue(t1, "wake-3", backgroundWake)),
-      Story.advance("29 seconds"),
-      Story.runs(t1, ["failed", "failed", "starting", "queued"]),
+      Story.advance("28 seconds"),
+      Story.runs(t1, ["failed", "failed", "queued"]),
       Story.advance("1 second"),
       Story.turnStarts(t1, "wake-2"),
       Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.queue(t1, "wake-3", backgroundWake)),
       Story.turnStarts(t1, "wake-3"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["failed", "failed", "completed", "completed"]),
 
       // A 503 that names no cooldown does not delay the next wake.
       Story.runningTurn(plain, "active"),
@@ -387,7 +387,7 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.approvalRequest(parent, { id: "req-1", background: true })),
       Story.when(Thread.queue(parent, "delayed-wake", backgroundWake)),
       Story.emit(Provider.turnFailed(parent, { ...poolCooldown503, childTurnsContinue: true })),
-      Story.runs(parent, ["failed", "starting"]),
+      Story.runs(parent, ["failed", "queued"]),
 
       Story.when(Thread.respond(parent, "req-1", { decision: "accept" })),
       Story.call(Provider.respondToRuntimeRequest, { threadId: parent, decision: "accept" }),
@@ -396,10 +396,49 @@ describe("Spec: Queue and Holds", () => {
       Story.call(Provider.stopSubagent, { threadId: parent, nativeTaskId: "native-task" }),
       Story.succeed(Provider.stopSubagent, undefined),
 
-      Story.runs(parent, ["failed", "starting"]),
+      Story.runs(parent, ["failed", "queued"]),
       Story.advance("15 seconds"),
       Story.turnStarts(parent, "delayed-wake"),
       Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
+  it.effect("[#66166] a wake waiting out a pool cooldown survives a restart", () => {
+    const story = Story.make({
+      name: "pool-cooldown-restart",
+      continueThreadsAfterServerUpdate: true,
+      defaultModel: claudeModel,
+      providers: { claude: { driver: "claudeAgent" } },
+    });
+    const t1 = Thread.ref("pool-cooldown-restart");
+    const monitorWake = {
+      createdBy: "agent" as const,
+      creationSource: "server" as const,
+      notification: {
+        source: { kind: "monitor" as const },
+        outcome: "updated" as const,
+        summary: "Checks failed",
+      },
+    };
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "user message")),
+      Story.emit(Provider.turnFailed(t1, poolCooldown503)),
+      Story.advance("1 second"),
+      // Neither the hold on the user's message nor a second wake's arrival holds the first wake.
+      Story.when(Thread.queue(t1, "wake-1", monitorWake)),
+      Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
+      Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
+
+      Story.reconcile("shutdown"),
+      Story.reconcile("startup"),
+      Story.resumeQueuedRuns(),
+      Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
+      Story.advance("14 seconds"),
+      Story.turnStarts(t1, "wake-1"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "wake-2"),
+      Story.emit(Provider.turnCompleted(t1)),
     );
   });
 
@@ -422,17 +461,17 @@ describe("Spec: Queue and Holds", () => {
       Story.runningTurn(send, "active"),
       Story.when(Thread.queue(send, "delayed-wake", backgroundWake)),
       Story.emit(Provider.turnFailed(send, poolCooldown503)),
-      Story.runs(send, ["failed", "starting"]),
+      Story.runs(send, ["failed", "queued"]),
       Story.when(Thread.send(send, "user follow-up")),
-      Story.turnStarts(send, "delayed-wake"),
-      Story.emit(Provider.turnCompleted(send)),
       Story.turnStarts(send, "user follow-up"),
+      Story.emit(Provider.turnCompleted(send)),
+      Story.turnStarts(send, "delayed-wake"),
       Story.emit(Provider.turnCompleted(send)),
 
       Story.runningTurn(resume, "active"),
       Story.when(Thread.queue(resume, "delayed-wake", backgroundWake)),
       Story.emit(Provider.turnFailed(resume, poolCooldown503)),
-      Story.runs(resume, ["failed", "starting"]),
+      Story.runs(resume, ["failed", "queued"]),
       Story.when(Thread.resumeQueue(resume)),
       Story.turnStarts(resume, "delayed-wake"),
       Story.emit(Provider.turnCompleted(resume)),

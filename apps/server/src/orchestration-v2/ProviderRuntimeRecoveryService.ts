@@ -1,3 +1,4 @@
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -10,6 +11,7 @@ import {
   isDelegatedAppThread,
   isProviderNativeSubagentThread,
   isOrchestrationV2WorkActive,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Subagent,
@@ -38,6 +40,7 @@ import {
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { isBufferedProviderNotification, isUnreadSteer } from "./NotificationMailbox.ts";
+import { isAutomaticNotificationPrompt, waitsOutPoolCooldown } from "./PoolCooldown.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
@@ -282,6 +285,59 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // Recovery state leaves out the failed run, so read it only when a wake may be waiting on it.
+  const queuedForPoolCooldown = Effect.fn("ProviderRuntimeRecoveryService.queuedForPoolCooldown")(
+    function* (
+      projection: ProjectionStore.ProjectionRuntimeRecoveryState,
+      queuedMessages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+    ) {
+      const messages = new Map(
+        queuedMessages
+          .filter(isAutomaticNotificationPrompt)
+          .map((message) => [message.id, message] as const),
+      );
+      const wakes = projection.runs.filter(
+        (run) =>
+          run.status === "queued" && run.queueHeld !== true && messages.has(run.userMessageId),
+      );
+      if (
+        wakes.length === 0 ||
+        nonterminalRuns(projection).some((run) => run.status !== "queued")
+      ) {
+        return new Set<RunId>();
+      }
+      const { runs } = yield* projections.getThreadRecords(projection.thread.id, ["runs"], {
+        runStatuses: [],
+        includeLatestExecutedRun: true,
+      });
+      const latest = latestExecutedRun(runs);
+      if (latest?.status !== "failed") return new Set<RunId>();
+      const { turnItems } = yield* projections.getThreadRecords(
+        projection.thread.id,
+        ["turnItems"],
+        { turnItemTypes: ["error"], turnItemRunIds: [latest.id] },
+      );
+      return new Set(
+        wakes
+          .filter((run) =>
+            waitsOutPoolCooldown(run, messages.get(run.userMessageId)!, latest, turnItems),
+          )
+          .map((run) => run.id),
+      );
+    },
+    (effect, projection) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderRuntimeRecoveryError({
+              operation: "read-projections",
+              threadId: projection.thread.id,
+              cause,
+            }),
+        ),
+      ),
+  );
+
   const reconcileProjection = Effect.fn("ProviderRuntimeRecoveryService.reconcileProjection")(
     function* (
       stored: ProjectionStore.ProjectionRuntimeRecoveryState,
@@ -456,6 +512,7 @@ export const make = Effect.gen(function* () {
                   ),
                 )).values(),
             ];
+      const cooldownRunIds = yield* queuedForPoolCooldown(projection, queuedMessages);
       const bufferedMessageIds = new Set(
         queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
       );
@@ -699,7 +756,11 @@ export const make = Effect.gen(function* () {
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
       for (const [index, run] of heldRuns.entries()) {
-        if (bufferedMessageIds.has(run.userMessageId)) {
+        // Its provider work already ended, so a restart loses nothing it waits for. Without
+        // automatic continuation it is held for the user rather than cancelled.
+        const waitsForCooldown = cooldownRunIds.has(run.id);
+        if (waitsForCooldown && continueAfterRestart) continue;
+        if (bufferedMessageIds.has(run.userMessageId) && !waitsForCooldown) {
           runs.push(run);
           continue;
         }
