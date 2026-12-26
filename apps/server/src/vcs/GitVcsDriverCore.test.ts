@@ -1819,6 +1819,39 @@ describe("pullCurrentBranch", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("says why a pull is blocked", () =>
+    Effect.gen(function* () {
+      const { cwd, updater, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* writeTextFile(updater, "README.md", "remote\n");
+      yield* git(updater, ["commit", "-am", "remote readme"]);
+      yield* git(updater, ["push", "origin", initialBranch]);
+      const driver = yield* makeGitVcsDriverCore();
+      const readFailure = driver.pullCurrentBranch(cwd).pipe(
+        Effect.flip,
+        Effect.map((error) => error.detail),
+      );
+
+      yield* writeTextFile(cwd, "README.md", "uncommitted work\n");
+      assert.match(yield* readFailure, /^Your local changes .+ Commit, stash, or discard/);
+      yield* git(cwd, ["config", "pull.rebase", "true"]);
+      assert.match(yield* readFailure, /^Your local changes .+ Commit, stash, or discard/);
+
+      yield* git(cwd, ["checkout", "README.md"]);
+      yield* writeTextFile(cwd, "remote.txt", "untracked work\n");
+      assert.match(yield* readFailure, /^Untracked files .+ Commit, move, or delete/);
+
+      yield* writeTextFile(cwd, ".git/index.lock", "");
+      assert.match(yield* readFailure, /^Another Git operation or a stale lock/);
+      yield* (yield* FileSystem.FileSystem).remove((yield* Path.Path).join(cwd, ".git/index.lock"));
+
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "local commit"]);
+      assert.match(yield* readFailure, /^Both this branch and its upstream have new commits/);
+      yield* git(cwd, ["merge", remoteHead]).pipe(Effect.flip);
+      assert.match(yield* readFailure, /unresolved conflicts .+ Finish or abort/);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
