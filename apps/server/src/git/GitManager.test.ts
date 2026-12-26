@@ -1715,6 +1715,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       "github.example.com/team/repository",
     ],
     ["https://github.example.com/team/repository/issues/42", null],
+    ["https://acme.test/bitbucket/projects/WEB/repos/shop/pull-requests/7", "acme.test/web/shop"],
   ] as const)("reads the repository from the returned PR URL %s", (url, expected) => {
     expect(GitManager.pullRequestRepositoryKey(url)).toBe(expected);
   });
@@ -4186,6 +4187,51 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         limit: 20,
       });
       expect(otherBaseActions).toEqual([]);
+
+      // A host that refuses duplicates is asked to open the PR first. Its refusal returns the open
+      // PR into that base, or stands when there is none.
+      const { service: listing, calls: refusedCalls } = createFakeSourceControlProvider({
+        prListOtherwise: [open],
+      });
+      const refusing = yield* makeManager({
+        sourceControlProvider: {
+          ...listing,
+          refusesDuplicateChangeRequests: true,
+          createChangeRequest: (input) =>
+            listing.createChangeRequest(input).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new SourceControlProviderFailure({
+                    provider: listing.kind,
+                    operation: "createChangeRequest",
+                    cwd: input.cwd,
+                    detail: "Refused.",
+                  }),
+                ),
+              ),
+            ),
+        },
+      });
+      const createInto = (baseBranch?: string) =>
+        refusing.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          baseBranch,
+        });
+      expect(yield* createInto("main")).toMatchObject({ status: "opened_existing", number: 7 });
+      expect(refusedCalls.map((call) => call.operation)).toEqual([
+        "createChangeRequest",
+        "listChangeRequests",
+      ]);
+      expect(yield* Effect.flip(createInto("develop"))).toMatchObject({
+        cause: { operation: "createChangeRequest", detail: "Refused." },
+      });
+      // Without a base any open PR is the one, which the host would not refuse to duplicate.
+      refusedCalls.length = 0;
+      expect(yield* createInto()).toMatchObject({ status: "opened_existing", number: 7 });
+      expect(created(refusedCalls)).toEqual([]);
 
       // A draft of a PR the host does not list yet is still an opened PR, with the reason.
       const unlisted = yield* makeManager({

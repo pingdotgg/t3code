@@ -10,7 +10,7 @@ export const savedChatGptAccounts = (
 ): ReadonlyArray<ProviderAuthMethod> =>
   (methods ?? []).filter(({ id }) => id.startsWith("chatgpt-profile:"));
 
-export const isChatGptMethod = ({ id }: Pick<ProviderAuthMethod, "id">): boolean =>
+const isChatGptMethod = ({ id }: Pick<ProviderAuthMethod, "id">): boolean =>
   id === CHATGPT_METHOD || id === OTHER_CHATGPT_ACCOUNT_METHOD || id.startsWith("chatgpt-profile:");
 
 /**

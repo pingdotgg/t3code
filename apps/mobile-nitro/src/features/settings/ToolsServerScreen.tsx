@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   matrixState,
   matrixStateLabel,
@@ -26,6 +27,7 @@ import {
   toolDefinitionEdit,
   toolDefinitions,
   toolRemoval,
+  toolRemovalClearsRow,
   toolRemovalCopy,
   type ToolRow,
   type ToolsEnvironment,
@@ -54,7 +56,6 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
 import { Note, SettingsPage } from "./controls.tsx";
 import { MatrixListRow, type MatrixNote } from "./EnvironmentMatrix.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { runToolWrite, toolCommands, useTools } from "./tools.ts";
 import { UnreadToolsSection, useAddedServerSignIn } from "./ToolsScreen.tsx";
@@ -150,6 +151,9 @@ function ServerPage(props: {
       confirmTitle: mNow(msg("Remove")),
       destructive: true,
     });
+  const closeIfCleared = (removed: ReadonlyArray<ToolCell>) => {
+    if (toolRemovalClearsRow(row, removed) && navigation.isFocused()) navigation.goBack();
+  };
   const perform = async (action: ToolAction, cell: ToolCell) => {
     const { environment } = cell;
     const { environmentId } = environment;
@@ -157,7 +161,13 @@ function ServerPage(props: {
     if (isToolWriteAction(action)) {
       if (action === "remove" && !(await confirmRemoval([cell], []))) return;
       await whileBusy([environment], () =>
-        runToolWrite([environment], () => writeToolAction(action, row, [cell], toolCommands)),
+        runToolWrite(
+          [environment],
+          () => writeToolAction(action, row, [cell], toolCommands),
+          () => {
+            if (action === "remove") closeIfCleared([cell]);
+          },
+        ),
       );
       return;
     }
@@ -237,11 +247,7 @@ function ServerPage(props: {
             removal.cells.filter((cell) => left.includes(cell.environment)),
             toolCommands,
           ),
-        () => {
-          if (removal.clearsRow && navigation.isFocused()) {
-            navigation.goBack();
-          }
-        },
+        () => closeIfCleared(removal.cells),
       ),
     );
   };

@@ -187,7 +187,12 @@ function SecretCheckSection(props: {
 
 /** Where a secret comes from and its value. */
 export function SecretValueSections(props: {
-  readonly setting: ProviderSecretSetting;
+  readonly setting: Pick<
+    ProviderSecretSetting,
+    "label" | "description" | "placeholder" | "secret" | "stored"
+  >;
+  /** Names the value where the page around it doesn't. */
+  readonly title?: string;
   readonly draft: SecretSettingDraft;
   readonly sources: ReadonlyArray<SecretRequestSource>;
   readonly problem: string | undefined;
@@ -198,7 +203,7 @@ export function SecretValueSections(props: {
   return (
     <>
       <SourceSection draft={draft} sources={sources} disabled={saving} onChange={onChange} />
-      <ListSection problem={props.problem} footer={setting.description}>
+      <ListSection title={props.title} problem={props.problem} footer={setting.description}>
         <ValueRow
           name={setting.label}
           draft={draft}
@@ -303,8 +308,8 @@ export function ProviderVariableSections(props: {
         problem={problem}
         footer={
           original?.valueRedacted
-            ? gt`Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.`
-            : gt`Sensitive values are stored separately and never returned to the app.`
+            ? gt`To rename a saved secret or make it plain text, enter its value again.`
+            : undefined
         }
       >
         <ListInputRow

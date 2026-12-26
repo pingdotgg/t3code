@@ -18,6 +18,8 @@ export interface ProviderMaintenanceCapabilities {
    */
   readonly refreshLatestVersionSource?: {
     readonly key: string;
+    /** The update lock of the installation `run` writes to. */
+    readonly lockKey: string;
     readonly run: Effect.Effect<void>;
   };
   /** Separates installer release channels that share an update command. */

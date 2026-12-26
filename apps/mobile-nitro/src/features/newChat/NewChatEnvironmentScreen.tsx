@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -19,7 +20,6 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import {
   ConnectionDiagnosisDetails,
   reconnectEnvironment,
@@ -75,9 +75,7 @@ function EnvironmentRow(props: {
         >
           <Icon
             name={
-              ENVIRONMENT_MACHINE_SYMBOLS[
-                resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)
-              ]
+              MACHINE_SYMBOLS[resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)]
             }
             size={20}
             color={theme.iconMuted}

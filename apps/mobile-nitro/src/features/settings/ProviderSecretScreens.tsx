@@ -179,7 +179,12 @@ function ValueRow(props: {
 export function secretValueSections(
   m: MessageResolver,
   props: {
-    readonly setting: ProviderSecretSetting;
+    readonly setting: Pick<
+      ProviderSecretSetting,
+      "label" | "description" | "placeholder" | "secret" | "stored"
+    >;
+    /** Names the value where the page around it doesn't. */
+    readonly title?: string;
     readonly draft: SecretSettingDraft;
     readonly sources: ReadonlyArray<SecretRequestSource>;
     readonly problem: string | undefined;
@@ -198,7 +203,12 @@ export function secretValueSections(
         onChange={onChange}
       />
     ),
-    <GroupedSection key="value" problem={props.problem} {...footerOf(setting.description)}>
+    <GroupedSection
+      key="value"
+      {...(props.title === undefined ? {} : { title: props.title })}
+      problem={props.problem}
+      {...footerOf(setting.description)}
+    >
       <ValueRow
         draft={draft}
         sources={sources}
@@ -374,15 +384,11 @@ export function providerVariableSections(
       key="variable"
       separated
       problem={problem}
-      footer={
+      {...footerOf(
         original?.valueRedacted
-          ? m(
-              msg(
-                "Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.",
-              ),
-            )
-          : m(msg("Sensitive values are stored separately and never returned to the app."))
-      }
+          ? m(msg("To rename a saved secret or make it plain text, enter its value again."))
+          : undefined,
+      )}
     >
       <FieldRow
         key="name"

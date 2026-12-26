@@ -5,9 +5,9 @@ import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cli
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
-import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
+import { useRunningAppVersion } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { npmReleaseAtom } from "~/state/npmRelease";
@@ -17,7 +17,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import {
   getProviderUpdateRunOutcome,
   type ProviderUpdateRunOutcome,
-} from "../ProviderUpdateLaunchNotification.logic";
+} from "@t3tools/client-runtime/provider-update-all";
 import { useProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
 import {
@@ -73,6 +73,7 @@ export function useUpdateEverything(
 ) {
   const { environments } = useEnvironments();
   const resolve = useMessages();
+  const appVersion = useRunningAppVersion();
   const environmentIds = environmentIdsKey(environments.map(({ environmentId }) => environmentId));
   const sessionStates = useAtomValue(environmentSessionStatesAtom(environmentIds));
   const updateStates = useAtomValue(environmentUpdateStatesAtom(environmentIds));
@@ -93,17 +94,21 @@ export function useUpdateEverything(
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
-      cliReleaseChannelOf(APP_VERSION) !== "preview" &&
+      cliReleaseChannelOf(appVersion) !== "preview" &&
       machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
-      ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
+      ? npmReleaseAtom(desktopUpdateChannelOf(appVersion))
       : noRegistryLookupAtom,
   );
   const targetVersion = resolveFleetTargetVersion(
-    localUpdateVersion ?? APP_VERSION,
+    localUpdateVersion ?? appVersion,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
-  const { targets: servers, skipped } = channelSwitch
-    ? collectChannelSwitchTargets(machines, channelSwitch, resolve)
+  const {
+    targets: servers,
+    skipped,
+    hasRefusal,
+  } = channelSwitch
+    ? { ...collectChannelSwitchTargets(machines, channelSwitch, resolve), hasRefusal: false }
     : collectServerUpdateTargets(machines, targetVersion, resolve);
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
@@ -129,6 +134,7 @@ export function useUpdateEverything(
 
   return {
     hasUpdates: servers.length > 0 || providers.machines.length > 0,
+    hasRefusedServer: hasRefusal,
     machines,
     ...view,
     restarts,

@@ -123,6 +123,59 @@ const layerReplayDeps = IdAllocator.layer.pipe(
 describe("OpenCode replay fixtures", () => {
   itRunsReplayFixtures("opencode", runOpenCodeReplayFixture);
 
+  it.effect(
+    "completes a steered OpenCode turn and starts the queued turn after a missed delivery",
+    () => {
+      const fixture = findReplayFixture("opencode2_inbox");
+      const driver = fixture?.providers[0];
+      assert.isDefined(fixture);
+      assert.isDefined(driver);
+      return runOpenCodeReplayFixture({
+        fixtureName: fixture.name,
+        buildInput: fixture.buildInput,
+        driver,
+        transformTranscript: (transcript) => {
+          const sessionID = transcript.metadata?.["nativeSessionId"];
+          assert.isString(sessionID);
+          return {
+            ...transcript,
+            entries: transcript.entries.flatMap((entry): ReadonlyArray<ProviderReplayEntry> => {
+              if (entry.type !== "emit_inbound") return [entry];
+              if (entry.label === "session.prompt.response.2") {
+                return [reply("session.prompt", "<hang>")];
+              }
+              if (entry.label === "session.inbox.delivered.2") return [];
+              if (entry.label !== "session.execution.succeeded") return [entry];
+              return [
+                undecodableEvent(entry),
+                out("session.inbox.list", { sessionID }),
+                reply("session.inbox.list", { data: [] }),
+                out("message.list", { sessionID, order: "desc", limit: "50" }),
+                reply("message.list", {
+                  data: [
+                    {
+                      id: "msg_0eb7aed80002steeredTurnEnd",
+                      time: { created: 1790657098035 },
+                      type: "idle",
+                      outcome: "succeeded",
+                    },
+                    {
+                      id: "msg_0eb7ab3f0001ECNoIc3JkrrTSL",
+                      time: { created: 1790657082353 },
+                      type: "user",
+                      text: "Also mention the word STEERED in your final reply.",
+                    },
+                  ],
+                  cursor: {},
+                }),
+              ];
+            }),
+          };
+        },
+      });
+    },
+  );
+
   it.effect.each(
     (
       [
@@ -273,6 +326,17 @@ describe("OpenCode replay fixtures", () => {
                 },
               ],
               cursor: {},
+            }),
+            out("session.get", { sessionID: BACKGROUND_PARENT }),
+            reply("session.get", {
+              data: {
+                id: BACKGROUND_PARENT,
+                projectID: "global",
+                cost: 0,
+                tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+                time: { created: 1, updated: 1 },
+                location: { directory: "<work>" },
+              },
             }),
             out("session.prompt", { sessionID: BACKGROUND_PARENT, id: "<any>", text: "<any>" }),
             reply("session.prompt", {

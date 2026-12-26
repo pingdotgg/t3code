@@ -179,6 +179,7 @@ export function useSettingsEnvironmentFilter() {
       selectProject,
       getSelectedProjectKey,
       selectAll: () => setSelectedIds(null),
+      selectOnly: (environmentId: EnvironmentId) => setSelectedIds(new Set([environmentId])),
       toggleEnvironment: (environmentId: EnvironmentId) =>
         setSelectedIds((current) =>
           toggleSettingsEnvironment(current, availableTargets, environmentId, environments),

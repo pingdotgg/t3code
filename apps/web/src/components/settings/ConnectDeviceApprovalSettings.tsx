@@ -1,21 +1,18 @@
 import { type AccessPairingLink } from "@t3tools/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { AuthConnectDevice } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import * as DateTime from "effect/DateTime";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { authEnvironment } from "~/state/auth";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { useClientSettings } from "../../hooks/useSettings";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { describeConnectDeviceClient, formatAccessTimestamp } from "./ConnectionsSettings.logic";
+import { describeConnectDeviceClient } from "./ConnectionsSettings.logic";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsSection } from "./settingsLayout";
 
@@ -41,20 +38,14 @@ function reportFailure(
 export function ConnectDeviceApprovalSettings({
   environmentId,
   requests,
-  devices,
   canWrite,
-  onRevoke,
 }: {
   readonly environmentId: EnvironmentId;
   readonly requests: ReadonlyArray<AccessPairingLink>;
-  readonly devices: ReadonlyArray<AuthConnectDevice>;
   readonly canWrite: boolean;
-  /** Asks before it revokes. */
-  readonly onRevoke: (device: AuthConnectDevice) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const approve = useAtomCommand(authEnvironment.approveConnectDevice, { reportFailure: false });
   const deny = useAtomCommand(authEnvironment.revokePairingLink, { reportFailure: false });
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -127,49 +118,6 @@ export function ConnectDeviceApprovalSettings({
           </div>
         );
       })}
-      {devices.map((device) => {
-        return (
-          <div key={device.proofKeyThumbprint} className={ITEM_ROW_CLASSNAME}>
-            <div className={ITEM_ROW_INNER_CLASSNAME}>
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className="text-sm font-medium text-foreground">
-                  {describeConnectDeviceClient(device, resolve)}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  <span className="font-mono tabular-nums">{device.verificationCode}</span>
-                  <span aria-hidden> · </span>
-                  <T>
-                    Trusted since{" "}
-                    <Var>
-                      {formatAccessTimestamp(
-                        DateTime.formatIso(device.approvedAt),
-                        timestampFormat,
-                      )}
-                    </Var>
-                  </T>
-                </p>
-              </div>
-              <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
-                <Button
-                  size="xs"
-                  variant="destructive-outline"
-                  disabled={!canWrite}
-                  onClick={() => onRevoke(device)}
-                >
-                  {gt`Revoke`}
-                </Button>
-              </div>
-            </div>
-          </div>
-        );
-      })}
-      {devices.length === 0 && requests.length === 0 ? (
-        <div className={ITEM_ROW_CLASSNAME}>
-          <p className="text-xs text-muted-foreground/60">
-            <T>No device has connected through T3 Connect yet.</T>
-          </p>
-        </div>
-      ) : null}
     </SettingsSection>
   );
 }

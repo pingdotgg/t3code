@@ -242,30 +242,6 @@ const hoursLabel = (count: number, resolve: M) =>
 const daysLabel = (count: number, resolve: M) =>
   resolve(msg({ context: "days, abbreviated" })`${{ count }}d`);
 
-export function formatElapsedDurationLabel(
-  isoDate: string,
-  nowMs: number = Date.now(),
-  resolve: M = mSource,
-): string {
-  const timestamp = Date.parse(isoDate);
-  if (Number.isNaN(timestamp)) return "";
-  const diffMs = nowMs - timestamp;
-  if (diffMs <= 0) return resolve(msg("just now"));
-
-  const seconds = Math.floor(diffMs / 1000);
-  if (seconds < 5) return resolve(msg("just now"));
-  if (seconds < 60) return secondsLabel(seconds, resolve);
-
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return minutesLabel(minutes, resolve);
-
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return hoursLabel(hours, resolve);
-
-  const days = Math.floor(hours / 24);
-  return daysLabel(days, resolve);
-}
-
 /** Pass nowMs to match a parent-driven render tick. */
 export function formatExpiresInLabel(
   isoDate: string,

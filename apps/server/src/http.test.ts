@@ -146,6 +146,17 @@ describe("workspace page preview responses", () => {
       expect(yield* read({ path: page, renderIntent: "file-preview", download: true })).toBe(html);
       expect(yield* read({ path: page })).toBe(html);
       expect(yield* read({ path: style, renderIntent: "file-preview" })).toBe("body{}");
+
+      const render = { path: page, htmlRenderScript: "<script>1</script>" };
+      const rendered = HttpServerResponse.toWeb(yield* assetFileResponse(render));
+      const ifNoneMatch = rendered.headers.get("etag")!;
+      expect(yield* Effect.promise(() => rendered.text())).toBe(html + render.htmlRenderScript);
+      const revalidate = (asset: Parameters<typeof assetFileResponse>[0]) =>
+        assetFileResponse(asset, undefined, undefined, "GET", false, { ifNoneMatch });
+      expect((yield* revalidate(render)).status).toBe(304);
+      expect(
+        (yield* revalidate({ ...render, htmlRenderScript: "<script>2</script>" })).status,
+      ).toBe(200);
     }).pipe(Effect.provide(layerFileResponse)),
   );
 });

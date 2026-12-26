@@ -41,16 +41,14 @@ export function SessionPermissions({
         <View className="gap-2 px-4 py-3">
           {connected && !failed && !sessionResult.waiting && session?.authenticated ? (
             <>
-              <Text className="text-sm text-foreground-muted">
-                {routeContext ? (
+              {routeContext ? (
+                <Text className="text-sm text-foreground-muted">
                   <T>
                     Applies to the route marked In use. Other routes may have different permissions
                     and have not been checked.
                   </T>
-                ) : (
-                  <T>These permissions apply to this client’s current connection.</T>
-                )}
-              </Text>
+                </Text>
+              ) : null}
               {AUTH_SCOPE_OPTIONS.map(({ scope, title }) => (
                 <Text key={scope} className="text-sm text-foreground">
                   {sessionGrantsScope(session, scope)

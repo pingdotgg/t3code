@@ -234,6 +234,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       new TextEncoder().encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
     let hello: Message | undefined;
     let attempted: "server/discover" | "initialize" | undefined;
+    let dropped: Connection | undefined;
     let stateless = catalog?.stateless ?? false;
     let handshake: Message["result"];
     let lastHandshake: Message["result"] = catalog?.handshake;
@@ -464,7 +465,15 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           try: async (signal) => {
             if (!attempt || attempt.closed) live = attempt = await spawn(signal);
             // Claude may reuse the cancelled probe's id for initialize on the same child.
-            if (!discover) return attempt.ask(message, signal);
+            if (!discover) {
+              const answer = await attempt.ask(message, signal);
+              if (!answer.error || attempt !== dropped || signal.aborted) return answer;
+              // The server read the dropped probe once it had started. If it speaks that newer
+              // protocol, it refuses initialize on the same connection.
+              attempt.close();
+              live = attempt = await spawn(signal);
+              return attempt.ask(message, signal);
+            }
             const probe = await attempt.ask({ ...message, id: `probe:${session}` }, signal);
             return { ...probe, id: message.id };
           },
@@ -474,7 +483,10 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           Effect.onError((cause) =>
             Effect.sync(() => {
               // Claude cancels a slow discovery probe before falling back to initialize.
-              if (discover && Cause.hasInterruptsOnly(cause)) return;
+              if (discover && Cause.hasInterruptsOnly(cause)) {
+                dropped = attempt;
+                return;
+              }
               if (attempt && !attempt.closed) attempted = "initialize";
               attempt?.close();
               if (live === attempt) live = undefined;

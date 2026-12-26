@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { Fragment, useState, type ReactNode } from "react";
+import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
+import { Fragment, useRef, useState, type ReactNode, type RefObject } from "react";
 import { type M, mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
@@ -101,6 +102,11 @@ interface SourceRow {
   readonly actions?: ReactNode;
 }
 
+type PopoverActionsRef = RefObject<PopoverPrimitive.Root.Actions | null>;
+
+/** The platform card open in the list, so opening another closes it. */
+type OpenPlatformCard = RefObject<PopoverActionsRef | null>;
+
 type Editing =
   | {
       readonly kind: "ssh";
@@ -171,6 +177,7 @@ export function DeviceSourcesSettings(props: {
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
+  const openCardRef: OpenPlatformCard = useRef(null);
   const label = (environment: (typeof environments)[number]) =>
     settingsScopeEnvironmentLabel(environment, environments);
   const targets = environments.map((environment) => ({
@@ -629,7 +636,7 @@ export function DeviceSourcesSettings(props: {
         </p>
       ) : null}
       {rows.map((row) => (
-        <DeviceSourceRow key={row.key} row={row} />
+        <DeviceSourceRow key={row.key} row={row} openCardRef={openCardRef} />
       ))}
       {editing?.kind === "ssh" ? (
         <DeviceHostEditor
@@ -692,14 +699,22 @@ const PLATFORMS = [
 ] as const satisfies ReadonlyArray<{ platform: DevicePlatform; label: string; Icon: unknown }>;
 
 /** The platforms a source offers: one icon each, solid where available, muted where not. */
-function SourcePlatforms(props: { row: SourceRow }) {
+function SourcePlatforms(props: { row: SourceRow; openCardRef: OpenPlatformCard }) {
   const added = props.row.environments.filter((environment) => environment.added);
   const known = added.filter((environment) => environment.platforms !== undefined);
   return PLATFORMS.filter(({ platform }) =>
     known.some((environment) =>
       environment.platforms?.some((candidate) => candidate.platform === platform),
     ),
-  ).map((entry) => <PlatformIcon key={entry.platform} {...entry} row={props.row} known={known} />);
+  ).map((entry) => (
+    <PlatformIcon
+      key={entry.platform}
+      {...entry}
+      row={props.row}
+      known={known}
+      openCardRef={props.openCardRef}
+    />
+  ));
 }
 
 function PlatformIcon(props: {
@@ -708,8 +723,21 @@ function PlatformIcon(props: {
   Icon: (typeof PLATFORMS)[number]["Icon"];
   row: SourceRow;
   known: ReadonlyArray<SourceEnvironment>;
+  openCardRef: OpenPlatformCard;
 }) {
   const gt = useGT();
+  const { openCardRef } = props;
+  const actionsRef: PopoverActionsRef = useRef(null);
+  // Closed through its actions, not a controlled `open`: Base UI would still count the card as
+  // clicked open and ignore the next hover.
+  const handleOpenChange = (open: boolean) => {
+    if (open) {
+      if (openCardRef.current !== actionsRef) openCardRef.current?.current?.close();
+      openCardRef.current = actionsRef;
+    } else if (openCardRef.current === actionsRef) {
+      openCardRef.current = null;
+    }
+  };
   const headingLabels = {
     Connected: gt`Connected`,
     Available: gt({ context: "device platform status" })`Available`,
@@ -734,7 +762,7 @@ function PlatformIcon(props: {
   const connected = props.row.environments.filter((environment) => environment.added);
   const notAdded = props.row.environments.filter((environment) => !environment.added);
   return (
-    <Popover>
+    <Popover actionsRef={actionsRef} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         openOnHover
         delay={150}
@@ -839,7 +867,7 @@ function PlatformIcon(props: {
   );
 }
 
-function DeviceSourceRow(props: { row: SourceRow }) {
+function DeviceSourceRow(props: { row: SourceRow; openCardRef: OpenPlatformCard }) {
   const { row } = props;
   const several = row.environments.length > 1;
   const issues = row.environments.filter(
@@ -905,7 +933,7 @@ function DeviceSourceRow(props: { row: SourceRow }) {
         </span>
       ) : (
         <div className="flex shrink-0 items-center gap-0.5">
-          <SourcePlatforms row={row} />
+          <SourcePlatforms row={row} openCardRef={props.openCardRef} />
         </div>
       )}
       {row.actions ? <div className="flex shrink-0 items-center gap-1">{row.actions}</div> : null}
