@@ -1,12 +1,14 @@
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  IsoDateTime,
   workflowUsage,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2Subagent,
   type ThreadWorkflowState,
   type ThreadWorkflowWorker,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 

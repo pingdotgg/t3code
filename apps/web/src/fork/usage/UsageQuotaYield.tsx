@@ -1,8 +1,5 @@
-import type {
-  EnvironmentId,
-  UsageQuotaPeriod,
-  UsageQuotaWindowEfficiency,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageQuotaPeriod, UsageQuotaWindowEfficiency } from "@t3tools/contracts/usage";
 import { formatDeltaPercent, formatTokens } from "@t3tools/shared/usageFormat";
 import { formatQuotaTokenEfficiencyUnavailableReason } from "@t3tools/shared/usageLimitsCopy";
 import { compareQuotaTokenEfficiency } from "@t3tools/shared/usageQuotaEfficiency";

@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type RepositoryIdentity,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -174,6 +171,15 @@ describe("parseNewThreadLink", () => {
         value: { kind: "pull-request", pullRequest: expected, prompt: null },
       });
     }
+  });
+
+  it("gives the address Git can clone for a Bitbucket Data Center pull request", () => {
+    const link = parse({
+      pr: "https://bitbucket.example.test/projects/WEB/repos/shop/pull-requests/42",
+    });
+    expect(
+      link.ok && link.value.kind === "pull-request" && link.value.pullRequest.repository.url,
+    ).toBe("https://bitbucket.example.test/scm/WEB/shop.git");
   });
 
   it("refuses repositories and pull requests it cannot read", () => {

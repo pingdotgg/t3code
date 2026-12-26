@@ -1,12 +1,12 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
 import {
-  type ThreadId,
   type WorktreeArtifactEntry,
   type WorktreeArtifactReviewResult,
   type WorktreeDependencyInstallResult,
   type WorktreeDependencyManager,
   WorktreeMcpFailure,
-  managedRuntimeModeDenial,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeMcp";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";

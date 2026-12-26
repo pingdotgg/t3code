@@ -8,13 +8,9 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  UsageDay,
-  type ServerSettings as ServerSettingsContract,
-  type UsageSummaryInput,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings as ServerSettingsContract } from "@t3tools/contracts/settings";
+import { UsageDay, type UsageSummaryInput } from "@t3tools/contracts/usage";
 import { makeCursorAccountUsageReader } from "@t3tools/provider-cursor/server/accountUsage";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";

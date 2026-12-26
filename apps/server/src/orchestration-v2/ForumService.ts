@@ -1,23 +1,17 @@
-import {
-  NodeChildProcessSpawner,
-  NodeCrypto,
-  NodeFileSystem,
-  NodePath,
-} from "@effect/platform-node";
-import {
-  CommandId,
-  type ChatAttachment,
-  type OrchestrationMessageContext,
-  MessageId,
-  type OrchestrationV2Run,
-  type RunId,
-  ThreadId,
-  type ForumEntry,
-  ModelSelection,
-  SwarmTeam,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts";
+import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
+import { CommandId, MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { type OrchestrationMessageContext, SwarmTeam } from "@t3tools/contracts/composerContext";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Run,
+  ForumEntry,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import {
   continuationSourceRunId,

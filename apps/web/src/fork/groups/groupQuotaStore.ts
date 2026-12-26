@@ -1,4 +1,4 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type { GroupQuotaKind } from "@t3tools/shared/groupMetrics";
 import * as Schema from "effect/Schema";
 

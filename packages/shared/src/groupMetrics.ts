@@ -1,4 +1,4 @@
-import type { GroupTokenTotals, GroupUsageMetric } from "@t3tools/contracts";
+import type { GroupTokenTotals, GroupUsageMetric } from "@t3tools/contracts/usage";
 
 import { formatIdrCompact } from "./usageFormat.ts";
 

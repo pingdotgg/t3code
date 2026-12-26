@@ -1,18 +1,19 @@
 import type {
   MessageId,
-  ModelSelection,
-  OrchestrationV2ProviderThread,
-  ProviderApprovalDecision,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  ProviderUserInputAnswers,
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
+} from "@t3tools/contracts/providerPolicy";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 interface CallViewBase {
@@ -28,6 +29,11 @@ interface OpenSessionCallView extends CallViewBase {
 }
 
 interface EnsureThreadCallView extends CallViewBase {}
+
+interface NativeTurnKeptCallView extends CallViewBase {
+  readonly providerThreadId: ProviderThreadId;
+  readonly nativeTurnId: string;
+}
 
 interface ResumeThreadCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
@@ -46,6 +52,7 @@ export interface StartTurnCallView extends CallViewBase {
   readonly model: string;
   readonly cwd: string | null;
   readonly providerThreadId: ProviderThreadId;
+  readonly pendingBackgroundTaskIds: ReadonlyArray<string>;
   readonly raw: ProviderAdapter.ProviderAdapterTurnInput;
 }
 
@@ -62,6 +69,7 @@ export interface SteerTurnCallView extends CallViewBase {
   readonly messageId: MessageId;
   readonly text: string;
   readonly requeuedIfUnread: boolean;
+  readonly delegatedCompletion: boolean;
   readonly raw: ProviderAdapter.ProviderAdapterSteerInput;
 }
 
@@ -118,6 +126,7 @@ export interface ProviderOpSpec {
   readonly openSession: { readonly view: OpenSessionCallView; readonly reply: never };
   readonly ensureThread: { readonly view: EnsureThreadCallView; readonly reply: never };
   readonly resumeThread: { readonly view: ResumeThreadCallView; readonly reply: never };
+  readonly nativeTurnKept: { readonly view: NativeTurnKeptCallView; readonly reply: boolean };
   readonly resumeTurn: { readonly view: ResumeTurnCallView; readonly reply: never };
   readonly startTurn: { readonly view: StartTurnCallView; readonly reply: never };
   readonly compactThread: { readonly view: CompactThreadCallView; readonly reply: never };
@@ -180,6 +189,7 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
     openSession: op("openSession"),
     ensureThread: op("ensureThread"),
     resumeThread: op("resumeThread"),
+    nativeTurnKept: op("nativeTurnKept"),
     resumeTurn: op("resumeTurn"),
     startTurn: op("startTurn"),
     compactThread: op("compactThread"),

@@ -1,9 +1,11 @@
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   isBlockingWorkflowFindingCategory,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Command,
-  type OrchestrationV2Run,
-  type RunId,
   type ThreadWorkflowAcceptanceCheck,
   type ThreadWorkflowAcceptedPlan,
   type ThreadWorkflowActorRole,
@@ -12,7 +14,7 @@ import {
   type ThreadWorkflowPhaseOperation,
   type ThreadWorkflowState,
   type ThreadWorkflowWorker,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 

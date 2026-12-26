@@ -1,18 +1,17 @@
+import { IsoDateTime, MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  IsoDateTime,
-  MessageId,
-  NodeId,
-  RunId,
   threadWorkflowSummary,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
   type ThreadWorkflowAcceptanceCheck,
   type ThreadWorkflowCoreStage,
   type ThreadWorkflowStage,
   type ThreadWorkflowState,
   type ThreadWorkflowWorker,
   type ThreadWorkflowWorkerStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

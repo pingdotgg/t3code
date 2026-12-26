@@ -2,7 +2,7 @@ import {
   DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 
 const CONTEXT_ROTATION_WARN_RATIO = 0.9;
 

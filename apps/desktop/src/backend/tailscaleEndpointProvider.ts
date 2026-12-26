@@ -1,9 +1,9 @@
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
-import {
-  ExecutionEnvironmentDescriptor,
-  type AdvertisedEndpoint,
-  type AdvertisedEndpointProvider,
-} from "@t3tools/contracts";
+import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
+import type {
+  AdvertisedEndpoint,
+  AdvertisedEndpointProvider,
+} from "@t3tools/contracts/remoteAccess";
 import {
   buildTailscaleHttpsBaseUrl,
   isTailscaleIpv4Address,

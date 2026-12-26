@@ -1,15 +1,15 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import {
-  type EnvironmentId,
-  type GroupMetricsReport,
-  type GroupModelMetric,
-  type GroupSubscriptionShare,
-  type GroupThreadMetric,
-  type GroupTokenTotals,
-  type GroupUsageMetric,
-  type QuotaPoolPace,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  GroupMetricsReport,
+  GroupModelMetric,
+  GroupSubscriptionShare,
+  GroupThreadMetric,
+  GroupTokenTotals,
+  GroupUsageMetric,
+  QuotaPoolPace,
+} from "@t3tools/contracts/usage";
 import {
   classifyQuotaPoolKey,
   computePoolPace,

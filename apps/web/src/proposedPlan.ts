@@ -6,16 +6,14 @@ import {
   proposedPlanTitleMarkdown,
 } from "@t3tools/shared/proposedPlanText";
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
-import { isCompactionCommandMessage } from "@t3tools/contracts";
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 import { mSource, msg } from "gt-react";
+import type { MessageId, PlanId, RunId } from "@t3tools/contracts/baseSchemas";
 import type {
-  MessageId,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
-  PlanId,
-  ProviderInteractionMode,
-  RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 
 import type { MessageResolver } from "./i18n/messages";
 import type { TimelineEntry } from "./session-logic";

@@ -1,6 +1,8 @@
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
-import { ProjectIconColor, ScopedProjectRef, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { ProjectIconColor } from "@t3tools/contracts/project";
 import {
   AppearanceContrast,
   ChatWidth,

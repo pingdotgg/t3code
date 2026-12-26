@@ -13,34 +13,38 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { getModelSelectionStringOptionValue, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
+import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import type {
+  PlanId,
+  ProviderSessionId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PlanStep,
+  OrchestrationV2ProviderFailure,
+  OrchestrationV2ProviderRef,
+  OrchestrationV2ProviderRetry,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  type AgentFeedbackMode,
   defaultInstanceIdForDriver,
-  type ModelSelection,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanStep,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2ProviderRef,
-  type OrchestrationV2ProviderRetry,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-  type PlanId,
   ProviderDriverKind,
-  ProviderSetupError,
   type ProviderInstanceId,
-  type ProviderRequestKind,
-  type ProviderSessionId,
-  mcpServerVariableRecord,
-  type RuntimeRequestId,
-  type ThreadId,
-  settingsSecretLiteral,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -64,6 +68,7 @@ import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   structuralProtocolMethod,
@@ -96,6 +101,13 @@ import {
   makeSubagentChildThread,
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  appNotesText,
+  recordAppNotes,
+  unseenAppNotes,
+  type AppNotes,
+  type DeliveredAppNotes,
+} from "./appNotes.ts";
 import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 
 export const OPENCODE_PROVIDER = ProviderDriverKind.make("opencode");
@@ -590,6 +602,7 @@ interface OpenCodeThreadState {
   permission: PermissionRuleset;
   /** Parent rules last written into this child's `permission`; empty for root sessions. */
   inheritedPermission: PermissionRuleset;
+  readonly deliveredAppNotes: DeliveredAppNotes;
 }
 
 interface OpenCodeRequestOwner {
@@ -1299,6 +1312,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
+        const environment = {
+          ...options.environment,
+          ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+        };
         const connection = yield* runtime.connectToOpenCodeServer({
           binaryPath: options.settings.binaryPath,
           directory: cwd,
@@ -1307,10 +1324,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
             : {}),
           // An external server keeps the environment it was started with.
-          environment: {
-            ...options.environment,
-            ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
-          },
+          environment,
         });
         const broken = brokenVersionDetail({
           name: "OpenCode",
@@ -1357,7 +1371,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         // that switched them off, so it gets none, like T3's own. One that fails
         // to register must not stop the session.
         yield* Effect.forEach(
-          connection.external ? [] : (mcpSession?.tools?.servers ?? []),
+          connection.external
+            ? []
+            : ((yield* McpProviderSession.withCommandsOnFirstUse(mcpSession, {
+                agent: "opencode",
+                cwd,
+                environment,
+              }))?.tools?.servers ?? []),
           (server) =>
             OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
               client.mcp.add({
@@ -1739,6 +1759,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           if (part.text.length === 0) return;
           // Completion replays parts that may predate the retry.
           if (!forceCompleted && turn.retry !== null) yield* settleRetry(state, turn);
+          // Some models send a "\n\n" text part before tool calls; publishing it leaves an empty message.
+          if (
+            part.type === "text" &&
+            !turn.itemOrdinals.has(part.id) &&
+            part.text.trim().length === 0
+          )
+            return;
           const emittedAt = yield* DateTime.now;
           const isCompleted = forceCompleted || part.time?.end !== undefined;
           const startedAt = dateTimeFromEpoch(part.time?.start, emittedAt);
@@ -2065,6 +2092,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               lifecyclePermit: Semaphore.makeUnsafe(1),
               permission: childPermission,
               inheritedPermission: parentRules,
+              deliveredAppNotes: new Map(),
             });
             yield* emitProviderEvent({
               type: "app_thread.created",
@@ -3213,7 +3241,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             turn !== null &&
             (turn.admissionMessageId === null || turn.admissionMessageId === message.id);
           if (turn !== null && matchesAdmission) turn.usage.promptMessageIds.add(message.id);
-          if (turn !== null && matchesAdmission && turn.nativeUserMessageId === null) {
+          // Fork and rollback cut here, so a wake this turn took over marks its start.
+          if (
+            turn !== null &&
+            (matchesAdmission || turn.priorWakePromptIds.has(message.id)) &&
+            turn.nativeUserMessageId === null
+          ) {
             turn.nativeUserMessageId = message.id;
             yield* emitProviderTurn(state, turn, "running", null);
           }
@@ -3553,6 +3586,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             case "server.connected":
               if (hasConnected) {
                 for (const state of threads.values()) {
+                  // The gap may have hidden a compaction.
+                  state.deliveredAppNotes.clear();
                   if (state.activeTurn !== null) state.activeTurn.usage.complete = false;
                 }
               }
@@ -3564,6 +3599,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               return;
             case "session.compacted": {
               const state = threads.get(event.properties.sessionID);
+              state?.deliveredAppNotes.clear();
               if (state?.activeTurn !== undefined && state.activeTurn !== null) {
                 state.activeTurn.contextOverflow = null;
                 yield* emitCompactionItem(state, state.activeTurn);
@@ -3912,6 +3948,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             lifecyclePermit: Semaphore.makeUnsafe(1),
             permission: nativeSession.permission ?? [],
             inheritedPermission: parentSubagent?.parentState.permission ?? [],
+            deliveredAppNotes: new Map(),
           };
           threads.set(nativeSession.id, state);
           return state;
@@ -4078,6 +4115,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           },
           abortController: AbortController,
           messageText: string,
+          appContext: AppNotes | undefined,
+          onPromptOffer: NonNullable<
+            ProviderAdapter.ProviderAdapterTurnInput["onPromptOffer"]
+          > = Effect.void,
         ) {
           const sendIfLive =
             <A>(send: (signal: AbortSignal) => Promise<A>) =>
@@ -4109,12 +4150,30 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 Effect.orElseSucceed(() => []),
               )).find((entry) => entry.name === match[1])
             : undefined;
+          yield* onPromptOffer;
           if (!command) {
-            return yield* sdkCall(
+            const appNotes = unseenAppNotes(appContext, state.deliveredAppNotes);
+            const prompt =
+              appNotes.length === 0
+                ? payload
+                : {
+                    ...payload,
+                    parts: [
+                      { type: "text" as const, text: appNotesText(appNotes), synthetic: true },
+                      ...(payload.parts ?? []),
+                    ],
+                  };
+            let sent = false;
+            yield* sdkCall(
               "session.promptAsync",
-              payload,
-              sendIfLive((signal) => client.session.promptAsync(payload, { signal })),
-            ).pipe(Effect.asVoid);
+              prompt,
+              sendIfLive((signal) => {
+                sent = true;
+                return client.session.promptAsync(prompt, { signal });
+              }),
+            );
+            if (sent) recordAppNotes(state.deliveredAppNotes, appNotes);
+            return;
           }
           const receipt = Deferred.makeUnsafe<void>();
           commandReceipts.set(payload.messageID, receipt);
@@ -5171,6 +5230,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 },
                 admissionAbortController!,
                 turnInput.message.text,
+                turnInput.resume ? undefined : turnInput.appContext,
+                turnInput.onPromptOffer,
               ).pipe(
                 Effect.tapError((cause) =>
                   admissionAbortController!.signal.aborted
@@ -5320,6 +5381,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 },
                 admissionAbortController!,
                 steerInput.message.text,
+                steerInput.appContext,
               ).pipe(
                 Effect.tapError((error) => {
                   if (!promptAdmissionIsCurrent(state, turn, generation)) return Effect.void;
@@ -5537,13 +5599,27 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               }
               const messages = yield* readMessages(sessionId);
               let boundaryMessageId: string | undefined;
-              if (rollbackInput.target.type === "thread_start") {
-                boundaryMessageId = messages.find(({ info }) => info.role === "user")?.info.id;
-              } else {
+              if (rollbackInput.target.type === "provider_turn") {
                 boundaryMessageId = openCodeBoundaryAfterProviderTurn(
                   rollbackInput.providerThreadTurns,
                   rollbackInput.target.providerTurn.id,
                 );
+              } else if (rollbackInput.providerThread.forkedFrom !== null) {
+                // A native fork starts with inherited messages, before its first local turn.
+                // Dropped prompts never reached OpenCode, so they cannot mark that point.
+                const localTurns = rollbackInput.providerThreadTurns;
+                const [first] = localTurns
+                  .filter((turn) => !turn.promptDropped)
+                  .toSorted((left, right) => left.ordinal - right.ordinal);
+                boundaryMessageId = first?.nativeTurnRef?.nativeId ?? undefined;
+                const nothingSent = first === undefined && localTurns.length > 0;
+                if (boundaryMessageId === undefined && !nothingSent) {
+                  return yield* protocolError(
+                    "Cannot locate the first prompt in this OpenCode fork.",
+                  );
+                }
+              } else {
+                boundaryMessageId = messages.find(({ info }) => info.role === "user")?.info.id;
               }
               let retainedThread = rollbackInput.providerThread;
               if (boundaryMessageId !== undefined) {

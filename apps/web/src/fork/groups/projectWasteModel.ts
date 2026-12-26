@@ -1,5 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { GroupModelMetric, GroupTokenTotals } from "@t3tools/contracts";
+import type { GroupModelMetric, GroupTokenTotals } from "@t3tools/contracts/usage";
 
 import { mSource, msg } from "gt-react";
 

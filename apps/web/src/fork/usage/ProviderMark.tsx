@@ -1,4 +1,4 @@
-import type { UsageReportingKind } from "@t3tools/contracts";
+import type { UsageReportingKind } from "@t3tools/contracts/usage";
 import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
 import { REPORTING_PRESENTATION } from "~/components/usage/usageProviders";
 

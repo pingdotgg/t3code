@@ -104,6 +104,11 @@ export declare class T3Platform extends HybridObject {
 
   /** Writes the cache file at `path` atomically, creating its directories. Off the main thread. */
   writeCacheFile(path: string, contents: string): Promise<void>;
+  /**
+   * Same, but compressed on disk. Only for data that can be fetched again: an app version from
+   * before this cannot read it.
+   */
+  writeCompressedCacheFile(path: string, contents: string): Promise<void>;
   writeCacheFileBytes(path: string, contents: ArrayBuffer): Promise<void>;
 
   /** The bytes of the cache file at `path`. Off the main thread. */
@@ -160,6 +165,12 @@ export declare class T3Platform extends HybridObject {
 
   /** Opens this app's page in the Settings app, e.g. after a permission was denied. */
   openAppSettings(): void;
+
+  /** Asks the store for its rating sheet, which it may decline to show without saying so. */
+  requestReview(): Promise<void>;
+
+  /** The newer version code Google Play offers. Rejects when Play did not install the app. */
+  readPlayStoreUpdate(): Promise<number | undefined>;
 
   /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
   copyText(text: string): void;

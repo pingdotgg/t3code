@@ -3,7 +3,7 @@ import { XIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { cn } from "../../lib/utils";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import {

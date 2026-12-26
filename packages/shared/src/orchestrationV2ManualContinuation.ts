@@ -5,8 +5,8 @@ import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-  type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 
 export const MANUAL_RETRY_PROMPT =
   "Retry the interrupted task from the last verified step. Use the conversation history to recover the original request, then finish and verify all remaining authorized work now. " +

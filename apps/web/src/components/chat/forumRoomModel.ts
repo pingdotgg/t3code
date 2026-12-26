@@ -1,12 +1,12 @@
 import { mSource, msg } from "gt-react";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { SwarmTeam } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
   ForumEntry,
-  ModelSelection,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadShell,
-  SwarmTeam,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 export const FORUM_ROOM_PREFIX = "forum:room:";
 export const FORUM_PEER_PREFIX = "forum:peer:";

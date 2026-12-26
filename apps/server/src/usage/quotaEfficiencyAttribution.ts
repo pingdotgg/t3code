@@ -1,19 +1,19 @@
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  HttpQuotaAccount,
+  ServerProviderUsageWindow,
+  UsageLimitSourceAccount,
+  UsageLimitSourceSnapshot,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveProviderInstanceEnabled, type ServerSettings } from "@t3tools/contracts/settings";
 import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  resolveProviderInstanceEnabled,
   UsageReadError,
-  type HttpQuotaAccount,
   type QuotaModelWindowEfficiency,
   type QuotaTokenEfficiency,
   type QuotaTokenEfficiencyComparison,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-  type ServerSettings,
   type ThreadSpend,
   type ThreadSpendInput,
-  type UsageLimitSourceAccount,
-  type UsageLimitSourceSnapshot,
   type UsageProviderKind,
   type UsageQuotaCycle,
   type UsageQuotaHistory,
@@ -23,10 +23,9 @@ import {
   type UsageQuotaSnapshotPoint,
   type UsageQuotaSourceKind,
   type UsageQuotaWindowEfficiency,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import * as Cause from "effect/Cause";
-import { providersWithLimits } from "@t3tools/shared/usageLimits";
-import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { limitsNotice, providersWithLimits } from "@t3tools/shared/usageLimits";
 import { usageProviderForDriver } from "@t3tools/shared/usageFormat";
 import {
   compareQuotaTokenEfficiency,
@@ -572,6 +571,8 @@ function driverForUsageProvider(provider: UsageProviderKind): ProviderDriverKind
       return ProviderDriverKind.make("pi");
     case "grok":
       return ProviderDriverKind.make("grok");
+    case "githubCopilot":
+      return ProviderDriverKind.make("githubCopilot");
   }
 }
 

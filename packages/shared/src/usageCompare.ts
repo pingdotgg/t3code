@@ -1,16 +1,16 @@
 // oxlint-disable effecttsgo/global-date -- Calendar comparison boundaries require explicit Intl wall-clock resolution.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
   UsageDay,
-  type EnvironmentId,
   type UsageProviderKind,
   type UsageReportingKind,
   type UsageResolution,
   type UsageReportingSource,
   type UsageSummaryInput,
   type UsageTokenTotals,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 
 import type { UsageDeltaState } from "./usageFormat.ts";
 import type { ModelTotals, ProviderTotals, MergedUsage } from "./usageMerge.ts";

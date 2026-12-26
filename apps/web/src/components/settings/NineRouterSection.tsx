@@ -1,4 +1,4 @@
-import type { DesktopBridge, NineRouterAction, NineRouterResult } from "@t3tools/contracts";
+import type { DesktopBridge, NineRouterAction, NineRouterResult } from "@t3tools/contracts/ipc";
 import { T, useGT } from "gt-react";
 import {
   ActivityIcon,

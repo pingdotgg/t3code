@@ -1,8 +1,11 @@
 import {
   NonNegativeInt,
-  OrchestratorMcpFailure,
   RunId,
   ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
   ThreadWorkflowAcceptedPlanInput,
   ThreadWorkflowCheckInput,
   ThreadWorkflowEvidenceInput,
@@ -10,14 +13,14 @@ import {
   ThreadWorkflowState,
   ThreadWorkflowSummary,
   ThreadWorkflowWorkerInput,
-  TrimmedNonEmptyString,
   threadWorkflowSummary,
   type ThreadWorkflowActorRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";

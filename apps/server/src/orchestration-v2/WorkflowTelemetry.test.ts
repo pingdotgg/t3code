@@ -2,18 +2,21 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   ThreadWorkflowState,
   threadWorkflowSummary,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Subagent,
   type ThreadWorkflowPhaseOperation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

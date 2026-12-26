@@ -7,8 +7,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import type { VcsDriverKind, VcsError, VcsRepositoryIdentity } from "@t3tools/contracts";
-import { VcsUnsupportedOperationError } from "@t3tools/contracts";
+import {
+  type VcsDriverKind,
+  type VcsError,
+  type VcsRepositoryIdentity,
+  VcsUnsupportedOperationError,
+} from "@t3tools/contracts/vcs";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -121,16 +125,16 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const foldersToRoot = (cwd: string): ReadonlyArray<string> => {
+  const foldersToRoot = (cwd: string): ReadonlyArray<string> | null => {
     const folders: string[] = [];
     let current = path.resolve(cwd);
     for (let depth = 0; depth < MAX_ANCESTOR_STAT_DEPTH; depth++) {
       folders.push(current);
       const parent = path.dirname(current);
-      if (parent === current) break;
+      if (parent === current) return folders;
       current = parent;
     }
-    return folders;
+    return null;
   };
 
   const readDiskState = (cwd: string, repository: VcsRepositoryIdentity) =>
@@ -146,15 +150,30 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
 
+  // T3 unsets inherited GIT_DIR and GIT_WORK_TREE and refuses implicit bare repositories, so without
+  // a .git entry here or above Git finds nothing. Paths that cannot be read or exceed max depth
+  // count as unknown and are not cached.
   const anyGitEntryExists = (folders: ReadonlyArray<string>) =>
     Effect.forEach(folders, (folder) => fileSystem.exists(path.join(folder, ".git"))).pipe(
       Effect.map((results) => results.some(Boolean)),
       Effect.orElseSucceed(() => true),
     );
 
+  const negativeAncestors = Effect.fn("VcsDriverRegistry.negativeAncestors")(
+    function* (cwd: string) {
+      const realCwd = yield* fileSystem.realPath(cwd);
+      const ancestorDirs = foldersToRoot(realCwd);
+      if (ancestorDirs === null) return null;
+      return (yield* anyGitEntryExists(ancestorDirs)) ? null : ancestorDirs;
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
+  // A null handle is a cached "not a repository"; a null entry is one that must not be cached.
   type CachedDetection =
     | { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> }
-    | { readonly handle: null; readonly ancestorDirs: ReadonlyArray<string> };
+    | { readonly handle: null; readonly ancestorDirs: ReadonlyArray<string> }
+    | null;
 
   const detectionCache = yield* Cache.makeWith<string, CachedDetection, VcsError>(
     (key) =>
@@ -163,7 +182,10 @@ const make = Effect.gen(function* () {
         const driver = yield* get(kind);
         const handle = yield* detectWithDriver(kind, driver, cwd);
         if (handle === null) {
-          return { handle: null, ancestorDirs: foldersToRoot(cwd) } satisfies CachedDetection;
+          const ancestorDirs = yield* negativeAncestors(cwd);
+          return ancestorDirs === null
+            ? null
+            : ({ handle: null, ancestorDirs } satisfies CachedDetection);
         }
         const disk = yield* readDiskState(cwd, handle.repository);
         return { handle, gitEntries: disk?.gitEntries ?? [] } satisfies CachedDetection;
@@ -172,7 +194,11 @@ const make = Effect.gen(function* () {
       capacity: DETECTION_CACHE_CAPACITY,
       timeToLive: Exit.match({
         onSuccess: (detected) =>
-          detected.handle === null ? NEGATIVE_DETECTION_CACHE_TTL : DETECTION_CACHE_TTL,
+          detected === null
+            ? Duration.zero
+            : detected.handle === null
+              ? NEGATIVE_DETECTION_CACHE_TTL
+              : DETECTION_CACHE_TTL,
         onFailure: () => Duration.zero,
       }),
     },
@@ -189,23 +215,21 @@ const make = Effect.gen(function* () {
       // Share cached Git probes across explicit checkpoint checks ("git") and project auto-detection.
       const key = detectionCacheKey(input.cwd, kind);
       const cached = yield* Cache.get(detectionCache, key);
+      if (cached === null) return null;
       if (cached.handle === null) {
-        if (!(yield* anyGitEntryExists(cached.ancestorDirs))) {
-          return null;
+        if (!(yield* anyGitEntryExists(cached.ancestorDirs))) return null;
+      } else {
+        const disk = yield* readDiskState(input.cwd, cached.handle.repository);
+        if (
+          disk?.repositoryOnDisk &&
+          disk.gitEntries.length === cached.gitEntries.length &&
+          disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
+        ) {
+          return cached.handle;
         }
-        yield* Cache.invalidate(detectionCache, key);
-        return (yield* Cache.get(detectionCache, key)).handle;
-      }
-      const disk = yield* readDiskState(input.cwd, cached.handle.repository);
-      if (
-        disk?.repositoryOnDisk &&
-        disk.gitEntries.length === cached.gitEntries.length &&
-        disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
-      ) {
-        return cached.handle;
       }
       yield* Cache.invalidate(detectionCache, key);
-      return (yield* Cache.get(detectionCache, key)).handle;
+      return (yield* Cache.get(detectionCache, key))?.handle ?? null;
     },
   );
 

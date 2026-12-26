@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 export type ComposerTaskCommand = "plan" | "swarm" | "orchestrate";
 

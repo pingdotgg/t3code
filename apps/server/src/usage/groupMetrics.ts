@@ -1,3 +1,4 @@
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   UsageReadError,
   type DailyRunCount,
@@ -10,9 +11,8 @@ import {
   type GroupTokenTotals,
   type GroupUsageMetric,
   type HourlyBurnBucket,
-  type ProviderInstanceId,
   type QuotaPoolPace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { classifyQuotaPoolKey, computePoolPace } from "@t3tools/shared/groupMetrics";
 import {
   resolveSubscriptionMonthlyPriceUsd,

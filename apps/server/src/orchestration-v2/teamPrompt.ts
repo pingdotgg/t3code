@@ -1,4 +1,4 @@
-import type { SwarmTeam } from "@t3tools/contracts";
+import type { SwarmTeam } from "@t3tools/contracts/composerContext";
 
 const brief = {
   research: "Investigate and synthesize findings. Cite sources and distinguish inference.",

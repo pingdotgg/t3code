@@ -7,20 +7,20 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type OrchestrationV2TurnItem,
-  type ProjectId,
-  type ProviderThreadId,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { T3UIKit } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useRef, useState } from "react";
 import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
 
@@ -115,6 +115,8 @@ export function openMcpSignInSheet(target: SheetTarget) {
     },
   );
 }
+
+export const isMcpSignInSheetOpen = () => appAtomRegistry.get(sheetTargetAtom) !== null;
 
 const isOpen = (session: number) => appAtomRegistry.get(sheetTargetAtom)?.session === session;
 

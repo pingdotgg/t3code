@@ -1,18 +1,20 @@
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
-  PROVIDER_DISPLAY_NAMES,
-  providerInstanceConfigEnabledFlag,
   ProviderInstanceId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   type ProviderInstanceEnvironment,
   type ProviderDriverKind,
   type ResolvedProviderInstanceEnvironment,
-  type SecretReference,
+} from "@t3tools/contracts/providerInstance";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { providerInstanceConfigEnabledFlag } from "@t3tools/contracts/settings";
+import {
   secretReferencesInSettings,
-  type ServerProvider,
-  type SettingsSecretSlot,
   withSettingsSecrets,
-} from "@t3tools/contracts";
+  type SettingsSecretSlot,
+} from "@t3tools/contracts/settingsSecretValue";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -48,7 +50,7 @@ export class ProviderInstanceRegistry extends Context.Service<
     readonly streamChanges: Stream.Stream<void>;
     readonly subscribeChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
   }
->()("t3/provider/ProviderInstanceRegistry") { }
+>()("t3/provider/ProviderInstanceRegistry") {}
 
 interface InstanceSecrets {
   readonly environment: ResolvedProviderInstanceEnvironment;
@@ -162,9 +164,9 @@ const secretReferencesOf = <R>(
   driversById: ReadonlyMap<ProviderDriverKind, AnyProviderDriver<R>>,
   entry: ProviderInstanceConfig,
 ): ReadonlyArray<SecretReference> => [
-    ...secretReferencesIn(entry.environment ?? []),
-    ...configSecretReferences(driversById.get(entry.driver), entry).map(({ reference }) => reference),
-  ];
+  ...secretReferencesIn(entry.environment ?? []),
+  ...configSecretReferences(driversById.get(entry.driver), entry).map(({ reference }) => reference),
+];
 
 const withoutSecretReferences = (
   environment: ProviderInstanceEnvironment,
@@ -294,11 +296,11 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
 }): Effect.fn.Return<
   | { readonly kind: "live"; readonly live: LiveEntry }
   | {
-    readonly kind: "unavailable";
-    readonly snapshot: ServerProvider;
-    readonly secretsUnreadable?: true;
-    readonly secrets?: InstanceSecrets;
-  },
+      readonly kind: "unavailable";
+      readonly snapshot: ServerProvider;
+      readonly secretsUnreadable?: true;
+      readonly secrets?: InstanceSecrets;
+    },
   never,
   R | SecretResolver.SecretResolver
 > {
@@ -382,9 +384,9 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     : enabled
       ? yield* readInstanceSecrets(driver, entry)
       : {
-        secrets: { environment: withoutSecretReferences(entry.environment ?? []), config: [] },
-        unreadable: [],
-      };
+          secrets: { environment: withoutSecretReferences(entry.environment ?? []), config: [] },
+          unreadable: [],
+        };
   // Starting with a blank credential would fail later with a less useful error, or fall back to
   // whatever the server inherited.
   if (unreadable.length > 0) {
@@ -470,7 +472,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         ...created.orchestrationAdapter,
         retired: Deferred.await(retired),
         superseded: Deferred.await(superseded),
-        openSession: Effect.fn("ProviderInstanceRegistry.openSession")(function*(
+        openSession: Effect.fn("ProviderInstanceRegistry.openSession")(function* (
           input: Parameters<typeof created.orchestrationAdapter.openSession>[0],
         ) {
           if (!(yield* lease) || (yield* Deferred.isDone(retired))) {
@@ -523,7 +525,7 @@ const makeReconcile = <R>(input: {
   const { state, driversById, blockedReason, parentScope } = input;
   const draining = new Set<LiveEntry>();
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
-    Effect.gen(function*() {
+    Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
       const previousUnavailable = yield* Ref.get(state.unavailable);
       const previousSecretsUnreadable = yield* Ref.get(state.secretsUnreadable);
@@ -584,7 +586,7 @@ const makeReconcile = <R>(input: {
 
       // Read every secret the builds below need in one go, so a vault unlocks once.
       const references = yield* Effect.forEach(nextRaw, ([rawInstanceId, entry]) =>
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const instanceId = ProviderInstanceId.make(rawInstanceId);
           const kept = previousEntries.has(instanceId) && !replacedIds.has(instanceId);
           return kept ||
@@ -688,7 +690,7 @@ const makeReconcile = <R>(input: {
         }) ||
         [...previousUnavailable].some(([id]) => !builtUnavailable.has(id));
 
-      yield* Effect.gen(function*() {
+      yield* Effect.gen(function* () {
         yield* Ref.set(state.entries, builtEntries);
         // Stop admission on every old adapter before waiting for any driver's finalizers.
         const closing: Array<Scope.Closeable> = [];
@@ -772,7 +774,7 @@ export const makeProviderInstanceRegistry = Effect.fn(
   // not restart providers whose credentials are the same. Without `checked` the cached values are
   // dropped first; with it, only that reference takes the checked value and the rest carry over.
   const reloadWhere = Effect.fn("ProviderInstanceRegistry.reloadWhere")(
-    function*(
+    function* (
       select: (rawInstanceId: string, entry: ProviderInstanceConfig) => boolean,
       checked?: CheckedSecret,
     ) {
@@ -876,10 +878,10 @@ export const makeProviderInstanceRegistry = Effect.fn(
   if (startupReferences.length > 0) {
     // The read waits outside the lock so other mutations are not held for a vault prompt; a
     // configuration saved meanwhile has already reconciled itself.
-    yield* Effect.gen(function*() {
+    yield* Effect.gen(function* () {
       yield* (yield* SecretResolver.SecretResolver).read(startupReferences);
       yield* semaphore.withPermits(1)(
-        Effect.gen(function*() {
+        Effect.gen(function* () {
           const current = yield* Ref.get(configMapRef);
           if (current === input.configMap) yield* reconcileWithR(current);
         }),

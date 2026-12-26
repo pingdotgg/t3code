@@ -1,7 +1,8 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -22,7 +23,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
-import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
+import { themeRowStyles } from "./ThreadListRow.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -256,11 +257,7 @@ export function PendingTaskRow(props: {
             }}
           >
             {props.environmentLabel !== null && props.machine !== undefined ? (
-              <Icon
-                name={ENVIRONMENT_MACHINE_SYMBOLS[props.machine]}
-                size={13}
-                color={tone.tertiary}
-              />
+              <Icon name={MACHINE_SYMBOLS[props.machine]} size={13} color={tone.tertiary} />
             ) : null}
             <Text
               fontSize={13}

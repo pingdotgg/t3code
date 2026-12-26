@@ -1,10 +1,6 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type GroupMetricsReport,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { GroupMetricsReport } from "@t3tools/contracts/usage";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   ActivityIcon,

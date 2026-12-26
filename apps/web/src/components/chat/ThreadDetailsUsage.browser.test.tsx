@@ -1,12 +1,8 @@
 import { StrictMode } from "react";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ThreadId,
-  type ScopedThreadRef,
-  type ServerSettingsPatch,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts/settings";
+import * as Atom from "effect/reactivity/Atom";
 import { useAtomSet } from "@effect/atom-react";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it, vi } from "vite-plus/test";

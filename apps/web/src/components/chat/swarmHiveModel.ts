@@ -1,12 +1,8 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type {
-  ModelSelection,
-  OrchestrationV2Subagent,
-  ProviderThreadId,
-  RunId,
-  SwarmTeam,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { SwarmTeam } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { continuationChainRunIds } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as DateTime from "effect/DateTime";

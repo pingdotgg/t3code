@@ -1,7 +1,8 @@
 import { Fragment, useId, useRef, useState, type ReactNode } from "react";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { ForumSwarmTeam, type ModelSelection, type SwarmTeam } from "@t3tools/contracts";
+import { ForumSwarmTeam, type SwarmTeam } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   ArrowDown,
   ArrowUp,

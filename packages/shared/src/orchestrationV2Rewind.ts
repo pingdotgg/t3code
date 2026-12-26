@@ -1,9 +1,8 @@
-import {
-  CheckpointId,
-  CheckpointRef,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { CheckpointId, CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 
 type RewindProjection = Pick<OrchestrationV2ThreadProjection, "checkpoints"> &
   Partial<Pick<OrchestrationV2ThreadProjection, "runs" | "nodes" | "checkpointScopes">> & {

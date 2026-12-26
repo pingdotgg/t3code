@@ -1,13 +1,9 @@
 import { type M, mSource } from "gt-react";
-import {
-  type ModelCapabilities,
-  type ModelSelection,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderOptionSelection,
-  type ScopedThreadRef,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentValue,
@@ -89,7 +85,7 @@ export function composerTurnSpeed(
   models: ReadonlyArray<ServerProviderModel>,
   intent: import("../../composer-logic").ComposerSubmissionIntent | undefined,
   instanceId: ProviderInstanceId,
-): import("@t3tools/contracts").TurnSpeedOption | undefined {
+): import("@t3tools/contracts/orchestrationV2").TurnSpeedOption | undefined {
   if (intent !== "fastest") return;
   const speed = composerFastestSpeed(provider, model, models)?.option;
   const advertised = models.find((candidate) => candidate.slug === model);

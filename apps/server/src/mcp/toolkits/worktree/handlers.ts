@@ -1,4 +1,5 @@
-import { OrchestratorMcpFailure, WorktreeMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { WorktreeMcpFailure } from "@t3tools/contracts/worktreeMcp";
 import * as Option from "effect/Option";
 import * as Project from "../../../project/ProjectService.ts";
 import * as WorktreeDependencies from "../../../workspace/WorktreeDependencies.ts";

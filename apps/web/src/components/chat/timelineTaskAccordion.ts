@@ -1,10 +1,8 @@
+import type { MessageId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import {
   isCompactionCommandMessage,
-  type MessageId,
   type OrchestrationV2Run,
-  type RunId,
-  type RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { isLiveSubagentTurnItem } from "@t3tools/client-runtime/state/subagentRuntime";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import type { TimelineEntry } from "../../session-logic";

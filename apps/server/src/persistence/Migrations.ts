@@ -528,6 +528,36 @@ const upstreamLatestTail = [
     () => import("./Migrations/182_ProviderAutoUpdateReleases.ts"),
   ],
   [183, "ScheduledTaskCreatedFrom", () => import("./Migrations/183_ScheduledTaskCreatedFrom.ts")],
+  [184, "ContextHandoffWindowIndex", () => import("./Migrations/184_ContextHandoffWindowIndex.ts")],
+  [
+    185,
+    "ScopedMessageSearchThreadTriggers",
+    () => import("./Migrations/185_ScopedMessageSearchThreadTriggers.ts"),
+  ],
+  [186, "RefreshEscapeSearchText", () => import("./Migrations/186_RefreshEscapeSearchText.ts")],
+  [187, "WorkflowStepMessage", () => import("./Migrations/187_WorkflowStepMessage.ts")],
+  [
+    188,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/188_DeletedThreadCleanupClaims.ts"),
+  ],
+  [
+    189,
+    "LatestAuthoredMessageIndex",
+    () => import("./Migrations/189_LatestAuthoredMessageIndex.ts"),
+  ],
+  [190, "FewerEventIndexWrites", () => import("./Migrations/190_FewerEventIndexWrites.ts")],
+  [191, "ResumingMessageIndex", () => import("./Migrations/191_ResumingMessageIndex.ts")],
+  [
+    192,
+    "RunningNativeSubagentIndex",
+    () => import("./Migrations/192_RunningNativeSubagentIndex.ts"),
+  ],
+  [
+    193,
+    "RefreshMultilineInlineCodeSearchText",
+    () => import("./Migrations/193_RefreshMultilineInlineCodeSearchText.ts"),
+  ],
 ] as const;
 const commonTail = [
   [140, "UsageImports", () => import("./Migrations/140_UsageImports.ts")],
@@ -625,6 +655,11 @@ const LONG_MIGRATION_NAMES: ReadonlySet<string> = new Set([
   "ThreadMessageCjkSearch",
   "ProviderTurnUsageIndex",
   "TurnPlanningIndexes",
+  "RefreshEscapeSearchText",
+  "LatestAuthoredMessageIndex",
+  "FewerEventIndexWrites",
+  "ResumingMessageIndex",
+  "RefreshMultilineInlineCodeSearchText",
 ]);
 
 // The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
@@ -825,7 +860,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
         ([, name]) =>
           name === "TurnItemFoldPlanningIndexes" ||
           name === "HomeWidgetInlineWorkOutput" ||
-          name === "RunUpdatedEventIndex",
+          name === "RunUpdatedEventIndex" ||
+          name === "FewerEventIndexWrites",
       )
         ? yield* migrationPrefetch()
         : undefined;

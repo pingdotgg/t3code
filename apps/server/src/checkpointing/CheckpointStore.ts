@@ -1,4 +1,4 @@
-import { type CheckpointRef } from "@t3tools/contracts";
+import type { CheckpointRef } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,6 +11,8 @@ import type {
   VcsCaptureCheckpointInput,
   VcsCheckpointOps,
   VcsCheckpointRange,
+  VcsPreparedRestore,
+  VcsPrepareRestoreInput,
 } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -37,6 +39,10 @@ export interface RestoreCheckpointInput {
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Checkpoint ref just captured from the workspace under the same lock, for diff-based restore. */
+  readonly currentCheckpointRef?: CheckpointRef;
+  /** Read-only workspace probe collected under the same lock by `prepareRestore`. */
+  readonly prepared?: VcsPreparedRestore;
 }
 
 export interface DiffCheckpointsInput {
@@ -102,9 +108,15 @@ export class CheckpointStore extends Context.Service<
 
     readonly copyCheckpointRefIfUnchanged: VcsCheckpointOps["copyCheckpointRefIfUnchanged"];
 
+    readonly prepareRestore: (
+      input: VcsPrepareRestoreInput,
+    ) => Effect.Effect<VcsPreparedRestore | undefined>;
+
     readonly restoreCheckpoint: (
       input: RestoreCheckpointInput,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
+
+    readonly saveIndex: VcsCheckpointOps["saveIndex"];
 
     readonly diffCheckpoints: (
       input: DiffCheckpointsInput,
@@ -202,12 +214,32 @@ export const make = Effect.gen(function* () {
       return yield* checkpoints.copyCheckpointRefIfUnchanged(input);
     });
 
+  const prepareRestore: CheckpointStore["Service"]["prepareRestore"] = Effect.fn(
+    "CheckpointStore.prepareRestore",
+  )(
+    function* (input) {
+      const checkpoints = yield* resolveCheckpoints(input.cwd);
+      return checkpoints.prepareRestore === undefined
+        ? undefined
+        : yield* checkpoints.prepareRestore(input);
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
+  );
+
   const restoreCheckpoint: CheckpointStore["Service"]["restoreCheckpoint"] = Effect.fn(
     "restoreCheckpoint",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
     return yield* checkpoints.restoreCheckpoint(input);
   });
+
+  const saveIndex: CheckpointStore["Service"]["saveIndex"] = Effect.fn("CheckpointStore.saveIndex")(
+    function* (cwd) {
+      const checkpoints = yield* resolveCheckpoints(cwd);
+      return yield* checkpoints.saveIndex(cwd);
+    },
+    Effect.orElseSucceed(() => Effect.void),
+  );
 
   const diffCheckpoints: CheckpointStore["Service"]["diffCheckpoints"] = Effect.fn(
     "diffCheckpoints",
@@ -239,7 +271,9 @@ export const make = Effect.gen(function* () {
     hasCheckpointRef,
     copyCheckpointRef,
     copyCheckpointRefIfUnchanged,
+    prepareRestore,
     restoreCheckpoint,
+    saveIndex,
     diffCheckpoints,
     listAuthoredPaths,
     deleteCheckpointRefs,

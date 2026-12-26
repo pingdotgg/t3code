@@ -1,4 +1,4 @@
-import type { UsageReportingKind } from "@t3tools/contracts";
+import type { UsageReportingKind } from "@t3tools/contracts/usage";
 import { T, useGT, useLocale, Var, plural, part } from "gt-react";
 import {
   computeMetricDelta,

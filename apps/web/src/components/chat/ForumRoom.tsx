@@ -1,13 +1,15 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { SwarmTeam } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  ForumEntry,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  type ForumEntry,
-  type ModelSelection,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2ThreadShell,
   type ProviderDriverKind as ProviderDriverKindType,
   isProviderDriverKind,
-  type SwarmTeam,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, Var } from "gt-react";
 import {

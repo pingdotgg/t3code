@@ -1,14 +1,12 @@
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  type ProviderInstanceId,
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ProviderOptionSelection,
   type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import { ANTIGRAVITY_DEFAULT_MODEL, type ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -78,7 +76,7 @@ import {
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
-import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
+import { providerModelKey, sortProviderModelItems } from "@t3tools/client-runtime/model-ordering";
 import { hasRuntimeModelCatalog } from "../../providerModels";
 
 type ModelPickerItem = {
@@ -95,6 +93,7 @@ type ModelPickerItem = {
   acpRegistryIconUrl?: string | undefined;
   continuationGroupKey?: string | undefined;
   isLegacy?: boolean | undefined;
+  notice?: string;
   isUnavailable?: boolean | undefined;
 };
 
@@ -634,6 +633,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           ...(model.subProvider ? { subProvider: model.subProvider } : {}),
           ...(model.badge ? { badge: model.badge } : {}),
           ...(model.isLegacy ? { isLegacy: true } : {}),
+          ...(model.notice ? { notice: model.notice } : {}),
           ...(model.isUnavailable ? { isUnavailable: true } : {}),
           instanceId,
           driverKind: entry.driverKind,
@@ -830,16 +830,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
-        (entry) =>
-          matchesLockedProvider(entry) &&
-          shouldOfferModelPickerSetup(
-            entry,
-            modelOptionsByInstance.get(entry.instanceId) ?? [],
-          ) &&
-          (selectedEntry
-            ? entry.instanceId === selectedEntry.instanceId
-            : filteredModels.length === 0),
-      )
+          (entry) =>
+            matchesLockedProvider(entry) &&
+            shouldOfferModelPickerSetup(
+              entry,
+              modelOptionsByInstance.get(entry.instanceId) ?? [],
+            ) &&
+            (selectedEntry
+              ? entry.instanceId === selectedEntry.instanceId
+              : filteredModels.length === 0),
+        )
       : [];
 
   const updateRequiredNotices = instanceEntries.flatMap((entry) => {
@@ -851,12 +851,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       : null;
     return notice
       ? [
-        {
-          instanceId: entry.instanceId,
-          notice,
-          canUpdateInSettings: !providerUpdateChannelLags(entry.snapshot, searchQuery),
-        },
-      ]
+          {
+            instanceId: entry.instanceId,
+            notice,
+            canUpdateInSettings: !providerUpdateChannelLags(entry.snapshot, searchQuery),
+          },
+        ]
       : [];
   });
 
@@ -997,10 +997,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
       {...(lockedDisabledInstanceIds
         ? {
-          disabledInstanceIds: lockedDisabledInstanceIds,
-          getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
-            gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
-        }
+            disabledInstanceIds: lockedDisabledInstanceIds,
+            getDisabledInstanceTooltip: (entry: ProviderInstanceEntry) =>
+              gt`${{ provider: entry.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
+          }
         : {})}
     />
   );
@@ -1021,8 +1021,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             : isSearching
               ? { height: searchHeight }
               : {
-                minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
-              }
+                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+                }
         }
         data-model-picker-content="true"
       >
@@ -1032,6 +1032,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           inline
           items={allItemKeys}
           filteredItems={filteredItemKeys}
+          inputValue={searchQuery}
           filter={null}
           autoHighlight
           open
@@ -1265,9 +1266,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 const effort =
                   props.docked && !disabledReason && !model.isUnavailable
                     ? entryByInstanceId
-                      .get(model.instanceId)
-                      ?.models.find((candidate) => candidate.slug === model.slug)
-                      ?.capabilities?.optionDescriptors?.find(isReasoningControl)
+                        .get(model.instanceId)
+                        ?.models.find((candidate) => candidate.slug === model.slug)
+                        ?.capabilities?.optionDescriptors?.find(isReasoningControl)
                     : undefined;
                 return (
                   <ModelListRow
@@ -1292,21 +1293,22 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
                     showNewBadge={model.badge === "new"}
                     unavailable={model.isUnavailable === true}
+                    notice={model.notice}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
                     {...(effort &&
-                      !(
-                        effort.type === "select" &&
-                        effort.promptInjectedValues?.length &&
-                        props.promptUltrathink !== "none"
-                      )
+                    !(
+                      effort.type === "select" &&
+                      effort.promptInjectedValues?.length &&
+                      props.promptUltrathink !== "none"
+                    )
                       ? {
-                        quickEffort: {
-                          descriptor: effort,
-                          onPick: (choice) =>
-                            handleModelSelect(model.slug, model.instanceId, false, true, choice),
-                        },
-                      }
+                          quickEffort: {
+                            descriptor: effort,
+                            onPick: (choice) =>
+                              handleModelSelect(model.slug, model.instanceId, false, true, choice),
+                          },
+                        }
                       : {})}
                     onToggleFavorite={toggleFavorite}
                   />

@@ -1,12 +1,10 @@
 import { Fragment, useState, type ReactNode } from "react";
 import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
-import {
-  ProviderInstanceId,
-  type ForumPreset,
-  type ModelSelection,
-  type SwarmTeam,
-} from "@t3tools/contracts";
+import type { SwarmTeam } from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ForumPreset } from "@t3tools/contracts/settings";
 import {
   Bookmark,
   Check,

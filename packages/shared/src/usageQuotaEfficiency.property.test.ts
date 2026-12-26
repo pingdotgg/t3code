@@ -1,5 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   QuotaTokenEfficiency,
   QuotaTokenEfficiencyNotComparableReason,
   QuotaTokenEfficiencyUnavailableReason,
@@ -7,7 +7,7 @@ import type {
   UsageQuotaHistory,
   UsageQuotaModelEfficiency,
   UsageQuotaWindowEfficiency,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

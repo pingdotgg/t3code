@@ -1,12 +1,10 @@
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
-import {
-  ModelSelection,
-  SwarmTeam,
-  type ForumPreset,
-  type ProviderOptionSelection,
-} from "@t3tools/contracts";
+import { SwarmTeam } from "@t3tools/contracts/composerContext";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ForumPreset } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import {

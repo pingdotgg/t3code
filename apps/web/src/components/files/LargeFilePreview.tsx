@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
@@ -97,7 +97,8 @@ function MarkdownText(
 ) {
   return (
     <ChunkedMarkdown
-      {...useFullFileMarkdown(props.src, props.file.text)}
+      text={props.file.text}
+      pieces={useFullFileMarkdown(props.src, props.file.text)}
       loading={!props.file.done}
       cwd={props.markdownCwd}
       relativePath={props.name}

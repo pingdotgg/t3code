@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI boundary for OMP's external SQLite file and opaque account keys.
 import * as NodeCrypto from "node:crypto";
 import * as NodeSqlite from "node:sqlite";
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

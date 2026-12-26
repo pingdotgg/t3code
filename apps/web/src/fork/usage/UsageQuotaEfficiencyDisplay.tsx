@@ -1,14 +1,14 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageQuotaEfficiencyScale } from "@t3tools/contracts/settings";
 import type {
-  EnvironmentId,
   QuotaModelWindowEfficiency,
   QuotaTokenEfficiency,
   QuotaTokenEfficiencyComparison,
   QuotaTokenEfficiencyUnavailableReason,
   UsageProviderKind,
   UsageQuotaCycle,
-  UsageQuotaEfficiencyScale,
   UsageQuotaWindowEfficiency,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { formatTokens, usageProviderForDriver } from "@t3tools/shared/usageFormat";
 import {
   QUOTA_TOKEN_EFFICIENCY_ESTIMATE_LABEL,

@@ -1,4 +1,4 @@
-import type { UsageDay } from "@t3tools/contracts";
+import type { UsageDay } from "@t3tools/contracts/usage";
 import {
   diffUsageDays,
   formatUsageDayInTimeZone,

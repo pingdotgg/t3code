@@ -73,7 +73,7 @@ describe("McpToolExposure", () => {
 
       const found = yield* exposure.search("session-deferred", "browser", { mode: "deferred" });
       assert.deepEqual(
-        found.map((entry) => entry.name),
+        found.tools.map((entry) => entry.name),
         ["preview_open"],
       );
       assert.equal(notifications, 1);

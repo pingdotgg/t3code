@@ -1,4 +1,4 @@
-import { UsageReportingKind } from "@t3tools/contracts";
+import { UsageReportingKind } from "@t3tools/contracts/usage";
 import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";

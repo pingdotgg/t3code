@@ -1,14 +1,10 @@
-import {
-  MessageId,
-  NodeId,
-  PlanId,
-  ProviderDriverKind,
-  RunId,
-  TurnItemId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { MessageId, NodeId, PlanId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { describe, expect, it } from "vite-plus/test";
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, type UsageQuotaHistory } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageQuotaHistory } from "@t3tools/contracts/usage";
 
 import {
   compareQuotaTokenEfficiency,

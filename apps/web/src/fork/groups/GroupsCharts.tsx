@@ -1,4 +1,4 @@
-import type { GroupModelMetric, QuotaPoolPace } from "@t3tools/contracts";
+import type { GroupModelMetric, QuotaPoolPace } from "@t3tools/contracts/usage";
 import { part, plural, T, useGT, Var } from "gt-react";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";

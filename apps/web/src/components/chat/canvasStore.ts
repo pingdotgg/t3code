@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { createStore } from "zustand";
 import type { DetailsCardMeasurement } from "./ChatCanvasContext";
 import {
@@ -315,9 +315,7 @@ function reserveWaitingCardLane(
       frame: null,
       topInset: measurements.findBar?.bottom ?? 0,
     });
-    const settledReserve = settledCard
-      ? width - settledCard.x
-      : padding - DETAILS_CARD_CLEARANCE;
+    const settledReserve = settledCard ? width - settledCard.x : padding - DETAILS_CARD_CLEARANCE;
     if (settledReserve === transition.from.cardReserve) {
       return { layout, chatLaneInsetEnd: `${layout.chat.insetEnd}px` };
     }

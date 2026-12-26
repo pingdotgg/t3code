@@ -2,28 +2,33 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as TestClock from "effect/testing/TestClock";
 import {
-  ChatAttachmentId,
-  COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
-  ComposerContextId,
   CommandId,
   EnvironmentId,
-  idleCompactionOf,
   MessageId,
   EventId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RuntimeRequestId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ThreadId,
   TurnItemId,
-  type ModelSelection,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "@t3tools/contracts/chatAttachment";
+import {
+  COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
+  ComposerContextId,
+} from "@t3tools/contracts/composerContext";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  idleCompactionOf,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,

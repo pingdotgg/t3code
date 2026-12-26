@@ -3,13 +3,11 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type ScopedProjectRef,
-  type T3ProjectFile,
-  type ThreadGroup,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
   composerDraftHasUserContent,
@@ -117,7 +115,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       /** Move a configured request before navigation; never overwrite an occupied draft. */
       moveRequest?: {
         from: import("../composerDraftStore").ComposerThreadTarget;
-        lead: import("@t3tools/contracts").ModelSelection;
+        lead: import("@t3tools/contracts/modelSelection").ModelSelection;
       };
       /**
        * Opens the project's draft for this thread group, which joins the group when sent. It is

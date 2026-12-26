@@ -2,7 +2,7 @@ import {
   DEFAULT_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   MAX_EFFICIENT_CONTEXT_LIMIT_TOKENS,
   MIN_EFFICIENT_CONTEXT_LIMIT_TOKENS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import {
   CONTEXT_ROTATION_SUMMARY_PROMPT,

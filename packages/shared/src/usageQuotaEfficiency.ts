@@ -1,20 +1,22 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_USAGE_QUOTA_EFFICIENCY_SCALE,
   MAX_USAGE_SUBSCRIPTION_PRICE_USD,
   MIN_USAGE_SUBSCRIPTION_PRICE_USD,
-  type EnvironmentId,
-  type QuotaModelTokenEfficiency,
-  type QuotaTokenEfficiency,
-  type QuotaTokenEfficiencyComparison,
-  type QuotaTokenEfficiencyNotComparableReason,
-  type QuotaTokenEfficiencyUnavailableReason,
-  type UsageProviderKind,
-  type UsageQuotaCycleCompleteness,
-  type UsageQuotaHistory,
-  type UsageQuotaModelEfficiency,
-  type UsageQuotaWindowEfficiency,
   type UsageQuotaEfficiencyScale,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type {
+  QuotaModelTokenEfficiency,
+  QuotaTokenEfficiency,
+  QuotaTokenEfficiencyComparison,
+  QuotaTokenEfficiencyNotComparableReason,
+  QuotaTokenEfficiencyUnavailableReason,
+  UsageProviderKind,
+  UsageQuotaCycleCompleteness,
+  UsageQuotaHistory,
+  UsageQuotaModelEfficiency,
+  UsageQuotaWindowEfficiency,
+} from "@t3tools/contracts/usage";
 import * as DateTime from "effect/DateTime";
 
 import { usageProviderForDriver } from "./usageFormat.ts";

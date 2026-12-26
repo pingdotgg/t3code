@@ -44,7 +44,6 @@ function sameIdsAsBefore(ids: string[]) {
 export function ThreadDetailsBlocks(props: {
   readonly order: ReadonlyArray<ThreadDetailsBlockId>;
   readonly blocks: Readonly<Record<ThreadDetailsBlockId, ReactNode>>;
-  readonly density: "full" | "compact" | "essential";
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -175,8 +174,7 @@ export function ThreadDetailsBlocks(props: {
                 // `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon.
                 className={cn(
                   "not-has-[[data-thread-details-block]>*]:hidden",
-                  (group !== "versionControl" || props.density === "full") &&
-                    "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]>*)~&]:border-t",
+                  "border-border/65 [[data-thread-details-unit]:has([data-thread-details-block]>*)~&]:border-t",
                 )}
               >
                 {group === null ? (

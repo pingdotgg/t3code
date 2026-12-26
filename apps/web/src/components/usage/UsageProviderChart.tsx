@@ -1,5 +1,5 @@
 import { ProviderMark } from "~/fork/usage/ProviderMark";
-import type { UsageReportingKind } from "@t3tools/contracts";
+import type { UsageReportingKind } from "@t3tools/contracts/usage";
 import { computeMetricDelta, type UsageMetricDelta } from "@t3tools/shared/usageCompare";
 import {
   formatDayShort,

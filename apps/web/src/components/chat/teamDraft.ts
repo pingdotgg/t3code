@@ -1,4 +1,7 @@
-import type { ProjectId, ServerProvider, SwarmTeam, UnifiedSettings } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { SwarmTeam } from "@t3tools/contracts/composerContext";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { randomUUID } from "../../lib/utils";
 
 export type TeamDraft = SwarmTeam & { readonly context: "current" | "new" };

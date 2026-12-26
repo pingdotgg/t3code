@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
-import { IsoDateTime, RunId, type ThreadWorkflowState } from "@t3tools/contracts";
+import { IsoDateTime, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadWorkflowState } from "@t3tools/contracts/workflow";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

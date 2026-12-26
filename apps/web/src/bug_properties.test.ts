@@ -1,4 +1,6 @@
-import { EnvironmentId, GitCommandError, ThreadId, type ProjectEntry } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import {
   pickProjectLinkMatch,
   pickWorkspaceBasenameMatch,
@@ -485,7 +487,7 @@ describe("web.branchToolbar.error_detail_and_workspace_modes", () => {
           isDraftHeroState: true,
           persistInActiveThreads: false,
           hasActiveProject: true,
-          isGitRepo: false,
+          workspaceModesOffered: false,
           showEnvironmentIndicator: false,
         }),
       ).toBe(true);

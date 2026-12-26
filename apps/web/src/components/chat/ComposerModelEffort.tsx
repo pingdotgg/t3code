@@ -4,7 +4,8 @@ import {
   isReasoningControl,
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
-import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
@@ -19,6 +20,7 @@ import {
 import { type KeyboardEvent, type ReactNode, use, useId, useRef, useState } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
+import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { cn } from "~/lib/utils";
 import {
   Menu,
@@ -332,12 +334,13 @@ function PickerSlider(props: {
 }
 
 function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
+  const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
   if (
-    (event.key !== "ArrowDown" && event.key !== "ArrowUp") ||
     event.altKey ||
     event.ctrlKey ||
     event.metaKey ||
-    event.nativeEvent.isComposing
+    event.nativeEvent.isComposing ||
+    (!arrow && (event.key.length !== 1 || event.key === " "))
   )
     return;
   // An option's side menu is a React child here, but it moves through its own items.
@@ -347,8 +350,14 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   );
   const index = rows.findIndex((row) => row === event.currentTarget.ownerDocument.activeElement);
   if (index < 0 || rows.length < 2) return;
-  const next =
-    rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))];
+  const nextLevel = (key: string) =>
+    [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
+      row.dataset.effortLevel?.toLowerCase().startsWith(key.toLowerCase()),
+    );
+  // The typed letter goes first, so a translated level is found by its own first letter.
+  const next = arrow
+    ? rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))]
+    : (nextLevel(event.key) ?? nextLevel(surfaceShortcutKey(event.nativeEvent) ?? event.key));
   if (!next) return;
   event.preventDefault();
   event.stopPropagation();

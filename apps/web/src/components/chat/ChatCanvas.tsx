@@ -8,7 +8,7 @@ import {
   type ChatCanvasStore,
 } from "./canvasStore";
 import { observeResize } from "../../lib/observeResize";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 export function ChatCanvas({
   store,

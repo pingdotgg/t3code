@@ -1,14 +1,12 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import type {
-  EditorId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
-  ThreadWorkflowState,
-  ThreadWorkflowSummary,
-  VcsStatusResult,
-} from "@t3tools/contracts";
-import type { AsyncResult, Atom } from "effect/reactivity";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ThreadWorkflowState, ThreadWorkflowSummary } from "@t3tools/contracts/workflow";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react";
 import {
   BotIcon,
@@ -339,8 +337,8 @@ export function ThreadStatusBar(
           </button>
         ) : null}
         {!props.draftId &&
-          (visible.lineage || visible.sideChats) &&
-          (props.subagentsAvailable || runningSubagentCount > 0) ? (
+        (visible.lineage || visible.sideChats) &&
+        (props.subagentsAvailable || runningSubagentCount > 0) ? (
           <button
             type="button"
             data-thread-status-item="agents"

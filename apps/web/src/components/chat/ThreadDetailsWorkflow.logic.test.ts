@@ -1,9 +1,5 @@
-import {
-  IsoDateTime,
-  RunId,
-  type ThreadWorkflowState,
-  type ThreadWorkflowSummary,
-} from "@t3tools/contracts";
+import { IsoDateTime, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadWorkflowState, ThreadWorkflowSummary } from "@t3tools/contracts/workflow";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -2,15 +2,14 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   AuthDiagnosticsReadScope,
   AuthProvidersManageScope,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  USAGE_CONTRACT_VERSION,
   type AuthSessionState,
-  type ServerConfig,
-  type ServerProvider,
-  type ServerSettings,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import {
+  USAGE_CONTRACT_VERSION,
   type UsageBucket,
   type UsageDay,
   type UsageQuotaHistory,
@@ -18,7 +17,7 @@ import {
   type UsageSource,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   computeComparisonWindows,
@@ -26,7 +25,8 @@ import {
   shiftUsageDay,
 } from "@t3tools/shared/usageCompare";
 import { enumerateDays, enumerateHourStarts } from "@t3tools/shared/usageFormat";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

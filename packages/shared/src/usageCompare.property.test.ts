@@ -1,14 +1,14 @@
 // oxlint-disable effecttsgo/global-date -- Property tests verify deterministic UTC/IANA calendar instants across DST boundaries.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
-  type EnvironmentId,
   type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
   type UsageSource,
   type UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -1,13 +1,11 @@
-import {
-  MessageId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type ForumPreset,
-  type OrchestrationV2ThreadShell,
-  type SwarmTeam,
-  type OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { SwarmTeam } from "@t3tools/contracts/composerContext";
+import type {
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ForumPreset } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";

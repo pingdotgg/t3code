@@ -7,7 +7,7 @@ import {
   type ThreadWorkflowState,
   type ThreadWorkflowSummary,
   type ThreadWorkflowWorkerCounts,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
 
 const WORKFLOW_CORE_STAGES: readonly ThreadWorkflowCoreStage[] = [
   "FRAME",

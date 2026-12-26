@@ -1,9 +1,9 @@
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
-  ProviderInstanceId,
   ThreadSpend,
   UsageProviderKind,
   UsageQuotaSnapshotPoint,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import type { UsageAttributedRecord } from "./UsageService.ts";

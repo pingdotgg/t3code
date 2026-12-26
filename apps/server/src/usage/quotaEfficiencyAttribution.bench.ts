@@ -1,9 +1,6 @@
 // From apps/server: node src/usage/quotaEfficiencyAttribution.bench.ts
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type UsageQuotaHistoryInput,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { UsageQuotaHistoryInput } from "@t3tools/contracts/usage";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

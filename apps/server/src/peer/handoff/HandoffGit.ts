@@ -1,9 +1,7 @@
-import {
-  MAX_HANDOFF_SUBAGENT_BRANCHES,
-  T3_PROJECT_FILE_NAME,
-  VcsProcessTimeoutError,
-  type WorktreeSubmodules,
-} from "@t3tools/contracts";
+import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
+import { MAX_HANDOFF_SUBAGENT_BRANCHES } from "@t3tools/contracts/orchestratorMcp";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
@@ -394,6 +392,7 @@ const make = Effect.gen(function* () {
     args: ReadonlyArray<string>,
     options: {
       readonly env?: NodeJS.ProcessEnv;
+      readonly stdin?: string;
       readonly allowNonZeroExit?: boolean;
       readonly onStdoutChunk?: (chunk: Uint8Array) => void;
       readonly timeoutMs?: number;
@@ -408,6 +407,7 @@ const make = Effect.gen(function* () {
         args,
         timeoutMs: options.timeoutMs ?? 120_000,
         ...(options.env === undefined ? {} : { env: options.env }),
+        ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
         ...(options.onStdoutChunk === undefined ? {} : { onStdoutChunk: options.onStdoutChunk }),
         ...(options.outputMode === undefined ? {} : { outputMode: options.outputMode }),
         ...(options.allowNonZeroExit === undefined
@@ -441,7 +441,10 @@ const make = Effect.gen(function* () {
     cwd: string,
     args: ReadonlyArray<string>,
     onRecord: (record: string) => void,
-    options: { readonly env?: NodeJS.ProcessEnv } = {},
+    {
+      separator = "\0",
+      ...options
+    }: { readonly env?: NodeJS.ProcessEnv; readonly separator?: string } = {},
   ) =>
     Effect.suspend(() => {
       const decoder = new TextDecoder("utf-8");
@@ -450,7 +453,7 @@ const make = Effect.gen(function* () {
         ...options,
         onStdoutChunk: (chunk) => {
           const text = partial + decoder.decode(chunk, { stream: true });
-          const parts = text.split("\0");
+          const parts = text.split(separator);
           partial = parts.pop() ?? "";
           for (const part of parts) {
             if (part !== "") onRecord(part);
@@ -755,30 +758,38 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The blobs in `tree` that are Git LFS pointers. Pointer files are under 1024 bytes (the
+   * The blobs in `trees` that are Git LFS pointers. Pointer files are under 1024 bytes (the
    * spec's limit, and git-lfs's own cutoff), so only blobs that small are read: grepping the
    * whole tree costs seconds of CPU and gigabytes of memory on a repository with large binaries.
    */
   const lfsPointerBlobs = Effect.fn("HandoffGit.lfsPointerBlobs")(function* (
     repoRoot: string,
-    tree: string,
+    trees: ReadonlyArray<string>,
+    blobCache?: Map<string, boolean>,
   ) {
-    const candidates = new Set<string>();
-    yield* streamNullRecords(
-      repoRoot,
-      ["ls-tree", "-r", "-l", "-z", "--full-tree", tree],
-      (entry) => {
-        const tab = entry.indexOf("\t");
-        if (tab === -1) return;
-        const [, type, oid, size] = entry.slice(0, tab).split(/ +/);
-        if (type === "blob" && oid !== undefined && Number(size) < LFS_POINTER_MAX_BYTES) {
-          candidates.add(oid);
-        }
-      },
-    );
-    const blobs = [...candidates];
     const pointers = new Set<string>();
+    const uncached = new Set<string>();
+    for (const tree of new Set(trees)) {
+      yield* streamNullRecords(
+        repoRoot,
+        ["ls-tree", "-r", "-l", "-z", "--full-tree", tree],
+        (entry) => {
+          const tab = entry.indexOf("\t");
+          if (tab === -1) return;
+          const [, type, oid, size] = entry.slice(0, tab).split(/ +/);
+          if (type !== "blob" || oid === undefined || Number(size) >= LFS_POINTER_MAX_BYTES) return;
+          const cached = blobCache?.get(oid);
+          if (cached === true) {
+            pointers.add(oid);
+          } else if (cached === undefined) {
+            uncached.add(oid);
+          }
+        },
+      );
+    }
+    const blobs = [...uncached];
     for (let start = 0; start < blobs.length; start += LFS_GREP_BATCH) {
+      const batch = blobs.slice(start, start + LFS_GREP_BATCH);
       const lfs = yield* git(
         repoRoot,
         [
@@ -793,7 +804,7 @@ const make = Effect.gen(function* () {
           "^oid sha256:[0-9a-f]{64}\r?$",
           "-e",
           "^size [0-9]+\r?$",
-          ...blobs.slice(start, start + LFS_GREP_BATCH),
+          ...batch,
           "--",
         ],
         { allowNonZeroExit: true },
@@ -804,8 +815,17 @@ const make = Effect.gen(function* () {
           detail: "The checkout could not be checked for Git LFS files.",
         });
       }
+      const found = new Set<string>();
       for (const blob of lfs.stdout.split("\0")) {
-        if (blob !== "") pointers.add(blob);
+        if (blob !== "") {
+          found.add(blob);
+          pointers.add(blob);
+        }
+      }
+      if (blobCache !== undefined) {
+        for (const oid of batch) {
+          blobCache.set(oid, found.has(oid));
+        }
       }
     }
     return pointers;
@@ -813,7 +833,7 @@ const make = Effect.gen(function* () {
 
   /** A submodule is cloned there under its own LFS settings, which a move does not vet. */
   const requireNoLfsPointers = (repoRoot: string, tree: string) =>
-    lfsPointerBlobs(repoRoot, tree).pipe(
+    lfsPointerBlobs(repoRoot, [tree]).pipe(
       Effect.flatMap((pointers) =>
         pointers.size === 0
           ? Effect.void
@@ -848,11 +868,9 @@ const make = Effect.gen(function* () {
     remote: string | null,
     trees: ReadonlyArray<string>,
     checkout?: { readonly index: string; readonly working: string },
+    lfsCache?: Map<string, boolean>,
   ) {
-    const pointers = new Set<string>();
-    for (const tree of new Set(trees)) {
-      for (const oid of yield* lfsPointerBlobs(topLevel, tree)) pointers.add(oid);
-    }
+    const pointers = yield* lfsPointerBlobs(topLevel, trees, lfsCache);
     if (pointers.size === 0) return false;
 
     // Pull hydrates the index. An unstaged rename would recreate the old path and leave
@@ -1173,6 +1191,44 @@ const make = Effect.gen(function* () {
       } else {
         yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
       }
+      // With core.filemode=false, add takes executable bits from the index, not the disk.
+      if (
+        indexTree !== tipTree &&
+        (yield* out(topLevel, ["config", "--bool", "--default", "true", "core.filemode"])) ===
+          "false"
+      ) {
+        const entries: string[] = [];
+        // Git's quoting keeps path bytes that are not valid UTF-8, which decoding -z output loses.
+        yield* streamNullRecords(
+          topLevel,
+          [
+            "-c",
+            "core.quotePath=true",
+            "diff-tree",
+            "-r",
+            "--raw",
+            "--no-renames",
+            "--no-abbrev",
+            tipTree,
+            indexTree,
+          ],
+          (record) => {
+            const tab = record.indexOf("\t");
+            const [before, mode, , oid] = record.slice(0, tab).split(" ");
+            const changed = (before === ":100755") !== (mode === "100755");
+            if (changed && (mode === "100644" || mode === "100755")) {
+              entries.push(`${mode} ${oid}${record.slice(tab)}\n`);
+            }
+          },
+          { separator: "\n" },
+        );
+        if (entries.length > 0) {
+          yield* git(topLevel, [...NO_HOOKS_ARGS, "update-index", "--replace", "--index-info"], {
+            env,
+            stdin: entries.join(""),
+          });
+        }
+      }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
       yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
@@ -1275,6 +1331,7 @@ const make = Effect.gen(function* () {
       readonly repository: string;
       readonly snapshot: string;
       readonly remote: string | null;
+      readonly lfsCache: Map<string, boolean>;
     },
     extra: Pick<HandoffExtra, "branch" | "cwd">,
     indexName: string,
@@ -1288,7 +1345,14 @@ const make = Effect.gen(function* () {
       });
       if (found.exitCode !== 0) return { ...nothing, left: "The branch no longer exists here." };
       const commit = found.stdout.trim();
-      const lfs = yield* requireLfsOnRemote(main.topLevel, commit, main.remote, [commit]);
+      const lfs = yield* requireLfsOnRemote(
+        main.topLevel,
+        commit,
+        main.remote,
+        [commit],
+        undefined,
+        main.lfsCache,
+      );
       return { ...nothing, commit, lfs };
     }
     if (
@@ -1329,11 +1393,14 @@ const make = Effect.gen(function* () {
         if (unpushed === "") return { ...nothing, pushedCommit: commit };
       }
     }
-    const lfs = yield* requireLfsOnRemote(topLevel, tip, main.remote, [
-      taken.tipTree,
-      taken.indexTree,
-      taken.tree,
-    ]);
+    const lfs = yield* requireLfsOnRemote(
+      topLevel,
+      tip,
+      main.remote,
+      [taken.tipTree, taken.indexTree, taken.tree],
+      undefined,
+      main.lfsCache,
+    );
     return {
       ...extra,
       commit,
@@ -1376,10 +1443,18 @@ const make = Effect.gen(function* () {
       yield* readConfiguredRemote(topLevel, branch),
     ]);
     const remote = baseRemote?.name ?? null;
-    const lfs = yield* requireLfsOnRemote(topLevel, tip, remote, [tipTree, indexTree, tree], {
-      index: indexTree,
-      working: tree,
-    });
+    const lfsCache: Map<string, boolean> = new Map();
+    const lfs = yield* requireLfsOnRemote(
+      topLevel,
+      tip,
+      remote,
+      [tipTree, indexTree, tree],
+      {
+        index: indexTree,
+        working: tree,
+      },
+      lfsCache,
+    );
     const repository = yield* commonDirOf(topLevel);
     // One that cannot travel stays behind with its reason; the thread still moves.
     const asked: HandoffExtra[] = [];
@@ -1398,7 +1473,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       const packed = yield* packExtra(
-        { topLevel, repository, snapshot, remote },
+        { topLevel, repository, snapshot, remote, lfsCache },
         extra,
         `${input.handoffId}-${asked.length}`,
       ).pipe(

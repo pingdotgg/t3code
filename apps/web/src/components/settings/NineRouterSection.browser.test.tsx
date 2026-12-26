@@ -1,4 +1,4 @@
-import type { NineRouterAction, NineRouterResult, NineRouterStatus } from "@t3tools/contracts";
+import type { NineRouterAction, NineRouterResult, NineRouterStatus } from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";

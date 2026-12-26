@@ -1,4 +1,4 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { flushSync } from "react-dom";
 
 import { type DraftId, type DraftSessionState, useComposerDraftStore } from "../composerDraftStore";
@@ -89,9 +89,11 @@ export function trackPendingWorkspaceDefault(
   const { getDraftSession, setDraftThreadContext } = useComposerDraftStore.getState();
   const settled = resolution
     .then((resolved) => {
+      const latest = pendingDefaults.get(draftId);
+      // A send already waiting here must wait for the default that replaced this one.
+      if (latest !== pending) return latest?.settled;
       const draft = getDraftSession(draftId);
-      if (pendingDefaults.get(draftId) !== pending || !acceptsWorkspaceDefault(draft, pending))
-        return;
+      if (!acceptsWorkspaceDefault(draft, pending)) return;
       if (
         resolved.envMode === workspace.envMode &&
         resolved.startFromOrigin === workspace.startFromOrigin
@@ -110,7 +112,7 @@ export function trackPendingWorkspaceDefault(
     .finally(() => {
       if (pendingDefaults.get(draftId) === pending) pendingDefaults.delete(draftId);
     });
-  const pending = {
+  const pending: PendingWorkspaceDefault = {
     projectRef,
     workspace,
     openedManual: getDraftSession(draftId)?.environmentSelection === "manual",
