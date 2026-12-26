@@ -3912,6 +3912,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
         yield* setMcpSession(mcp);
+        const owners = new Set<(id: string) => boolean>();
+        const credential = yield* mcp.read(threadId);
+        assert.isDefined(credential);
+        yield* mcp.set({
+          ...credential,
+          bindOpenCodeSession: (owns) => {
+            owners.add(owns);
+            return () => owners.delete(owns);
+          },
+        });
         const server = "t3-code-c26f2f1fb6fbbcc2";
         const addT3 = out("mcp.add", {
           server,
@@ -3924,12 +3934,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           },
         });
         const prompts: Array<unknown> = [];
-        const { thread } = yield* openResumed(
+        const boundAtRequest: boolean[] = [];
+        const { thread, session } = yield* openResumed(
           [
             addT3,
             reply("mcp.add", null),
             ...listMcp(server, "connected"),
             ...promptSeq(),
+            ev("session.created", childCreated(CHILD)),
+            ev("session.created", childCreated(DEEP, { parentID: CHILD })),
             execOk(),
             addT3,
             reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
@@ -3942,7 +3955,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             execOk(),
             ...req("mcp.remove", { server, "location[directory]": WORK }),
           ],
-          { onPrompt: (i) => prompts.push(i) },
+          {
+            onPrompt: (i) => prompts.push(i),
+            beforeResponse: (path) =>
+              Effect.sync(() => {
+                if (path.endsWith(`/${server}`)) boundAtRequest.push(owners.size === 1);
+              }),
+          },
         );
         for (let i = 0; i < 2; i++) {
           const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
@@ -3953,6 +3972,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }
           assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
         }
+        assert.equal(owners.size, 1);
+        const [owns] = owners;
+        assert.isDefined(owns);
+        assert.isTrue(owns(SESSION));
+        assert.isTrue(owns(CHILD));
+        assert.isTrue(owns(DEEP));
+        assert.isFalse(owns(MIDDLE));
+        yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        assert.equal(owners.size, 0);
+        assert.deepEqual(boundAtRequest, [true, true, false]);
         const ids = [
           "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c4",
           "thread:project:ce04e4e2-6c29-4ff0-a1d7-b089dd63e258:d3b2d715-c4a1-4b63-bb65-1634c3a3a8c5",

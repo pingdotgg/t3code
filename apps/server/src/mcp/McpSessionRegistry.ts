@@ -132,10 +132,14 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       const rawToken = yield* random.randomBytes(32).pipe(Effect.map(tokenFromBytes), Effect.orDie);
       const tokenHash = yield* hashToken(rawToken);
       const browserToolsAvailable = request.browserToolsAvailable ?? true;
+      let ownsOpenCodeSession: ((id: string) => boolean) | undefined;
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: providerSessionId,
         thread: {
+          get ownsOpenCodeSession() {
+            return ownsOpenCodeSession;
+          },
           threadId: ThreadId.make(request.threadId),
           providerSessionId,
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
@@ -164,6 +168,13 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerInstanceId: scope.thread.providerInstanceId,
           endpoint,
           authorizationHeader: `Bearer ${rawToken}`,
+          bindOpenCodeSession: (owns) => {
+            ownsOpenCodeSession = owns;
+            return () => {
+              // A late unload must not release a newer binding of the same credential.
+              if (ownsOpenCodeSession === owns) ownsOpenCodeSession = () => false;
+            };
+          },
           browserToolsAvailable: scope.capabilities.has("preview"),
           capabilities: scope.capabilities,
         },

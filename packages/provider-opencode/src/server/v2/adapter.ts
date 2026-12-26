@@ -356,6 +356,8 @@ interface ThreadState {
   readonly strandedSteers: Set<string>;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
+  // The credential belongs to the session tree even when a stream gap invalidates the registration.
+  mcpBinding?: { readonly providerSessionId: string; readonly release: () => void } | undefined;
   mcp:
     | {
         readonly name: string;
@@ -2901,6 +2903,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       terminal: TurnTerminal,
       threadDisposition: "reusable" | "broken" = "reusable",
     ) {
+      if (threadDisposition === "broken") {
+        state.mcpBinding?.release();
+        state.mcpBinding = undefined;
+      }
       const turn = state.active;
       if (turn === undefined) return;
       const directory = directoryOf(turn.input.runtimePolicy.cwd);
@@ -5647,6 +5653,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         { concurrency: 8, discard: true },
       ),
     );
+    // Finalizers run in reverse order. Stop admitting calls before removing any server.
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const state of threads.values()) state.mcpBinding?.release();
+      }),
+    );
 
     /**
      * Registers the thread's MCP servers every turn, since idle Location
@@ -5825,10 +5837,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const directory = state.directory;
       const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
-      const wanted =
-        mcpSession === undefined || connection.external
-          ? undefined
-          : { name, directory, credential: mcpSession.authorizationHeader };
+      const control = connection.external ? undefined : mcpSession;
+      if (state.mcpBinding?.providerSessionId !== control?.providerSessionId) {
+        state.mcpBinding?.release();
+        state.mcpBinding = control?.bindOpenCodeSession
+          ? {
+              providerSessionId: control.providerSessionId,
+              release: control.bindOpenCodeSession((id) => ownerOf(id) === state),
+            }
+          : undefined;
+      }
+      const wanted = control && { name, directory, credential: control.authorizationHeader };
       if (
         state.mcp !== undefined &&
         (wanted === undefined ||
@@ -7046,6 +7065,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ) {
           return;
         }
+        state.mcpBinding?.release();
         threads.delete(nativeId);
         for (const [child, owner] of childOwners) {
           if (owner !== state) continue;

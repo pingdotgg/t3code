@@ -67,6 +67,8 @@ export interface McpProviderSessionConfig {
   readonly providerInstanceId: ProviderInstanceId;
   readonly endpoint: string;
   readonly authorizationHeader: string;
+  /** OpenCode exposes a directory's servers to other sessions. Bind calls to the owning session tree. */
+  readonly bindOpenCodeSession?: (owns: (sessionId: string) => boolean) => () => void;
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
