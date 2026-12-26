@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Activity from "effect/workflow/Activity";
 import * as DurableDeferred from "effect/workflow/DurableDeferred";
@@ -28,6 +29,7 @@ import {
   type AgentModel,
   AgentResult,
   AgentTurn,
+  type WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -118,6 +120,11 @@ export const TurnEnd = Schema.Union([
 ]);
 export type TurnEnd = typeof TurnEnd.Type;
 
+const readAgain = {
+  schedule: Schedule.spaced("10 seconds"),
+  while: (error: WorkflowAgentError) => error.final !== true,
+};
+
 /** The turn's result, or its thread stopped when the step's time is up. */
 export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
   agent: watch,
@@ -126,15 +133,18 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
   const { turn, startedAt } = watch;
   const threadOf = { threadId: turn.threadId, environment: turn.environment };
   const resultOf = (quiet: number | undefined) =>
-    agents
-      .result(turn, { quiet: quiet === undefined ? undefined : Duration.millis(quiet) })
-      .pipe(
-        watch.onFailure === "pause"
-          ? Function.identity
-          : Effect.catch((error) =>
-              Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
+    agents.result(turn, { quiet: quiet === undefined ? undefined : Duration.millis(quiet) }).pipe(
+      watch.onFailure === "pause"
+        ? Function.identity
+        : (read) =>
+            read.pipe(
+              // oxlint-disable-next-line t3code/no-unbounded-retry -- the turn may be healthy while its machine is out of reach; ends on a final error, at the step's timeout, or with the engine's scope
+              Effect.retry(readAgain),
+              Effect.catch((error) =>
+                Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
+              ),
             ),
-      );
+    );
   const settled = Effect.gen(function* () {
     if (watch.timeoutMs === undefined || startedAt === undefined) {
       return yield* resultOf(watch.quietMs);
@@ -150,7 +160,10 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
     // A stop that still fails pauses the run, so resuming tries the stop again. A step that
     // returns its failure says the turn may still be running.
     const stopping = agents
-      .interrupt({ ...threadOf, turnId: turn.turnId })
+      .interrupt(
+        { ...threadOf, turnId: turn.turnId },
+        { reason: `Its workflow step was not done after ${Duration.format(limit)}` },
+      )
       .pipe(Effect.retry({ times: 2 }));
     const stop: "stopped" | "ended" | "failed" = yield* watch.onFailure === "pause"
       ? stopping
@@ -453,7 +466,10 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         `agent/${name}/${round}/stop`,
         Schema.Boolean,
         agents
-          .interrupt({ ...threadOf(lost), turnId: lost.turnId })
+          .interrupt(
+            { ...threadOf(lost), turnId: lost.turnId },
+            { reason: "Its workflow step could not get its result" },
+          )
           .pipe(
             Effect.retry({ times: 2 }),
             Effect.as(true),

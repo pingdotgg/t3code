@@ -1458,10 +1458,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       threads,
       ({ name, turn }) =>
         Effect.gen(function* () {
-          const result = yield* stopTurn(turn, { once: true }).pipe(
-            Effect.result,
-            Effect.timeoutOption(STOP_TIMEOUT),
-          );
+          const result = yield* stopTurn(turn, {
+            reason: "Its workflow run was cancelled",
+            once: true,
+          }).pipe(Effect.result, Effect.timeoutOption(STOP_TIMEOUT));
           if (Option.isNone(result)) return false;
           if (Result.isSuccess(result.value)) return true;
           if (!result.value.failure.final) return false;

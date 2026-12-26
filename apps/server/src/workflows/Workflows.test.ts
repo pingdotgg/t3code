@@ -650,6 +650,7 @@ const fakeAgents = () => {
   let threads = 0;
   let refusals = 0;
   const unreadable = new Set<string>();
+  const gone = new Set<string>();
   const unanswered = new Set<string>();
   const unstartable = new Set<string>();
   const turn = (key: string) => {
@@ -689,14 +690,18 @@ const fakeAgents = () => {
             ...(input.environment === undefined ? {} : { environment: input.environment }),
           };
         }),
-      result: (started) => {
-        const once = (keys: Set<string>) =>
-          [...keys].some((key) => started.turnId.endsWith(`/${key}`) && keys.delete(key));
-        if (once(unreadable)) {
-          return Effect.fail(new WorkflowAgentError({ reason: "the result could not be read" }));
-        }
-        return once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended);
-      },
+      result: (started) =>
+        Effect.suspend(() => {
+          const once = (keys: Set<string>) =>
+            [...keys].some((key) => started.turnId.endsWith(`/${key}`) && keys.delete(key));
+          if (once(unreadable)) {
+            return Effect.fail(new WorkflowAgentError({ reason: "the result could not be read" }));
+          }
+          if (once(gone)) {
+            return Effect.fail(new WorkflowAgentError({ reason: "the link is gone", final: true }));
+          }
+          return once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended);
+        }),
       // Counted per try, so a retry of the same stop uses up a refusal too.
       interrupt: (thread) =>
         Effect.gen(function* () {
@@ -716,6 +721,10 @@ const fakeAgents = () => {
     /** The next read of a turn with this key fails. */
     unreadableResult: (key: string) => {
       unreadable.add(key);
+    },
+    /** The next read of a turn with this key fails for good. */
+    goneResult: (key: string) => {
+      gone.add(key);
     },
     /** The next read of a turn with this key never answers, as one that is waited past. */
     unansweredResult: (key: string) => {
@@ -3841,11 +3850,11 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
           "def after: the agent could not be started: No project is registered there.",
         );
 
-        // A result that cannot be read leaves the turn maybe running: a stop that fails gives up
+        // A result that can never be read leaves the turn maybe running: a stop that fails gives up
         // the step, and no second turn starts beside it.
         const stopsBefore = agents.interrupted.length;
         agents.refuseStops(3);
-        agents.unreadableResult("first/0");
+        agents.goneResult("first/0");
         const unread = yield* workflows.start(
           "fallback",
           { project: "p1" },

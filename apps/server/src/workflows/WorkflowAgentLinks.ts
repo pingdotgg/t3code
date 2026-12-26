@@ -84,7 +84,11 @@ export const make = Effect.gen(function* () {
     callPeer(environment, tool, success, args).pipe(
       Effect.retry(retried),
       Effect.mapError(
-        (error) => new WorkflowAgentError({ reason: refused(environment, tool, error) }),
+        (error) =>
+          new WorkflowAgentError({
+            reason: refused(environment, tool, error),
+            final: isFinal(error),
+          }),
       ),
     );
 
@@ -341,16 +345,16 @@ export const make = Effect.gen(function* () {
   const interrupt = (
     threadId: string,
     environment: string,
-    runId?: string,
-    options?: Parameters<Service["interrupt"]>[1],
+    runId: string | undefined,
+    options: Parameters<Service["interrupt"]>[1],
   ) => {
     const tool = "t3_thread_interrupt";
     const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
       threadId,
       ...(runId === undefined ? {} : { runId }),
-      reason: "Its workflow run was cancelled",
+      reason: options.reason,
     });
-    return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
+    return (options.once ? request : request.pipe(Effect.retry(retried))).pipe(
       Effect.map((stopped): "stopped" | "ended" =>
         stopped.status === "interrupt_requested" ? "stopped" : "ended",
       ),

@@ -65,6 +65,15 @@ const failed = (reason: string) => (cause: unknown) =>
     reason: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
   });
 
+const isGone = Schema.is(
+  Schema.Union([
+    ThreadManagement.ThreadManagementThreadNotFoundError,
+    ThreadManagement.ThreadManagementRunNotFoundError,
+  ]),
+);
+const waitFailed = (reason: string) => (cause: unknown) =>
+  new WorkflowAgentError({ reason: failed(reason)(cause).reason, final: isGone(cause) });
+
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -263,6 +272,7 @@ const make = Effect.gen(function* () {
       if (shell === null) {
         return yield* new WorkflowAgentError({
           reason: `Thread ${turn.threadId} no longer exists.`,
+          final: true,
         });
       }
       // The newest turn already seen to end without the result, so quiet is not restarted by it.
@@ -275,7 +285,7 @@ const make = Effect.gen(function* () {
             runId: turn.turnId as RunId,
             timeoutMs: Duration.toMillis(WAIT_SLICE),
           })
-          .pipe(Effect.mapError(failed("Could not wait for the turn")));
+          .pipe(Effect.mapError(waitFailed("Could not wait for the turn")));
         let run = waited.run;
         if (waited.timedOut || run === null) continue;
         // The agent may have ended its turn to wait for something that will wake it.
@@ -294,7 +304,7 @@ const make = Effect.gen(function* () {
               untilOutput: true,
               timeoutMs: Duration.toMillis(quiet),
             })
-            .pipe(Effect.mapError(failed("Could not wait for the turn's result")));
+            .pipe(Effect.mapError(waitFailed("Could not wait for the turn's result")));
           if (owed.run === null) break;
           run = owed.run;
           if (!owed.timedOut) continue;
@@ -305,7 +315,7 @@ const make = Effect.gen(function* () {
               threadId,
               timeoutMs: Duration.toMillis(WAIT_SLICE),
             })
-            .pipe(Effect.mapError(failed("Could not wait for the thread")));
+            .pipe(Effect.mapError(waitFailed("Could not wait for the thread")));
           if (latest.run === null || latest.run.id === run.id) break;
           if (!latest.timedOut && latest.run.ordinal <= quietSince) break;
           quietSince = latest.timedOut ? quietSince : latest.run.ordinal;
@@ -370,7 +380,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(
             `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
           ),
-          reason: "Its workflow run was cancelled",
+          reason: options.reason,
           ...(target.turnId === undefined
             ? {}
             : { runId: target.turnId as RunId, followRestart: true }),
