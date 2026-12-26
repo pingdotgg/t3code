@@ -13,6 +13,8 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
@@ -133,6 +135,59 @@ describe("HtmlRenderDocument", () => {
     expect(onCite).toHaveBeenCalledTimes(2);
     await userEvent.keyboard("{/u}");
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(3));
+  });
+
+  it("keeps hidden selection actions reachable by Tab and the Cite shortcut", async () => {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, citeSelectionEnabled: false });
+    using _settings = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+    };
+    const html =
+      injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0"><span>Revenue</span><script>
+      addEventListener("message", ({ data }) => {
+        const shortcuts = data.params?.shortcuts;
+        if (shortcuts) parent.postMessage({ canCite: shortcuts.some(({ key }) => key === "u") }, "*");
+      });
+    </script></body></html>`);
+    let canCite: boolean | undefined;
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", ({ data }) => (canCite = data?.canCite ?? canCite), {
+      signal: listener.signal,
+    });
+    const src = URL.createObjectURL(
+      new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
+    );
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const onCite = vi.fn(() => true);
+    await using screen = await render(
+      <div className="relative" style={{ height: 300 }}>
+        <HtmlRenderDocument src={src} title="Chart" className="block size-full" onCite={onCite} />
+      </div>,
+    );
+    const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
+    const menu = screen.getByRole("toolbar", { name: "Selection actions" });
+    const opacity = () => getComputedStyle(menu.element()).opacity;
+
+    await revenue.dblClick();
+    await expect.element(menu).toBeInTheDocument();
+    expect(opacity()).toBe("0");
+    await userEvent.keyboard("{Tab}");
+    await expect
+      .element(screen.getByRole("button", { name: "Cite selection in composer" }))
+      .toHaveFocus();
+    expect(opacity()).toBe("1");
+    await userEvent.keyboard("{Enter}");
+    expect(onCite).toHaveBeenCalledTimes(1);
+    await expect.element(menu).not.toBeInTheDocument();
+
+    await vi.waitFor(() => expect(canCite).toBe(false));
+    await revenue.dblClick();
+    await expect.element(menu).toBeInTheDocument();
+    expect(opacity()).toBe("0");
+    await vi.waitFor(() => expect(canCite).toBe(true));
+    await userEvent.keyboard("{Control>}{Shift>}{u}{/Shift}{/Control}");
+    await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
   });
 
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {

@@ -705,6 +705,8 @@ export const ClientSettingsSchema = Schema.Struct({
   telemetryTier: SavedTelemetryTier,
   /** When the user made the choice, so a newer choice on a host is not lowered by an older one. */
   telemetryTierUpdatedAt: Schema.optionalKey(IsoDateTime),
+  // Shows the Cite / Ask in side chat / Read from here toolbar on a reply text selection.
+  citeSelectionEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 

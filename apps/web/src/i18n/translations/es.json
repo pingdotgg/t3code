@@ -13141,5 +13141,8 @@
   "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
-  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
+  "10b816c8da726f85": "Muestra Citar, Preguntar en chat lateral y Leer desde aquí cuando seleccionas texto en la respuesta de un agente. Si está desactivado, permanecen ocultas: el atajo de Citar sigue funcionando y Tab las muestra para una selección en una respuesta.",
+  "b2fda02e0dbdd3a9": "Restablecer acciones de selección a los valores predeterminados",
+  "6c7f99e5fe49029c": "citar cita chat lateral leer en voz alta seleccionar texto doble clic ventana emergente barra"
 }

@@ -426,7 +426,7 @@ export function AppearanceSettingsPanel() {
         />
         <SettingsRow
           {...searchableSetting("selection-actions")}
-          description={gt`Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.`}
+          description={gt`Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. When off, they stay hidden: the Cite shortcut still works, and Tab shows them for a selection in a reply.`}
           resetAction={
             settings.citeSelectionEnabled !== DEFAULT_UNIFIED_SETTINGS.citeSelectionEnabled ? (
               <SettingResetButton

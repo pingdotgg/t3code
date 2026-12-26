@@ -13966,5 +13966,8 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "10b816c8da726f85": "Pokazuje Zacytuj, Zapytaj w czacie bocznym i Czytaj od tego miejsca po zaznaczeniu tekstu w odpowiedzi agenta. Po wyłączeniu pozostają ukryte: skrót Zacytuj nadal działa, a Tab pokazuje je dla zaznaczenia w odpowiedzi.",
+  "b2fda02e0dbdd3a9": "Przywróć domyślne działania na zaznaczeniu",
+  "6c7f99e5fe49029c": "zacytuj cytat czat boczny czytaj na głos zaznacz tekst podwójne kliknięcie wyskakujące okno pasek"
 }

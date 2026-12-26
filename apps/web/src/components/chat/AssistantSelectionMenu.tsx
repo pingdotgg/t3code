@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import { Button } from "../ui/button";
 import { use, type ComponentPropsWithRef, type MouseEventHandler, type Ref } from "react";
+import { useClientSettings } from "../../hooks/useSettings";
 import { HiddenThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionMenu({
@@ -24,6 +25,8 @@ export function AssistantSelectionMenu({
   dismiss: () => void;
 }) {
   const hiddenThread = use(HiddenThreadContext);
+  // Off keeps the menu mounted but invisible, so the Cite shortcut and Tab still reach it.
+  const revealed = useClientSettings((settings) => settings.citeSelectionEnabled);
   const gt = useGT();
   return (
     <div
@@ -33,7 +36,7 @@ export function AssistantSelectionMenu({
       role="toolbar"
       tabIndex={-1}
       aria-label={gt`Selection actions`}
-      className={`${className} z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg`}
+      className={`${className} z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg${revealed ? "" : " pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100"}`}
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();

@@ -13395,5 +13395,8 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "10b816c8da726f85": "Zeigt „Zitieren“, „Im Nebenchat fragen“ und „Ab hier vorlesen“, wenn du Text in einer Agent-Antwort markierst. Wenn aus, bleiben sie verborgen: Das Kürzel zum Zitieren funktioniert weiter, und Tab zeigt sie für eine Auswahl in einer Antwort an.",
+  "b2fda02e0dbdd3a9": "Auswahlaktionen auf Standard zurücksetzen",
+  "6c7f99e5fe49029c": "zitieren zitat nebenchat vorlesen text markieren doppelklick popup leiste"
 }
