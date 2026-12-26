@@ -5,15 +5,13 @@ import { expect, it } from "vite-plus/test";
 import { makeLiveTextAtomFamily } from "./liveText.ts";
 
 it("holds streamed text in the background and shows the latest as the app returns", () => {
-  const listeners = new Set<() => void>();
-  let foreground = true;
+  const listeners = new Set<(foreground: boolean) => void>();
   const setForeground = (next: boolean) => {
-    foreground = next;
-    for (const listener of listeners) listener();
+    for (const listener of listeners) listener(next);
   };
   const source = Atom.make<string | null>("");
   const liveText = makeLiveTextAtomFamily({
-    isForeground: () => foreground,
+    isForeground: () => true,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

@@ -8,12 +8,12 @@ import * as Atom from "effect/reactivity/Atom";
  */
 export function makeLiveTextAtomFamily(app: {
   readonly isForeground: () => boolean;
-  readonly subscribe: (onChange: () => void) => () => void;
+  readonly subscribe: (onChange: (foreground: boolean) => void) => () => void;
 }) {
   const foregroundAtom = Atom.make((get) => {
-    get.addFinalizer(app.subscribe(() => get.setSelf(app.isForeground())));
+    get.addFinalizer(app.subscribe((foreground) => get.setSelf(foreground)));
     return app.isForeground();
-  }).pipe(Atom.setIdleTTL(0), Atom.withLabel("live-text-foreground"));
+  }).pipe(Atom.keepAlive, Atom.withLabel("live-text-foreground"));
 
   return Atom.family((source: Atom.Atom<string | null>) =>
     Atom.make((get): string | null =>

@@ -107,7 +107,7 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threa
 /** The streamed text of `source`, held while the app is in the background. */
 export const liveTextAtom = makeLiveTextAtomFamily({
   isForeground: () => currentAppState() !== "background",
-  subscribe: onAppStateChange,
+  subscribe: (onChange) => onAppStateChange((state) => onChange(state !== "background")),
 });
 
 export const threadFamilies = createThreadFamilyAtoms(

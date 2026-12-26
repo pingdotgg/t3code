@@ -66,6 +66,8 @@ internal class TextSegment(
   val text: CharSequence,
   val blockImages: Array<MarkdownImageSpan>,
   val hasMath: Boolean,
+  /** One block of a streaming reply, which must align with the blocks beside it. */
+  private val isBlock: Boolean,
 ) : MarkdownSegment() {
   @Volatile private var cachedLayout: StaticLayout? = null
   @Volatile private var cachedWidthPx = -1
@@ -128,9 +130,10 @@ internal class TextSegment(
       for (i in 0 until built.lineCount) {
         widest = max(widest, built.getLineWidth(i))
       }
-      val measuredW = ceil(widest).toInt().coerceIn(0, layoutWidth)
+      val rtl = built.lineCount > 0 && built.getParagraphDirection(0) < 0
+      val measuredW = if (isBlock && rtl) layoutWidth else ceil(widest).toInt().coerceIn(0, layoutWidth)
       // For narrow pure-RTL paragraphs, ALIGN_NORMAL aligns to layoutWidth; shrink to match content width.
-      if (!exact && measuredW in 1 until layoutWidth && built.lineCount > 0 && built.getParagraphDirection(0) < 0) {
+      if (!exact && measuredW in 1 until layoutWidth && rtl) {
         built = StaticLayout.Builder.obtain(fitted, 0, fitted.length, paint, measuredW)
           .setIncludePad(false)
           .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
@@ -1028,7 +1031,8 @@ internal class MarkdownContainerView(context: Context) : ViewGroup(context) {
         child = obtain(segment)
         addViewInLayout(child, index, generateDefaultLayoutParams(), true)
       } else if (
-        keepUnchanged && sameStyle && !refreshMath &&
+        // More text can restyle the last block without changing what it reads (a setext underline).
+        keepUnchanged && sameStyle && !refreshMath && index < segments.lastIndex &&
           segment.linkStamp == segments[index].linkStamp && segment.sameContent(segments[index])
       ) {
         continue
