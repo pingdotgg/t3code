@@ -2062,13 +2062,16 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
         ...(context ? { context } : {}),
         ...(replyTo ? { replyTo } : {}),
       }),
-    Replace: ({ id, text, attachments, previews }) =>
+    Replace: ({ id, text, attachments, previews, annotations, threadMentions, replyTo }) =>
       ComposerMessage.ReceivedReplaceRequest({
         seq,
         id,
         text,
         attachments: attachments === undefined ? null : [...attachments],
         previews: previews ?? {},
+        ...(annotations ? { annotations } : {}),
+        ...(threadMentions ? { threadMentions } : {}),
+        ...(replyTo ? { replyTo } : {}),
       }),
     CheckRoom: ({ count }) => ComposerMessage.ReceivedRoomCheck({ seq, count }),
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
@@ -8082,8 +8085,9 @@ const endReplacement = (
       uploading: 0,
       sendAfterUpload: false,
       uploadError: null,
-      threadMentions: [],
-      annotations: [],
+      threadMentions: replacing.previousContext?.threadMentions ?? [],
+      annotations: replacing.previousContext?.annotations ?? [],
+      replyTo: replacing.previousContext?.replyTo ?? null,
       previewing: null,
     })
     .run(...revoke);
@@ -8110,11 +8114,12 @@ const submitReplacement = ($: ComposerStep, replacing: NonNullable<ComposerModel
   return endReplacement($, replacing, true).emit(
     ComposerEvents.SubmittedReplacement({
       id: replacing.id,
-      text: edited,
+      text: withReplyReference(edited, $.model.replyTo),
       existing: existing === null ? null : [...existing],
       attachments: [...added],
       threadMentions: [...$.model.threadMentions],
       annotations: [...$.model.annotations],
+      ...($.model.replyTo === null ? {} : { replyTo: $.model.replyTo }),
     }),
   );
 };
@@ -11894,7 +11899,19 @@ export const ComposerNoDeps = ComposerDef.make({
     // The disconnect can outlast the user's stay on this thread; leave wherever they went since.
     SucceededDisconnectServer: ($, { stayed }) =>
       stayed ? $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)) : $.model,
-    ReceivedReplaceRequest: ($, { seq, id, text: sentText, attachments: existing, previews }) => {
+    ReceivedReplaceRequest: (
+      $,
+      {
+        seq,
+        id,
+        text: sentText,
+        attachments: existing,
+        previews,
+        annotations,
+        threadMentions,
+        replyTo,
+      },
+    ) => {
       const text = restoreTrailingTokenSpace(
         stripAttachmentOnlyBootstrapPrompt(sentText),
         collectComposerPromptInlineTokens,
@@ -11904,6 +11921,11 @@ export const ComposerNoDeps = ComposerDef.make({
         previousDraft: $.model.draft,
         previousAttachments: $.model.attachments,
         previousPreviews: $.model.previews,
+        previousContext: {
+          annotations: $.model.annotations,
+          threadMentions: $.model.threadMentions,
+          replyTo: $.model.replyTo,
+        },
       };
       return $.combine(
         ($) => ($.model.replacing === null ? saveDraftNow($) : $.model),
@@ -11915,11 +11937,18 @@ export const ComposerNoDeps = ComposerDef.make({
                 previousDraft: previous.previousDraft,
                 previousAttachments: previous.previousAttachments,
                 previousPreviews: previous.previousPreviews,
+                ...(previous.previousContext === undefined
+                  ? {}
+                  : { previousContext: previous.previousContext }),
                 existing,
                 existingPreviews: previews,
               },
               attachments: [],
               previews: {},
+              // apps/web's hydrateQueuedEditContext: the message's records become the draft's chips.
+              annotations: annotations ?? [],
+              threadMentions: threadMentions ?? [],
+              replyTo: replyTo ?? null,
             })
             .emit(ComposerEvents.HandledRequest({ seq })),
       );

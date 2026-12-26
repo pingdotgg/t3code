@@ -106,7 +106,10 @@ import {
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import { CitedContextRecord, ThreadMention } from "../domain/composer/composerSchemas.ts";
-import { ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import {
+  type ComposerContextRecord,
+  ResponseContextRecord,
+} from "@t3tools/contracts/composerContext";
 import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import { messageContext } from "../services/ComposerApi.ts";
@@ -1306,6 +1309,53 @@ const restoreAttachment = Effect.fn("ThreadView.restoreAttachment")(function* (
 const isCitedContextRecord = Schema.is(CitedContextRecord);
 const isResponseRecord = Schema.is(ResponseContextRecord);
 
+/** Records a queued edit loads into the draft, which then decides whether they stay. */
+const isDraftOwnedRecord = (record: ComposerContextRecord) =>
+  record.kind === "thread" ||
+  record.kind === "response" ||
+  ((record.kind === "terminal" ||
+    record.kind === "review-comment" ||
+    record.kind === "preview-annotation") &&
+    isCitedContextRecord(record));
+
+/**
+ * apps/web's hydrateQueuedEditContext: the records the text cites become the draft's chips, and
+ * its reply shows above the composer instead of in the text.
+ */
+const queuedEditContext = (
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+  environmentId: EnvironmentId,
+) => {
+  const cited = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  const referenced = records.filter((record) => cited.has(record.contextId));
+  const replyTo = referenced.find(isResponseRecord);
+  return {
+    text:
+      replyTo === undefined
+        ? text
+        : removeInlineContextReference(text, replyTo.contextId).prompt.trimStart(),
+    annotations: referenced.filter(
+      (record): record is CitedContextRecord =>
+        record.kind !== "response" && isDraftOwnedRecord(record) && isCitedContextRecord(record),
+    ),
+    threadMentions: referenced.flatMap((record) =>
+      record.kind === "thread" && "threadId" in record
+        ? [
+            {
+              threadId: record.threadId,
+              title: record.title,
+              ...(record.environmentId === environmentId
+                ? {}
+                : { environmentId: record.environmentId }),
+            },
+          ]
+        : [],
+    ),
+    ...(replyTo === undefined ? {} : { replyTo }),
+  };
+};
+
 /**
  * apps/web's rewindToMessage: the message's attachments are read back first, so a failure leaves
  * the thread as it was; then the thread rewinds and the draft takes the text and the files.
@@ -1373,13 +1423,13 @@ class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
 
 /** apps/web's beginEdit: a queued message loads with its own attachments, already uploaded. */
 class LoadQueuedEdit extends Command.Service<LoadQueuedEdit>()("t3/LoadQueuedEdit", {
-  args: { threadId: ThreadId, runId: RunId, text: Schema.String },
+  args: { threadId: ThreadId, runId: RunId, text: Schema.String, environmentId: EnvironmentId },
   success: ThreadViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, runId, text }) =>
+      return ({ threadId, runId, text, environmentId }) =>
         Effect.gen(function* () {
           const source = yield* api
             .userMessage({ threadId, runId })
@@ -1417,11 +1467,12 @@ class LoadQueuedEdit extends Command.Service<LoadQueuedEdit>()("t3/LoadQueuedEdi
                 ),
             { concurrency: 4 },
           );
+          const hydrated = queuedEditContext(text, source.context?.records ?? [], environmentId);
           return ThreadViewMessage.LoadedQueuedEdit({
             runId,
-            text,
             attachments,
             previews: Object.fromEntries(previews.flat()),
+            ...hydrated,
           });
         });
     }),
@@ -1472,6 +1523,7 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/UpdateQueue
         attachments: Schema.Array(UploadedAttachment),
         threadMentions: Schema.Array(ThreadMention),
         annotations: Schema.Array(CitedContextRecord),
+        replyTo: Schema.optional(ResponseContextRecord),
       }),
     ),
   },
@@ -1519,6 +1571,7 @@ const saveQueuedEdit = Effect.fn("ThreadView.saveQueuedEdit")(function* (
     readonly attachments: ReadonlyArray<UploadedAttachment>;
     readonly threadMentions: ReadonlyArray<ThreadMention>;
     readonly annotations: ReadonlyArray<CitedContextRecord>;
+    readonly replyTo?: ResponseContextRecord | undefined;
   },
 ) {
   const source = yield* api.userMessage({ threadId: input.threadId, runId: input.runId });
@@ -1533,11 +1586,17 @@ const saveQueuedEdit = Effect.fn("ThreadView.saveQueuedEdit")(function* (
   const referenced = new Set<string>(
     collectComposerContextReferences(input.text).map((reference) => reference.contextId),
   );
-  // Thread and machine mentions belong to the draft, so a chip removed while editing is dropped.
+  // The draft loaded the records its chips stand for, so a chip removed while editing is dropped.
+  // apps/web's isOwnedByEditDraft: a response is the draft's only as the reply its text cited.
+  const sourceCited = new Set<string>(
+    collectComposerContextReferences(source.text).map((reference) => reference.contextId),
+  );
   const kept = (source.context?.records ?? []).filter((record) =>
-    record.kind === "thread" || record.kind === "environment"
-      ? referenced.has(record.contextId)
-      : !("attachmentId" in record) || keptIds.has(record.attachmentId),
+    isDraftOwnedRecord(record) && (record.kind !== "response" || sourceCited.has(record.contextId))
+      ? false
+      : record.kind === "environment"
+        ? referenced.has(record.contextId)
+        : !("attachmentId" in record) || keptIds.has(record.attachmentId),
   );
   const added =
     messageContext(
@@ -1546,6 +1605,7 @@ const saveQueuedEdit = Effect.fn("ThreadView.saveQueuedEdit")(function* (
       input.threadMentions,
       input.attachments,
       input.annotations,
+      input.replyTo,
     ).context?.records ?? [];
   const attachments: ReadonlyArray<ChatAttachment> = [
     ...source.attachments.filter((attachment) => keptIds.has(attachment.id)),
@@ -3767,28 +3827,34 @@ const ThreadViewBase = Html.component({
                 threadId: $.props.threadId,
                 runId: newest.runId,
                 text: newest.text,
+                environmentId: $.props.environmentId,
               }),
             );
       },
       ToggledShowAllQueued: ($) => $.evolve({ showAllQueued: (value) => !value }),
       PressedEditQueued: ($, { runId, text }) =>
         $.evolve({ editingQueuedRunId: runId }).run(
-          LoadQueuedEdit.make({ threadId: $.props.threadId, runId, text }),
+          LoadQueuedEdit.make({
+            threadId: $.props.threadId,
+            runId,
+            text,
+            environmentId: $.props.environmentId,
+          }),
         ),
-      LoadedQueuedEdit: ($, { runId, text, attachments, previews }) =>
+      LoadedQueuedEdit: ($, { runId, attachments, previews, ...loaded }) =>
         $.model.editingQueuedRunId !== runId
           ? $
           : askComposer(
               $,
               ComposerAsk.Replace({
                 id: runId,
-                text,
+                ...loaded,
                 ...(attachments === null ? {} : { attachments, previews }),
               }),
             ),
       SubmittedQueuedEdit: (
         $,
-        { id, text, existing, attachments, threadMentions, annotations },
+        { id, text, existing, attachments, threadMentions, annotations, replyTo },
       ) => {
         const runId = $.model.editingQueuedRunId;
         const trimmed = text.trim();
@@ -3810,6 +3876,7 @@ const ThreadViewBase = Html.component({
                     attachments,
                     threadMentions,
                     annotations,
+                    ...(replyTo === undefined ? {} : { replyTo }),
                   },
                 }),
           }),

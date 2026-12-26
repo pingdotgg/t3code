@@ -45,6 +45,7 @@ import { ArtifactTemplate } from "../../lib/markdown/codexDirectives.ts";
 import {
   CitedContextRecord,
   ComposerCatalog,
+  DraftContext,
   ComposerEnvironmentNotices,
   ComposerSettings,
   DispatchModeValue,
@@ -98,6 +99,11 @@ export const ComposerAsk = UiSchema.TaggedEnum({
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
     previews: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    /** The message's excerpts, comments, page notes and thread mentions, as editable chips. */
+    annotations: Schema.optional(Schema.Array(CitedContextRecord)),
+    threadMentions: Schema.optional(Schema.Array(ThreadMention)),
+    /** The response the message replies to, above the composer while it is edited. */
+    replyTo: Schema.optional(ResponseContextRecord),
   },
   /** apps/web's rewind checks: whether the draft has room for `count` more attachments now. */
   CheckRoom: { count: Schema.Number },
@@ -842,6 +848,8 @@ export const ComposerModel = Schema.Struct({
       previousDraft: Schema.String,
       previousAttachments: Schema.Array(UploadedAttachment),
       previousPreviews: Schema.Record(Schema.String, Schema.String),
+      /** The set-aside draft's chips' context, which comes back with it. */
+      previousContext: Schema.optional(DraftContext),
       /** The replaced message's own attachments still kept; null when the edit is text only. */
       existing: Schema.NullOr(Schema.Array(UploadedAttachment)),
       existingPreviews: Schema.Record(Schema.String, Schema.String),
@@ -1488,6 +1496,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     text: Schema.String,
     attachments: Schema.NullOr(Schema.Array(UploadedAttachment)),
     previews: Schema.Record(Schema.String, Schema.String),
+    /** The message's excerpts, comments, page notes and thread mentions, as editable chips. */
+    annotations: Schema.optional(Schema.Array(CitedContextRecord)),
+    threadMentions: Schema.optional(Schema.Array(ThreadMention)),
+    /** The response the message replies to, above the composer while it is edited. */
+    replyTo: Schema.optional(ResponseContextRecord),
   },
   CancelledReplacement: {},
   ReceivedLimitRecovery: { notice: Schema.NullOr(LimitRecoveryNotice) },
@@ -1623,6 +1636,7 @@ export const ComposerEvents = UiSchema.TaggedEnum({
     attachments: Schema.Array(UploadedAttachment),
     threadMentions: Schema.Array(ThreadMention),
     annotations: Schema.Array(CitedContextRecord),
+    replyTo: Schema.optional(ResponseContextRecord),
   },
   /** Answers `CheckRoom`: why the draft cannot take the files now, or null. */
   CheckedRoom: { error: Schema.NullOr(Schema.String) },

@@ -347,6 +347,10 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     text: Schema.String,
     attachments: Schema.NullOr(Schema.Array(UploadedAttachment)),
     previews: Schema.Record(Schema.String, Schema.String),
+    /** The message's records its text cites, as the draft's editable chips. */
+    annotations: Schema.optional(Schema.Array(CitedContextRecord)),
+    threadMentions: Schema.optional(Schema.Array(ThreadMention)),
+    replyTo: Schema.optional(ResponseContextRecord),
   },
   /** The composer's edit of a queued message (its `replaceRequest`) was sent or dropped. */
   SubmittedQueuedEdit: {
@@ -356,6 +360,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     attachments: Schema.Array(UploadedAttachment),
     threadMentions: Schema.Array(ThreadMention),
     annotations: Schema.Array(CitedContextRecord),
+    replyTo: Schema.optional(ResponseContextRecord),
   },
   CancelledQueuedEdit: {},
   PressedResumeQueue: {},
