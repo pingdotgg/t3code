@@ -1,6 +1,6 @@
 import { toHtml } from "hast-util-to-html";
 import { disposeHighlighter, getSharedHighlighter } from "@pierre/diffs";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { createIncrementalHighlightedDocument } from "./incrementalHighlighting";
 
@@ -111,20 +111,21 @@ describe.each(["shiki-wasm", "highlights"] as const)(
       ).not.toThrow();
     });
 
-    it("reuses the last document after dispose without creating a new tokenizer", async () => {
+    it("repeats its last document after dispose without another tokenizer", async () => {
       const highlighter = await getSharedHighlighter({
         ...highlighterOptions,
         preferredHighlighter: engine,
       });
+      using createTokenizer = vi.spyOn(highlighter, "createStreamTokenizer");
       const highlight = createIncrementalHighlightedDocument(
         highlighter,
         "typescript",
         "pierre-dark",
       );
-      highlight("const a = 1;\n");
-      const finalDoc = highlight("const a = 1;\nconst b = 2;\n");
+      const document = highlight("const a = 1;\n");
       highlight.dispose();
-      expect(highlight("const a = 1;\nconst b = 2;\n")).toBe(finalDoc);
+      expect(highlight("const a = 1;\n")).toBe(document);
+      expect(createTokenizer).toHaveBeenCalledTimes(1);
     });
   },
 );

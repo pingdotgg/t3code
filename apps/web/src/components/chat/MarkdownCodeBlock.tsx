@@ -341,11 +341,12 @@ function UncachedShikiCodeBlock({
   const incrementalHighlight = preserveLines
     ? createIncrementalHighlightedDocument(highlighter, language, themeName)
     : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki tokenizer once streaming ends or the block unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
+  useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the tokenizer the last render used once the fence is closed; no dependencies, since a later code change creates another
   useEffect(() => {
     if (!isStreaming) incrementalHighlight?.dispose();
-    return () => incrementalHighlight?.dispose();
-  }, [incrementalHighlight, isStreaming]);
+  });
   const highlighted = (() => {
     const result = (() => {
       try {
