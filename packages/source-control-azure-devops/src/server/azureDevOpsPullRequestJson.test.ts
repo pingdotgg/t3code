@@ -6,6 +6,7 @@ import {
   decodeIterationChangesJson,
   decodeIterationsJson,
   decodePolicyChecksJson,
+  joinPolicyCheckPages,
   decodePullRequestJson,
   decodePullRequestListJson,
   decodeThreadsJson,
@@ -304,11 +305,57 @@ describe("decodePolicyChecksJson", () => {
     },
   });
 
-  const decodeOne = (value: unknown, isDraft = false) =>
-    expectSuccess(decodePolicyChecksJson(asJson([value]), { isDraft })).checks[0];
+  const decodePage = (values: ReadonlyArray<unknown>, isDraft = false) =>
+    expectSuccess(decodePolicyChecksJson(asJson(values), { isDraft }));
+  const decodeOne = (value: unknown, isDraft = false) => {
+    const page = decodePage([value], isDraft);
+    return [...page.checks, ...page.metPolicies][0];
+  };
 
   it.each([["approved", "success"]])("reads a build evaluation %s as %s", (status, expected) => {
     expect(decodeOne(evaluation(status, { buildId: 21959 }))?.status).toBe(expected);
+  });
+
+  it("shows a blocking reviewer policy, required only while unmet", () => {
+    const reviewers = (status: string, configuration: Record<string, unknown> = {}) =>
+      evaluation(
+        status,
+        null,
+        {},
+        {
+          type: { id: "fd2167ab-b0be-447a-8ec8-39368250530e", displayName: "Required reviewers" },
+          ...configuration,
+        },
+      );
+    expect(decodeOne(reviewers("queued"))).toMatchObject({
+      name: "Required reviewers",
+      status: "action-required",
+      required: true,
+    });
+    expect(decodeOne(reviewers("rejected"))?.status).toBe("failure");
+    // Dropping the row on approval would leave a watch holding on its name.
+    expect(decodeOne(reviewers("approved"))).toMatchObject({ status: "success", required: false });
+    expect(decodeOne(reviewers("notApplicable"))).toMatchObject({
+      status: "skipped",
+      required: false,
+    });
+    expect(decodeOne(reviewers("queued", { isBlocking: false }))).toBeUndefined();
+  });
+
+  it("lists a met reviewer policy only beside other checks", () => {
+    const approved = evaluation(
+      "approved",
+      null,
+      {},
+      { type: { id: "c6a1889d-b943-4856-b76f-9e46bb6b0df2", displayName: "Comment requirements" } },
+    );
+    // Alone it would read as CI that passed before any build registered.
+    expect(joinPolicyCheckPages([decodePage([approved])])).toEqual([]);
+    expect(
+      joinPolicyCheckPages([decodePage([evaluation("running", null)]), decodePage([approved])]).map(
+        (check) => check.name,
+      ),
+    ).toEqual(["PR validation", "Comment requirements"]);
   });
 
   it("links a build to its results page, in the project the policy belongs to", () => {
@@ -350,13 +397,14 @@ describe("decodePolicyChecksJson", () => {
 
   it.each([
     {
-      name: "a review gate, which waits on people",
-      configuration: { type: { id: "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd" } },
+      name: "a merge strategy policy",
+      configuration: { type: { id: "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab" } },
     },
   ])("leaves out $name but still counts the row for paging", ({ configuration }) => {
     const row = evaluation("queued", null, {}, configuration);
     expect(expectSuccess(decodePolicyChecksJson(asJson([row]), { isDraft: false }))).toEqual({
       checks: [],
+      metPolicies: [],
       forbiddenMergeStrategies: [],
       rawCount: 1,
     });

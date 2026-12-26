@@ -428,8 +428,20 @@ type RawPolicyEvaluation = typeof RawPolicyEvaluationSchema.Type;
 
 const BUILD_POLICY_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
-// Other policy types wait on people or restrict pushes, so they would read as checks that never end.
 const CHECK_POLICY_TYPES = new Set([BUILD_POLICY_TYPE, STATUS_POLICY_TYPE]);
+// Blocking policies that wait on people hold the merge, so they show as checks. Policies that
+// restrict pushes stay out: they would read as checks that never end.
+const MINIMUM_REVIEWERS_POLICY_TYPE = "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd";
+const REQUIRED_REVIEWERS_POLICY_TYPE = "fd2167ab-b0be-447a-8ec8-39368250530e";
+const COMMENT_POLICY_TYPE = "c6a1889d-b943-4856-b76f-9e46bb6b0df2";
+const WORK_ITEM_POLICY_TYPE = "40e92b44-2fe1-4dd6-b3d8-74a9c21d0c6e";
+const PEOPLE_POLICY_TYPES = new Set([
+  MINIMUM_REVIEWERS_POLICY_TYPE,
+  REQUIRED_REVIEWERS_POLICY_TYPE,
+  COMMENT_POLICY_TYPE,
+  WORK_ITEM_POLICY_TYPE,
+]);
+
 const MERGE_STRATEGY_POLICY_TYPE = "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab";
 
 export type AzureDevOpsMergeStrategy = "noFastForward" | "squash" | "rebase" | "rebaseMerge";
@@ -473,14 +485,43 @@ function toPolicyCheckUrl(raw: RawPolicyEvaluation): string | null {
     : `${projectUrl}/_build/results?buildId=${buildId}`;
 }
 
+function toPeoplePolicyCheck(raw: RawPolicyEvaluation): PullRequestCheck | null {
+  const { configuration } = raw;
+  const typeId = configuration.type.id.toLowerCase();
+  if (configuration.isBlocking !== true || !PEOPLE_POLICY_TYPES.has(typeId)) return null;
+  const evaluation = raw.status.trim().toLowerCase();
+  const rejected = evaluation === "rejected" || evaluation === "broken";
+  // A met policy is not required: otherwise it alone would count, hiding optional builds still
+  // running or failed.
+  const status: PullRequestCheck["status"] =
+    evaluation === "approved"
+      ? "success"
+      : evaluation === "notapplicable"
+        ? "skipped"
+        : rejected
+          ? "failure"
+          : "action-required";
+  return {
+    name:
+      trimmed(configuration.type.displayName) ??
+      trimmed(configuration.settings?.displayName) ??
+      "Policy",
+    status,
+    description: rejected
+      ? "Rejected on Azure DevOps."
+      : status === "action-required"
+        ? "Waiting on Azure DevOps."
+        : null,
+    url: null,
+    required: status === "action-required" || status === "failure",
+  };
+}
+
 function toPolicyCheck(raw: RawPolicyEvaluation, isDraft: boolean): PullRequestCheck | null {
   const { configuration, context } = raw;
-  if (
-    !CHECK_POLICY_TYPES.has(configuration.type.id.toLowerCase()) ||
-    configuration.isEnabled === false ||
-    configuration.isDeleted === true
-  ) {
-    return null;
+  if (configuration.isEnabled === false || configuration.isDeleted === true) return null;
+  if (!CHECK_POLICY_TYPES.has(configuration.type.id.toLowerCase())) {
+    return toPeoplePolicyCheck(raw);
   }
   // A build Azure holds back on a draft stays out, as nothing would ever finish it.
   if (isDraft && raw.status.trim().toLowerCase() === "queued" && context?.buildId == null) {
@@ -527,6 +568,11 @@ function toForbiddenMergeStrategies(
 
 export interface AzureDevOpsPolicyCheckPage {
   readonly checks: ReadonlyArray<PullRequestCheck>;
+  /**
+   * Met reviewer, comment and work-item policies. They stay listed so a watch holding on one's
+   * name clears, but only beside other checks: alone they would read as CI that passed.
+   */
+  readonly metPolicies: ReadonlyArray<PullRequestCheck>;
   readonly forbiddenMergeStrategies: ReadonlyArray<AzureDevOpsMergeStrategy>;
   /** Evaluations of every policy type, so filtered rows cannot hide a next page. */
   readonly rawCount: number;
@@ -539,16 +585,31 @@ export function decodePolicyChecksJson(
 ): Result.Result<AzureDevOpsPolicyCheckPage, DecodeFailure> {
   const decoded = decodePolicyEvaluations(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const checks: PullRequestCheck[] = [];
+  const metPolicies: PullRequestCheck[] = [];
+  for (const evaluation of decoded.success) {
+    const check = toPolicyCheck(evaluation, input.isDraft);
+    if (check === null) continue;
+    const met =
+      !CHECK_POLICY_TYPES.has(evaluation.configuration.type.id.toLowerCase()) &&
+      (check.status === "success" || check.status === "skipped");
+    (met ? metPolicies : checks).push(check);
+  }
   return Result.succeed({
-    checks: decoded.success.flatMap((evaluation) => {
-      const check = toPolicyCheck(evaluation, input.isDraft);
-      return check === null ? [] : [check];
-    }),
+    checks,
+    metPolicies,
     forbiddenMergeStrategies: decoded.success.flatMap((evaluation) =>
       toForbiddenMergeStrategies(evaluation.configuration),
     ),
     rawCount: decoded.success.length,
   });
+}
+
+export function joinPolicyCheckPages(
+  pages: ReadonlyArray<AzureDevOpsPolicyCheckPage>,
+): ReadonlyArray<PullRequestCheck> {
+  const checks = pages.flatMap((page) => page.checks);
+  return checks.length === 0 ? [] : [...checks, ...pages.flatMap((page) => page.metPolicies)];
 }
 
 const RawIterationSchema = Schema.Struct({
