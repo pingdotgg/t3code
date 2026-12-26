@@ -1012,9 +1012,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message:
               "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
           });
+        const { client } = yield* McpInvocationContext.McpInvocationContext;
         const commandId = yield* newCommandId();
         const created = yield* projects
-          .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
+          .create({
+            ...input,
+            workspaceRoot,
+            commandId,
+            projectId: ProjectId.make(commandId),
+            // A linked workflow step names no agent thread. It registers the folder it was given,
+            // so its launch, and a `HEAD` base, stay in that checkout.
+            refuseProjectWorktree: client?.linked !== true || client.senderThread !== undefined,
+          })
           .pipe(Effect.mapError(projectFailure));
         return (yield* withSavedProjectSettingsAfterCreate)(created);
       }),

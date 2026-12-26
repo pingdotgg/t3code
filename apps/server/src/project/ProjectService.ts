@@ -44,7 +44,7 @@ import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverride
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
-import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
+import { makeIsWorktreeContainer, makeWorktreeLinks } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
   discoverFolders,
@@ -57,6 +57,8 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  /** Set for agents, which work in a project's worktrees through that project. People may add one. */
+  readonly refuseProjectWorktree?: boolean;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
@@ -224,6 +226,7 @@ export const make = Effect.gen(function* () {
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
   );
+  const worktreeLinks = yield* makeWorktreeLinks;
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
@@ -344,6 +347,30 @@ export const make = Effect.gen(function* () {
       detail: `${workspaceRoot} holds a repository's worktrees but is not a checkout itself. Add one of its worktrees as the project instead.`,
     });
   });
+
+  const rejectProjectWorktree = Effect.fn("ProjectService.rejectProjectWorktree")(function* (
+    projectId: ProjectId,
+    workspaceRoot: string,
+  ) {
+    const commonDir = yield* worktreeLinks.linkedCommonDir(workspaceRoot);
+    if (commonDir === undefined) return;
+    const rows = yield* projects
+      .list()
+      .pipe(
+        Effect.mapError(
+          (cause) => new ProjectOperationError({ operation: "list-projects", projectId, cause }),
+        ),
+      );
+    for (const owner of rows) {
+      // Only the main checkout's own metadata is the repository's; a sibling worktree has its own.
+      if ((yield* worktreeLinks.gitDir(owner.workspaceRoot)) !== commonDir) continue;
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: `This folder is a git worktree of project "${owner.title}" (${owner.projectId}). No project was created. Start work there with t3_thread_launch, that projectId and workspaceStrategy: {type: "existing_worktree", worktreePath}.`,
+      });
+    }
+  });
+
   // A folder may be missing from disk: it shows as missing until it is restored or removed.
   const withDiscovered = (workspaceRoot: string, added: ReadonlyArray<ProjectTrackedFolder>) =>
     projectFolders({ workspaceRoot, trackedFolders: added }).pipe(
@@ -653,6 +680,9 @@ export const make = Effect.gen(function* () {
         createIfMissing: input.createWorkspaceRootIfMissing ?? false,
       });
       yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+      if (input.refuseProjectWorktree === true) {
+        yield* rejectProjectWorktree(input.projectId, workspaceRoot);
+      }
       const trackedFolders = yield* normalizeTrackedFolders(
         input.projectId,
         workspaceRoot,

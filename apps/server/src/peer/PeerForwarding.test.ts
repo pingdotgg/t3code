@@ -924,7 +924,18 @@ it.effect("brings a repository to a linked environment, only through full access
       });
       expect(created.structuredContent).toMatchObject(register);
       expect((yield* Ref.get(seen)).clones).toEqual([clone]);
-      expect((yield* Ref.get(seen)).projects).toMatchObject([register]);
+      expect((yield* Ref.get(seen)).projects).toMatchObject([
+        { ...register, refuseProjectWorktree: true },
+      ]);
+      // A workflow step calls for no thread, so a worktree it names is registered, not refused.
+      yield* a.peers.call({
+        environmentId: box.environmentId,
+        tool: "t3_project_create",
+        arguments: register,
+        limits: { runtimeMode: "full-access", interactionMode: "default" },
+        success: Project,
+      });
+      expect((yield* Ref.get(seen)).projects[1]).toMatchObject({ refuseProjectWorktree: false });
 
       // A plan-mode agent here may not, and nothing leaves.
       yield* Ref.set(b.bearers, []);
@@ -952,7 +963,7 @@ it.effect("brings a repository to a linked environment, only through full access
         expect(failure.message, name).not.toContain("calling thread");
       }
       expect((yield* Ref.get(seen)).clones).toHaveLength(1);
-      expect((yield* Ref.get(seen)).projects).toHaveLength(1);
+      expect((yield* Ref.get(seen)).projects).toHaveLength(2);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
