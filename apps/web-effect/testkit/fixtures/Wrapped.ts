@@ -112,3 +112,26 @@ export const WRAPPED_USAGE_SCANNING: UsageSummary = {
   ...WRAPPED_USAGE_SUMMARY,
   sources: WRAPPED_USAGE_SUMMARY.sources.map((source) => ({ ...source, refreshing: true })),
 };
+
+const at = (hour: number, minute = 0) => FIRST_DAY + hour * 3_600_000 + minute * 60_000;
+
+/**
+ * WRAPPED_HISTORY with two threads' agents at work through the first afternoon's five hours
+ * without a prompt, so the story has its away slide.
+ */
+export const WRAPPED_AWAY_HISTORY: WrappedHistory = {
+  ...WRAPPED_HISTORY,
+  threads: ["thread-wrapped", "thread-away"],
+  turns: [
+    [0, at(10, 5), at(12, 55)],
+    [0, at(13), at(14, 55)],
+    [1, at(10, 10), at(12, 50)],
+    [1, at(13), at(14, 50)],
+  ],
+};
+
+/** The away slide's threads as the machine's shell names them. */
+export const WRAPPED_AWAY_THREADS = [
+  thread({ id: "thread-wrapped", projectId: "proj-1", title: "Port the importer" }),
+  thread({ id: "thread-away", projectId: "proj-1", title: "Fix the flaky test" }),
+];

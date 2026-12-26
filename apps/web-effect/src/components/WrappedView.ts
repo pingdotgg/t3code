@@ -31,7 +31,9 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
 } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { wrappedTitledThreads } from "@t3tools/client-runtime/state/wrapped-away";
 import { resolveEnvironmentMachineKind, type ServerConfig } from "@t3tools/contracts/server";
 import { wrappedMachines } from "@t3tools/shared/wrappedMachines";
 import type { UsageSummary } from "@t3tools/contracts/usage";
@@ -91,6 +93,7 @@ import {
   sceneSvg,
   shareCopy,
 } from "./wrapped/wrappedCard.ts";
+import { ArtPoint, awaySlide } from "./wrapped/wrappedArt.ts";
 import { slideHeadline, titleSlide } from "./wrapped/wrappedCopy.ts";
 import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
@@ -164,6 +167,8 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   PressedAnswerAccess: { allow: Schema.Boolean },
   CompletedSaveAccess: { keys: Schema.Array(Schema.String), error: Schema.NullOr(Schema.String) },
   ClosedAccess: {},
+  PointedArt: { point: ArtPoint },
+  ReadTitles: { titles: Schema.Record(Schema.String, Schema.String) },
 });
 
 const ReportSchema = Schema.declare(
@@ -218,6 +223,10 @@ const WrappedModel = Schema.Struct({
   dismissedPrompts: Schema.Array(Schema.String),
   /** Agents switched off in the usage question. */
   declined: Schema.Array(Schema.String),
+  /** Where a pointer reads the slide's chart. */
+  pointed: ArtPoint,
+  /** Titles by thread id, for the slides that show one while a pointer is on it. */
+  titles: Schema.Record(Schema.String, Schema.String),
 });
 type WrappedModel = typeof WrappedModel.Type;
 
@@ -408,6 +417,30 @@ const countedState = (
   };
 };
 
+/** Titles of the story's threads one machine knows; none when it cannot say. */
+class ReadThreadTitles extends Command.Service<ReadThreadTitles>()(
+  "t3/WrappedView/ReadThreadTitles",
+  {
+    args: { environmentId: EnvironmentId, threadIds: Schema.Array(Schema.String) },
+    success: Schema.Record(Schema.String, Schema.String),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, threadIds }) =>
+        environments.rpc(environmentId).client.pipe(
+          Effect.flatMap((client) =>
+            client[ORCHESTRATION_V2_WS_METHODS.getThreadTitles]({
+              threadIds: threadIds.map((threadId) => ThreadId.make(threadId)),
+            }),
+          ),
+          Effect.orElseSucceed(() => ({})),
+        );
+    }),
+  );
+}
+
 class RetryEnvironments extends Command.Service<RetryEnvironments>()(
   "t3/WrappedView/RetryEnvironments",
   { args: { environmentIds: Schema.Array(EnvironmentId) }, success: Component.Noop },
@@ -473,6 +506,7 @@ const stepTo = ($: { readonly model: WrappedModel }, index: number) => {
         run: $.model.run + 1,
         played: 0,
         playedFrom: null,
+        pointed: null,
         curtain: $.model.reducedMotion
           ? null
           : {
@@ -566,6 +600,8 @@ const WrappedViewBase = Html.component({
     usageWaited: [],
     dismissedPrompts: [],
     declined: [],
+    pointed: null,
+    titles: {},
   }),
   update: {
     ReceivedDiscovery: ($, { discovery }) => $.evolve({ discovery }),
@@ -612,9 +648,20 @@ const WrappedViewBase = Html.component({
       // An open usage question has its own Enter.
       if (state.isBusy || state.report === null || state.openPrompts.length > 0) return $;
       const report = state.report;
+      // The report has no titles, so nothing that is made from it can show one.
+      const threadIds = wrappedTitledThreads(report);
+      const named = state.statuses.flatMap(({ environmentId, status }) =>
+        threadIds.length > 0 && (status === "ready" || status === "loading")
+          ? [
+              ReadThreadTitles.make({ environmentId, threadIds }).pipe(
+                Command.map((titles) => WrappedMessage.ReadTitles({ titles })),
+              ),
+            ]
+          : [],
+      );
       return report.prompts < WRAPPED_MIN_PROMPTS
         ? $.evolve({ tried: true })
-        : $.evolve({
+        : $.run(...named).evolve({
             playing: report,
             index: 0,
             run: $.model.run + 1,
@@ -705,6 +752,8 @@ const WrappedViewBase = Html.component({
     // A failed save asks again; an answer closes the question.
     CompletedSaveAccess: ($, { keys, error }) =>
       error === null ? $.evolve({ dismissedPrompts: (dismissed) => [...dismissed, ...keys] }) : $,
+    PointedArt: ($, { point }) => $.evolve({ pointed: point }),
+    ReadTitles: ($, { titles }) => $.evolve({ titles: (known) => ({ ...known, ...titles }) }),
     ClosedAccess: ($) => {
       const { openPrompts } = startState($.props, $.model, $.queries);
       return $.evolve({
@@ -1242,24 +1291,37 @@ const storyView = (
   const body =
     id === "finale"
       ? [cardView(h, model, report, vp, frame, m, locale)]
-      : id === "title"
-        ? (() => {
-            const title = titleSlide(m, report, locale);
-            return [
+      : id === "away"
+        ? [
+            awaySlide(h, {
+              report,
+              vp,
+              m,
+              locale,
+              title: slideHeadline(m, id, report, locale),
+              point: model.pointed,
+              threadTitle: (threadId) => model.titles[threadId],
+              onPoint: (point) => WrappedMessage.PointedArt({ point }),
+            }),
+          ]
+        : id === "title"
+          ? (() => {
+              const title = titleSlide(m, report, locale);
+              return [
+                h.h2
+                  .class("text-[clamp(40px,8vw,140px)] leading-none font-bold tracking-[-0.05em]")
+                  .style({ color: look.accent })
+                  .children(title.name),
+                h.p.class("mt-6 max-w-[32em] text-[clamp(18px,2vw,28px)]").children(title.line),
+              ];
+            })()
+          : [
               h.h2
-                .class("text-[clamp(40px,8vw,140px)] leading-none font-bold tracking-[-0.05em]")
-                .style({ color: look.accent })
-                .children(title.name),
-              h.p.class("mt-6 max-w-[32em] text-[clamp(18px,2vw,28px)]").children(title.line),
+                .class(
+                  "max-w-[14em] text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em] text-balance",
+                )
+                .children(slideHeadline(m, id, report, locale)),
             ];
-          })()
-        : [
-            h.h2
-              .class(
-                "max-w-[14em] text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em] text-balance",
-              )
-              .children(slideHeadline(m, id, report, locale)),
-          ];
   const hideTransport = id === "finale" && !finaleLayout(vp).bar;
   const curtain = model.curtain;
   return h.div
@@ -1286,7 +1348,7 @@ const storyView = (
             .key(`slide:${model.run}`)
             .class("hz-beat")
             .children(
-              id === "finale"
+              id === "finale" || id === "away"
                 ? body
                 : h.div
                     .class("absolute inset-x-[var(--hz-m)]")
@@ -1358,6 +1420,7 @@ export const WrappedView = WrappedViewBase.pipe(
     ConnectRelayEnvironment.layer,
     RefreshRelayDiscovery.layer,
     RetryEnvironments.layer,
+    ReadThreadTitles.layer,
     GetSessionGrants.layer,
     LiveServerConfig.layer,
     GetWrappedUsage.layer,

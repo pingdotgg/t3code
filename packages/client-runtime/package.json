@@ -194,6 +194,7 @@
     "./state/wrapped-format": "./src/state/wrappedFormat.ts",
     "./state/wrapped-notice": "./src/state/wrappedNotice.ts",
     "./state/wrapped-slides": "./src/state/wrappedSlides.ts",
+    "./state/wrapped-away": "./src/state/wrappedAway.ts",
     "./state/wrapped-families": "./src/state/wrappedFamilies.ts",
     "./state/wrapped-scene": "./src/state/wrappedScene.ts",
     "./state/wrapped-share-card": "./src/state/wrappedShareCard.ts",

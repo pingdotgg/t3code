@@ -6,6 +6,12 @@ import {
   familyName,
   shownFamilies,
 } from "@t3tools/client-runtime/state/wrapped-families";
+import {
+  AWAY_THREAD_COLORS,
+  awayLanes,
+  awayMoment,
+  type AwayRun,
+} from "@t3tools/client-runtime/state/wrapped-away";
 import { formatHourLabel } from "@t3tools/client-runtime/state/wrapped-scene";
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import {
@@ -2935,22 +2941,6 @@ const RISE = 2200;
 
 const AWAY_TIME = 2600;
 
-type Run = NonNullable<WrappedReport["away"]>["spans"][number];
-
-/** Every run in a lane that is free when it starts: its thread's last one, or else the first. */
-function lanesOf(spans: ReadonlyArray<Run>): ReadonlyArray<ReadonlyArray<Run>> {
-  const lanes: Run[][] = [];
-  for (const span of spans) {
-    const free = lanes.filter((lane) => lane.at(-1)!.endedAt <= span.startedAt);
-    const lane = free.find((entry) => entry.at(-1)!.threadId === span.threadId) ?? free[0];
-    if (lane) lane.push(span);
-    else lanes.push([span]);
-  }
-  return lanes;
-}
-
-const THREAD_COLORS = ["#06281D", "#0B6B4B", "#12A572", "#57D3A0"] as const;
-
 /** The break in which agents worked the most. A pointer reads any moment of it. */
 export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
   const locale = useLocale();
@@ -2958,18 +2948,17 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
   const [thread, setThread] = useState<string | undefined>();
   const { startedAt, endedAt, agentHours, spans } = report.away!;
   const threads = Array.from(new Set(spans.map(({ threadId }) => threadId)));
-  const lanes = lanesOf(spans);
+  const lanes = awayLanes(spans);
   const length = endedAt - startedAt;
   const place = (time: number) => ((time - startedAt) / length) * 100;
   const clock = (time: number) =>
     new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(time);
-  const runs = (span: Run, time: number) => span.startedAt <= time && span.endedAt > time;
+  const runs = (span: AwayRun, time: number) => span.startedAt <= time && span.endedAt > time;
   const read = (event: { clientX: number; target: EventTarget; currentTarget: Element }) => {
     const box = event.currentTarget.getBoundingClientRect();
     const share = clamp(0, (event.clientX - box.left) / box.width, 0.9999);
     setThread(event.target instanceof HTMLElement ? event.target.dataset.thread : undefined);
-    // Steps of a two-hundredth keep a moving pointer from drawing the same picture again.
-    setPointed(startedAt + (Math.floor(share * 200) / 200) * length);
+    setPointed(awayMoment(report.away!, share));
   };
   const title = pointed === null || thread === undefined ? undefined : threadTitle(thread);
   const half = vp.portrait ? 84 : title === undefined ? 130 : 220;
@@ -3095,7 +3084,9 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
                     width: `max(3px, calc(${place(span.endedAt) - place(span.startedAt)}% - 2px))`,
                     borderRadius: 4,
                     background:
-                      THREAD_COLORS[threads.indexOf(span.threadId) % THREAD_COLORS.length],
+                      AWAY_THREAD_COLORS[
+                        threads.indexOf(span.threadId) % AWAY_THREAD_COLORS.length
+                      ],
                     opacity:
                       pointed === null ||
                       (title === undefined ? runs(span, pointed) : span.threadId === thread)

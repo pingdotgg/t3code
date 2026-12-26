@@ -20,6 +20,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { MeasureWrappedCanvas } from "../src/components/WrappedView.ts";
+import { PointWrappedArt } from "../src/components/wrapped/wrappedArt.ts";
+import { slidesOf } from "@t3tools/client-runtime/state/wrapped-slides";
+import { buildWrappedReport } from "@t3tools/shared/wrappedReport";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { AppRoute } from "../src/routes.ts";
 import { edited } from "../testkit/ComposerHost.ts";
@@ -30,6 +33,8 @@ import {
   OLD_SERVER_THREAD,
   SHORT_WRAPPED_HISTORY,
   TOO_OLD_TIMELINES,
+  WRAPPED_AWAY_HISTORY,
+  WRAPPED_AWAY_THREADS,
   WRAPPED_HISTORY,
   WRAPPED_SPEND_HISTORY,
   WRAPPED_USAGE_SCANNING,
@@ -612,4 +617,41 @@ it.effect("Start waits up to 8 seconds for a first scan of every agent's usage, 
     yield* play.press("ArrowRight");
     yield* play.expect(heading("Regular")).toExist();
   }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SCANNING, "allowed"))),
+);
+
+it.effect(
+  "a pointer on a thread in the away slide shows its title, read when the story started, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Start"));
+      yield* play.expect(firstSlide).toExist();
+      const report = buildWrappedReport(
+        [WRAPPED_AWAY_HISTORY],
+        new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      );
+      for (let index = 0; index < slidesOf(report).indexOf("away"); index += 1) {
+        yield* play.press("ArrowRight");
+      }
+      yield* play.expect(heading(/^Your agents did .+ hours of work without you\.$/)).toExist();
+      const pointed = Locator.attr("data-wrapped-pointed");
+      yield* play.mounted(PointWrappedArt, { share: 0.5, threadId: "thread-away" });
+      yield* play.expect(pointed).toHaveText("Fix the flaky test");
+      // Between the runs the pointer reads the moment, and how many agents worked then.
+      yield* play.mounted(PointWrappedArt, { share: 0.5, threadId: null });
+      yield* play.expect(pointed).toHaveText(/, 2 agents$/);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            primary: {
+              wrapped: { history: WRAPPED_AWAY_HISTORY },
+              shell: { threads: WRAPPED_AWAY_THREADS },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );
