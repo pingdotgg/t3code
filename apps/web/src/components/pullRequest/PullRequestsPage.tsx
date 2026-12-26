@@ -1181,8 +1181,13 @@ export function PullRequestsPage() {
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const [maximizedBy, setMaximizedBy] = useState<"reader" | "guide" | null>(null);
   const rightPanelMaximized = rightPanelState.isOpen && maximizedBy !== null;
-  // A guide's own maximize ends with the panel; the reader's returns when it opens again.
-  if (!rightPanelState.isOpen && maximizedBy === "guide") setMaximizedBy(null);
+  // The reader's maximize returns when the panel opens again; a guide's, or one whose last tab
+  // closed, ends with the panel.
+  if (
+    !rightPanelState.isOpen &&
+    (maximizedBy === "guide" || (maximizedBy === "reader" && !rightPanelAvailable))
+  )
+    setMaximizedBy(null);
   const toggleRightPanelMaximized = () => {
     if (rightPanelState.isOpen) {
       setMaximizedBy((by) => (by === null ? "reader" : null));
