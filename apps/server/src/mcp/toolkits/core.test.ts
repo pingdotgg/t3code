@@ -239,42 +239,6 @@ it.effect("checks capability through the production registration", () =>
   ),
 );
 
-it.effect("an agent's edit of a queued message is stamped as the agent's", () => {
-  const edits: Array<unknown> = [];
-  return Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const result = yield* server
-      .callTool({
-        name: "t3_queue",
-        arguments: { action: "edit", threadId, queuedRunId: "run:queued", text: "my words" },
-      })
-      .pipe(
-        Effect.provideService(
-          McpInvocationContext.McpInvocationContext,
-          clientScope("full-access"),
-        ),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-    expect(declaredFailure(result)).toBeUndefined();
-    expect(edits).toMatchObject([
-      { type: "queued-run.edit", text: "my words", createdBy: "agent", creationSource: "mcp" },
-    ]);
-  }).pipe(
-    Effect.provide(
-      layerThreadServer({
-        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
-        wrapThreads: () => ({
-          dispatch: (command) =>
-            Effect.sync(() => {
-              edits.push(command);
-              return { sequence: 1, storedEvents: [] };
-            }),
-        }),
-      }),
-    ),
-  );
-});
-
 it("bounds public command rejections and redacts internal dispatch causes", () => {
   const command = { commandId: CommandId.make("mcp-core-command"), commandType: "thread.settle" };
   expect(

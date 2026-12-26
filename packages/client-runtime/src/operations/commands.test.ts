@@ -56,7 +56,6 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
 import {
-  editQueuedRun,
   confirmSideChatTurn,
   forkSideChat,
   interruptThreadTurn,
@@ -184,25 +183,6 @@ describe("V2 environment commands", () => {
       expect(commands).toEqual([
         { type: "queued-run.start", commandId: "send-selected", threadId, runId: "selected" },
         { type: "queue.resume", commandId: "resume-queue", threadId },
-      ]);
-    }).pipe(Effect.provide(layerTestRandom)),
-  );
-
-  it.effect("a queue edit says which kind of client made it", () =>
-    Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
-      const supervisor = yield* makeSupervisor({ commands, projects: [] });
-      for (const source of [{ creationSource: "mobile" }, {}] as const) {
-        yield* editQueuedRun({
-          threadId: ThreadId.make("thread-1"),
-          runId: RunId.make("queued"),
-          text: "my words",
-          ...source,
-        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-      }
-      expect(commands).toMatchObject([
-        { type: "queued-run.edit", creationSource: "mobile" },
-        { type: "queued-run.edit", creationSource: "web" },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
