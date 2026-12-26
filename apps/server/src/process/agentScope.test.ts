@@ -153,7 +153,19 @@ const withFakeSystemd = <A, E>(
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
         readDirectory: (path, options) =>
-          fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
+          path.startsWith("/proc/")
+            ? Effect.sync(() => {
+                const target = NodePath.join(cgroupRoot, path);
+                return NodeFS.existsSync(target) ? NodeFS.readdirSync(target) : [];
+              })
+            : fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
+        readLink: (path) =>
+          Effect.sync(() => {
+            const target = NodePath.join(cgroupRoot, path);
+            return NodeFS.lstatSync(target, { throwIfNoEntry: false })
+              ? NodeFS.readlinkSync(target)
+              : "";
+          }),
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
@@ -245,6 +257,18 @@ const exitedAgent = (
     );
   }
   units.set(unit, { activeState: "active", result: "success", oomPolicy, controlGroup });
+};
+
+const fakeProcess = (
+  cgroupRoot: string,
+  pid: number | "self",
+  mounts: string,
+  fd = "/dev/null",
+) => {
+  const proc = NodePath.join(cgroupRoot, "proc", String(pid));
+  for (const dir of ["ns", "fd"]) NodeFS.mkdirSync(NodePath.join(proc, dir), { recursive: true });
+  NodeFS.symlinkSync(mounts, NodePath.join(proc, "ns/mnt"));
+  NodeFS.symlinkSync(fd, NodePath.join(proc, "fd/3"));
 };
 
 const stopsOf = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
@@ -659,6 +683,32 @@ describe("AgentScope service", () => {
         yield* scope.stop(unit);
         expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
         expect(yield* scope.oomKilled("a")).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("moves a filesystem daemon other threads can use out of a scope before its stop", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+      Effect.gen(function* () {
+        fakeProcess(cgroupRoot, "self", "mnt:[1]");
+        fakeProcess(cgroupRoot, 200, "mnt:[1]");
+        fakeProcess(cgroupRoot, 201, "mnt:[1]", "/dev/fuse");
+        fakeProcess(cgroupRoot, 202, "mnt:[2]", "/dev/fuse");
+        const unit = unitOf(
+          yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
+        );
+        exitedAgent(units, cgroupRoot, unit, {
+          populated: true,
+          oomPolicy: "continue",
+          oomKills: 0,
+          procs: [200, 201, 202],
+        });
+        yield* scope.stop(unit);
+        expect(
+          calls.flatMap((args) =>
+            args.includes("t3-mount") ? [args.at(-1)] : args[1] === "stop" ? ["stop"] : [],
+          ),
+        ).toEqual(["201", "stop"]);
       }),
     ),
   );

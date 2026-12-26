@@ -111,10 +111,14 @@ const HOLD_SCRIPT = [
   "PATH=/usr/bin:/bin${PATH:+:$PATH} setsid sleep 2147483647 </dev/null >/dev/null 2>&1 &",
   'exec "$@"',
 ].join("\n");
+// Moves the process $1 into the scope this runs in.
+const ADOPT_SCRIPT =
+  'IFS=: read -r _ _ group </proc/self/cgroup && echo "$1" >"/sys/fs/cgroup$group/cgroup.procs"';
 // SD_MESSAGE_UNIT_OOMD_KILL, which the user manager logs for a unit systemd-oomd killed.
 const OOMD_KILL_MESSAGE_ID = "d989611b15e44c9dbf31e3c81256e4ed";
 // The desktop app and the service launcher SIGKILL the server 5 s after asking it to quit.
 const SHUTDOWN_STOP_GRACE = "2 seconds";
+const SHUTDOWN_RELEASE_GRACE = "1 second";
 // Past TimeoutStopSec, when systemd has killed whatever ignored the stop.
 const STOPPED_UNIT_RETENTION = "15 seconds";
 const STOP_RETRY_INTERVAL = "5 seconds";
@@ -393,12 +397,67 @@ export const make = Effect.gen(function* () {
       .readFileString(path.join("/sys/fs/cgroup", controlGroup, file))
       .pipe(Effect.orElseSucceed(() => ""));
 
+  const readLink = (link: string) =>
+    fileSystem.readLink(link).pipe(Effect.orElseSucceed(() => undefined));
+
+  /**
+   * Moves FUSE daemons out of a scope that is about to stop. Their mounts are visible to every
+   * process of the user, so other threads can depend on a daemon one agent happened to start.
+   */
+  const releaseMounts = Effect.fn("agentScope.releaseMounts")(function* (
+    systemdRun: string,
+    controlGroup: string,
+  ) {
+    if (controlGroup.length === 0) return;
+    const pids = (yield* readCgroupFile(controlGroup, "cgroup.procs")).split("\n").filter(Boolean);
+    if (pids.length === 0) return;
+    const mountNamespace = yield* readLink("/proc/self/ns/mnt");
+    for (const pid of pids) {
+      // A container's mounts are private to it and end with it.
+      if ((yield* readLink(`/proc/${pid}/ns/mnt`)) !== mountNamespace) continue;
+      const fds = yield* fileSystem
+        .readDirectory(`/proc/${pid}/fd`)
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+      const links = yield* Effect.forEach(fds, (fd) => readLink(`/proc/${pid}/fd/${fd}`));
+      if (!links.includes("/dev/fuse")) continue;
+      const unit = unitName("mount", "scope");
+      const moved = yield* run(systemdRun, [
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        "--slice=app.slice",
+        `--unit=${unit}`,
+        "--description=Filesystem daemon started by a T3 Code agent",
+        "--property=Delegate=yes",
+        "--",
+        shell,
+        "-c",
+        ADOPT_SCRIPT,
+        "t3-mount",
+        pid,
+      ]);
+      if (moved._tag === "Some" && moved.value.code === 0) {
+        yield* Effect.logInfo("Kept a filesystem daemon an agent started", { pid, unit });
+      } else {
+        yield* Effect.logWarning("Could not keep a filesystem daemon an agent started", {
+          pid,
+          stderr: moved._tag === "Some" ? moved.value.stderr.trim() : undefined,
+        });
+      }
+    }
+  });
+
   // Old agents keep their scopes when the server is killed, and the restarted
   // server resumes their sessions. Stop them first, so two copies of one
   // session never work in the same worktree.
-  const stopLeftoverAgents = Effect.fn("agentScope.stopLeftoverAgents")(function* (
-    systemctl: string,
-  ) {
+  const stopLeftoverAgents = Effect.fn("agentScope.stopLeftoverAgents")(function* ({
+    systemdRun,
+    systemctl,
+  }: {
+    readonly systemdRun: string;
+    readonly systemctl: string;
+  }) {
     if (hasOtherLiveOwner) return;
     const shown = yield* run(systemctl, [
       "--user",
@@ -413,6 +472,14 @@ export const make = Effect.gen(function* () {
     const events = controlGroup ? yield* readCgroupFile(controlGroup, "cgroup.events") : "";
     if (parseCgroupCounter(events, "populated") === 0) return;
     yield* Effect.logWarning("Stopping agents left by a previous server", { slice: ownedSlice });
+    if (controlGroup) {
+      const scopes = yield* fileSystem
+        .readDirectory(path.join("/sys/fs/cgroup", controlGroup))
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+      for (const unit of scopes.filter((entry) => entry.endsWith(".scope"))) {
+        yield* releaseMounts(systemdRun, path.join(controlGroup, unit));
+      }
+    }
     const stopped = yield* runner
       .run({ command: systemctl, args: ["--user", "stop", ownedSlice], timeout: "30 seconds" })
       .pipe(Effect.option);
@@ -538,7 +605,7 @@ export const make = Effect.gen(function* () {
   const found = yield* findSystemd();
   // Layer acquisition is the startup barrier: recovery must not terminalize or
   // continue old runs while a previous server's providers can still execute.
-  if (found !== undefined) yield* stopLeftoverAgents(found.systemctl);
+  if (found !== undefined) yield* stopLeftoverAgents(found);
   // Only launches and readings need the rest, so they wait for it instead of startup.
   // The layer owns the fiber: an interrupted waiter leaves it running for the others.
   const systemd =
@@ -548,11 +615,28 @@ export const make = Effect.gen(function* () {
 
   // By unit, not by slice: another server sharing this home has its agents in the slice too.
   const launchedUnits = new Set<string>();
-  const stopLaunchedAgents = Effect.fn("agentScope.stopLaunchedAgents")(function* (
-    systemctl: string,
-  ) {
+  const stopLaunchedAgents = Effect.fn("agentScope.stopLaunchedAgents")(function* ({
+    systemdRun,
+    systemctl,
+  }: {
+    readonly systemdRun: string;
+    readonly systemctl: string;
+  }) {
     if (launchedUnits.size === 0) return;
     const units = [...launchedUnits];
+    yield* Effect.gen(function* () {
+      const shown = yield* run(systemctl, [
+        "--user",
+        "show",
+        "--property=ControlGroup",
+        "--value",
+        ...units,
+      ]);
+      if (shown._tag === "None") return;
+      for (const controlGroup of shown.value.stdout.split("\n")) {
+        yield* releaseMounts(systemdRun, controlGroup.trim());
+      }
+    }).pipe(Effect.timeoutOption(SHUTDOWN_RELEASE_GRACE));
     const stopped = yield* runner
       .run({
         command: systemctl,
@@ -567,7 +651,7 @@ export const make = Effect.gen(function* () {
     // Its own fiber: a finalizer is uninterruptible, so timeouts could not end a wait in it, and
     // making it interruptible would cancel it at once when a signal interrupted the server.
     yield* Effect.addFinalizer(() =>
-      stopLaunchedAgents(found.systemctl).pipe(Effect.forkDetach, Effect.flatMap(Fiber.await)),
+      stopLaunchedAgents(found).pipe(Effect.forkDetach, Effect.flatMap(Fiber.await)),
     );
   }
 
@@ -745,7 +829,11 @@ export const make = Effect.gen(function* () {
 
   /** Succeeds with false when systemctl failed, so the scope may still be loaded. */
   const stopExited = Effect.fn("agentScope.stopExited")(function* (
-    scope: { readonly systemctl: string; readonly supportsOomPolicy: boolean },
+    scope: {
+      readonly systemdRun: string;
+      readonly systemctl: string;
+      readonly supportsOomPolicy: boolean;
+    },
     unit: string,
     options: Parameters<AgentScopeShape["stop"]>[1],
   ) {
@@ -782,6 +870,7 @@ export const make = Effect.gen(function* () {
     )
       return true;
     if (options?.stopDelay !== undefined) yield* Effect.sleep(options.stopDelay);
+    yield* releaseMounts(scope.systemdRun, state.controlGroup);
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
     // systemctl exits 5 for a unit that has unloaded since the read above.
     return stopped._tag === "Some" && (stopped.value.code === 0 || stopped.value.code === 5);
