@@ -2339,6 +2339,58 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("waits only for the command a steer moved to the background", () =>
+    Effect.gen(function* () {
+      const running = (shellID: string) => ({ shellID, status: "running" });
+      const content = [{ type: "text", text: "Running" }];
+      const awaitedShell = toolOk(
+        "call-shell",
+        "shell",
+        { command: "sleep 90" },
+        content,
+        running("sh_1"),
+      );
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...toolOk(
+          "call-server",
+          "shell",
+          { command: "pnpm dev", background: true },
+          content,
+          running("sh_server"),
+        ),
+        ...shellOut("", 0),
+        ...steerSeq(STEER_ID, "follow up"),
+        ...awaitedShell.slice(0, 2),
+        ev("session.tool.progress", {
+          ...toolOf(SESSION, "call-shell"),
+          metadata: { shellID: "sh_1" },
+        }),
+        ...req("session.background", { sessionID: SESSION }),
+        ...awaitedShell.slice(2),
+        ...shellOut("", 0),
+        delivered(STEER_ID),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 1,
+      );
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 2,
+      );
+      assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks, [
+        { taskId: "sh_server", kind: "command", description: "pnpm dev" },
+        { taskId: "sh_1", kind: "command", description: "sleep 90", awaited: true },
+      ]);
+    }),
+  );
+
   it.effect.each(["report", "stop"] as const)(
     "keeps a background script without a shell alive after its turn until %s",
     (end) =>
