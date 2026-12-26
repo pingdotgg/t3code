@@ -1,4 +1,11 @@
 import {
+  composerExactIssueRef,
+  composerIssueItems,
+  composerIssueListInput,
+} from "@t3tools/client-runtime/composer-issue-matches";
+import { issueEnvironment } from "./issues";
+import { environmentServerConfigsAtom } from "./server";
+import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
@@ -111,6 +118,60 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
   }, [delayMs, value]);
 
   return debounced;
+}
+
+export function useComposerIssueSearch(input: {
+  environmentId: EnvironmentId | null;
+  projectId: ProjectId | null;
+  repository: string | null;
+  query: string | null;
+}) {
+  const messages = useMessages();
+  const supportsIssues = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      input.environmentId !== null &&
+      configs.get(input.environmentId)?.environment.capabilities.issues === true,
+  );
+  const query = useDebouncedValue(input.query, 180);
+  const ready =
+    supportsIssues &&
+    query === input.query &&
+    query !== null &&
+    input.environmentId !== null &&
+    input.projectId !== null &&
+    input.repository !== null;
+  const list = useEnvironmentQuery(
+    ready
+      ? issueEnvironment.list({
+          environmentId: input.environmentId!,
+          input: composerIssueListInput(input.projectId!, query!),
+        })
+      : null,
+  );
+  const ref = ready
+    ? composerExactIssueRef(list.data, input.projectId!, input.repository!, query!)
+    : null;
+  const exact = useEnvironmentQuery(
+    ref ? issueEnvironment.detail({ environmentId: input.environmentId!, input: ref }) : null,
+  );
+  return {
+    items: ready
+      ? composerIssueItems({
+          entries: list.data?.entries ?? [],
+          exact: exact.data,
+          projectId: input.projectId!,
+          repository: input.repository!,
+          query: query!,
+          issueLabel: messages(msg("Issue")),
+        })
+      : [],
+    isPending:
+      supportsIssues &&
+      input.query !== null &&
+      (query !== input.query || list.isPending || exact.isPending),
+    error: list.error ?? list.data?.errors[0]?.message ?? null,
+  };
 }
 
 export function useComposerPullRequestSearch(input: {

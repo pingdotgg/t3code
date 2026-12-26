@@ -1,3 +1,4 @@
+import { mergeComposerForgeItems } from "@t3tools/client-runtime/composer-issue-matches";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   composerSearchQuery,
@@ -85,6 +86,7 @@ import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace
 import {
   useComposerPathSearch,
   useComposerPullRequestSearch,
+  useComposerIssueSearch,
   useThreadSearch,
 } from "../../state/queries";
 import { threadOpens } from "../../state/threadOpens";
@@ -490,11 +492,18 @@ export function useComposerCommandMenu({
     query: trigger?.kind === "pull-request" ? trigger.query : null,
   });
 
+  const issueSearch = useComposerIssueSearch({
+    environmentId,
+    projectId: pullRequestProjectId,
+    repository: pullRequestRepository,
+    query: trigger?.kind === "pull-request" ? trigger.query : null,
+  });
+
   const results = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
     if (trigger.kind === "pull-request") {
-      return pullRequestSearch.entries.map((entry) => ({
+      const prItems = pullRequestSearch.entries.map((entry): ComposerCommandItem => ({
         id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
         type: "pull-request",
         pullRequest: {
@@ -513,6 +522,7 @@ export function useComposerCommandMenu({
             : `${entry.repository} · `
         }${entry.title}`,
       }));
+      return mergeComposerForgeItems(prItems, issueSearch.items, trigger.query);
     }
 
     if (trigger.kind === "slash-command") {
@@ -886,6 +896,23 @@ export function useComposerCommandMenu({
       setSelection({ start: result.cursor, end: result.cursor });
       return;
     }
+    if (item.type === "issue") {
+      if (
+        !ownerKey ||
+        active.kind !== "pull-request" ||
+        !items.some((candidate) => candidate.id === item.id)
+      )
+        return;
+      const result = replaceTextRange(
+        text,
+        active.rangeStart,
+        active.rangeEnd,
+        `${item.issue.url} `,
+      );
+      onChangeDraftMessage(result.text);
+      setSelection({ start: result.cursor, end: result.cursor });
+      return;
+    }
     if (item.type === "pull-request") {
       if (
         !ownerKey ||
@@ -984,12 +1011,14 @@ export function useComposerCommandMenu({
     items,
     skills,
     isLoading:
-      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
+      trigger?.kind === "pull-request"
+        ? pullRequestSearch.isPending || issueSearch.isPending
+        : pathSearch.isPending,
     error:
       trigger?.kind === "pull-request"
         ? pullRequestProjectId === null || pullRequestRepository === null
-          ? gt`Pull requests are unavailable for this project.`
-          : pullRequestSearch.error
+          ? gt`Issues and pull requests are unavailable for this project.`
+          : (pullRequestSearch.error ?? issueSearch.error)
         : null,
     onSelect,
   };
