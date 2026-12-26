@@ -102,7 +102,6 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
 const makeHarness = Effect.fn(function* (options: {
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly command?: string;
-  readonly fishSyntaxCheckExitCode?: number;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSessionHistory?: string;
   readonly shell?: string;
@@ -283,19 +282,6 @@ const makeHarness = Effect.fn(function* (options: {
           layerProjectionStore,
           layerSettings,
           layerNode,
-          Layer.succeed(ProcessRunner.ProcessRunner, {
-            run: () =>
-              Effect.succeed({
-                stdout: "",
-                stderr: "",
-                code: ChildProcessSpawner.ExitCode(options.fishSyntaxCheckExitCode ?? 0),
-                timedOut: false,
-                stdoutTruncated: false,
-                stderrTruncated: false,
-                stdoutInvalidUtf8: false,
-                stderrInvalidUtf8: false,
-              }),
-          }),
         ),
       ),
     ),
@@ -376,7 +362,6 @@ const setup = Effect.fn(function* (
   options: {
     readonly canWriteCommand?: Effect.Effect<boolean>;
     readonly command?: string;
-    readonly fishSyntaxCheckExitCode?: number;
     readonly previousSessionHistory?: string;
     readonly shell?: string;
   } = {},
@@ -460,25 +445,35 @@ describe("ProjectSetupScriptRunner", () => {
 
   it.effect.each([
     {
-      name: "types a script fish accepts as it is, so abbreviations expand",
-      fishSyntaxCheckExitCode: 0,
-      typed: " begin\rnode \"${HOME:-.}/it's\\x.mjs\"\r\tzzp install\rend; printf '\\n",
+      name: "retypes a script fish kept in its editor through eval",
+      afterEnter: "fish: ${ is not a valid variable in fish.\r\n",
+      retyped: true,
     },
     {
-      name: "quotes a script fish rejects, so its error still reaches the completion sentinel",
-      fishSyntaxCheckExitCode: 127,
-      typed:
-        " begin; eval 'node \"${HOME:-.}/it\\'s\\\\x.mjs\"\r'\\x09'zzp install'; end; printf '\\n",
+      name: "leaves a fish script alone at a prompt it opened itself",
+      afterEnter: "\x1b[?2004l\r\nread> \x1b[?2004h",
+      retyped: false,
     },
-  ])("$name", ({ fishSyntaxCheckExitCode, typed }) =>
+  ])("$name", ({ afterEnter, retyped }) =>
     Effect.gen(function* () {
       const { writes, emitOutput } = yield* setup({
         shell: "/usr/bin/fish",
-        command: 'node "${HOME:-.}/it\'s\\x.mjs"\n\tzzp install',
-        fishSyntaxCheckExitCode,
+        command: 'node "${HOME:-.}/it\'s.mjs"\nzzp',
       });
       yield* emitOutput("> \x1b[?2004h");
-      expect((yield* Queue.take(writes)).startsWith(typed)).toBe(true);
+      const typed = yield* Queue.take(writes);
+      expect(typed.startsWith(' begin\rnode "${HOME:-.}/it\'s.mjs"\rzzp\rend; printf ')).toBe(true);
+      yield* emitOutput(`${typed.replaceAll("\r", "\r\n")}${afterEnter}`);
+      // The quiet period that began while the wrapper was still echoing does not count.
+      yield* TestClock.adjust("6 seconds");
+      if (!retyped) return expect(yield* Queue.size(writes)).toBe(0);
+      expect(yield* Queue.take(writes)).toBe("\x03");
+      yield* emitOutput("\r\n> ");
+      expect(
+        (yield* Queue.take(writes)).startsWith(
+          " begin; eval 'node \"${HOME:-.}/it\\'s.mjs\"\rzzp'; end; printf ",
+        ),
+      ).toBe(true);
     }),
   );
 
