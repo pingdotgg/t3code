@@ -12,7 +12,9 @@ CabriCode is an unofficial fork based on the MIT-licensed [`pingdotgg/t3code`](h
 ## 1. Zone map (minimizing upstream merge conflicts)
 
 ### Green Zone — CabriCode-owned (zero upstream conflict)
+
 Build new CabriCode functionality here instead of editing upstream modules inline:
+
 - `apps/cloud/` — Self-hosted Control, Tunnel & State Plane (Better Auth, compatible Relay API, reverse tunnel terminator/proxy, native Issue API, Admin API, Drizzle PostgreSQL schema & migrations).
 - `apps/admin/` — Standalone Admin Dashboard SPA.
 - `packages/issue-tracker-cabricode/` — Native CabriCode `StandaloneIssueTrackerApi` driver.
@@ -22,19 +24,28 @@ Build new CabriCode functionality here instead of editing upstream modules inlin
 - `TRD.md`, `FORK.md`.
 
 ### Yellow Zone — Surgical upstream seams (keep diffs tiny and delegated)
+
 Touch these files only as thin adapters delegating to Green Zone or dedicated `cabricode*` sibling modules:
-- `packages/contracts/src/relay.ts` — Additive `"cabricode_tunnel"` literal in `RelayManagedEndpointProviderKind` (never remove or rename upstream literals).
-- `apps/server/src/cloud/ManagedEndpointRuntime.ts`, `CloudLink.ts`, `linkChecks.ts` — Route `"cabricode_tunnel"` to a separate sibling module (`apps/server/src/cloud/CabriCodeTunnelClient.ts`); do not modify `cloudflared` paths.
+
+- `packages/contracts/src/relay.ts` — Additive `"cabricode_tunnel"` literal in `RelayManagedEndpointProviderKind` (never remove or rename upstream literals) and the `isManagedTunnelProviderKind` helper that replaces `=== "cloudflare_tunnel"` checks in consumers.
+- `apps/server/src/cloud/ManagedEndpointRuntime.ts`, `CloudLink.ts`, `linkChecks.ts`, `ConnectReachability.ts` — Route `"cabricode_tunnel"` to a separate sibling module (`apps/server/src/cloud/CabriCodeTunnelClient.ts`); do not modify `cloudflared` paths. In `ConnectReachability.ts`, only skip the Cloudflare/public-DNS recovery probes for `"cabricode_tunnel"`.
 - `apps/server/src/issue/IssueTrackerRegistry.ts` (and optional auto-connect in `IssueTrackerConnections.ts`) — Register `"cabricode"` standalone driver.
-- `apps/web/src/cloud/managedAuth.tsx`, `apps/desktop/src/app/DesktopClerk.ts`, `apps/server/src/cloud/CliTokenManager.ts`, `apps/mobile/src/features/cloud/CloudAuthProvider.tsx`, and `apps/mobile-nitro/Modules/T3Clerk/` — Swap Clerk auth wiring to thin Better Auth adapter modules (`cabricodeAuth.tsx`, `DesktopCabriCodeAuth.ts`, mobile Better Auth client) while keeping `packages/client-runtime/src/relay/*` untouched wherever possible.
-- Branding & distribution config (`assets/`, `apps/desktop/package.json`, `.env.example`, window titles, protocol scheme `cabricode://`).
-- `pnpm-workspace.yaml` & root `package.json` — Only additive workspace/catalog entries and CabriCode scripts (`fork:test`, `cloud:dev`, etc.).
+- `apps/web/src/cloud/managedAuth.tsx`, `apps/desktop/src/app/DesktopClerk.ts`, `apps/server/src/cloud/CliTokenManager.ts`, `apps/mobile/src/features/cloud/CloudAuthProvider.tsx`, and `apps/mobile-nitro/src/state/cloud.ts` — Swap Clerk auth wiring to thin Better Auth adapter modules (`cabricodeAuth.tsx`, `DesktopCabriCodeAuth.ts`, mobile Better Auth clients).
+- `apps/mobile-nitro/Modules/T3Clerk/` — Delete outright; `T3Platform.setSecureItem` and `SecureTextField` cover it, so there is no replacement native module.
+- `packages/client-runtime/src/relay/cabricodeAccountSource.ts` (CabriCode-owned sibling) and its export line in `relay/index.ts` — The one shared auth adapter. Keep every other file in `relay/` untouched.
+- `packages/shared/src/connectAuth.ts` — Point the CLI authorize URL and hosted-app default at the CabriCode instance.
+- Phase 1 WS/RPC refresh seams: `packages/contracts/src/{rpc,issue}.ts`, `apps/server/src/ws.ts`, `apps/server/src/auth/RpcAuthorization.ts`, `apps/server/src/observability/RpcInstrumentation.ts`, and client-runtime's issue state — Additive only: the issue-refresh subscription and optional cross-machine linked-thread rows. Logic lives in `apps/server/src/cabricode/`.
+- Branding & distribution config (`assets/`, `apps/desktop/package.json`, `.env.example`, window titles, protocol scheme `cabricode://`, data directory `~/.cabricode`, CLI binary `cabricode`).
+- `pnpm-workspace.yaml` & root `package.json` — Only additive workspace/catalog entries and CabriCode scripts (`fork:test`, `cloud:dev`, etc.); additive dependency lines in the app `package.json` files.
+- `knip.jsonc`, `.github/scripts/ci-changes.cjs`, `scripts/lib/cached-tests.ts`, `scripts/release-smoke.ts` — Additive registration of CabriCode workspace packages.
 
 ### Red Zone — Do not diverge
+
 Keep pure upstream to prevent painful semantic conflicts:
+
 - `apps/server/src/orchestration-v2/` and `apps/server/src/persistence/Migrations/` — Never insert CabriCode-only SQLite migrations into upstream's numbered sequence; persist CabriCode cloud/org/issue state in `apps/cloud` PostgreSQL.
 - `infra/relay/` — Never modify or deploy; CabriCode replaces it with `apps/cloud/`.
-- `packages/provider-*` and `packages/source-control-*` — Keep pure upstream.
+- `packages/provider-*` and `packages/source-control-*` — Keep pure upstream. This includes user-visible and model-facing provider strings; no branding edits.
 
 ---
 
@@ -43,7 +54,8 @@ Keep pure upstream to prevent painful semantic conflicts:
 Every PR and every upstream sync must preserve these invariants:
 
 1. **Auth & RBAC fail closed.**
-   - Every protected `apps/cloud` route and reverse-tunnel request verifies Better Auth identity + active org membership + required role/grant.
+   - Every protected `apps/cloud` route verifies Better Auth identity + active org membership + required role/grant.
+   - Every reverse-tunnel request verifies an active link with a non-suspended owner and org at the edge; `apps/server` then authorizes it. Guest links carry no cloud identity and must keep working.
    - Zero Clerk fallback in CabriCode builds; zero cross-organization data or environment access.
    - `fork-tests/` must keep explicit **allow AND deny** tests for every auth/RBAC boundary.
 2. **Environment trust boundary preserved.**
@@ -52,7 +64,7 @@ Every PR and every upstream sync must preserve these invariants:
    - Active `environment_id` bindings stay pinned to their Ed25519 `environment_public_key`.
 3. **Database & migration isolation.**
    - `apps/cloud` owns its own Drizzle config, `cabricode_*` tables, Better Auth tables, and committed SQL migrations (`pnpm exec drizzle-kit generate`; never `drizzle-kit push`).
-   - All domain tables include `org_id` from day 1.
+   - All org-owned domain tables include `org_id` from day 1. Only instance-wide or pre-org rows are exempt (see TRD.md, Data model).
 4. **Trademark & branding compliance (`TRADEMARK.md`).**
    - No T3 Code / T3 Connect / T3 Tools names, wordmarks, logos, or icons in CabriCode UI or build artifacts.
    - No default endpoints pointing at `relay.t3.codes`, `app.t3.codes`, or upstream Clerk publishable keys.
