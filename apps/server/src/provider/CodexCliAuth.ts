@@ -10,6 +10,7 @@ import type * as CodexClient from "effect-codex-app-server/client";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 
+import { codexLaunchArgsOverridden } from "./codexLaunchArgs.ts";
 import { withCodexAppServerClient } from "./CodexProvider.ts";
 
 const METHODS: ReadonlyArray<ProviderAuthMethod> = [
@@ -28,8 +29,11 @@ const DEVICE_CODE_DISABLED_DETAIL =
 
 // Codex saves the login, but `account/read` reports none while the config selects a model provider
 // with `requires_openai_auth = false`, so signing in again cannot help.
-const LOGIN_UNUSED_DETAIL =
-  "Codex saved this sign-in, but the model provider in your Codex config doesn't use it. To use this account, add `-c model_provider=openai` to this provider's Launch arguments.";
+const loginUnusedDetail = (launchArgsOverridden: boolean) =>
+  "Codex saved this sign-in, but the selected model provider doesn't use it. " +
+  (launchArgsOverridden
+    ? "T3CODE_CODEX_LAUNCH_ARGS replaces this provider's Launch arguments. To use this account, set `-c model_provider=openai` in that variable, or clear it and add that to Launch arguments."
+    : "To use this account, add `-c model_provider=openai` to this provider's Launch arguments.");
 
 type LoginCompleted = CodexSchema.V2AccountLoginCompletedNotification;
 
@@ -99,7 +103,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
         "verify",
         read.requiresOpenaiAuth
           ? "Codex did not report a signed-in account. Start again."
-          : LOGIN_UNUSED_DETAIL,
+          : loginUnusedDetail(codexLaunchArgsOverridden(options.launch.environment)),
       );
     yield* options.onChanged;
   });

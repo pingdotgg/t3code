@@ -31,7 +31,7 @@ CODEX_HOME=~/.codex_personal codex login
 
 - Both instances must share the same **Config folder**. Keep the account folder fresh—don't copy your full Codex home into it.
 - The second account needs file-based credential storage (`auth.json`); see [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
-- Accounts that share a **Config folder** also share its `model_provider`. If that is a custom provider that doesn't use your OpenAI sign-in, add `-c model_provider=openai` to the **Launch arguments** of each instance that should use its own account.
+- Accounts that share a **Config folder** also share its `model_provider`. If that is a custom provider that doesn't use your OpenAI sign-in, add `-c model_provider=openai` to the **Launch arguments** of each instance that should use its own account. If `T3CODE_CODEX_LAUNCH_ARGS` is set in the environment, it replaces **Launch arguments**, so change or clear it instead.
 - Use a separate **Config folder** (no account folder) if you want completely isolated sessions.
 
 To switch accounts mid-thread, pick another compatible Codex instance sharing the same **Config folder** from the model picker.
