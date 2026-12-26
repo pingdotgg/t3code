@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import { createThreadOutboxManager } from "./thread-outbox-manager";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
@@ -17,7 +18,15 @@ export async function flushThreadOutbox(): Promise<void> {
 }
 
 export function enqueueThreadOutboxMessage(message: QueuedThreadMessage): Promise<void> {
-  return threadOutboxManager.enqueue(message);
+  const waiting =
+    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[
+      scopedThreadKey(message.environmentId, message.threadId)
+    ] ?? [];
+  return threadOutboxManager.enqueue(
+    waiting.length === 0
+      ? message
+      : { ...message, queuedBehind: waiting.map((ahead) => ahead.messageId) },
+  );
 }
 
 export function confirmThreadOutboxMessageQueued(message: QueuedThreadMessage): Promise<boolean> {

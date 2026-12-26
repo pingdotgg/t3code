@@ -1,5 +1,9 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  idleCompactionOf,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -31,6 +35,8 @@ export function resolveThreadOutboxDeliveryAction(input: {
    * only a settled family read without the row is.
    */
   readonly familyRead?: ThreadFamilyRead;
+  /** The message could not go out when it was queued, so the thread may have moved on since. */
+  readonly waitedToSend?: boolean;
 }): ThreadOutboxDeliveryAction {
   if (input.isCreation) {
     if (input.threadExists) {
@@ -45,7 +51,74 @@ export function resolveThreadOutboxDeliveryAction(input: {
       ? "remove"
       : "wait";
   }
-  return input.environmentConnected ? "send" : "wait";
+  // Rows from before a reconnect can hide newer messages from other clients.
+  const rowsCurrent = input.waitedToSend !== true || input.shellStatus === "live";
+  return input.environmentConnected && rowsCurrent ? "send" : "wait";
+}
+
+/** What a client knew about a thread when it queued a message there. */
+export interface QueuedMessagePosition {
+  readonly messageId: MessageId;
+  readonly createdAt: string;
+  /** The thread's `latestUserWroteAt` then, in the server's time. */
+  readonly knownLatestUserMessageAt?: string | null;
+  /** This client's messages that were still waiting ahead of it. */
+  readonly queuedBehind?: ReadonlyArray<MessageId>;
+}
+
+/** When the user last wrote in the thread; older servers also count agents' messages. */
+export function latestUserWroteAt(
+  thread: Pick<EnvironmentThreadShell, "latestUserMessageAt" | "latestUserAuthoredMessageAt">,
+): string | null {
+  return thread.latestUserAuthoredMessageAt === undefined
+    ? (thread.latestUserMessageAt ?? null)
+    : thread.latestUserAuthoredMessageAt;
+}
+
+// The known time is the server's, so a slow device clock does not make a message the user had
+// already seen look newer.
+const isNewerThanQueued = (queued: QueuedMessagePosition, at: number) =>
+  at > Date.parse(queued.createdAt) &&
+  (queued.knownLatestUserMessageAt == null || at > Date.parse(queued.knownLatestUserMessageAt));
+
+/**
+ * Whether the thread's row leaves open that someone wrote there after the message was queued.
+ * The server stamps this client's own deliveries on arrival, so only `threadMovedOn` can tell.
+ */
+export function threadMayHaveMovedOn(
+  queued: QueuedMessagePosition,
+  thread: Parameters<typeof latestUserWroteAt>[0],
+): boolean {
+  const latest = latestUserWroteAt(thread);
+  return latest !== null && isNewerThanQueued(queued, Date.parse(latest));
+}
+
+/** Whether the thread's newest messages hold one the user wrote elsewhere after queueing this one. */
+export function threadMovedOn(
+  queued: QueuedMessagePosition,
+  { messages, runs }: Pick<OrchestrationV2ThreadProjection, "messages" | "runs">,
+): boolean {
+  // Delivered before, but the reply was lost: a resend replays by command id.
+  if (
+    messages.some((message) => message.id === queued.messageId) ||
+    runs.some((run) => run.userMessageId === queued.messageId)
+  ) {
+    return false;
+  }
+  const isOwn = (messageId: MessageId) => queued.queuedBehind?.includes(messageId) === true;
+  const written = messages.filter(
+    (message) =>
+      message.role === "user" &&
+      message.createdBy === "user" &&
+      message.scheduledTaskId === undefined &&
+      idleCompactionOf(message) === undefined,
+  );
+  // A long turn can push its own prompt out of the messages the server returns.
+  if (written.length === 0) return !runs.some((run) => isOwn(run.userMessageId));
+  return written.some(
+    (message) =>
+      !isOwn(message.id) && isNewerThanQueued(queued, DateTime.toEpochMillis(message.createdAt)),
+  );
 }
 
 function errorMessage(error: unknown): string | null {

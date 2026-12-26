@@ -20,6 +20,7 @@ import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import { latestUserWroteAt } from "@t3tools/client-runtime/state/thread-outbox";
 import {
   runStopRequested,
   threadSteersDuringCompaction,
@@ -1008,6 +1009,7 @@ export function useThreadComposerState(input: {
           ? {}
           : { dispatchMode: followUpDispatchMode }),
       ...(freshContext ? { freshContext: true } : {}),
+      knownLatestUserMessageAt: latestUserWroteAt(selectedThreadShell),
       createdAt: metadata.createdAt,
     });
     clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
@@ -1111,6 +1113,7 @@ export function useThreadComposerState(input: {
       modelSelection,
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      knownLatestUserMessageAt: latestUserWroteAt(thread),
       createdAt: metadata.createdAt,
     });
     return messageId;

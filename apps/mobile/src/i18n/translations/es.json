@@ -5927,6 +5927,8 @@
   "7c2deafa0f649acf": ["Quita adjuntos del borrador antes de restaurar este mensaje. Los mensajes pueden tener como máximo ", ["max"], " adjuntos."],
   "4cbc877d12a5a1c1": "No se pudo restaurar el mensaje sin enviar.",
   "ef1c884368ed50a4": "No se pudo enviar el mensaje.",
+  "6b2baaba70bff882": [["command"], " no se envió porque este hilo tiene mensajes más recientes."],
+  "8849071a30cd0d76": "Tu mensaje en cola no se envió porque este hilo tiene mensajes más recientes. Revísalo antes de enviarlo.",
   "c47a7c5b9dbf582f": "No se pudo subir un adjunto.",
   "a4ef3b14c4cb1d21": [
     [

@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -24,6 +25,7 @@ const state = vi.hoisted(() => ({
     readonly dispose: () => void;
   } | null,
   start: vi.fn(),
+  movedOn: vi.fn(),
   metadata: vi.fn(),
   runtime: vi.fn(),
   interaction: vi.fn(),
@@ -109,6 +111,7 @@ vi.mock("./threads", async () => {
   return {
     threadEnvironment: {
       startTurn: state.command(Effect, state.start),
+      checkMovedOn: state.command(Effect, state.movedOn),
       updateMetadata: state.command(Effect, state.metadata),
       setRuntimeMode: state.command(Effect, state.runtime),
       setInteractionMode: state.command(Effect, state.interaction),
@@ -177,7 +180,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -283,6 +286,7 @@ beforeEach(() => {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
   state.start.mockResolvedValue(AsyncResult.success({}));
+  state.movedOn.mockReset().mockResolvedValue(AsyncResult.success(true));
   state.prepare.mockReset().mockImplementation(({ attachments }) =>
     Effect.succeed({
       status: "ready",
@@ -684,6 +688,45 @@ describe("queued delivery timing", () => {
     expect(state.start).not.toHaveBeenCalled();
     expect(remaining()).toEqual([]);
     expect(state.draftText).toContain("Keep this queued");
+  });
+
+  it("sends every message queued offline although the server stamps the first on arrival", async () => {
+    setOperateGrant("secondary", true);
+    const createdBy = "user";
+    const role = "user";
+    const { threadMovedOn } = await import("@t3tools/client-runtime/state/thread-outbox");
+    const arrivedAt = "2026-09-05T01:00:00.000Z";
+    const messages: Array<unknown> = [];
+    state.start.mockImplementation(async ({ input }) => {
+      const createdAt = DateTime.makeUnsafe(arrivedAt);
+      messages.push({ id: input.message.messageId, role, createdBy, text: "", createdAt });
+      appAtomRegistry.set(state.threadShells, [
+        { ...state.thread, latestUserAuthoredMessageAt: arrivedAt },
+      ]);
+      return AsyncResult.success({});
+    });
+    state.movedOn.mockImplementation(async ({ input }) =>
+      AsyncResult.success(threadMovedOn(input.queued, { messages, runs: [] } as never)),
+    );
+    const first = message();
+    await state.manager.enqueue(first);
+    await state.manager.enqueue(
+      message({
+        messageId: MessageId.make("next"),
+        commandId: CommandId.make("next-command"),
+        createdAt: "2026-09-05T00:00:01.000Z",
+        queuedBehind: [first.messageId],
+      }),
+    );
+    const allDelivered = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(state.manager.queuedMessagesByThreadKeyAtom, () => {
+      if (remaining().length === 0) allDelivered.resolve();
+    });
+    startDelivery();
+    await allDelivered.promise.finally(release);
+    expect(state.movedOn).toHaveBeenCalledOnce();
+    expect(state.start).toHaveBeenCalledTimes(2);
+    expect(state.draftText).toBe("Keep this draft separate");
   });
 
   it("sends at once when its environment reconnects instead of waiting out the backoff", async () => {

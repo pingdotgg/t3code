@@ -5697,6 +5697,8 @@
   "7c2deafa0f649acf": ["Ta bort bilagor från utkastet innan du återställer meddelandet. Meddelanden kan innehålla högst ", ["max"], " bilagor."],
   "4cbc877d12a5a1c1": "Det ej skickade meddelandet kunde inte återställas.",
   "ef1c884368ed50a4": "Meddelandet kunde inte skickas.",
+  "6b2baaba70bff882": [["command"], " skickades inte eftersom den här tråden har nyare meddelanden."],
+  "8849071a30cd0d76": "Ditt köade meddelande skickades inte eftersom den här tråden har nyare meddelanden. Kontrollera det innan du skickar det.",
   "c47a7c5b9dbf582f": "En bilaga kunde inte laddas upp.",
   "a4ef3b14c4cb1d21": [
     [

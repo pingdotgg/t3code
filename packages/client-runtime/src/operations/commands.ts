@@ -50,6 +50,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { threadMovedOn, type QueuedMessagePosition } from "../state/threadOutbox.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
@@ -474,6 +475,16 @@ export const confirmSideChatTurn = Effect.fn("EnvironmentCommands.confirmSideCha
       thread.archivedAt === null &&
       thread.deletedAt === null &&
       runs.some((run) => run.userMessageId === input.messageId)
+    );
+  },
+);
+
+/** Reads the thread's newest messages, so call it only when `threadMayHaveMovedOn`. */
+export const checkThreadMovedOn = Effect.fn("EnvironmentCommands.checkThreadMovedOn")(
+  function* (input: { readonly threadId: ThreadId; readonly queued: QueuedMessagePosition }) {
+    return threadMovedOn(
+      input.queued,
+      yield* getProjection(input.threadId, { fields: ["messages", "runs"] }),
     );
   },
 );

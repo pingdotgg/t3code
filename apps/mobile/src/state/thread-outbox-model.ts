@@ -28,6 +28,7 @@ import {
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   shouldRetryThreadOutboxDelivery,
+  type QueuedMessagePosition,
   type ThreadOutboxDeliveryAction,
 } from "@t3tools/client-runtime/state/thread-outbox";
 import * as Schema from "effect/Schema";
@@ -81,6 +82,8 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
   sourceDraftKey: Schema.optional(Schema.String),
+  knownLatestUserMessageAt: Schema.optional(Schema.NullOr(Schema.String)),
+  queuedBehind: Schema.optional(Schema.Array(MessageId)),
   createdAt: IsoDateTime,
 });
 
@@ -104,10 +107,9 @@ export interface QueuedThreadCreation {
   readonly group?: ThreadGroup;
 }
 
-export interface QueuedThreadMessage {
+export interface QueuedThreadMessage extends QueuedMessagePosition {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly messageId: MessageId;
   readonly commandId: CommandId;
   readonly text: string;
   readonly restoreToDraft?: boolean;
@@ -125,7 +127,6 @@ export interface QueuedThreadMessage {
   readonly creation?: QueuedThreadCreation;
   /** The new-task draft this was sent from, so a relaunch can drop a copy the kill left on disk. */
   readonly sourceDraftKey?: string;
-  readonly createdAt: string;
 }
 
 export interface ThreadSettingsSnapshot {

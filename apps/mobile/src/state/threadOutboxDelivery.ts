@@ -14,6 +14,7 @@ import {
   awaitAtomResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { threadMayHaveMovedOn } from "@t3tools/client-runtime/state/thread-outbox";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -831,6 +832,10 @@ export function createThreadOutboxDelivery(): {
   // Targets the shell may have left out hold their thread family until they leave the queue, so
   // the row stays readable through dispatch.
   const familyMounts = new Map<MessageId, () => void>();
+  // Messages that could not go out when they were queued. Only these can find their thread moved
+  // on, so a message sent while connected never waits for that check.
+  const waitedMessageIds = new Set<MessageId>();
+  let started = false;
   const blockedRecoveries = new Map<
     MessageId,
     { readonly message: QueuedThreadMessage; readonly unsubscribe: () => void }
@@ -895,6 +900,42 @@ export function createThreadOutboxDelivery(): {
     blockedRecoveries.set(queuedMessage.messageId, { message: queuedMessage, unsubscribe });
   });
 
+  /** Hands the message back when the user has since written in its thread from another client. */
+  const handBackIfThreadMovedOn = Effect.fn("ThreadOutbox.handBackIfThreadMovedOn")(function* (
+    queuedMessage: QueuedThreadMessage,
+  ) {
+    const { environmentId, threadId, messageId } = queuedMessage;
+    if (!waitedMessageIds.has(messageId)) return false;
+    if (appAtomRegistry.get(threadOutboxShellStatusesAtom).get(environmentId) !== "live") {
+      return yield* retryDelivery;
+    }
+    const thread = findThread(
+      appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      queuedMessage,
+    );
+    if (thread === undefined || !threadMayHaveMovedOn(queuedMessage, thread)) return false;
+    const movedOn = yield* deliveryCommand(threadEnvironment.checkMovedOn, {
+      environmentId,
+      input: { threadId, queued: queuedMessage },
+    });
+    if (!AsyncResult.isSuccess(movedOn)) return yield* retryDelivery;
+    if (!movedOn.value) return false;
+    const m = yield* Effect.promise(() => getMessages());
+    yield* restoreQueuedMessage(
+      queuedMessage,
+      queuedMessage.restoreToDraft === false
+        ? m(
+            msg`${{ command: queuedMessage.text }} was not sent, because this thread has newer messages.`,
+          )
+        : m(
+            msg(
+              "Your queued message was not sent, because this thread has newer messages. Check it before you send it.",
+            ),
+          ),
+    );
+    return true;
+  });
+
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
@@ -903,6 +944,7 @@ export function createThreadOutboxDelivery(): {
     const hasAccess = () =>
       readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
     if (!hasAccess()) return;
+    if (yield* handBackIfThreadMovedOn(queuedMessage)) return;
     const serverConfig = appAtomRegistry.get(
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
@@ -1022,6 +1064,9 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    // An upload can take long enough for the thread to move on meanwhile.
+    if (queuedMessage.attachments.length > 0 && (yield* handBackIfThreadMovedOn(persistedMessage)))
+      return;
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1434,6 +1479,7 @@ export function createThreadOutboxDelivery(): {
       threadExists: thread !== undefined && !resendLaunch,
       shellStatus,
       environmentConnected: environment?.connectionState === "connected",
+      waitedToSend: waitedMessageIds.has(messageId),
       ...(familyRead === undefined ? {} : { familyRead }),
     });
     if (
@@ -1524,6 +1570,7 @@ export function createThreadOutboxDelivery(): {
           threadExists: liveThread !== undefined && !resendLaunch,
           shellStatus,
           environmentConnected: environment?.connectionState === "connected",
+          waitedToSend: waitedMessageIds.has(messageId),
         });
         if (liveDeliveryAction !== "send") return;
       }
@@ -1611,8 +1658,12 @@ export function createThreadOutboxDelivery(): {
   /** Starts a fiber for each thread with queued messages, stops the rest, and wakes them all. */
   function onInputs(): void {
     if (disposed) return;
-    const { queuedMessagesByThreadKey, serverConfigs, connectedEnvironments } =
-      appAtomRegistry.get(deliveryInputsAtom);
+    const {
+      queuedMessagesByThreadKey,
+      serverConfigs,
+      connectedEnvironments,
+      operableEnvironments,
+    } = appAtomRegistry.get(deliveryInputsAtom);
     const queued = Object.values(queuedMessagesByThreadKey).flat();
     // Failures while an environment was unreachable say nothing about it now; a backoff
     // started then would hold a message for up to its full delay after reconnecting.
@@ -1631,8 +1682,23 @@ export function createThreadOutboxDelivery(): {
       }
     }
     readyEnvironmentIds = ready;
+    for (const { environmentId, messageId } of queued) {
+      // Revision 0 was read from disk: an earlier app run queued it.
+      if (
+        !started ||
+        threadOutboxRevision(messageId) === 0 ||
+        !ready.has(environmentId) ||
+        !operableEnvironments.has(environmentId)
+      ) {
+        waitedMessageIds.add(messageId);
+      }
+    }
+    started = true;
 
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
+    for (const messageId of waitedMessageIds) {
+      if (!queuedMessageIds.has(messageId)) waitedMessageIds.delete(messageId);
+    }
     for (const messageId of acknowledgedExistingThreadMessageIds) {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
     }

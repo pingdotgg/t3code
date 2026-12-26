@@ -5445,6 +5445,8 @@
   "7c2deafa0f649acf": ["Remove attachments from the draft before restoring this message. Messages can contain at most ", ["max"], " attachments."],
   "4cbc877d12a5a1c1": "The unsent message could not be restored.",
   "ef1c884368ed50a4": "The message could not be sent.",
+  "6b2baaba70bff882": [["command"], " was not sent, because this thread has newer messages."],
+  "8849071a30cd0d76": "Your queued message was not sent, because this thread has newer messages. Check it before you send it.",
   "c47a7c5b9dbf582f": "An attachment could not upload.",
   "a4ef3b14c4cb1d21": [
     [
