@@ -1612,10 +1612,22 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly fileChangeKindsByItem: Map<string, CodexFileChangeKinds>;
   readonly messagePhases: Map<string, "commentary" | "partial_answer" | "final_answer">;
   readonly asyncMessageIds: Set<string>;
+  readonly finalAnswerItemIds: Set<string>;
+  readonly completedFinalAnswerTexts: Set<string>;
   readonly itemPositions: Map<
     string,
     { readonly ordinal: number; readonly startedAt: DateTime.Utc }
   >;
+}
+
+function isDuplicateFinalAnswer(context: ActiveCodexTurnContext, itemId: string, text: string) {
+  const completed = context.completedFinalAnswerTexts;
+  // Non-OpenAI models can leave every message untagged, including intentional repeats.
+  return (
+    completed.size > 0 &&
+    (text.length === 0 ||
+      (context.messagePhases.get(itemId) === "final_answer" && completed.has(text)))
+  );
 }
 
 interface ActiveCodexProviderRetry {
@@ -3131,8 +3143,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Keep the stream open until descendants settle to avoid stranding child projections.
         const deferredRootTerminals = yield* Ref.make(new Map<string, DeferredCodexRootTerminal>());
         const offeredContinuationItemsByTurn = yield* Ref.make(new Map<string, Set<string>>());
-        const finalAnswerItemIdsByTurn = yield* Ref.make(new Map<string, Set<string>>());
-        const completedFinalAnswerTextsByTurn = yield* Ref.make(new Map<string, Set<string>>());
         const imageTurns = new Map<
           string,
           {
@@ -3259,14 +3269,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterEvent) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
-
-        const markSteerRecorded = (
-          context: ActiveCodexTurnContext,
-          clientId: string | null | undefined,
-        ) =>
-          Effect.forEach(recordCodexSteers(context, clientId), emitProviderEvent, {
-            discard: true,
-          });
 
         // Every Codex thread shares this session, so a phase names the one thread it describes.
         // Once a turn opens Codex may answer without its servers, so only a thread still
@@ -3553,6 +3555,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),
             asyncMessageIds: new Set(),
+            finalAnswerItemIds: new Set(),
+            completedFinalAnswerTexts: new Set(),
             compactionStartUsage: new Map(),
             runningWebSearchItems: new Map(),
             runningFileChangeItems: new Map(),
@@ -3840,23 +3844,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               updated.delete(nativeTurnId);
               return updated;
             });
-            yield* Ref.update(completedFinalAnswerTextsByTurn, (current) => {
-              if (!current.has(nativeTurnId)) {
-                return current;
-              }
-              const updated = new Map(current);
-              updated.delete(nativeTurnId);
-              return updated;
-            });
             imageTurns.delete(nativeTurnId);
-            yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
-              if (!current.has(nativeTurnId)) {
-                return current;
-              }
-              const updated = new Map(current);
-              updated.delete(nativeTurnId);
-              return updated;
-            });
           });
 
         /**
@@ -4386,6 +4374,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               fileChangeKindsByItem: new Map(),
               messagePhases: new Map(),
               asyncMessageIds: new Set(),
+              finalAnswerItemIds: new Set(),
+              completedFinalAnswerTexts: new Set(),
               compactionStartUsage: new Map(),
               runningWebSearchItems: new Map(),
               runningFileChangeItems: new Map(),
@@ -5319,30 +5309,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (context === undefined) {
                 return;
               }
-              const finalAnswerItem = (yield* Ref.get(finalAnswerItemIdsByTurn))
-                .get(update.turnId)
-                ?.has(update.itemId);
+              const finalAnswerItem = context.finalAnswerItemIds.has(update.itemId);
               if (finalAnswerItem && !update.discarded) {
-                const finalAnswerItemIds = (yield* Ref.get(finalAnswerItemIdsByTurn)).get(
-                  update.turnId,
-                );
-                const completedTexts =
-                  (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(update.turnId) ??
-                  new Set<string>();
-                const firstFinalAnswerItemId = finalAnswerItemIds?.values().next().value;
-                // Non-OpenAI models leave every message untagged; only a tagged final answer can be a retry.
-                const taggedFinalAnswer =
-                  context.messagePhases.get(update.itemId) === "final_answer";
-                const duplicateCompletion =
-                  update.completed &&
-                  completedTexts.size > 0 &&
-                  (update.text.length === 0 ||
-                    (taggedFinalAnswer && completedTexts.has(update.text)));
-                const deferredStreamingUpdate =
-                  taggedFinalAnswer &&
-                  !update.completed &&
-                  (completedTexts.size > 0 || firstFinalAnswerItemId !== update.itemId);
-                if (deferredStreamingUpdate || duplicateCompletion) {
+                if (update.completed) {
+                  if (isDuplicateFinalAnswer(context, update.itemId, update.text)) return;
+                } else if (
+                  context.messagePhases.get(update.itemId) === "final_answer" &&
+                  (context.completedFinalAnswerTexts.size > 0 ||
+                    context.finalAnswerItemIds.values().next().value !== update.itemId)
+                ) {
                   return;
                 }
               }
@@ -5351,8 +5326,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 text: update.text,
                 ...(update.discarded ? { discarded: true } : {}),
                 interrupted:
-                  update.completed &&
-                  (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId),
+                  update.interrupted ||
+                  (update.completed &&
+                    (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId)),
               };
               const artifacts = yield* buildAgentMessageArtifacts(
                 context,
@@ -5376,17 +5352,30 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 driver: CODEX_PROVIDER,
                 turnItem: artifacts.turnItem,
               });
-              if (finalAnswerItem && update.completed && !update.discarded) {
+              if (finalAnswerItem && update.completed && !update.discarded && !update.interrupted) {
                 imageTurn(update.turnId).answer = message;
-                yield* Ref.update(completedFinalAnswerTextsByTurn, (current) => {
-                  const updated = new Map(current);
-                  const texts = new Set(updated.get(update.turnId) ?? []);
-                  texts.add(update.text);
-                  updated.set(update.turnId, texts);
-                  return updated;
-                });
+                context.completedFinalAnswerTexts.add(update.text);
               }
             }),
+        });
+
+        const markSteerRecorded = Effect.fn("CodexAdapter.markSteerRecorded")(function* (
+          context: ActiveCodexTurnContext,
+          clientId: string | null | undefined,
+        ) {
+          const updates = recordCodexSteers(context, clientId);
+          if (updates.some((update) => update.atPromptStart)) {
+            // Codex can start the next prompt without completing the streamed answer. Close it
+            // before placing the steer, and only deduplicate retries within the same prompt.
+            yield* agentMessageDeltas.flushTurn(context.nativeTurnId, (id) => {
+              if (context.asyncMessageIds.has(id)) return "skip";
+              return id === context.latestAgentMessageId ? "interrupt" : "discard";
+            });
+            delete context.latestAgentMessageId;
+            context.finalAnswerItemIds.clear();
+            context.completedFinalAnswerTexts.clear();
+          }
+          yield* Effect.forEach(updates, emitProviderEvent, { discard: true });
         });
 
         const emitSubagentUserMessage =
@@ -7045,13 +7034,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 context.messagePhases.set(payload.item.id, payload.item.phase);
               if (payload.item.delivery === "async") context.asyncMessageIds.add(payload.item.id);
               if (payload.item.phase == null || payload.item.phase === "final_answer") {
-                yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
-                  const updated = new Map(current);
-                  const itemIds = new Set(updated.get(payload.turnId) ?? []);
-                  itemIds.add(payload.item.id);
-                  updated.set(payload.turnId, itemIds);
-                  return updated;
-                });
+                context.finalAnswerItemIds.add(payload.item.id);
               }
               return;
             }
@@ -7455,16 +7438,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 threadId: artifacts.node.threadId,
                 runtimeRequest: artifacts.request,
               });
-              yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
-                const ids = current.get(payload.turnId);
-                if (!ids?.has(payload.item.id)) return current;
-                const next = new Map(current);
-                const remaining = new Set(ids);
-                remaining.delete(payload.item.id);
-                if (remaining.size === 0) next.delete(payload.turnId);
-                else next.set(payload.turnId, remaining);
-                return next;
-              });
+              context.finalAnswerItemIds.delete(payload.item.id);
               return;
             }
 
@@ -7475,47 +7449,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             else if (payload.item.text.trim().length > 0)
               context.latestAgentMessageId = payload.item.id;
             const finalAnswer = payload.item.phase == null || payload.item.phase === "final_answer";
-            if (finalAnswer) {
-              yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
-                const updated = new Map(current);
-                const itemIds = new Set(updated.get(payload.turnId) ?? []);
-                itemIds.add(payload.item.id);
-                updated.set(payload.turnId, itemIds);
-                return updated;
-              });
-            }
-            const completedTextsBefore =
-              (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(payload.turnId) ??
-              new Set<string>();
+            if (finalAnswer) context.finalAnswerItemIds.add(payload.item.id);
+            const subagent = context.subagent;
+            const reportResult =
+              subagent !== null &&
+              finalAnswer &&
+              !isDuplicateFinalAnswer(context, payload.item.id, payload.item.text);
             const text = yield* agentMessageDeltas.complete({
               turnId: payload.turnId,
               itemId: payload.item.id,
               finalText: payload.item.text,
             });
-            yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
-              const itemIds = current.get(payload.turnId);
-              if (itemIds === undefined || !itemIds.has(payload.item.id)) {
-                return current;
-              }
-              const updated = new Map(current);
-              const remainingItemIds = new Set(itemIds);
-              remainingItemIds.delete(payload.item.id);
-              if (remainingItemIds.size === 0) {
-                updated.delete(payload.turnId);
-              } else {
-                updated.set(payload.turnId, remainingItemIds);
-              }
-              return updated;
-            });
-            const emitted =
-              !finalAnswer ||
-              completedTextsBefore.size === 0 ||
-              (text.length > 0 &&
-                (payload.item.phase !== "final_answer" || !completedTextsBefore.has(text)));
-            if (emitted && context.subagent !== null && finalAnswer) {
+            context.finalAnswerItemIds.delete(payload.item.id);
+            if (reportResult) {
               yield* emitSubagentTaskUpdate({
-                subagent: context.subagent,
-                status: context.subagent.task.status,
+                subagent,
+                status: subagent.task.status,
                 result: text,
               });
             }
@@ -8658,12 +8607,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Replies still buffered at turn end never completed; one a later reply superseded
               // (as after a silent stream retry) is dropped, while the latest and async ones stay.
               const latestReply = input.context.latestAgentMessageId;
-              const discardAbandonedReply = (id: string) =>
+              yield* agentMessageDeltas.flushTurn(input.nativeTurnId, (id) =>
                 !input.reportedAgentItemIds?.has(id) &&
                 latestReply !== undefined &&
                 id !== latestReply &&
-                !input.context.asyncMessageIds.has(id);
-              yield* agentMessageDeltas.flushTurn(input.nativeTurnId, discardAbandonedReply);
+                !input.context.asyncMessageIds.has(id)
+                  ? "discard"
+                  : "complete",
+              );
               yield* reasoningDeltas.flushTurn(input.nativeTurnId);
               yield* planDeltas.flushTurn(input.nativeTurnId);
               for (const [key, part] of reasoningParts) {
@@ -8797,6 +8748,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   continuationRequests !== undefined &&
                   parent.subagent === null &&
                   (input.status === "completed" || input.status === "failed") &&
+                  !(yield* Ref.get(interruptingNativeTurns)).has(input.nativeTurnId) &&
                   !(yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(parent.nativeTurnId) &&
                   (parentNativeThreadId == null || !turnContinuations.has(parentNativeThreadId)) &&
                   ![...(yield* Ref.get(activeTurns)).values()].some(
@@ -8951,23 +8903,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 });
               }
               if (!retainSettledContext) {
-                yield* Ref.update(completedFinalAnswerTextsByTurn, (current) => {
-                  if (!current.has(input.nativeTurnId)) {
-                    return current;
-                  }
-                  const updated = new Map(current);
-                  updated.delete(input.nativeTurnId);
-                  return updated;
-                });
                 imageTurns.delete(input.nativeTurnId);
-                yield* Ref.update(finalAnswerItemIdsByTurn, (current) => {
-                  if (!current.has(input.nativeTurnId)) {
-                    return current;
-                  }
-                  const updated = new Map(current);
-                  updated.delete(input.nativeTurnId);
-                  return updated;
-                });
               }
               return interruptAfterFinalize;
             }),
@@ -9281,6 +9217,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),
             asyncMessageIds: new Set(),
+            finalAnswerItemIds: new Set(),
+            completedFinalAnswerTexts: new Set(),
             compactionStartUsage: new Map(),
             runningWebSearchItems: new Map(),
             runningFileChangeItems: new Map(),
@@ -10840,17 +10778,36 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       (candidate) => candidate.providerThread.id === turnInput.providerThread.id,
                     )
                   : undefined);
+              // Finished root turns that still have subagents running, or commands those left behind.
+              const outlivedRoots = new Set(
+                requestedInput.requestRuntimeRestart === true
+                  ? [...activeTurnContexts, ...settledTurnContexts]
+                      .filter((context) =>
+                        isSubagentOfProviderThread(context, requestedInput.providerThread.id),
+                      )
+                      .map((context) => rootCodexTurn(context).owner)
+                      .filter((owner) => !activeTurnContexts.includes(owner))
+                  : [],
+              );
+              const outlivedItsRoot = (context: ActiveCodexTurnContext) =>
+                isSubagentOfProviderThread(context, requestedInput.providerThread.id) &&
+                outlivedRoots.has(rootCodexTurn(context).owner);
+              // These have no active root turn to confirm Stop for them.
+              const outlivingSubagents = activeTurnContexts.filter(outlivedItsRoot);
               const lineageRoots = Array.from(
                 new Set([
                   ...(activeTurn === undefined ? [] : [activeTurn]),
                   ...(startingRetry === undefined ? [] : [startingRetry.context]),
                   ...goalTurns,
+                  ...outlivingSubagents,
                 ]),
               );
               const inLineage = (context: ActiveCodexTurnContext) =>
                 lineageRoots.some(
                   (root) => context === root || isDescendantCodexTurn(context, root),
-                );
+                ) ||
+                // Not the whole thread: late cleanup must spare subagents of turns started after Stop.
+                outlivedItsRoot(context);
               const interruptTargetContexts = [
                 ...(activeTurn === undefined ? [] : [activeTurn]),
                 ...activeTurnContexts.filter(
@@ -11254,7 +11211,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   );
                   // A rejected delayed interrupt can outlive its caller. The native turn
                   // still needs to confirm completion, just as for a repeated Stop.
-                  return Cause.hasInterruptsOnly(exit.cause) || joinedPendingStop || waitingForStart
+                  return Cause.hasInterruptsOnly(exit.cause) ||
+                    joinedPendingStop ||
+                    waitingForStart ||
+                    outlivingSubagents.length > 0
                     ? Effect.flatMap(deferToActiveRoots, (deferred) =>
                         deferred ? Effect.void : abandon,
                       )
