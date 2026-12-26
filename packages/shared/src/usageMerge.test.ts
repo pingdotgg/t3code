@@ -82,119 +82,44 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
-  it.each([0, 5])(
-    "distinguishes priced zero from unknown for %i unpriced records",
-    (unpricedRecords) => {
-      const provider = "acpRegistry";
-      const sourcePath = "agent";
-      const result = mergeUsage(
+  it("keeps independent ACP sources and their pricing separate when instance IDs match", () => {
+    const provider = "acpRegistry" as const;
+    const source = (volumeId: string, homePath = "agent") => ({
+      provider,
+      hostId: "same",
+      homePath,
+      volumeId,
+    });
+    const free = bucket({ provider, sourcePath: "agent", costUsd: 0 });
+    const unknown = { ...free, unpricedRecords: free.records, costSource: "unpriced" as const };
+    const one = environment("one", summary([free], [source("a")]));
+    const two = environment("two", summary([unknown], [source("b")]));
+    const mixed = environment(
+      "three",
+      summary(
         [
-          environment(
-            "local",
-            summary(
-              [
-                bucket({
-                  provider,
-                  sourcePath,
-                  costUsd: 0,
-                  unpricedRecords,
-                  costSource: unpricedRecords ? "unpriced" : "modelPriced",
-                }),
-              ],
-              [{ provider, hostId: "local", homePath: sourcePath }],
-            ),
-          ),
+          free,
+          bucket({ provider, sourcePath: "other", unpricedRecords: 2 }),
+          { ...unknown, model: "unknown", sourcePath: "other" },
         ],
-        USAGE_CONTRACT_VERSION,
-      );
-      expect(result.providers.map(usageCostStatus)).toEqual([
-        unpricedRecords ? "unpriced" : "priced",
-      ]);
-    },
-  );
-  it("retains the priced subtotal and counts missing prices across ACP buckets", () => {
-    const provider = "acpRegistry";
-    const sourcePath = "agent";
-    const result = mergeUsage(
-      [
-        environment(
-          "local",
-          summary(
-            [
-              bucket({ provider, sourcePath, unpricedRecords: 2 }),
-              bucket({
-                provider,
-                sourcePath,
-                model: "unknown",
-                costSource: "unpriced",
-                costUsd: 0,
-                unpricedRecords: 5,
-              }),
-            ],
-            [{ provider, hostId: "local", homePath: sourcePath }],
-          ),
-        ),
-      ],
-      USAGE_CONTRACT_VERSION,
-    );
-    expect(result.providers[0]?.instances).toMatchObject([{ costUsd: 10, unpricedRecords: 7 }]);
-    expect(result.providers.map(usageCostStatus)).toEqual(["partial"]);
-  });
-  it("separates matching ACP IDs on independent databases and preserves unknown costs", () => {
-    const provider = "acpRegistry";
-    const result = mergeUsage(
-      ["one", "two"].map((id, index) =>
-        environment(
-          id,
-          summary(
-            [
-              bucket({
-                provider,
-                sourcePath: "agent",
-                costUsd: 0,
-                unpricedRecords: index * 5,
-                costSource: index ? "unpriced" : "modelPriced",
-              }),
-            ],
-            [{ provider, hostId: "same", homePath: "agent", volumeId: id }],
-          ),
-        ),
+        [source("c"), source("c", "other")],
       ),
-      USAGE_CONTRACT_VERSION,
     );
+    const merge = (...inputs: EnvironmentUsage[]) => mergeUsage(inputs, USAGE_CONTRACT_VERSION);
+    expect(merge(one).providers.map(usageCostStatus)).toEqual(["priced"]);
+    expect(merge(two).providers.map(usageCostStatus)).toEqual(["unpriced"]);
+    const result = merge(one, two, mixed);
+    expect(result.providers.map(usageCostStatus)).toEqual(["partial"]);
     expect(result.providers[0]?.instances).toMatchObject([
       { label: "one · agent", costUsd: 0 },
       { label: "two · agent", costUsd: null },
+      { label: "three · agent", costUsd: 0 },
+      { label: "three · other", costUsd: 10, unpricedRecords: 7 },
     ]);
-    expect(result.totalTokens).toBe(2320);
-    expect(result.providers.map(usageCostStatus)).toEqual(["partial"]);
+    expect(result.totalTokens).toBe(5 * 1160);
+    expect(result.models).toHaveLength(2);
   });
-  it("keeps ACP instances separate when they share a model", () => {
-    const provider = "acpRegistry";
-    const ids = ["alpha", "beta"];
-    const result = mergeUsage(
-      [
-        environment(
-          "local",
-          summary(
-            ids.map((sourcePath) => bucket({ provider, sourcePath })),
-            ids.map((homePath) => ({ provider, homePath, hostId: "local" })),
-          ),
-        ),
-      ],
-      USAGE_CONTRACT_VERSION,
-    );
-    expect(result.providers[0]?.instances).toEqual(
-      ids.map((id) => ({
-        key: JSON.stringify(["local", id]),
-        label: id,
-        unpricedRecords: 0,
-        totalTokens: 1160,
-        costUsd: 10,
-      })),
-    );
-    expect(result.models).toHaveLength(1);
-  });
+
   it("distinguishes missing rates from zero savings across servers", () => {
     const reported = bucket({ costSource: "providerReported", cacheSavingsUsd: 0 });
     const costs = (...buckets: UsageBucket[]) =>
