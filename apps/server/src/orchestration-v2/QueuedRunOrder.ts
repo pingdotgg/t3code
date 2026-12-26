@@ -27,6 +27,46 @@ export function isAutomaticCompletionRun(
   );
 }
 
+// Positions are sort keys. A promoted run keeps its own in case its steer comes back, so nothing may
+// number the queue from 1 again while a steer is out. Each run ordinal has room for a million moves
+// and then for every steer of a turn, whose items are numbered from `run ordinal * 1_000_000`.
+const QUEUE_GAP = 2_000_000;
+
+/** The place behind everything sent so far. */
+export const lastQueuePosition = (runOrdinal: number): number => runOrdinal * QUEUE_GAP;
+
+/** The place of a steer that was never queued: behind the runs queued before it, in send order. */
+export const steerQueuePosition = (afterRunOrdinal: number, itemOrdinal: number): number =>
+  (afterRunOrdinal + 0.5) * QUEUE_GAP + (itemOrdinal % 1_000_000);
+
+const byQueuePosition = (left: OrchestrationV2Run, right: OrchestrationV2Run): number =>
+  (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+  left.ordinal - right.ordinal;
+
+/** Moves a run in front of `next` (`"first"` for the front, `undefined` for the end). Returns changed runs. */
+export function moveQueuedRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  moving: OrchestrationV2Run,
+  next: OrchestrationV2Run | "first" | undefined,
+): ReadonlyArray<OrchestrationV2Run> {
+  if (next !== "first" && next?.id === moving.id) return [moving];
+  const others = runs
+    .filter((run) => run.id !== moving.id && (run.status === "queued" || run.queuePosition != null))
+    .toSorted(byQueuePosition);
+  const found =
+    next === "first"
+      ? 0
+      : next === undefined
+        ? others.length
+        : others.findIndex((run) => run.id === next.id);
+  const index = found < 0 ? others.length : found;
+  let previous = 0;
+  return others.toSpliced(index, 0, moving).flatMap((run) => {
+    previous = Math.max(run === moving ? 0 : (run.queuePosition ?? run.ordinal), previous + 1);
+    return run.queuePosition === previous ? [] : [{ ...run, queuePosition: previous }];
+  });
+}
+
 export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): ReadonlyArray<OrchestrationV2Run> {
@@ -38,11 +78,7 @@ export function queuedRunsInDeliveryOrder(
   for (const message of projection.messages) {
     if (queuedIds.has(message.id)) laneByMessageId.set(message.id, queueLane(message));
   }
-  queued.sort(
-    (left, right) =>
-      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-      left.ordinal - right.ordinal,
-  );
+  queued.sort(byQueuePosition);
   const laneOf = (run: OrchestrationV2Run) => laneByMessageId.get(run.userMessageId) ?? "message";
   if (queued.every((run) => laneOf(run) === "message")) return queued;
   const lanes = LANES.map((lane) => ({

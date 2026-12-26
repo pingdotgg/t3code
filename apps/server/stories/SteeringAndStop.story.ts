@@ -208,6 +208,71 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect("returns declined promotions to their places ahead of a newer message", () => {
+    const t1 = Thread.ref("promote-declined-overlap");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "one")),
+      Story.when(Thread.queue(t1, "two")),
+
+      Story.when(Thread.promoteQueued(t1, 1)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "two" }),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.when(Thread.queue(t1, "three")),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "one" }),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+      ...["one", "two", "three"].flatMap((text) => [
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, text),
+      ]),
+    );
+  });
+
+  it.effect("moves only the message the user moves while a promotion is in flight", () => {
+    const t1 = Thread.ref("promote-declined-move");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "one")),
+      Story.when(Thread.queue(t1, "two")),
+      Story.when(Thread.queue(t1, "three")),
+      Story.when(Thread.queue(t1, "four")),
+
+      Story.when(Thread.promoteQueued(t1, 1)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "two" }),
+      // The queue shows "one", "three", "four".
+      Story.when(Thread.reorderQueued(t1, 1, 0)),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+      ...["three", "one", "two", "four"].flatMap((text) => [
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, text),
+      ]),
+    );
+  });
+
+  it.effect("keeps a promoted command ahead of an earlier promotion that declines", () => {
+    const t1 = Thread.ref("promote-declined-command-priority");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "one")),
+      Story.when(Thread.queue(t1, "two")),
+      Story.when(Thread.queue(t1, "/help")),
+
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "one" }),
+      // Promoting a command moves it to the front even while "one" is in flight.
+      Story.when(Thread.promoteQueued(t1, 1)),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+      ...["/help", "one", "two"].flatMap((text) => [
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, text),
+      ]),
+    );
+  });
+
   it.effect(
     "queues a steering message when the provider supports neither native steering nor interrupt-restart",
     () => {
