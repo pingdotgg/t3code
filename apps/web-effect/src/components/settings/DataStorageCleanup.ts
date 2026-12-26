@@ -11,12 +11,15 @@ import {
   StorageCleanupReport,
   type StorageCleanupReportEntry,
 } from "@t3tools/contracts/settings";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import { LiveShells } from "../../queries/LiveShells.ts";
+import { AppRoute, threadRoute } from "../../routes.ts";
 import { storedJson } from "../../lib/storage.ts";
 
 import { formatBytes, formatGiB } from "./DataFormat.ts";
@@ -153,12 +156,25 @@ function entryName(entry: StorageCleanupReportEntry, resolve: Messages): string 
   return path ?? resolve(msg("Worktrees"));
 }
 
+/** apps/web's CleanupThread: a cleaned-up worktree's thread, a link while its page can open. */
+const cleanupThread = <M>(h: Html.H<M>, title: string, href: string | null) =>
+  href === null
+    ? h.span.children(title)
+    : h.span.children(
+        h.a
+          .attr("href", href)
+          .class("underline underline-offset-2 hover:text-foreground")
+          .children(title),
+      );
+
 /** apps/web's CleanupResults: one row per cleaned or kept item of a run. */
 const cleanupResults = <M>(
   h: Html.H<M>,
   m: Messages,
   report: StorageCleanupReport,
   environmentLabel: string,
+  /** The thread page a row's name opens, or null where it has none. */
+  threadHref: (threadId: ThreadId | null) => string | null,
 ) => {
   const label = (text: string) => h.span.children(text);
   const locale = localeOf(m);
@@ -186,7 +202,9 @@ const cleanupResults = <M>(
                 entry.path ? label(m(msg("Folder"))) : null,
                 entry.path ? h.code.class("text-foreground/80").children(entry.path) : null,
                 entry.threadTitle ? label(m(msg("Thread"))) : null,
-                entry.threadTitle ? h.span.children(entry.threadTitle) : null,
+                entry.threadTitle
+                  ? cleanupThread(h, entry.threadTitle, threadHref(entry.threadId))
+                  : null,
               ),
           ),
         control:
@@ -243,6 +261,14 @@ export const DataStorageCleanup = Html.component({
   message: DataStorageCleanupMessage,
   reads: { now: AppClock, i18n: I18n },
   events: DataStorageCleanupEvents,
+  queries: {
+    shell: {
+      queryMany: LiveShells,
+      args: ({ props }) =>
+        props.environmentId === null ? [] : [{ environmentId: props.environmentId }],
+      restore: false,
+    },
+  },
 })
   .make({
     init: () => ({
@@ -389,6 +415,22 @@ export const DataStorageCleanup = Html.component({
           h.props.environmentId !== null && model.dismissedDatabases.includes(h.props.environmentId)
         ) &&
         shouldRecommendDatabaseCompaction(database);
+      // apps/web links only a thread whose page opens: an archived, tag-hidden or deleted one's
+      // page only redirects home, and the live shell holds none of them.
+      const environmentId = h.props.environmentId;
+      const opens = new Set(
+        h.queries.shell.flatMap(({ result }) =>
+          AsyncResult.isSuccess(result)
+            ? [...result.value.threads, ...(result.value.unlistedThreads ?? [])].map(
+                (thread) => thread.id,
+              )
+            : [],
+        ),
+      );
+      const threadHref = (threadId: ThreadId | null) =>
+        environmentId === null || threadId === null || !opens.has(threadId)
+          ? null
+          : AppRoute.print(threadRoute({ environmentId, threadId }));
       const retention = (key: RetentionKey, title: string, description: string) =>
         Settings.Row(h, {
           title,
@@ -482,7 +524,7 @@ export const DataStorageCleanup = Html.component({
                       ),
                 open: model.lastRunOpen,
                 onToggle: DataStorageCleanupMessage.ToggledLastRun(),
-                children: cleanupResults(h, m, report, h.props.environmentLabel),
+                children: cleanupResults(h, m, report, h.props.environmentLabel, threadHref),
               }),
             ),
         showDatabase && database

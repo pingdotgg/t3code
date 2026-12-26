@@ -1,5 +1,5 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
-import { AppRoute } from "../src/routes.ts";
+import { AppRoute, threadRoute } from "../src/routes.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { project, thread } from "../testkit/FakeServer.ts";
 import { scopeProjectKey } from "../src/components/settings/CoreScopeSentence.ts";
@@ -475,4 +475,65 @@ it.effect(
       yield* play.expect(rule).toBeChecked();
       assert.strictEqual(host.serverConfig.settings.storageCleanup.browserArtifactsAfterDays, 8);
     }).pipe(Effect.provide(settingsApp("/settings/maintenance"))),
+);
+
+it.effect(
+  "the last cleanup's thread names link to threads whose page opens, as apps/web (#63777)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(Locator.text("Last run", { exact: false }));
+      yield* play.expect(HtmlLocator.role("link", { name: "Fix the login flow" })).toHaveAttribute(
+        "href",
+        AppRoute.print(
+          threadRoute({
+            environmentId: PRIMARY_ENVIRONMENT_ID,
+            threadId: ThreadId.make("t-live"),
+          }),
+        ),
+      );
+      // An archived thread's page and a deleted one's only redirect home.
+      yield* play.expect(Locator.text("Old spike", { exact: false })).toExist();
+      yield* play.expect(HtmlLocator.role("link", { name: "Old spike" })).toBeAbsent();
+      yield* play.expect(Locator.text("Deleted experiment", { exact: false })).toExist();
+      yield* play.expect(HtmlLocator.role("link", { name: "Deleted experiment" })).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        settingsApp("/settings/maintenance", {
+          shell: {
+            threads: [
+              thread({ id: "t-live", projectId: "proj-1", title: "Fix the login flow" }),
+              archived("t-old", "Old spike", 20),
+            ],
+          },
+          diagnostics: {
+            storageCleanupReport: {
+              trigger: "automatic",
+              startedAt: "2026-11-27T00:00:00.000Z",
+              finishedAt: "2026-11-27T00:00:00.000Z",
+              entries: (
+                [
+                  ["t-live", "Fix the login flow"],
+                  ["t-old", "Old spike"],
+                  ["t-gone", "Deleted experiment"],
+                ] as const
+              ).map(([threadId, threadTitle]) => ({
+                kind: "worktree" as const,
+                outcome: "removed" as const,
+                reason: "Merged",
+                path: `/home/dev/worktrees/${threadId}`,
+                projectPath: null,
+                threadId: ThreadId.make(threadId),
+                threadTitle,
+                bytes: null,
+                files: null,
+              })),
+              counts: { removed: 3, kept: 0, failed: 0 },
+              omittedCount: 0,
+              bytesFreed: 0,
+            },
+          },
+        }),
+      ),
+    ),
 );

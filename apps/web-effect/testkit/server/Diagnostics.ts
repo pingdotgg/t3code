@@ -14,6 +14,8 @@ import type { ServerContext } from "./Context.ts";
 export interface DiagnosticsOptions {
   /** The database's size and what compacting would reclaim; unknown unless set. */
   readonly databaseStorage?: DatabaseStorageStatus;
+  /** The last storage cleanup's report; none has run unless set. */
+  readonly storageCleanupReport?: StorageCleanupReport;
 }
 
 /** The machine's diagnostics as its server reads them (`fixtures/Diagnostics.ts`). */
@@ -25,7 +27,7 @@ export const install = (ctx: ServerContext, options: DiagnosticsOptions = {}) =>
   subscription(ctx.host, WS_METHODS.subscribeResourceTelemetry, () => [resourceTelemetrySnapshot]);
 
   // Storage cleanup has never run until a story asks for it, and finds nothing to remove.
-  let cleanupReport: StorageCleanupReport | null = null;
+  let cleanupReport: StorageCleanupReport | null = options.storageCleanupReport ?? null;
   const reports = subscription(ctx.host, WS_METHODS.serverGetStorageCleanupReport, () => [
     cleanupReport,
   ]);
