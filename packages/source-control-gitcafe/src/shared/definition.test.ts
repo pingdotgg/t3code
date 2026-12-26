@@ -39,6 +39,17 @@ describe("GitCafe change request URLs", () => {
   });
 });
 
+describe("GitCafe media", () => {
+  it("sends the viewer's token only to attachments on its own hosts", () => {
+    const fetchUrl = (url: string) => definition.mediaUrl?.(new URL(url))?.fetchUrl;
+    const attachment = "https://git.cafe/api/attachments/attach_one";
+    expect(fetchUrl(`${attachment}?x=1`)).toBe(attachment);
+    expect(fetchUrl(attachment.replace("https", "http"))).toBeUndefined();
+    expect(fetchUrl(attachment.replace("git.cafe", "git.cafe.evil.test"))).toBeUndefined();
+    expect(fetchUrl("https://git.cafe/api/repos/team/repo")).toBeUndefined();
+  });
+});
+
 describe("GitCafe remotes", () => {
   it("recognises its own hosts only, without a port", () => {
     expect(recognizeRemoteWith(definition, "https://git.cafe:8443/a/b")).toEqual({

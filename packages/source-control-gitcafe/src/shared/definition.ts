@@ -130,6 +130,13 @@ export const definition = defineSourceControl({
     isChangeRequestInProjectRepository(projectChangeRequestHost(identity, KIND), identity, link),
   canReadChangeRequestOnHost: (identity, link) =>
     isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link),
+  // A private repository's attachments answer 404 to a request without the viewer's token.
+  mediaUrl: ({ protocol, host, pathname }) => {
+    const id = /^\/api\/attachments\/([\w-]+)$/u.exec(pathname)?.[1];
+    return id && protocol === "https:" && GITCAFE_HOSTS.has(host)
+      ? { fetchUrl: `https://${host}${pathname}`, fileName: id }
+      : null;
+  },
   settings,
 });
 
