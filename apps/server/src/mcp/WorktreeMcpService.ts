@@ -544,15 +544,22 @@ const make = Effect.gen(function* () {
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
       const { worktreePath, branch: recordedBranch } = projection.thread;
       // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
-      const checkedOutBranch =
+      const branch =
         worktreePath === null
-          ? null
-          : yield* gitWorkflow.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null));
-      if (
-        worktreePath !== null &&
-        checkedOutBranch !== null &&
-        checkedOutBranch !== recordedBranch
-      ) {
+          ? recordedBranch
+          : yield* Effect.gen(function* () {
+              const current = yield* gitWorkflow.currentBranch(worktreePath);
+              // A detached HEAD has no branch. A cleaned-up checkout has no repository either.
+              if (
+                current === null &&
+                recordedBranch !== null &&
+                !(yield* gitWorkflow.repositoryRoot(worktreePath))
+              ) {
+                return recordedBranch;
+              }
+              return current;
+            }).pipe(Effect.orElseSucceed(() => recordedBranch));
+      if (worktreePath !== null && branch !== null && branch !== recordedBranch) {
         // Publishing the branch lets WorktreeBranchSync update every thread on this worktree.
         yield* vcsStatusBroadcaster.refreshAfterCheckout(worktreePath);
       }
@@ -560,7 +567,7 @@ const make = Effect.gen(function* () {
       const result: WorktreeMcpStatusResult = {
         attached: worktreePath !== null,
         worktreePath,
-        branch: checkedOutBranch ?? recordedBranch,
+        branch,
         projectWorkspaceRoot: project.workspaceRoot,
         defaultStartFromOrigin,
       };
