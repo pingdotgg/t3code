@@ -780,14 +780,16 @@ function markdownWithImageParagraphs(markdown: string): string {
 }
 
 // HTML wrappers can expose Markdown that wasn't in the first AST, so normalize them first.
-function normalizedMarkdown(markdown: string): string {
+function normalizedMarkdown(markdown: string, localFileLinks = false): string {
+  const content = markdownWithHtml(markdown);
   return markdownWithWindowsPathDestinations(
-    markdownWithFileLinkLabelPositions(markdownWithHtml(markdown)),
+    localFileLinks ? markdownWithFileLinkLabelPositions(content) : content,
   );
 }
 
-export function markdownForNativeParsing(markdown: string): string {
-  return markdownWithImageParagraphs(normalizedMarkdown(markdown));
+/** `localFileLinks` is off for forge content, where a path such as `/org/repo` is a web URL. */
+export function markdownForNativeParsing(markdown: string, localFileLinks = false): string {
+  return markdownWithImageParagraphs(normalizedMarkdown(markdown, localFileLinks));
 }
 
 export function parseMarkdownDocument(markdown: string): Root {
@@ -800,7 +802,7 @@ export function markdownForNativeRendering(
   documentChecks?: FileLinkChecks,
 ): string {
   return transformNativeMarkdown(
-    markdownForNativeParsing(markdown),
+    markdownForNativeParsing(markdown, fileLink !== undefined),
     fileLink,
     true,
     true,

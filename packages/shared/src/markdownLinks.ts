@@ -1268,20 +1268,43 @@ function visitLinkTails(
   }
 }
 
-// A label ending in a position whose destination does not end in one, so the common
-// `[app.ts:12](/repo/app.ts:12)` costs no link scan.
-const LABEL_ONLY_POSITION =
-  /(?::\d+(?:[:-]\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)[`*]*\s*\]\((?!<?[^\s<>()]*(?::\d+|#L\d+[-LC\d]*)>?\))/i;
+const POSITION_END = /(?::\d+(?:[:-]\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
+// Longer than any real position with its closing marks, so each link costs a fixed amount.
+const POSITION_WINDOW = 48;
+
+/** Whether some label ends in a position its destination lacks; reads only around each `](`. */
+function mayHaveLabelOnlyPosition(markdown: string): boolean {
+  const destination = /<[^<>\r\n]*>?|[^\s<>()]*/y;
+  for (let at = markdown.indexOf("]("); at >= 0; at = markdown.indexOf("](", at + 2)) {
+    const label = markdown.slice(Math.max(0, at - POSITION_WINDOW), at);
+    if (!POSITION_END.test(trimLabelMarks(label))) continue;
+    destination.lastIndex = at + 2;
+    const href = destination.exec(markdown)?.[0] ?? "";
+    if (/^<?https?:/i.test(href)) continue;
+    if (!POSITION_END.test(href.slice(-POSITION_WINDOW).replace(/>$/, ""))) return true;
+  }
+  return false;
+}
+
+/** A label without the code and emphasis marks around it. */
+function trimLabelMarks(label: string): string {
+  const isMark = (char: string | undefined) => char === "`" || char === "*" || char === " ";
+  let start = 0;
+  let end = label.length;
+  while (start < end && isMark(label[start])) start += 1;
+  while (end > start && isMark(label[end - 1])) end -= 1;
+  return label.slice(start, end);
+}
 
 /** Writes `markdownFileLinkLabelSuffix` into inline links, for renderers that report only a URL. */
 export function markdownWithFileLinkLabelPositions(markdown: string): string {
-  if (!LABEL_ONLY_POSITION.test(markdown)) return markdown;
+  if (!mayHaveLabelOnlyPosition(markdown)) return markdown;
   const source = normalizeLoneCarriageReturns(markdown);
   let result = "";
   let cursor = 0;
   visitLinkTails(source, (href, from, _to, start, image) => {
     if (image || !href) return;
-    const label = decodeString(source.slice(start + 1, from - 1).replace(/^[`*]+|[`*]+$/g, ""));
+    const label = decodeString(trimLabelMarks(source.slice(start + 1, from - 1)));
     const suffix = markdownFileLinkLabelSuffix(
       label,
       isWindowsAbsolutePath(href) ? href : decodeString(href),

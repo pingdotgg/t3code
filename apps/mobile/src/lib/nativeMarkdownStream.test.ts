@@ -98,3 +98,12 @@ describe("nativeMarkdown", () => {
     expect(labelled).toBe(1);
   });
 });
+
+// regression: #65887; a forge page's root-relative destination is a web URL, not a host file
+it("completes a file link from its label only where local files are linked", () => {
+  const markdown = "See [app.ts:12](/acme/app/blob/main/src/app.ts).";
+  const prepare = (link: NativeMarkdownOptions["fileLink"]) =>
+    nativeMarkdown(markdown, { fileLink: link, math: false }).markdown;
+  expect(prepare(fileLink)).toContain("(/acme/app/blob/main/src/app.ts:12)");
+  expect(prepare(undefined)).toBe(markdown);
+});
