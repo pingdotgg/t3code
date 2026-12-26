@@ -461,6 +461,13 @@ export function AddEnvironmentDialog({
         <span className="mt-1 block text-2xs text-muted-foreground">
           <T>Paste a full pairing URL here to fill both fields automatically.</T>
         </span>
+        <span className="mt-1 block text-2xs text-muted-foreground">
+          <T>
+            For Tailscale, connect both devices to the same tailnet. On the other computer, open
+            Settings → Sharing &amp; access → Tailscale HTTPS or run{" "}
+            <code>t3 pair --tailscale</code>.
+          </T>
+        </span>
       </div>
     </div>
   );
@@ -707,7 +714,7 @@ export function AddEnvironmentDialog({
               {renderConnectionModeCard({
                 mode: "remote",
                 title: gt`Remote link`,
-                description: gt`Enter a backend host and pairing code.`,
+                description: gt`Paste a pairing link or enter a host and code.`,
                 icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
               })}
               {desktopBridge

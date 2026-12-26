@@ -1,4 +1,5 @@
 import {
+  connectedPairingEndpoints,
   delegatableScopes,
   endpointDefaultPreferenceKey,
   environmentAccessLists,
@@ -10,7 +11,14 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  EllipsisIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  RefreshCwIcon,
+} from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, type ReactNode, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -384,11 +392,20 @@ function ConnectionsSettingsContent({
     string | null
   >(null);
   const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
-    ReadonlyMap<string, string>
+    PairingLinkSharing["credentials"]
   >(() => new Map());
   const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
-  const handlePairingLinkCreated = (created: AuthPairingCredentialResult, watched: boolean) => {
-    setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
+  const handlePairingLinkCreated = (
+    created: AuthPairingCredentialResult,
+    watched: boolean,
+    endpointId?: string,
+  ) => {
+    setCreatedPairingCredentials((current) =>
+      new Map(current).set(created.id, {
+        code: created.credential,
+        ...(endpointId === undefined ? {} : { endpointId }),
+      }),
+    );
     if (watched) setNewestPairingLinkId(created.id);
   };
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
@@ -702,7 +719,25 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   };
 
   const updateAccessSettings = useUpdateEnvironmentSettings(accessEnvironmentId);
-  const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
+  const localDesktop = canManageLocalBackend && desktopBridge !== undefined;
+  const reportedTailnet = localDesktop
+    ? undefined
+    : accessEnvironment?.serverConfig?.directEndpoints?.find(
+        (endpoint) => endpoint.kind === "tailnet" && endpoint.httpBaseUrl.startsWith("https://"),
+      );
+  const tailscaleHttpsEndpoint = localDesktop
+    ? (desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null)
+    : reportedTailnet && accessEnvironment
+      ? (connectedPairingEndpoints(
+          {
+            entry: accessEnvironment.entry,
+            directEndpoints: [reportedTailnet],
+            prepared: null,
+            connectHttpBaseUrl: undefined,
+          },
+          m,
+        ).find((endpoint) => endpoint.httpBaseUrl === reportedTailnet.httpBaseUrl) ?? null)
+      : null;
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
@@ -713,12 +748,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
-  const defaultDesktopAdvertisedEndpoint =
-    defaultDesktopNetworkAdvertisedEndpoint ??
-    selectPairingEndpoint(
-      tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
-      defaultAdvertisedEndpointKey,
-    );
+  const defaultDesktopAdvertisedEndpoint = selectPairingEndpoint(
+    visibleDesktopAdvertisedEndpoints,
+    defaultAdvertisedEndpointKey,
+  );
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
@@ -1000,32 +1033,85 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   };
 
   const tailscaleEnabled = desktopServerExposureState?.tailscaleServeEnabled === true;
+  const tailscaleReady = tailscaleHttpsEndpoint?.status === "available";
+  const tailscaleStatus = desktopServerExposureState?.tailscaleStatus;
   const canSetUpTailscaleServe =
-    tailscaleHttpsEndpoint !== null || isTailscaleDetectionSkipped(desktopServerExposureState);
+    (tailscaleHttpsEndpoint !== null && tailscaleStatus !== "https-disabled") ||
+    isTailscaleDetectionSkipped(desktopServerExposureState);
+  const tailscaleDescription = () => {
+    if (tailscaleReady)
+      return (
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-foreground">{gt`Connected`}</span>
+          <span data-broadcast-private dir="ltr" className="break-all">
+            {tailscaleHttpsEndpoint.httpBaseUrl}
+          </span>
+        </span>
+      );
+    if (!desktopServerExposureState) return desktopNetworkAccess.error ?? gt`Loading…`;
+    if (tailscaleStatus === "off")
+      return gt`Tailscale is off. Connect this computer to your tailnet, then refresh.`;
+    if (tailscaleStatus === "missing-dns")
+      return gt`Tailscale is on. Enable MagicDNS for your tailnet.`;
+    if (tailscaleStatus === "https-disabled")
+      return gt`Tailscale is on. Enable HTTPS certificates for your tailnet.`;
+    if (!canSetUpTailscaleServe)
+      return gt`Could not detect Tailscale. Check that it’s installed and signed in.`;
+    if (tailscaleEnabled)
+      return gt`Tailscale is on, but HTTPS cannot reach this server. Check the port or retry setup.`;
+    return gt`Connect both devices to the same tailnet. Turn on HTTPS to pair without enabling LAN access.`;
+  };
   const renderTailscaleRow = () => (
     <SettingsRow
       title={searchableSetting("tailscale-https").title}
-      description={
-        tailscaleHttpsEndpoint?.status === "available"
-          ? tailscaleHttpsEndpoint.httpBaseUrl
-          : tailscaleEnabled
-            ? gt`Not connected`
-            : canSetUpTailscaleServe
-              ? gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
-              : gt`Start Tailscale to set up HTTPS access through MagicDNS.`
-      }
+      description={tailscaleDescription()}
       control={
-        <Switch
-          checked={tailscaleEnabled}
-          disabled={isUpdatingTailscaleServe || (!tailscaleEnabled && !canSetUpTailscaleServe)}
-          onCheckedChange={(checked) => {
-            if (checked) handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
-            else handleStartTailscaleServeDisable();
-          }}
-          aria-label={gt`Enable Tailscale HTTPS`}
-        />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {tailscaleReady && canWriteAccess && accessEnvironmentId !== null ? (
+            <CreatePairingLink
+              viaTailscale
+              environmentId={accessEnvironmentId}
+              delegatableScopes={delegatableScopes(accessSessionState.data)}
+              onPairingLinkCreated={(created, watched) =>
+                handlePairingLinkCreated(created, watched, tailscaleHttpsEndpoint.id)
+              }
+            />
+          ) : null}
+          {localDesktop && !tailscaleReady && tailscaleEnabled && canSetUpTailscaleServe ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={isUpdatingTailscaleServe}
+              onClick={() => handleStartTailscaleServeSetup(tailscaleHttpsEndpoint)}
+            >
+              <T>Retry setup</T>
+            </Button>
+          ) : null}
+          {localDesktop && !isTailscaleDetectionSkipped(desktopServerExposureState) ? (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt`Refresh`}
+              disabled={isUpdatingTailscaleServe || desktopNetworkAccess.isPending}
+              onClick={() => refreshDesktopNetworkAccessState()}
+            >
+              {desktopNetworkAccess.isPending ? <Spinner /> : <RefreshCwIcon aria-hidden />}
+            </Button>
+          ) : null}
+          {localDesktop ? (
+            <Switch
+              checked={tailscaleEnabled}
+              disabled={isUpdatingTailscaleServe || (!tailscaleEnabled && !canSetUpTailscaleServe)}
+              onCheckedChange={(checked) => {
+                if (checked) handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+                else handleStartTailscaleServeDisable();
+              }}
+              aria-label={gt`Enable Tailscale HTTPS`}
+            />
+          ) : null}
+        </div>
       }
-      managed={tailscaleEnabled ? undefined : remoteClientsDenial}
+      managed={localDesktop && !tailscaleEnabled ? remoteClientsDenial : undefined}
     />
   );
   const renderNetworkAccessRow = () => (
@@ -1046,6 +1132,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   : gt`Exposed on all interfaces.`
             }
           />
+        ) : tailscaleReady ? (
+          gt`Off`
         ) : desktopServerExposureState ? (
           gt`Only this machine can connect, plus your own devices when T3 Connect is on.`
         ) : (
@@ -1269,9 +1357,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 {renderTailscaleRow()}
                 {renderWslRow()}
               </>
-            ) : canManageLocalBackend ? (
-              renderDisabledNetworkAccessRow()
-            ) : null}
+            ) : (
+              <>
+                {canManageLocalBackend ? renderDisabledNetworkAccessRow() : null}
+                {tailscaleReady && canWriteAccess ? renderTailscaleRow() : null}
+              </>
+            )}
             {canReadRelay || canManageRelay ? (
               <CloudLinkRow
                 environmentId={accessEnvironmentId}

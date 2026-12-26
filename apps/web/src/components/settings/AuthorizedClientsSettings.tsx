@@ -503,6 +503,7 @@ export const PairingLinkListRow = memo(function PairingLinkListRow({
 type CreatePairingLinkProps = {
   /** Opens the dialog for a new pairing link right away. */
   readonly initiallyOpen?: boolean;
+  readonly viaTailscale?: boolean;
   environmentId: EnvironmentId;
   /** `watched`: the dialog that made it stayed open, so nothing else is on screen by now. */
   onPairingLinkCreated: (result: AuthPairingCredentialResult, watched: boolean) => void;
@@ -514,6 +515,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
   onPairingLinkCreated,
   delegatableScopes,
   initiallyOpen = false,
+  viaTailscale = false,
 }: CreatePairingLinkProps) {
   const gt = useGT();
   const m = useMessages();
@@ -582,13 +584,23 @@ export const CreatePairingLink = memo(function CreatePairingLink({
     setPairingScopes((current) => togglePairingScopeSelection(current, scope, checked));
   };
 
+  const action = viaTailscale ? (
+    <>
+      <QrCodeIcon aria-hidden />
+      <T>Pair device</T>
+    </>
+  ) : (
+    <>
+      <PlusIcon className="size-3" />
+      <T>Create link</T>
+    </>
+  );
   return (
     <>
       {pairingDenial !== undefined ? (
         <ManagedControl reason={pairingDenial}>
           <Button size="xs-multiline" className="max-w-full" variant="default" disabled>
-            <PlusIcon className="size-3" />
-            <T>Create link</T>
+            {action}
           </Button>
         </ManagedControl>
       ) : null}
@@ -600,8 +612,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
           <DialogTrigger
             render={
               <Button size="xs-multiline" className="max-w-full" variant="default">
-                <PlusIcon className="size-3" />
-                <T>Create link</T>
+                {action}
               </Button>
             }
           />
@@ -609,7 +620,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
         <DialogPopup className="max-w-md">
           <DialogHeader>
             <DialogTitle>
-              <T>Create pairing link</T>
+              {viaTailscale ? gt`Pair over Tailscale` : <T>Create pairing link</T>}
             </DialogTitle>
             <DialogDescription>
               <T>

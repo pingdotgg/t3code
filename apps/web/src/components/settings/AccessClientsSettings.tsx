@@ -489,7 +489,10 @@ function LinkTimeLeft(props: {
 export interface PairingLinkSharing {
   readonly newestLinkId: string | null;
   /** The codes of links created on this page, which the server never shows again. */
-  readonly credentials: ReadonlyMap<string, string>;
+  readonly credentials: ReadonlyMap<
+    string,
+    { readonly code: string; readonly endpointId?: string }
+  >;
   /** Whether this page is served by the environment the links pair with. */
   readonly servedByEnvironment: boolean;
   readonly endpointUrl: string | null | undefined;
@@ -511,6 +514,10 @@ function LinkDetails(props: {
   const environment = row.places[0]?.environment;
   if (row.link === null || environment === undefined) return null;
   const { environmentId, label, canWrite } = environment;
+  const credentials = sharing?.credentials.get(row.link.id);
+  // A link created for Tailscale must never silently switch to LAN or the browser origin.
+  const endpointId = credentials?.endpointId;
+  const endpoints = sharing?.endpoints ?? NO_ENDPOINTS;
   const revoke = async (id: string) => {
     if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
     setRevokingId(id);
@@ -544,11 +551,15 @@ function LinkDetails(props: {
             environmentId={environmentId}
             pairingLink={row.link}
             mayBeUsed={environment.read !== "ready"}
-            credential={sharing?.credentials.get(row.link.id)}
+            credential={credentials?.code}
             defaultShareOpen={sharing?.newestLinkId === row.link.id}
-            servedByEnvironment={sharing?.servedByEnvironment ?? false}
-            endpointUrl={sharing?.endpointUrl}
-            endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
+            servedByEnvironment={endpointId === undefined && sharing?.servedByEnvironment === true}
+            endpointUrl={endpointId === undefined ? sharing?.endpointUrl : null}
+            endpoints={
+              endpointId === undefined
+                ? endpoints
+                : endpoints.filter((endpoint) => endpoint.id === endpointId)
+            }
             defaultEndpointKey={sharing?.defaultEndpointKey ?? null}
             revokingPairingLinkId={revokingId}
             onRevoke={(id) => void revoke(id)}

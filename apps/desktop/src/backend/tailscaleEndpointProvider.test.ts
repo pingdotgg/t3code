@@ -24,6 +24,20 @@ const protonAndTailscaleInterfaces = {
 };
 
 describe("tailscale endpoint provider", () => {
+  it.effect(
+    "ignores a stopped daemon's stale DNS identity and interface without probing Serve",
+    () =>
+      Effect.gen(function* () {
+        const endpoints = yield* resolveTailscaleAdvertisedEndpoints({
+          port: 3773,
+          networkInterfaces: protonAndTailscaleInterfaces,
+          serveEnabled: true,
+          statusJson: `{"BackendState":"Stopped","Self":{"DNSName":"old.tail.ts.net.","TailscaleIPs":["100.74.126.34"]}}`,
+        });
+        assert.isFalse(endpoints.some((endpoint) => endpoint.provider.id === "tailscale"));
+      }).pipe(Effect.provide(layerUnusedTailscaleExternalServices)),
+  );
+
   it.effect("does not advertise Proton's CGNAT address as a Tailscale pairing endpoint", () =>
     Effect.gen(function* () {
       const endpoints = yield* resolveTailscaleAdvertisedEndpoints({

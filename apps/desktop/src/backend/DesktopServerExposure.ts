@@ -12,7 +12,11 @@ import type {
   AdvertisedEndpoint,
   AdvertisedEndpointProvider,
 } from "@t3tools/contracts/remoteAccess";
-import { isTailscaleIpv4Address, readTailscaleStatus } from "@t3tools/tailscale";
+import {
+  isTailscaleIpv4Address,
+  isTailscaleOffError,
+  readTailscaleStatus,
+} from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -474,7 +478,18 @@ export const make = Effect.gen(function* () {
     timeToLive: TAILSCALE_STATUS_CACHE_TTL,
     lookup: (_addresses: string) =>
       readTailscaleStatus.pipe(
-        Effect.orElseSucceed(() => null),
+        Effect.catch((error) =>
+          Effect.succeed(
+            isTailscaleOffError(error)
+              ? {
+                  running: false,
+                  magicDnsName: null,
+                  httpsServeEnabled: null,
+                  tailnetIpv4Addresses: [],
+                }
+              : null,
+          ),
+        ),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
       ),
   });
@@ -500,10 +515,29 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const getState = readNetworkInterfaces.pipe(
-    Effect.flatMap(readCurrentState),
-    Effect.map(toContractState),
-  );
+  // Even a status check can prompt for macOS permissions. Share the endpoint probe only
+  // after the user enables network access or Tailscale Serve.
+  const detectTailscale = (state: RuntimeState) =>
+    state.mode === "network-accessible" || state.tailscaleServeEnabled;
+  const getState = Effect.gen(function* () {
+    const interfaces = yield* readNetworkInterfaces;
+    const state = yield* readCurrentState(interfaces);
+    if (!detectTailscale(state)) return toContractState(state);
+    const status = yield* Cache.get(tailscaleStatusCache, tailscaleIpv4AddressKey(interfaces));
+    return {
+      ...toContractState(state),
+      tailscaleStatus:
+        status?.running === false
+          ? "off"
+          : !status || (status.running === null && !status.magicDnsName)
+            ? "unknown"
+            : !status.magicDnsName
+              ? "missing-dns"
+              : status.httpsServeEnabled === false
+                ? "https-disabled"
+                : "running",
+    } satisfies DesktopServerExposureState;
+  });
   const backendConfig = Ref.get(stateRef).pipe(Effect.map(toBackendConfig));
 
   const configureFromSettings = Effect.fn("desktop.serverExposure.configureFromSettings")(
@@ -611,8 +645,7 @@ export const make = Effect.gen(function* () {
       customHttpsEndpointUrls: config.desktopHttpsEndpointUrls,
     });
 
-    // Spawning Mac App Store Tailscale can prompt for TCC access even when exposure is disabled.
-    if (state.mode !== "network-accessible" && !state.tailscaleServeEnabled) {
+    if (!detectTailscale(state)) {
       return coreEndpoints;
     }
 

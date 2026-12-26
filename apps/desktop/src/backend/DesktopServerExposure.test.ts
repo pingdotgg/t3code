@@ -432,9 +432,12 @@ describe("DesktopServerExposure", () => {
         Effect.gen(function* () {
           const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
           yield* serverExposure.configureFromSettings({ port: 4173 });
+          assert.isUndefined((yield* serverExposure.getState).tailscaleStatus);
+          assert.equal(statusReads, 0);
           yield* serverExposure.setMode("network-accessible");
 
           const initial = yield* serverExposure.getAdvertisedEndpoints;
+          assert.equal((yield* serverExposure.getState).tailscaleStatus, "unknown");
           assert.deepEqual(
             initial.map((endpoint) => endpoint.httpBaseUrl),
             ["http://127.0.0.1:4173/", "http://192.168.1.20:4173/"],
@@ -447,6 +450,7 @@ describe("DesktopServerExposure", () => {
           ] as const) {
             networkInterfaces.vpn0 = [{ address, family: "IPv4", internal: false }];
             statusJson = JSON.stringify({
+              BackendState: "Running",
               Self: { DNSName: `${dnsName}.`, TailscaleIPs: [address] },
             });
             const previousReads = statusReads;
@@ -463,8 +467,20 @@ describe("DesktopServerExposure", () => {
             );
             assert.equal(statusReads, previousReads + 1);
             assert.deepEqual(yield* serverExposure.getAdvertisedEndpoints, endpoints);
+            assert.equal((yield* serverExposure.getState).tailscaleStatus, "running");
             assert.equal(statusReads, previousReads + 1);
           }
+          networkInterfaces.vpn0 = undefined;
+          statusJson = JSON.stringify({
+            BackendState: "Stopped",
+            Self: { DNSName: "stale.example.ts.net." },
+          });
+          assert.equal((yield* serverExposure.getState).tailscaleStatus, "off");
+          assert.isFalse(
+            (yield* serverExposure.getAdvertisedEndpoints).some(
+              (endpoint) => endpoint.provider.id === "tailscale",
+            ),
+          );
         }),
         {},
         layerMockSpawner(

@@ -526,12 +526,22 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
   "network-accessible",
 ]);
 
+const DesktopTailscaleStatus = Schema.Literals([
+  "off",
+  "unknown",
+  "missing-dns",
+  "https-disabled",
+  "running",
+]);
+
 export interface DesktopServerExposureState {
   mode: DesktopServerExposureMode;
   endpointUrl: string | null;
   advertisedHost: string | null;
   tailscaleServeEnabled: boolean;
   tailscaleServePort: number;
+  /** Omitted while the desktop deliberately skips Tailscale detection. */
+  tailscaleStatus?: typeof DesktopTailscaleStatus.Type;
 }
 
 export const DesktopServerExposureStateSchema = Schema.Struct({
@@ -540,6 +550,7 @@ export const DesktopServerExposureStateSchema = Schema.Struct({
   advertisedHost: Schema.NullOr(Schema.String),
   tailscaleServeEnabled: Schema.Boolean,
   tailscaleServePort: Schema.Number,
+  tailscaleStatus: Schema.optionalKey(DesktopTailscaleStatus),
 });
 
 export interface PickFolderOptions {

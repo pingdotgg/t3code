@@ -73,6 +73,7 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
   for (const [interfaceName, interfaceAddresses] of interfaces) {
     if (!interfaceAddresses) continue;
     const onTailscaleInterface = isTailscaleInterface(interfaceName, interfaceAddresses);
+    if (onTailscaleInterface && input.status?.running === false) continue;
 
     for (const address of interfaceAddresses) {
       if (address.internal) continue;
@@ -186,7 +187,7 @@ export const resolveTailscaleAdvertisedEndpoints = Effect.fn("resolveTailscaleAd
           : null;
     const ipEndpoints = resolveTailscaleIpAdvertisedEndpoints({ ...input, status });
     const magicDnsEndpoint = yield* resolveTailscaleMagicDnsAdvertisedEndpoint({
-      dnsName: status?.magicDnsName ?? null,
+      dnsName: status?.running === false ? null : (status?.magicDnsName ?? null),
       localHttpUrl: `http://127.0.0.1:${input.port}`,
       serveEnabled: input.serveEnabled === true,
       ...(input.servePort === undefined ? {} : { servePort: input.servePort }),
