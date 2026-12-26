@@ -40,10 +40,10 @@ describe("remote", () => {
     });
   });
 
-  it("derives backend urls from a host and pairing code", () => {
+  it("derives backend urls without credentials from a host and pairing code", () => {
     expect(
       resolveRemotePairingTarget({
-        host: "https://remote.example.com",
+        host: "https://user:secret@remote.example.com",
         pairingCode: "pairing-token",
       }),
     ).toEqual({
