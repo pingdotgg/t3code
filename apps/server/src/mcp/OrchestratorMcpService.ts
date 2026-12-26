@@ -12,6 +12,7 @@ import {
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  isMovedThreadId,
   sideChatContextThreadId,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
@@ -2029,7 +2030,10 @@ const make = Effect.gen(function* () {
         threadManagement,
         scope,
         threadId,
-        `Thread ${threadId} is no longer available.`,
+        // Handoff sources of every version match this exact text when an import never landed.
+        scope.client?.linked === true && isMovedThreadId(threadId)
+          ? `Thread ${threadId} is no longer available.`
+          : `Thread ${threadId} was not found.`,
       );
     }
     const input = { projectId: shell.projectId, threadId: shell.id };
