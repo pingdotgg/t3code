@@ -3634,6 +3634,7 @@ export const layerWithOptions = (
               retry: stalled.retry,
               ...(stalled.startedAt === null ? {} : { retryStartedAt: stalled.startedAt }),
               threadDisposition: event.threadDisposition,
+              ...(event.childTurnsContinue ? { childTurnsContinue: true as const } : {}),
               ...(event.retainedRuntimeRequestIds === undefined
                 ? {}
                 : { retainedRuntimeRequestIds: event.retainedRuntimeRequestIds }),
@@ -3922,16 +3923,42 @@ export const layerWithOptions = (
                   }
                   // Requests and recovered background commands can arrive before a run subscribes.
                   const threadId = sessionScopedArtifactThreadId(event);
+                  let skipped = false;
                   if (threadId !== undefined) {
                     yield* Effect.gen(function* () {
-                      if (!(yield* canIngestSessionArtifact(entry.runtime, threadId, event)))
+                      if (!(yield* canIngestSessionArtifact(entry.runtime, threadId, event))) {
+                        skipped = true;
                         return;
-                      yield* providerEventIngestor.ingestNormalized({
-                        providerSessionId: entry.runtime.providerSessionId,
-                        providerInstanceId: entry.runtime.instanceId,
-                        threadId,
-                        event,
-                      });
+                      }
+                      const ingest = (artifact: ProviderAdapter.ProviderAdapterEvent) =>
+                        providerEventIngestor.ingestNormalized({
+                          providerSessionId: entry.runtime.providerSessionId,
+                          providerInstanceId: entry.runtime.instanceId,
+                          threadId,
+                          event: artifact,
+                        });
+                      if (
+                        event.type !== "turn_item.updated" ||
+                        event.turnItem.type !== "command_execution" ||
+                        event.turnItem.exitCode === undefined ||
+                        event.turnItem.output !== undefined
+                      )
+                        return yield* ingest(event);
+                      // Read and keep the stored output in the same transaction as the exit correction.
+                      const item = event.turnItem;
+                      yield* eventSink.withProviderBatch(
+                        Effect.gen(function* () {
+                          const stored = yield* projectionStore.getTurnItem({
+                            threadId,
+                            itemId: item.id,
+                          });
+                          yield* ingest(
+                            stored?.type === "command_execution" && stored.output !== undefined
+                              ? { ...event, turnItem: { ...item, output: stored.output } }
+                              : event,
+                          );
+                        }),
+                      );
                     }).pipe(
                       Effect.mapError(
                         (cause) =>
@@ -3949,7 +3976,7 @@ export const layerWithOptions = (
                   }
                   yield* releaseLiveOutput;
                   if (nativeEvent.type === "turn_item.updated") {
-                    entry.runtime.onTurnItemDelivered?.(nativeEvent.turnItem);
+                    entry.runtime.onTurnItemDelivered?.(nativeEvent.turnItem, skipped);
                   }
                 }),
               ),

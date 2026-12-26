@@ -1439,6 +1439,85 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each(["reported", "missing exit", "missing output"] as const)(
+    "keeps the original command when only the shell report arrives (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const id = "sh_report";
+        const managed = scenario === "missing output";
+        const info = shellInfo(id, { status: "exited", exit: 7 });
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-build",
+              "shell",
+              { command: info.command, background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+            ),
+            ...shellOut("", 0),
+            ev("session.inbox.enqueued", {
+              inboxID: "msg_report",
+              sessionID: SESSION,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: "Build finished",
+                  description: info.command,
+                  metadata: {
+                    source: "shell",
+                    shellID: id,
+                    state: "completed",
+                    ...(scenario === "missing exit" ? {} : { exit: 7 }),
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            ...(scenario === "missing exit"
+              ? req("shell.get", { id }, { status: 503, body: {} })
+              : []),
+            ...(managed
+              ? req("shell.output", "<any>", { status: 503, body: {} })
+              : shellOut("build failed", 12)),
+            delivered("msg_report"),
+            execOk(),
+            ...(managed
+              ? []
+              : reqData(
+                  "session.get",
+                  { sessionID: SESSION },
+                  sessionInfo({ permissions: externalT3Rules }),
+                )),
+            ...(scenario === "missing exit" ? reqData("job.list", { kind: "shell" }, []) : []),
+            ...(scenario === "reported"
+              ? []
+              : [...req("shell.get", { id }, dirResp(info)), ...shellOut("build failed", 12)]),
+          ],
+          { version: "2.2.6", external: !managed },
+        );
+        yield* thread.turn("hi");
+        const providerThread = thread.currentProviderThread();
+        assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+        if (managed) yield* TestClock.adjust("4 seconds");
+        else yield* session.resumeThread({ providerThread });
+        const { turnItem } = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "command_execution" &&
+            event.turnItem.exitCode === 7 &&
+            event.turnItem.output === "build failed",
+        );
+        const original = harness
+          .eventsOf("turn_item.updated")
+          .find((event) => event.turnItem.type === "command_execution");
+        assert.equal(turnItem.id, original?.turnItem.id);
+        assert.deepInclude(turnItem, { status: "failed", output: "build failed" });
+      }),
+  );
+
   it.effect("recovers finished shells once after a timeout and idle session release", () =>
     Effect.gen(function* () {
       const id = "sh_gone";
@@ -1760,7 +1839,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             sentMessage: childResult.message,
           });
         yield* turn.interrupt(userStop ? { requestRuntimeRestart: true } : {});
-        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "interrupted");
+        assert.equal(terminal.childTurnsContinue === true, !userStop);
         assert.equal(yield* session.hasPendingBackgroundWork!, !userStop);
         if (!userStop)
           assert.deepEqual(yield* mcp.takeToolResult(threadId, "send_to_user", childResult), {

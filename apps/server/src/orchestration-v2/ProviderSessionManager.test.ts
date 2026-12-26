@@ -74,7 +74,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { makeRun, makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
+import { makeNode, makeRun, makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -2289,18 +2289,42 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
           creationSource: id === delegatedId ? "mcp" : "provider",
         };
         yield* eventSink.write({ events: [{ ...child, payload }] });
+        const nodeId = idAllocator.derive.nodeFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: id,
+        });
+        const status = id === runningId ? "running" : "completed";
+        yield* Queue.offer(adapterQueue!, {
+          type: "node.updated",
+          driver: CODEX_DRIVER,
+          sessionScoped: true,
+          node: makeNode(id, nodeId, now, {
+            kind: "tool_call",
+            providerThreadId: activeProviderThreadId,
+            status,
+          }),
+        });
+        const command = makeTurnItem(id, commandId(id), now, {
+          type: "command_execution",
+          providerThreadId: activeProviderThreadId,
+          nodeId,
+          status,
+          input: "echo done",
+        });
         yield* Queue.offer(adapterQueue!, {
           type: "turn_item.updated",
           driver: CODEX_DRIVER,
           sessionScoped: true,
-          turnItem: makeTurnItem(id, commandId(id), now, {
-            type: "command_execution",
-            providerThreadId: activeProviderThreadId,
-            status: id === runningId ? "running" : "completed",
-            input: "echo done",
-            output: "done",
-          }),
+          turnItem: { ...command, output: "done" },
         });
+        if (id === childId) {
+          yield* Queue.offer(adapterQueue!, {
+            type: "turn_item.updated",
+            driver: CODEX_DRIVER,
+            sessionScoped: true,
+            turnItem: { ...command, exitCode: 0 },
+          });
+        }
       }
       yield* Queue.offer(adapterQueue!, {
         type: "turn.terminal",
@@ -2327,9 +2351,17 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const command = (id: ThreadId) =>
         projections.getTurnItem({ threadId: id, itemId: commandId(id) });
-      assert.deepInclude(yield* command(childId), { type: "command_execution", output: "done" });
+      assert.deepInclude(yield* command(childId), {
+        type: "command_execution",
+        output: "done",
+        exitCode: 0,
+      });
       assert.isNull(yield* command(runningId));
       assert.isNull(yield* command(delegatedId));
+      const nodes = (id: ThreadId) => projections.getThreadRecords(id, ["nodes"]);
+      assert.equal((yield* nodes(childId)).nodes[0]?.status, "completed");
+      assert.isEmpty((yield* nodes(runningId)).nodes);
+      assert.isEmpty((yield* nodes(delegatedId)).nodes);
       assert.deepEqual(
         events.map((event) => event.type),
         ["turn.terminal", "provider_session.updated"],
