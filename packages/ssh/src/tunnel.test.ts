@@ -666,7 +666,7 @@ describe("ssh tunnel scripts", () => {
         );
         yield* Effect.gen(function* () {
           const manager = yield* SshTunnel.SshEnvironmentManager;
-          const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+          const target = { alias: "devbox", hostname: "devbox", username: "developer", port: null };
           const first = yield* manager.ensureEnvironment(target, { claimTunnel: true });
           assert(first.tunnelClaim !== undefined);
           if (secondPort === undefined) {
@@ -698,8 +698,10 @@ describe("ssh tunnel scripts", () => {
       const spawner = ChildProcessSpawner.make((command) => {
         const args = commandArgs(command);
         if (args.includes("-G")) {
+          // A Match user block before Host can change the host once User is known.
+          const host = args.includes("developer@devbox") ? "matched.example" : "base.example";
           return Effect.succeed(
-            makeSuccessfulProcess(`hostname 127.0.0.1\nuser developer\nport 22\n`),
+            makeSuccessfulProcess(`hostname ${host}\nuser developer\nport 22\n`),
           );
         }
         if (args.includes("-N")) {
@@ -728,7 +730,7 @@ describe("ssh tunnel scripts", () => {
         const first = yield* manager.ensureEnvironment(target, { claimTunnel: true });
         assert(first.tunnelClaim !== undefined);
         yield* manager.finishTunnelClaim(first.tunnelClaim, false);
-        const second = yield* manager.ensureEnvironment(target, { claimTunnel: true });
+        const second = yield* manager.ensureEnvironment(first.target, { claimTunnel: true });
         assert(second.tunnelClaim !== undefined);
         assert.strictEqual(second.httpBaseUrl, "http://127.0.0.1:41773/");
         assert.strictEqual(reservations, 1);
