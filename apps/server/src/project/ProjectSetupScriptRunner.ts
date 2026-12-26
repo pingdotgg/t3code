@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as ProjectService from "./ProjectService.ts";
 import { parseGitfileTarget } from "./worktreeContainer.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
@@ -191,8 +192,13 @@ function lineEditorReading(text: string, previous: boolean): boolean {
 
 type CompletionShell = "posix" | "fish" | "nushell" | "powershell";
 
+const POSIX_SHELLS = new Set(["ash", "bash", "dash", "ksh", "mksh", "sh", "zsh"]);
+
+const shellName = (shell: string) =>
+  (shell.split(/[/\\]/).at(-1) ?? shell).toLowerCase().replace(/\.exe$/, "");
+
 function resolveCompletionShell(shell: string): CompletionShell | null {
-  const name = (shell.split(/[/\\]/).at(-1) ?? shell).toLowerCase().replace(/\.exe$/, "");
+  const name = shellName(shell);
   if (name === "cmd") return null;
   if (name === "fish") return "fish";
   if (name === "nu") return "nushell";
@@ -221,11 +227,14 @@ function encodePosixScript(text: string): string {
 }
 
 // Line editors run each submitted line on its own, so every line must be a complete command.
-function wrapPosixCommand(command: string, sentinel: string): string {
+function wrapPosixCommand(command: string, sentinel: string, inPlace = false): string {
   const normalized = command.replace(/\r\n/g, "\n");
   // The `_` suffix keeps trailing newlines; the subshell contains exits and syntax errors.
-  const evaluate = (payload: string) =>
-    `( __t3_command=$(printf '%b_' ${payload}); eval "\${__t3_command%_}" ); printf '\\n${sentinel}%s\\n' "$?"`;
+  const evaluate = (payload: string) => {
+    const run = `__t3_command=$(printf '%b_' ${payload}); eval "\${__t3_command%_}"`;
+    const report = `printf '\\n${sentinel}%s\\n' "$?"`;
+    return inPlace ? `${run}; ${report}; unset __t3_command` : `( ${run} ); ${report}`;
+  };
   const inline = evaluate(`'${encodePosixScript(normalized)}'`);
   if (utf8.encode(` ${inline}\r`).byteLength <= POSIX_MAX_LINE_BYTES) return inline;
 
@@ -246,7 +255,8 @@ function wrapPosixCommand(command: string, sentinel: string): string {
     chunk += encoded;
     chunkBytes += bytes;
   }
-  lines.push(`${prefix}'${chunk}'`, `${evaluate('"$__t3_command"')}; unset __t3_command`);
+  const last = evaluate('"$__t3_command"');
+  lines.push(`${prefix}'${chunk}'`, inPlace ? last : `${last}; unset __t3_command`);
   // The leading space gives every line the history suppression a short command gets.
   return lines.join("\r ");
 }
@@ -255,6 +265,7 @@ function wrapCommandForCompletion(
   command: string,
   shell: CompletionShell,
   sentinel: string,
+  inPlace = false,
 ): string {
   const body = command.replace(/\r?\n/g, "\r");
   switch (shell) {
@@ -270,13 +281,18 @@ function wrapCommandForCompletion(
         "try { $__t3a = [scriptblock]::Create($__t3s).Ast; $__t3e = @($__t3a.EndBlock, $__t3a.ProcessBlock, $__t3a.BeginBlock) | Where-Object { $_ } | Select-Object -First 1; if ($__t3e) { $__t3s = $__t3s.Insert($__t3e.Extent.EndOffset - [int](-not $__t3e.Unnamed), [char]13 + '$global:__t3ok = $?' + [char]13) };\r" +
           // On macOS the terminal holds a line over 1,023 bytes until the shell reads raw. PowerShell then
           // waits for a cursor reply and garbles the line when no viewer sends one, so keep each line shorter.
-          "$__t3q = $__t3s -replace '[''\\u2018-\\u201b]', '$0$0'; if ($__t3q.Length -lt 10000 -and $__t3a.Find({ $args[0] -is [System.Management.Automation.Language.ExitStatementAst] }, $true)) { & (Get-Process -Id $PID).Path -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$global:LASTEXITCODE = $null; try { & ([scriptblock]::Create(''' + $__t3q + ''')) } catch { $_ | Out-Host; exit 1 }; exit $(if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $global:__t3ok) { 1 } else { 0 })'))) } else { & ([scriptblock]::Create($__t3s)) }; $__t3c = if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $__t3ok) { 1 } else { 0 } } catch { $_ | Out-Host; $__t3c = 1 }",
+          "$__t3q = $__t3s -replace '[''\\u2018-\\u201b]', '$0$0'; if ($__t3q.Length -lt 10000 -and $__t3a.Find({ $args[0] -is [System.Management.Automation.Language.ExitStatementAst] }, $true)) { & (Get-Process -Id $PID).Path -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$global:LASTEXITCODE = $null; try { & ([scriptblock]::Create(''' + $__t3q + ''')) } catch { $_ | Out-Host; exit 1 }; exit $(if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $global:__t3ok) { 1 } else { 0 })'))) } else { " +
+          (inPlace ? "." : "&") +
+          " ([scriptblock]::Create($__t3s)) }; $__t3c = if ($LASTEXITCODE) { $LASTEXITCODE } elseif ($false -eq $__t3ok) { 1 } else { 0 } } catch { $_ | Out-Host; $__t3c = 1 }",
         `Write-Host "${sentinel}$__t3c"`,
       ].join("; ");
     }
     case "fish":
       return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
+      // A failure ends the whole entry, so only a success reaches the last line.
+      if (inPlace)
+        return `$env.LAST_EXIT_CODE = 0\r${body}\rprint $"\\n${sentinel}($env.LAST_EXIT_CODE)"`;
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
       );
@@ -291,7 +307,7 @@ function wrapCommandForCompletion(
       ].join("; ");
     }
     case "posix":
-      return wrapPosixCommand(command, sentinel);
+      return wrapPosixCommand(command, sentinel, inPlace);
   }
 }
 
@@ -309,8 +325,21 @@ function wrapCmdCommand(command: string, sentinel: string): string | null {
   return `${body}& call echo ${sentinel}%^errorlevel%`;
 }
 
+/**
+ * Reports the status from the terminal's own shell, which stays open with whatever the script
+ * exported. Null for a shell with other syntax (tcsh), where the command must be typed as it is.
+ */
+function wrapCommandInPlace(command: string, shell: string, sentinel: string): string | null {
+  const completionShell = resolveCompletionShell(shell);
+  if (completionShell === null) return wrapCmdCommand(command, sentinel);
+  if (completionShell === "posix" && !POSIX_SHELLS.has(shellName(shell))) return null;
+  return wrapCommandForCompletion(command, completionShell, sentinel, true);
+}
+
 interface RunningSetup {
   readonly worktreePath: string;
+  /** Whether the shell is back at its prompt without a status, as Ctrl-C leaves it. */
+  stopped: Effect.Effect<boolean>;
 }
 
 /** @public */
@@ -323,20 +352,39 @@ export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const taskFolders = yield* TaskFolderStore.TaskFolderStore;
 
   /** The attempt that may record a success, by project and worktree. */
   const runningSetups = new Map<string, RunningSetup>();
 
-  /**
-   * Successful setups are recorded in a linked worktree's Git admin folder, which outlasts a
-   * restart and leaves with the worktree. Null for a main checkout or a folder without Git.
-   */
-  const setupRecords = (worktreePath: string) =>
+  const gitAdminFolder = (worktreePath: string) =>
     fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
       Effect.map((gitfile) => {
         const target = parseGitfileTarget(gitfile);
-        return target === undefined ? null : path.resolve(worktreePath, target, "t3-setup");
+        return target === undefined ? null : path.resolve(worktreePath, target);
       }),
+    );
+
+  /**
+   * Successful setups are recorded in a linked worktree's Git admin folder, which outlasts a
+   * restart and leaves with the worktree. A task folder of a plain project has no Git folder of its
+   * own and uses its first repository's. Null for a main checkout or any other folder.
+   */
+  const setupRecords = (cwd: string) =>
+    gitAdminFolder(cwd).pipe(
+      Effect.map((admin) => (admin === null ? null : path.join(admin, "t3-setup"))),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () =>
+          Effect.gen(function* () {
+            const taskFolder = yield* taskFolders.findContaining(cwd);
+            const repository = taskFolder?.repositories[0];
+            if (!taskFolder || !repository || path.resolve(taskFolder.projectPath) !== cwd)
+              return null;
+            const admin = yield* gitAdminFolder(repository.worktreePath);
+            return admin === null ? null : path.join(admin, "t3-setup-folder");
+          }),
+      ),
       Effect.orElseSucceed(() => null),
     );
   const setupRecord = (records: string, projectId: string) =>
@@ -366,6 +414,9 @@ export const make = Effect.gen(function* () {
       const records = yield* setupRecords(cwd);
       if (records !== null) {
         const record = setupRecord(records, projectId);
+        const earlier = runningSetups.get(key);
+        if (earlier && (yield* earlier.stopped) && runningSetups.get(key) === earlier)
+          runningSetups.delete(key);
         if (existingSetup === "replace") {
           yield* fileSystem.remove(record, { force: true }).pipe(Effect.ignore({ log: true }));
         } else if (
@@ -378,7 +429,7 @@ export const make = Effect.gen(function* () {
       }
     }
     // Nothing may wait between the last look and this, or two threads could both start a setup.
-    const running: RunningSetup = { worktreePath: cwd };
+    const running: RunningSetup = { worktreePath: cwd, stopped: Effect.succeed(false) };
     runningSetups.set(key, running);
     const isCurrent = () => runningSetups.get(key) === running;
     const release = Effect.sync(() => {
@@ -398,7 +449,7 @@ export const make = Effect.gen(function* () {
       Effect.ignore({ log: true }),
       Effect.ensuring(release),
     );
-    return { release, finish };
+    return { running, release, finish };
   });
 
   const observeTerminalCompletion = Effect.fn("ProjectSetupScriptRunner.observeTerminalCompletion")(
@@ -422,6 +473,9 @@ export const make = Effect.gen(function* () {
       const promptReturned = yield* Deferred.make<void>();
       let lineBuffer = "";
       let settled = false;
+      let shellSucceeded = false;
+      let entered = false;
+      let prompted = false;
       let lineEditor = false;
       let reading = false;
       let carry = "";
@@ -441,6 +495,12 @@ export const make = Effect.gen(function* () {
             Effect.asVoid,
           );
         });
+
+      const atPrompt = () =>
+        (reading || !lineEditor) && stripTerminalControl(lineBuffer).length > 0;
+      // Without a line editor's signal, output with no line end yet can look like a prompt.
+      const backAtPrompt = () =>
+        entered && (lineEditor ? reading : /[$#%>❯]\s*$/u.test(stripTerminalControl(lineBuffer)));
 
       const handleLine = (rawLine: string) =>
         Effect.suspend(() => {
@@ -490,10 +550,14 @@ export const make = Effect.gen(function* () {
               splitsSurrogatePair(lineBuffer, start) ? start + 1 : start,
             );
           }
+          entered ||= lineEditor
+            ? text.includes(BRACKETED_PASTE_OFF)
+            : lines.some((line) => line.includes(input.sentinel));
+          if (backAtPrompt()) prompted = true;
           return Effect.forEach(lines, handleLine, { discard: true }).pipe(
             Effect.andThen(
               Effect.suspend(() =>
-                settled && (reading || !lineEditor) && stripTerminalControl(lineBuffer).length > 0
+                settled && atPrompt()
                   ? Deferred.succeed(promptReturned, undefined).pipe(Effect.asVoid)
                   : Effect.void,
               ),
@@ -501,6 +565,13 @@ export const make = Effect.gen(function* () {
           );
         }
         if (event.type === "exited" || event.type === "closed") {
+          // The script itself ended the shell, unless a prompt came back first.
+          shellSucceeded =
+            event.type === "exited" &&
+            event.exitCode === 0 &&
+            !event.exitSignal &&
+            entered &&
+            !prompted;
           return settle(null).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
         }
         return Effect.void;
@@ -520,16 +591,23 @@ export const make = Effect.gen(function* () {
       const abandon = (skipped?: true) =>
         settle(null, skipped).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
       // Programs the script runs can toggle bracketed paste too, so only the startup prompt decides.
-      const expectLineEditor = Effect.sync(() => {
-        lineEditor = true;
-      });
+      // What the shell showed before the command says nothing about how the command ended.
+      const expectCommand = (withLineEditor: boolean) =>
+        Effect.sync(() => {
+          lineEditor = withLineEditor;
+          entered = false;
+          prompted = false;
+        });
       return {
-        exit: Deferred.await(done),
+        exitCode: Effect.map(Deferred.await(done), ({ exitCode }) =>
+          shellSucceeded ? 0 : exitCode,
+        ),
+        backAtPrompt,
         completion,
         unsubscribe,
         flushPartialLine,
         abandon,
-        expectLineEditor,
+        expectCommand,
       };
     },
   );
@@ -763,13 +841,14 @@ export const make = Effect.gen(function* () {
       }
       const completionShell = resolveCompletionShell(shell);
       let commandLine = script.command;
-      if (completionShell !== null) {
+      if (observe) {
+        if (completionShell === null) {
+          yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
+          return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
+        }
         commandLine = wrapCommandForCompletion(script.command, completionShell, sentinel);
-      } else if (observe) {
-        yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
-        return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
       } else {
-        const wrapped = wrapCmdCommand(script.command, sentinel);
+        const wrapped = wrapCommandInPlace(script.command, shell, sentinel);
         if (wrapped === null) yield* observed.abandon();
         else commandLine = wrapped;
       }
@@ -803,13 +882,14 @@ export const make = Effect.gen(function* () {
     const commandWriter = yield* (
       completionShell === "powershell" || completionShell === null
         ? Effect.succeed("ready" as const)
-        : readiness.wait.pipe(
-            Effect.tap((shell) => (shell === "ready" ? observed.expectLineEditor : Effect.void)),
-          )
+        : readiness.wait
     ).pipe(
       Effect.flatMap(
         Effect.fnUntraced(function* (shell) {
           if (shell === "exited" || commandLine === null) return false;
+          yield* observed.expectCommand(
+            shell === "ready" && completionShell !== "powershell" && completionShell !== null,
+          );
           const writeInput = {
             threadId: input.threadId,
             terminalId,
@@ -818,7 +898,8 @@ export const make = Effect.gen(function* () {
             // A live line editor takes the whole line as one paste, so line-editor plugins
             // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
             data:
-              shell === "ready" && completionShell === "posix"
+              shell === "ready" &&
+              (completionShell === "posix" || (completionShell === "nushell" && !observe))
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
                 : projectScriptTerminalInput(commandLine),
           };
@@ -845,8 +926,18 @@ export const make = Effect.gen(function* () {
     const commandWritten = Fiber.await(commandWriter).pipe(
       Effect.map((exit) => Exit.isSuccess(exit) && exit.value),
     );
-    yield* observed.exit.pipe(
-      Effect.flatMap(({ exitCode }) =>
+    if (setup) {
+      setup.running.stopped = Effect.suspend(() =>
+        observed.backAtPrompt()
+          ? Effect.map(
+              terminalManager.hasActiveSubprocess({ threadId: input.threadId, terminalId }),
+              (active) => !active && observed.backAtPrompt(),
+            )
+          : Effect.succeed(false),
+      );
+    }
+    yield* observed.exitCode.pipe(
+      Effect.flatMap((exitCode) =>
         setup
           ? setup.finish(exitCode)
           : // Again for a setup that ran beside the settle script.

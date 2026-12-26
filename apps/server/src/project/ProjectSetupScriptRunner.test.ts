@@ -37,6 +37,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -274,6 +275,12 @@ const makeHarness = Effect.fn(function* (options: {
       ),
     ),
   );
+  const taskFolders = Context.get(
+    yield* Layer.build(
+      TaskFolderStore.layer.pipe(Layer.provide(Layer.merge(layerDatabase, layerNode))),
+    ),
+    TaskFolderStore.TaskFolderStore,
+  );
   const makeRunner = Layer.build(
     Layer.fresh(ProjectSetupScriptRunner.layer).pipe(
       Layer.provide(
@@ -283,6 +290,7 @@ const makeHarness = Effect.fn(function* (options: {
           layerProjectionStore,
           layerSettings,
           layerNode,
+          Layer.succeed(TaskFolderStore.TaskFolderStore, taskFolders),
           Layer.succeed(FileSystem.FileSystem, {
             ...fs,
             writeFileString: (file, ...rest) =>
@@ -369,6 +377,7 @@ const makeHarness = Effect.fn(function* (options: {
     start,
     runner,
     makeRunner,
+    taskFolders,
     input,
     recorded,
     listeners,
@@ -613,6 +622,73 @@ describe("ProjectSetupScriptRunner", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("a setup stopped at its prompt no longer holds back the next one", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      const { input, runner } = harness;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.makeDirectory(`${input.worktreePath}/../admin`);
+      yield* fs.writeFileString(`${input.worktreePath}/.git`, "gitdir: ../admin\n");
+      const launch = Effect.map(
+        runner.runForThread({ ...input, existingSetup: "skip" }),
+        (result) => result.status,
+      );
+      yield* runner.runForThread(input);
+      yield* harness.emitOutput("% \x1b[?2004h");
+      yield* Queue.take(harness.writes);
+      yield* harness.emitOutput("\x1b[?2004l\r\nInstalling... ");
+      expect(yield* launch).toBe("already-set-up");
+      yield* harness.emitOutput("^C\r\n% \x1b[?2004h");
+      expect(yield* launch).toBe("started");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("sets a plain project's folder of worktrees up once", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      const { input, runner, taskFolders } = harness;
+      const fs = yield* FileSystem.FileSystem;
+      const api = `${input.worktreePath}/api`;
+      yield* fs.makeDirectory(api);
+      yield* fs.makeDirectory(`${input.worktreePath}/../admin`);
+      yield* fs.writeFileString(`${api}/.git`, "gitdir: ../../admin\n");
+      yield* taskFolders.put({
+        root: input.worktreePath,
+        projectId: input.project.id,
+        projectRoot: input.project.workspaceRoot,
+        anchor: input.project.workspaceRoot,
+        projectPath: input.worktreePath,
+        projectIsWorktree: false,
+        repositories: [{ name: "api", repositoryPath: "/api", worktreePath: api }],
+      });
+      const launch = (from = runner, worktreePath = input.worktreePath) =>
+        Effect.map(
+          from.runForThread({ ...input, worktreePath, existingSetup: "skip" }),
+          (result) => result.status,
+        );
+      yield* runner.runForThread(input);
+      expect(yield* launch()).toBe("already-set-up");
+      yield* harness.emitOutput("% \x1b[?2004h");
+      const sentinel = (yield* Queue.take(harness.writes)).match(
+        /__T3_SETUP_DONE___[a-f0-9]+:/,
+      )?.[0];
+      yield* harness.emitOutput(`\r\n${sentinel}0\r\n% `);
+      yield* Queue.take(harness.recorded);
+      const restarted = yield* harness.makeRunner;
+      expect(yield* launch(restarted)).toBe("already-set-up");
+      expect(yield* launch(restarted, api)).toBe("started");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("types the script as it is into a shell with other syntax", () =>
+    Effect.gen(function* () {
+      const { input, runner, writes, emitOutput } = yield* makeHarness({ shell: "/bin/tcsh" });
+      yield* runner.runForThread(input);
+      yield* emitOutput("% \x1b[?2004h");
+      expect(yield* Queue.take(writes)).toBe("\x1b[200~ vp i\x1b[201~\r");
+    }),
+  );
+
   it.effect("a settle script leaves its worktree to be set up again", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({});
@@ -707,6 +783,24 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
         "done",
       ]);
       assert.equal(result.exitCode, 0);
+    }),
+  );
+
+  it.effect("a setup terminal that stays open keeps what the script exported", () =>
+    Effect.gen(function* () {
+      const { input, runner, writes, emitOutput } = yield* makeHarness({
+        command: "export VIRTUAL_ENV=/venv",
+        shell: "/bin/bash",
+      });
+      yield* runner.runForThread(input);
+      yield* emitOutput("$ \x1b[?2004h");
+      const line = (yield* Queue.take(writes)).replace("\x1b[200~", "").replace("\x1b[201~\r", "");
+      const { stdout } = NodeChildProcess.spawnSync(
+        "/bin/bash",
+        ["--noprofile", "--norc", "-c", `${line}\necho "$VIRTUAL_ENV"`],
+        { encoding: "utf8" },
+      );
+      expect(stdout).toMatch(/__T3_SETUP_DONE___[a-f0-9]+:0\n\/venv\n$/);
     }),
   );
 

@@ -624,7 +624,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
 
   const stageProjectDerived = Layer.mergeAll(
     ProjectCloneTracker.layer,
-    ProjectSetupScriptRunner.layer,
+    ProjectSetupScriptRunner.layer.pipe(Layer.provide(TaskFolderStore.layer)),
     TextGeneration.layer,
     Layer.effect(
       ManagedProjectFolders.ManagedProjectFolders,
