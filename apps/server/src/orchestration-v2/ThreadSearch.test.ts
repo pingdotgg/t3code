@@ -31,7 +31,12 @@ import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
-import { plainSearchText, readableSearchText, rebuildMessageSearch } from "./messageSearchIndex.ts";
+import {
+  indexPinnedDelegateMessages,
+  plainSearchText,
+  readableSearchText,
+  rebuildMessageSearch,
+} from "./messageSearchIndex.ts";
 import { resolveSearchThreadInput } from "../ws.ts";
 
 const layerTest = Layer.mergeAll(
@@ -444,7 +449,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
   );
 
   it.effect(
-    "excludes remote delegates, workflow steps, and departed moves from message and title search",
+    "excludes unpinned delegates, workflow steps, and departed moves from message and title search",
     () =>
       Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -454,20 +459,22 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         const delegate = ThreadId.make("thread:delegate-pelican");
         const workflow = ThreadId.make("thread:workflow-pelican");
         const departed = ThreadId.make("thread:departed-pelican");
+        const created = thread(delegate, project, {
+          title: "Pelican rollout",
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("env-origin"),
+            threadId: listed,
+            title: "Pelican rollout",
+          },
+        });
+        assert(created.type === "thread.created");
         yield* createProject(project);
         yield* Effect.forEach(
           [
             thread(listed, project, { title: "Pelican rollout" }),
             message(listed, "listed-pelican", "assistant", "pelican payload ready"),
-            thread(delegate, project, {
-              title: "Pelican rollout",
-              delegatedFrom: {
-                environmentId: EnvironmentId.make("env-origin"),
-                threadId: listed,
-                title: "Pelican rollout",
-              },
-            }),
-            message(delegate, "delegate-pelican", "assistant", "pelican payload ready"),
+            created,
+            message(delegate, "delegate-pelican", "assistant", "pelican payload ready 部署"),
             thread(workflow, project, { title: "Pelican step", workflowStep: true }),
             message(workflow, "workflow-pelican", "assistant", "pelican payload ready"),
             thread(departed, project, { title: "Pelican rollout", departed: true }),
@@ -484,6 +491,58 @@ it.layer(layerTest)("ThreadSearch", (it) => {
           (yield* search.searchThreads({ query: "pelican" })).matches.map((m) => m.threadId),
           [listed],
         );
+
+        // A pinned delegate keeps its own row, so search finds its messages until it is unpinned.
+        const messageHits = (query = "pelican payload") =>
+          search
+            .search({ query })
+            .pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId).toSorted()));
+        yield* projections.apply({
+          ...created,
+          id: EventId.make("pinned:delegate-pelican"),
+          type: "thread.pinned",
+          occurredAt: at(2),
+          payload: { ...created.payload, pinnedAt: at(2), pinOrderKey: "a" },
+        });
+        assert.deepEqual(yield* messageHits(), [delegate, listed].toSorted());
+        assert.deepEqual(yield* messageHits("部署"), [delegate]);
+        // Delegates pinned before an upgrade are indexed by its migration, which replaces any
+        // rows they already have. Search hides outdated rows, so look for those in the index.
+        const sql = yield* SqlClient.SqlClient;
+        const indexes = ["orchestration_v2_message_search", "orchestration_v2_message_cjk_search"];
+        const outdatedRows = Effect.forEach(indexes, (index) =>
+          sql`SELECT rowid FROM ${sql(index)} WHERE ${sql(index)} MATCH 'outdated'`.pipe(
+            Effect.map((rows) => rows.length),
+          ),
+        );
+        for (const index of indexes) {
+          yield* sql`
+            DELETE FROM ${sql(index)} WHERE rowid IN (
+              SELECT rowid FROM orchestration_v2_projection_messages WHERE thread_id = ${delegate}
+            )
+          `;
+          yield* sql`
+            INSERT INTO ${sql(index)} (rowid, text)
+            SELECT rowid, 'outdated' FROM orchestration_v2_projection_messages
+            WHERE thread_id = ${delegate}
+          `;
+        }
+        assert.deepEqual(yield* messageHits(), [listed]);
+        assert.deepEqual(yield* messageHits("部署"), []);
+        assert.deepEqual(yield* outdatedRows, [1, 1]);
+        yield* indexPinnedDelegateMessages(sql);
+        assert.deepEqual(yield* messageHits(), [delegate, listed].toSorted());
+        assert.deepEqual(yield* messageHits("部署"), [delegate]);
+        assert.deepEqual(yield* outdatedRows, [0, 0]);
+        yield* projections.apply({
+          ...created,
+          id: EventId.make("unpinned:delegate-pelican"),
+          type: "thread.unpinned",
+          occurredAt: at(3),
+          payload: { ...created.payload, pinnedAt: null },
+        });
+        assert.deepEqual(yield* messageHits(), [listed]);
+        assert.deepEqual(yield* messageHits("部署"), []);
       }),
   );
 
