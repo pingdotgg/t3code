@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { createThreadRuntimeModeSync } from "@t3tools/client-runtime/state/resume-thread";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -347,10 +348,43 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
+/** The permissions the next message runs with; `sendMessage` saves them on the thread first. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
+
+/** Keep the acknowledged pick visible until the live shell has observed the save. */
+export function releaseSavedRuntimeModePick(ref: ThreadRef, saved: RuntimeMode, sequence?: number) {
+  const outcome = Atom.make((get) => {
+    if (get(composerSettingsAtom(ref)).runtimeMode !== saved) return "superseded";
+    const shell = get(environmentShell.stateValueAtom(ref.environmentId));
+    const snapshot = Option.getOrNull(shell.snapshot);
+    if (
+      shell.status !== "live" ||
+      !snapshot ||
+      (sequence !== undefined && snapshot.snapshotSequence < sequence) ||
+      get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
+    )
+      return "pending";
+    const thread = snapshot.threads.find((candidate) => candidate.id === ref.threadId);
+    if (!thread || (sequence === undefined && thread.runtimeMode !== saved)) return "pending";
+    return "saved";
+  });
+  const reconcile = () => {
+    const state = appAtomRegistry.get(outcome);
+    if (state === "pending") return;
+    unsubscribe();
+    if (state === "saved") {
+      updateComposerSettings(ref, ({ runtimeMode: current, ...rest }) =>
+        current === saved ? rest : { ...rest, ...(current ? { runtimeMode: current } : {}) },
+      );
+    }
+  };
+  const unsubscribe = appAtomRegistry.subscribe(outcome, reconcile);
+  reconcile();
+}
+
+const sendWithRuntimeMode = createThreadRuntimeModeSync();
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
@@ -402,29 +436,30 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
+  const runtimeModePick = settings.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
+  const sendCompaction = (runtimeMode: RuntimeMode) =>
+    input.compactFirst
+      ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+          environmentId: input.environmentId,
+          input: {
+            threadId: input.threadId,
+            message: {
+              messageId: MessageId.make(randomUUID()),
+              role: "user",
+              text: "/compact",
+              attachments: [],
+              idleCompaction: "onReturn",
+            },
+            ...(modelSelection ? { modelSelection } : {}),
+            runtimeMode,
+            interactionMode,
+            dispatchMode: "queue",
+            waitForSession: input.onSent !== undefined,
           },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
-          waitForSession: input.onSent !== undefined,
-        },
-      })
-    : null;
-  const send = () =>
+        })
+      : null;
+  const send = (runtimeMode: RuntimeMode) =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
       input: {
@@ -447,11 +482,33 @@ export function sendMessage(
         ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
       },
     });
-  return (
-    compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
-  ).then((result) => {
+  return sendWithRuntimeMode({
+    thread: { environmentId: input.environmentId, id: input.threadId },
+    runtimeMode: runtimeModePick,
+    current: () => {
+      const snapshot = Option.getOrNull(
+        appAtomRegistry.get(environmentShell.stateValueAtom(input.environmentId)).snapshot,
+      );
+      const saved = snapshot?.threads.find((candidate) => candidate.id === input.threadId);
+      return {
+        runtimeMode: saved?.runtimeMode ?? thread.projection.thread.runtimeMode,
+        sequence: snapshot?.snapshotSequence ?? 0,
+      };
+    },
+    setRuntimeMode: (runtimeMode) =>
+      runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
+        environmentId: input.environmentId,
+        input: { threadId: input.threadId, runtimeMode, createdAt: new Date().toISOString() },
+      }),
+    run: (runtimeMode, sequence) => {
+      if (runtimeModePick !== undefined)
+        releaseSavedRuntimeModePick(input, runtimeModePick, sequence);
+      const compaction = sendCompaction(runtimeMode);
+      return compaction === null
+        ? send(runtimeMode)
+        : compaction.then((result) => (result._tag === "Success" ? send(runtimeMode) : result));
+    },
+  }).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
         current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
