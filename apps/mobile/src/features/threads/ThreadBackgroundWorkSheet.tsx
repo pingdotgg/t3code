@@ -39,7 +39,7 @@ import {
   pullRequestStatus,
 } from "../pull-requests/pullRequestStatus";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { useSubagentElapsed } from "./ThreadAgentsSheet";
+import { useSubagentElapsed } from "./ThreadAgentsScreen";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import { CommandCodeText } from "./thread-work-log";

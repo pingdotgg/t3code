@@ -186,8 +186,8 @@ export function HardwareKeyboardCommandProvider({
       if (command === "files" && !/\/files(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadFiles", thread);
       }
-      if (command === "agents") {
-        navigation.navigate("ThreadAgents", thread);
+      if (command === "agents" && !/\/agents(?:\/|$)/.test(pathname)) {
+        navigation.dispatch(StackActions.push("ThreadAgents", thread));
       }
       if (command === "terminal" && !/\/terminal(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadTerminal", thread);

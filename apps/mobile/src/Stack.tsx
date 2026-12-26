@@ -71,7 +71,7 @@ import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
-import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
+import { ThreadAgentsScreen } from "./features/threads/ThreadAgentsScreen";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
@@ -254,6 +254,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskBranch: msg("Branch"),
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
+  ThreadAgents: msg("Agents"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   SettingsLegal: msg("Legal"),
@@ -916,8 +917,9 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: sheetRoute({ detent: 0.82, itemStyle: "editor" }),
     }),
     ThreadAgents: createNativeStackScreen({
-      screen: ThreadAgentsSheet,
-      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
+      screen: ThreadAgentsScreen,
+      linking: `${THREAD_LINKING_PREFIX}/agents`,
+      options: pageRoute(),
     }),
     LinkedThread: createNativeStackScreen({
       screen: LinkedThreadSheet,

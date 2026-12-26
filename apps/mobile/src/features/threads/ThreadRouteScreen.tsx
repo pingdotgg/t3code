@@ -63,7 +63,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
 import { LoadingScreen } from "../../components/LoadingScreen";
-import { Platform, Pressable, View } from "react-native";
+import { Keyboard, Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -111,7 +111,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
-import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
+import { ThreadAgentsScreen, useThreadHasSubagents } from "./ThreadAgentsScreen";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -1009,8 +1009,19 @@ function ThreadRouteContent(
     setChosenInspectorMode(props.renderInspector === undefined ? "files" : "route");
     showInspector();
   };
-  const handleOpenAgentsInspector = () => {
+  const { fileInspector } = useWorkspacePaneState();
+  const handleOpenAgents = () => {
     if (selectedThread === null) {
+      return;
+    }
+    Keyboard.dismiss();
+    if (!fileInspector.supported || props.inspectorPresentation) {
+      navigation.dispatch(
+        StackActions.push("ThreadAgents", {
+          environmentId: selectedThread.environmentId,
+          threadId: selectedThread.id,
+        }),
+      );
       return;
     }
     navigation.setParams({ inspector: undefined });
@@ -1021,7 +1032,7 @@ function ThreadRouteContent(
     props.inspectorPresentation ? EMPTY_THREAD_KEYBOARD_COMMANDS : AGENTS_THREAD_KEYBOARD_COMMANDS,
     () => {
       if (selectedThread === null || !navigation.isFocused()) return false;
-      handleOpenAgentsInspector();
+      handleOpenAgents();
       return true;
     },
   );
@@ -1075,7 +1086,7 @@ function ThreadRouteContent(
     previewTarget ? (
       <ThreadInspectorPreviewWhileVisible
         target={previewTarget}
-        onBack={previewTarget.fromAgents ? handleOpenAgentsInspector : undefined}
+        onBack={previewTarget.fromAgents ? handleOpenAgents : undefined}
         renderThread={(screen) => <ThreadRouteScreen {...screen} />}
         onClose={toggleAuxiliaryPane}
         onOpen={(inspector) => {
@@ -1589,16 +1600,14 @@ function ThreadRouteContent(
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
-  const hasSubagents = useThreadHasSubagents(
-    props.inspectorPresentation ? null : selectedThreadDetailRef,
-  );
+  const hasSubagents = useThreadHasSubagents(selectedThreadDetailRef);
   const activityItems: AppBarMenuItem[] = [];
-  if (hasSubagents && !props.inspectorPresentation) {
+  if (hasSubagents && props.inspectorPresentation) {
     activityItems.push({
       id: "thread-agents",
       title: gt`Agents`,
       icon: "person.2",
-      onPress: handleOpenAgentsInspector,
+      onPress: handleOpenAgents,
     });
   }
   if (canShowSideChats) {
@@ -1680,6 +1689,7 @@ function ThreadRouteContent(
               hasThreadCwd={selectedThreadCwd !== null}
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
+              onOpenAgents={hasSubagents ? handleOpenAgents : undefined}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
             />
@@ -1691,7 +1701,7 @@ function ThreadRouteContent(
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}
         onCloseSideChats={activity?.kind === "side-chats" ? hideActivity : undefined}
         onCloseBackground={activity?.kind === "background" ? hideActivity : undefined}
-        onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
+        onOpenAgents={hasSubagents ? handleOpenAgents : undefined}
         contentPresentation={contentPresentation}
         syncProgressLabel={delayedConnectionLabel === null && !syncError ? delayedSyncLabel : null}
         screenTone={connectionTone(
@@ -1820,7 +1830,7 @@ function ThreadAgentsInspectorWhileVisible(props: {
   const closeInspectorSheet = use(InspectorSheetContext);
   if (!props.active || (!panes.auxiliaryPaneVisible && closeInspectorSheet === null)) return null;
   return (
-    <ThreadAgentsSheet
+    <ThreadAgentsScreen
       presentation="inspector"
       route={{ params: { environmentId: props.environmentId, threadId: props.threadId } }}
     />

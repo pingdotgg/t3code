@@ -1,3 +1,4 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
@@ -9,7 +10,8 @@ import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/mod
 import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
-import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
+import { isTerminalSubagentStatus, promptTitle, type RuntimeSubagent } from "./subagentRuntime.ts";
+import type { ThreadSubagentOverviewRow, ThreadSubagentsOverview } from "./threadSubagents.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -78,6 +80,63 @@ export function formatSubagentDisplayTitle(title: string): string {
 
   const name = path[1]!.replace(/[_\s]+/gu, " ").trim();
   return name.replace(/(^|\s)\S/gu, (letter) => letter.toUpperCase()) || displayTitle;
+}
+
+export interface AgentNode {
+  readonly row: ThreadSubagentOverviewRow;
+  readonly children: AgentNode[];
+  readonly matchingPhase?: string;
+}
+
+/** Overview rows are parent-first. A workflow member's descendants start at depth one. */
+export function nestAgentRows(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentNode[] {
+  const roots: AgentNode[] = [];
+  const path: AgentNode[] = [];
+  for (const row of rows) {
+    const node: AgentNode = { row, children: [] };
+    while (path.length > 0 && path.at(-1)!.row.depth >= row.depth) path.pop();
+    (path.at(-1)?.children ?? roots).push(node);
+    path.push(node);
+  }
+  return roots;
+}
+
+/** Keep a match's ancestors and reveal the phase containing a matching workflow member. */
+export function searchThreadAgents(overview: ThreadSubagentsOverview, query: string): AgentNode[] {
+  const roots = nestAgentRows(overview.rows);
+  const needle = query.trim().toLowerCase();
+  if (!needle) return roots;
+  const matches = (value: string | null | undefined) => value?.toLowerCase().includes(needle);
+  const matchesAgent = ({ subagent, childShell }: ThreadSubagentOverviewRow) => {
+    const title = subagent?.title?.trim() || childShell?.title || "";
+    return (
+      matches(formatSubagentDisplayTitle(title)) ||
+      matches(subagent?.model ?? childShell?.modelSelection.model) ||
+      matches(subagent?.remoteChild?.label) ||
+      (subagent !== null && matches(promptTitle(subagent.prompt)))
+    );
+  };
+  const matchesMember = (member: RuntimeSubagent) =>
+    matches(member.title) ||
+    matches(member.model) ||
+    (member.childThreadId !== null &&
+      overview.workflowMemberDescendants.get(member.childThreadId as ThreadId)?.some(matchesAgent));
+  const filter = (node: AgentNode): AgentNode[] => {
+    const group = node.row.workflowGroup;
+    if (group !== null) {
+      const phase = group.phases.find(
+        (phase) => matches(phase.title) || phase.members.some(matchesMember),
+      );
+      if (phase) return [{ ...node, matchingPhase: String(phase.index) }];
+      if (group.unphasedMembers.some(matchesMember))
+        return [{ ...node, matchingPhase: "unphased" }];
+      if (matches(group.workflow.workflowName)) return [node];
+    }
+    if (matchesAgent(node.row)) return [node];
+    const children = node.children.flatMap(filter);
+    return children.length > 0 ? [{ ...node, children }] : [];
+  };
+  return roots.flatMap(filter);
 }
 
 export function resolveSubagentMetadata(

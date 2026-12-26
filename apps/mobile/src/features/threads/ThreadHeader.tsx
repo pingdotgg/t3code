@@ -1,4 +1,5 @@
 import { useGT, useMessages } from "gt-react-native";
+import { useNavigationState, useRoute } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
@@ -53,11 +54,17 @@ export function ThreadHeader(props: {
   readonly hasThreadCwd: boolean;
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
+  readonly onOpenAgents?: () => void;
   readonly onOpenFilesInspector: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
+  const route = useRoute();
+  const fromAgents = useNavigationState((state) => {
+    const index = state.routes.findIndex((candidate) => candidate.key === route.key);
+    return state.routes[index - 1]?.name === "ThreadAgents";
+  });
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
@@ -128,6 +135,16 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (props.onOpenAgents) {
+    const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
+    actions.push({
+      accessibilityLabel: gt`Agents`,
+      icon: "person.2",
+      selected: agentsVisible,
+      separateBackground: false,
+      onPress: agentsVisible ? toggleAuxiliaryPane : props.onOpenAgents,
+    });
+  }
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
@@ -170,7 +187,7 @@ export function ThreadHeader(props: {
       titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
-      onBackToList={goBack}
+      {...(fromAgents ? { onBack: goBack } : { onBackToList: goBack })}
       backInSplitView={
         props.onReturnToThread
           ? {
