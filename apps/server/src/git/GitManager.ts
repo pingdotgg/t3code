@@ -104,6 +104,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
+  checkedOutPullRequestKey,
   isAliasOfUpstreamHead,
   isNonRepositoryGitStderr,
   isPullRequestWorktreeLocalBranchName,
@@ -4246,8 +4247,6 @@ export const make = Effect.gen(function* () {
       repositoryKey: pullRequestRepositoryKey(pullRequest.url),
     };
   });
-
-  const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
 
   const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
     "branchPullRequest",

@@ -1976,7 +1976,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("status preserves a fork PR whose head is named after the default branch", () =>
+  it.effect("preserves a fork PR whose head is named after the default branch", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -1998,6 +1998,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       const { manager, providerCalls } = yield* makeManager({
         providerScenario: {
+          headBranchProbe: ({ headSelectors }) => ({ headSelectors, limit: 100 }),
           prListByHeadSelector: {
             "contributor:main": [
               {
@@ -2034,6 +2035,23 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         state: "all",
         limit: 100,
       });
+
+      // GitHub and GitCafe can check out the same fork head under different local names.
+      for (const alias of ["pr-777/main", "contributor/main"]) {
+        yield* runGit(repoDir, ["checkout", "--track", "-b", alias, "fork-seed/main"]);
+        const result = yield* manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          headBranch: alias,
+          baseBranch: "main",
+          title: "Fork PR from main",
+          body: "Body",
+        });
+        expect(
+          (yield* runGit(repoDir, ["ls-remote", "origin", `refs/heads/${alias}`])).stdout,
+        ).toBe("");
+        expect(result).toMatchObject({ status: "opened_existing", number: 777 });
+      }
     }),
   );
 

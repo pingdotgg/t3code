@@ -52,7 +52,11 @@ import type {
 } from "@t3tools/contracts/review";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
+import {
+  isOriginRefShadowedByLocal,
+  parseGitRemoteRepository,
+  refSearchMatcher,
+} from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -119,6 +123,7 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
+export const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
 /**
  * Where T3 kept that record before it had a key of its own, for every host alike: the GitHub
  * CLI's key, which branches cut before then still carry instead.
@@ -6720,6 +6725,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ),
   );
 
+  const isPullRequestAlias = Effect.fn("isPullRequestAlias")(function* (
+    cwd: string,
+    branch: string,
+    upstream: { readonly remoteName: string; readonly branchName: string },
+  ) {
+    if (
+      isPullRequestWorktreeLocalBranchName(branch) ||
+      (yield* readConfigValue(cwd, checkedOutPullRequestKey(branch)))
+    ) {
+      return true;
+    }
+
+    // Older fork checkouts may lack the marker. GitCafe prefixes the PR number and
+    // GitHub the fork owner, which need not be the local name of the remote.
+    if (!branch.endsWith(`/${upstream.branchName}`)) return false;
+    const prefix = branch.slice(0, -upstream.branchName.length - 1);
+    if (/^pr-\d+$/u.test(prefix) && upstream.remoteName !== "origin") return true;
+    const url = yield* readConfigValue(cwd, `remote.${upstream.remoteName}.url`);
+    return (
+      url !== null && parseGitRemoteRepository(url)?.path.split("/")[0] === prefix.toLowerCase()
+    );
+  });
+
   // `publishes` is false only when HEAD goes to the head of its current `upstream`.
   const resolvePushDestination = Effect.fn("resolvePushDestination")(function* (
     cwd: string,
@@ -6818,16 +6846,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       publishes: true,
       upstream,
       pushRemote: null,
+      pullRequestAlias: yield* isPullRequestAlias(cwd, branch, upstream),
     };
   });
-
-  // A fork PR worktree has a local alias for an already published head.
-  const needsOwnBranch = (
-    branch: string,
-    destination: { publishes: boolean; upstream: { remoteName: string } | null },
-  ) =>
-    destination.publishes &&
-    (destination.upstream?.remoteName === "." || !isPullRequestWorktreeLocalBranchName(branch));
 
   const resolvePushTarget: GitVcsDriver.GitVcsDriver["Service"]["resolvePushTarget"] = Effect.fn(
     "resolvePushTarget",
@@ -6838,7 +6859,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           remoteName: destination.remoteName,
           branchName: destination.branchName,
           needsPushWhenCurrent:
-            destination.pushRemote !== null || needsOwnBranch(current.branch, destination),
+            destination.pushRemote !== null ||
+            (destination.publishes && !destination.pullRequestAlias),
         }
       : null;
   });
@@ -6897,10 +6919,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Matching a base branch says nothing about the branch we need to publish.
         if (
           !destination ||
-          (!needsOwnBranch(branch, destination) &&
+          destination.pullRequestAlias ||
+          (!destination.publishes &&
             (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
-            (destination.publishes ||
-              !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))))
+            !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName)))
         ) {
           return {
             status: "skipped_up_to_date" as const,
