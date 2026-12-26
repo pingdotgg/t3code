@@ -116,6 +116,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   internPullRequestReference,
   pullRequestRefKey,
+  pullRequestPanelReference,
   usePullRequestDetail,
 } from "./usePullRequestDetail";
 import { PullRequestActionsMenu } from "./PullRequestActionsMenu";
@@ -150,6 +151,7 @@ import {
   buildPullRequestCommentContext,
   buildPullRequestContext,
   buildResolveConflictsPrompt,
+  isPullRequestConflicting,
   latestPullRequestReviewOutcomes,
   loadingPullRequestCheckoutCommand,
   isPullRequestNotFound,
@@ -1010,6 +1012,19 @@ export function PullRequestDetailPanel({
   const acting =
     pickableEnvironments.find((entry) => entry.environmentId === chosenEnvironmentId) ?? null;
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
+  // Another environment may push with another account, so its own answer decides the handoff.
+  const actingElsewhere = acting !== null && acting.environmentId !== environmentId;
+  const actingDetailQuery = useEnvironmentQuery(
+    actingElsewhere && isPullRequestConflicting(detail)
+      ? pullRequestEnvironment.detail({
+          environmentId: acting.environmentId,
+          input: {
+            ...pullRequestPanelReference({ ...reference, projectId: acting.projectId }),
+            allowStale: false,
+          },
+        })
+      : null,
+  );
   const checkoutRoot =
     acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
@@ -1663,7 +1678,13 @@ export function PullRequestDetailPanel({
         mergeability: detail.mergeability,
         checksState,
         autoMergeEnabled: detail.autoMergeEnabled,
-        canResolveConflicts: canResolvePullRequestConflicts(detail),
+        canResolveConflicts: canResolvePullRequestConflicts({
+          state: detail.state,
+          mergeability: detail.mergeability,
+          viewerPermissions: actingElsewhere
+            ? { pushHead: actingDetailQuery.data?.viewerPermissions.pushHead }
+            : detail.viewerPermissions,
+        }),
         hasMergeMethod: allowedMergeMethods.length > 0,
         canMerge: !stackOwnsMerge && can("merge"),
         canMarkReady: can("ready"),

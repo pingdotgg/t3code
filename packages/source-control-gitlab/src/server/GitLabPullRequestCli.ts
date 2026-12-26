@@ -2069,7 +2069,7 @@ export const make = Effect.gen(function* () {
         variables: { fullPath: input.repository, iid: String(input.number) },
         decode: decodeLabelPermissionJson,
       }),
-      { viewerCanEditLabels: false, labels: null },
+      { viewerCanEditLabels: false, viewerCanPushHead: undefined, labels: null },
     );
 
   const sourceBranch = (input: {
@@ -2459,7 +2459,11 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
-        const labeled = { ...read, labels: colourLabels(read.labels, extras.labels) };
+        const labeled = {
+          ...read,
+          labels: colourLabels(read.labels, extras.labels),
+          viewerCanPushHead: extras.viewerCanPushHead,
+        };
         const viewerCanEditLabels = extras.viewerCanEditLabels;
         // Only a closed or merged merge request offers its branch for deletion, and only an open
         // fork's has maintainer edits to change, so each extra read is skipped elsewhere.
