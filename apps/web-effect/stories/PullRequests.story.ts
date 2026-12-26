@@ -1,4 +1,8 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import * as Router from "effect/ui/Router";
@@ -633,6 +637,45 @@ it.effect(
                 ),
               },
               sourceControl: { vcs: CLEAN_MAIN_CHECKOUT },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a shortcut limited to an open right panel works on the Pull requests page, as apps/web (#64976)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      // With no pull request open there is no panel, so the key does nothing.
+      yield* play.press("y", { meta: true, alt: true });
+      yield* play.expectIgnored();
+      yield* play.expect(Locator.attr("data-sidebar-state", "expanded")).toExist();
+      yield* play.click(row(142));
+      yield* play.expect(Locator.text("Looks super clean!", { exact: false })).toExist();
+      yield* play.press("y", { meta: true, alt: true });
+      yield* play.expect(Locator.attr("data-sidebar-state", "collapsed")).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/pull-requests",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              pullRequests: { hosted: hosted() },
+              serverConfig: {
+                keybindings: [
+                  ...DEFAULT_RESOLVED_KEYBINDINGS,
+                  ...compileResolvedKeybindingsConfig([
+                    { key: "mod+alt+y", command: "sidebar.toggle", when: "rightPanelOpen" },
+                  ]),
+                ],
+              },
             },
           }),
           TestGlobalEvents.layer,

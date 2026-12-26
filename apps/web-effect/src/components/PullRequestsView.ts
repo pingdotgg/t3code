@@ -90,6 +90,7 @@ import {
   type FilterOption,
   listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
+import { publishPagePanelOpen } from "./threadShortcutContext.ts";
 import {
   preferencesKey,
   preferencesOfSearch,
@@ -1648,6 +1649,10 @@ export const PullRequestsView = Html.component({
               Stream.catch(() => Stream.empty),
             ),
           ),
+        ),
+        publishPagePanelOpen(
+          "PullRequests",
+          selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
         ),
         listPanelShortcuts({
           keybindings: props.keybindings,
