@@ -85,7 +85,7 @@ function ModelRow({ row }: { readonly row: ThreadTokenUsageRow }) {
       <View className="h-1 overflow-hidden rounded-full bg-subtle">
         <View className="h-full rounded-full bg-primary" style={{ width: `${row.percent}%` }} />
       </View>
-      <Text className="text-sm tabular-nums text-foreground-muted">
+      <View className="flex-row flex-wrap gap-x-1">
         {[
           gt`Input: ${{ tokens: row.inputTokens.toLocaleString(locale) }}`,
           ...(row.cachedInputTokens > 0
@@ -96,8 +96,12 @@ function ModelRow({ row }: { readonly row: ThreadTokenUsageRow }) {
               ]
             : []),
           gt`Output: ${{ tokens: row.outputTokens.toLocaleString(locale) }}`,
-        ].join(" · ")}
-      </Text>
+        ].map((count, index, counts) => (
+          <Text key={count} className="text-sm tabular-nums text-foreground-muted">
+            {index < counts.length - 1 ? `${count}\u00a0·` : count}
+          </Text>
+        ))}
+      </View>
     </View>
   );
 }

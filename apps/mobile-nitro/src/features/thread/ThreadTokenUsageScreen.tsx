@@ -92,7 +92,7 @@ function ModelRow({ row }: { readonly row: ThreadTokenUsageRow }) {
           style={{ background: theme.primary, cornerRadius: 2 }}
         />
       </View>
-      <Text fontSize={14} color={theme.muted} numberOfLines={0}>
+      <View layout={{ flexDirection: "row", flexWrap: "wrap", columnGap: 4 }}>
         {[
           m(msg`Input: ${{ tokens: row.inputTokens.toLocaleString(locale) }}`),
           ...(row.cachedInputTokens > 0
@@ -105,8 +105,12 @@ function ModelRow({ row }: { readonly row: ThreadTokenUsageRow }) {
               ]
             : []),
           m(msg`Output: ${{ tokens: row.outputTokens.toLocaleString(locale) }}`),
-        ].join(" · ")}
-      </Text>
+        ].map((count, index, counts) => (
+          <Text key={count} fontSize={14} color={theme.muted} numberOfLines={0}>
+            {index < counts.length - 1 ? `${count}\u00a0·` : count}
+          </Text>
+        ))}
+      </View>
     </View>
   );
 }
