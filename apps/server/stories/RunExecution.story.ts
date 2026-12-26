@@ -3,7 +3,9 @@ import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAtt
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { vi } from "vite-plus/test";
@@ -852,20 +854,30 @@ describe("Regressions: Run Execution", () => {
     "[#66172] a completed turn survives a transient storage error during finalization and runs queued follow-ups",
     () => {
       const t1 = Thread.ref("finalize-write-retry-queue");
+      let snapshotCompletedAt = 0;
       return story(
-        Story.when(Thread.create(t1)),
-        Story.when(Thread.send(t1, "first")),
-        Story.turnStarts(t1, "first"),
+        Story.runningTurn(t1, "first"),
         Story.when(Thread.queue(t1, "follow-up")),
-        // Without a running provider_turn row, ingestDelivered writes nothing and the first
-        // storage write is finalizeRootRun's writeIfRunCurrent.
+        // With the provider_turn already stored as completed, ingestDelivered writes nothing and
+        // the first storage write is finalizeRootRun's writeIfRunCurrent.
+        Story.emit(Provider.turnCompletedSnapshot(t1)),
+        Story.projection(t1, (p) => {
+          snapshotCompletedAt = DateTime.toEpochMillis(p.providerTurns[0]!.completedAt!);
+        }),
         Story.failWrites(true),
         Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+        Story.advance("10 seconds"),
         Story.failWrites(false),
         Story.advance("30 seconds"),
         Story.turnStarts(t1, "follow-up"),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "completed"]),
+        Story.projection(t1, (p) => {
+          assert.isBelow(
+            DateTime.toEpochMillis(p.runs[0]!.completedAt!) - snapshotCompletedAt,
+            5_000,
+          );
+        }),
       );
     },
   );
@@ -876,13 +888,29 @@ describe("Regressions: Run Execution", () => {
       Story.runningTurn(t1, "finish the task"),
       Story.failWrites(true),
       Story.emit(Provider.noWait(Provider.turnCompleted(t1))),
+      Story.advance("10 seconds"),
       Story.failWrites(false),
-      Story.advance("100 millis"),
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
-      Story.succeed(Provider.interruptTurn),
+      Story.fail(
+        Provider.interruptTurn,
+        (call) =>
+          new ProviderAdapter.ProviderAdapterInterruptError({
+            driver: call.driver,
+            providerThreadId: call.providerThreadId,
+            providerTurnId: call.providerTurnId,
+            cause: "Provider turn is not active.",
+          }),
+      ),
+      Story.runs(t1, ["interrupted"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns[0]?.status, "interrupted");
+      }),
       Story.advance("30 seconds"),
       Story.runs(t1, ["interrupted"]),
+      Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns[0]?.status, "interrupted");
+      }),
     );
   });
 

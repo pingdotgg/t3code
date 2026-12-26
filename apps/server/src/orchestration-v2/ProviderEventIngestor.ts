@@ -415,6 +415,17 @@ export const layer: Layer.Layer<
       input: ProviderEventIngestInput,
     ) {
       const { event } = input;
+      if (event.type === "turn.terminal") {
+        const stored = yield* storedProviderTurn(input.threadId, event.providerTurnId);
+        return stored != null && !isOrchestrationV2WorkActive(stored.status);
+      }
+      if (event.type === "provider_turn.updated" && event.providerTurn.status === "completed") {
+        const stored = yield* storedProviderTurn(
+          event.threadId ?? input.threadId,
+          event.providerTurn.id,
+        );
+        return stored != null && stored.status === "interrupted";
+      }
       const snapshot =
         event.type === "subagent.updated"
           ? event.subagent

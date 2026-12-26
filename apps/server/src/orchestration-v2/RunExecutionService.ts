@@ -1576,6 +1576,7 @@ export const layer: Layer.Layer<
           if (yield* Ref.get(rootRunFinalized)) {
             return;
           }
+          const finalizedAt = yield* DateTime.now;
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
           const writeTerminal = Effect.fnUntraced(
@@ -1623,6 +1624,7 @@ export const layer: Layer.Layer<
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
+                completedAt: finalizedAt,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
               });
@@ -2729,7 +2731,7 @@ export const layer: Layer.Layer<
                       )
                     : [];
                   let nextRetryWarningAt = completedAt;
-                  const settledTerminal = terminal ?? {
+                  const failedTerminal = {
                     ...makeFailedTerminalEvent(
                       makeProviderFailure({
                         cause: squashed,
@@ -2742,6 +2744,7 @@ export const layer: Layer.Layer<
                     ),
                     ...(droppedPrompt ? { promptDropped: true as const } : {}),
                   };
+                  const settledTerminal = terminal ?? failedTerminal;
                   const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
                     writeFinalRunEvents({
                       run: input.run,
@@ -2754,6 +2757,10 @@ export const layer: Layer.Layer<
                         expectedStatus: "running",
                       },
                       openRunOwnedSubagents: openSubagents,
+                      // The subscription is closing, so children cannot settle later even if the root completed.
+                      ...(settledTerminal.status === "completed"
+                        ? { openRunOwnedSubagentsTerminal: failedTerminal }
+                        : {}),
                       ...(snapshot === null ? {} : { abandonedProviderTurn: snapshot }),
                       ...(recoveredHandoffs === undefined
                         ? {}
