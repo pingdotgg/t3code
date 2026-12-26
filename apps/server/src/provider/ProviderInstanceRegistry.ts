@@ -91,76 +91,48 @@ const withoutPresentation = ({
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
 
-const configSecretFields = <R>(driver: AnyProviderDriver<R> | undefined): ReadonlyArray<string> =>
-  driver !== undefined &&
-  "fields" in driver.configSchema &&
-  typeof driver.configSchema.fields === "object" &&
-  driver.configSchema.fields !== null
-    ? secretSettingsFields(
-        driver.configSchema as { readonly fields: Readonly<Record<string, Schema.Top>> },
-      )
-    : [];
+const secretConfigFields = <R>(driver: AnyProviderDriver<R> | undefined) => {
+  const schema:
+    | (Schema.Top & { readonly fields?: Readonly<Record<string, Schema.Top>> })
+    | undefined = driver?.configSchema;
+  return schema?.fields ? secretSettingsFields({ fields: schema.fields }) : [];
+};
 
-const sameSensitiveEnvironment = (
+const sameCredentials = <R>(
+  driver: AnyProviderDriver<R> | undefined,
   a: ProviderInstanceConfig,
   b: ProviderInstanceConfig,
 ): boolean => {
-  const isSensitive = (variable: ProviderInstanceEnvironment[number]) =>
-    variable.sensitive || typeof variable.value !== "string";
+  // Windows reads names without regard to case, so another spelling can replace a credential.
+  const nameOf = (variable: ProviderInstanceEnvironment[number]) => variable.name.toUpperCase();
   const sensitiveNames = new Set(
     [...(a.environment ?? []), ...(b.environment ?? [])]
-      .filter(isSensitive)
-      .map((variable) => variable.name),
+      .filter((variable) => variable.sensitive || typeof variable.value !== "string")
+      .map(nameOf),
   );
-  if (sensitiveNames.size === 0) return true;
-  const select = (entry: ProviderInstanceConfig) =>
-    (entry.environment ?? []).filter(
-      (variable) => isSensitive(variable) || sensitiveNames.has(variable.name),
-    );
-  return Equal.equals(select(a), select(b));
+  const fields = secretConfigFields(driver);
+  const credentialsOf = ({ environment, config }: ProviderInstanceConfig) => ({
+    environment: (environment ?? []).filter((variable) => sensitiveNames.has(nameOf(variable))),
+    config: fields.map((field) => (config as Record<string, unknown> | null)?.[field] ?? ""),
+  });
+  return Equal.equals(credentialsOf(a), credentialsOf(b));
 };
 
-const sameConfigSecrets = <R>(
-  driver: AnyProviderDriver<R> | undefined,
-  a: ProviderInstanceConfig,
-  b: ProviderInstanceConfig,
-): boolean => {
-  const valueAt = (config: unknown, field: string): unknown =>
-    config !== null && typeof config === "object" && !Array.isArray(config)
-      ? (config as Readonly<Record<string, unknown>>)[field]
-      : undefined;
-  return (
-    configSecretFields(driver).every((field) =>
-      Equal.equals(valueAt(a.config, field) ?? "", valueAt(b.config, field) ?? ""),
-    ) &&
-    Equal.equals(
-      driver === undefined ? [] : secretReferencesInSettings(driver.configSchema, a.config),
-      driver === undefined ? [] : secretReferencesInSettings(driver.configSchema, b.config),
-    )
-  );
-};
-
-const sensitiveSecrets = (secrets: InstanceSecrets) => ({
-  environment: secrets.environment.filter((variable) => variable.sensitive),
-  config: secrets.config,
+const sensitiveSecrets = ({ environment, config }: InstanceSecrets) => ({
+  environment: environment.filter((variable) => variable.sensitive),
+  config,
 });
 
-// Runtime edits on an enabled same-driver instance drain running turns instead of cutting them
-// off; disabling, switching drivers, or changing usage access or credentials closes immediately.
-function canDrainReplacement<R>(
+// Never delay a disable, a driver switch, or a usage access or credential change.
+const canDrain = <R>(
   driver: AnyProviderDriver<R> | undefined,
   a: ProviderInstanceConfig,
   b: ProviderInstanceConfig,
-): boolean {
-  return (
-    a.driver === b.driver &&
-    resolveProviderInstanceEnabled(a) &&
-    resolveProviderInstanceEnabled(b) &&
-    a.usageAccess === b.usageAccess &&
-    sameSensitiveEnvironment(a, b) &&
-    sameConfigSecrets(driver, a, b)
-  );
-}
+): boolean =>
+  a.driver === b.driver &&
+  resolveProviderInstanceEnabled(b) &&
+  a.usageAccess === b.usageAccess &&
+  sameCredentials(driver, a, b);
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
@@ -595,8 +567,7 @@ const makeReconcile = <R>(input: {
         if (
           next &&
           !rebuild.has(id) &&
-          blockedReason(next.driver) === undefined &&
-          canDrainReplacement(driversById.get(live.entry.driver), live.entry, next)
+          canDrain(driversById.get(live.entry.driver), live.entry, next)
         ) {
           continue;
         }
@@ -622,8 +593,7 @@ const makeReconcile = <R>(input: {
           if (
             nextEntry &&
             !rebuild.has(instanceId) &&
-            blockedReason(nextEntry.driver) === undefined &&
-            canDrainReplacement(driversById.get(live.entry.driver), live.entry, nextEntry)
+            canDrain(driversById.get(live.entry.driver), live.entry, nextEntry)
           ) {
             drained.set(instanceId, live);
           }

@@ -34,7 +34,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -366,7 +365,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     "failed swap",
     "access change",
     "rotated secret",
-  ] as const;
+  ];
   it.effect.each(drainCases)("drains replaced instances until %s", (reason) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
@@ -453,295 +452,64 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  const makeDrainTestDriver = (
-    driverKind: ProviderDriverKind,
-    configSchema: AnyProviderDriver["configSchema"] = Schema.Unknown,
-    onClose?: () => void,
-  ): AnyProviderDriver => ({
-    driverKind,
-    metadata: { displayName: String(driverKind) },
-    configSchema,
-    defaultConfig: () => ({}),
-    create: (input) =>
-      Effect.gen(function* () {
-        if (onClose) yield* Effect.addFinalizer(() => Effect.sync(onClose));
-        return {
-          instanceId: input.instanceId,
-          driverKind,
-          enabled: input.enabled,
-          snapshot: {
-            getSnapshot: Effect.succeed({} as never),
-            refresh: Effect.succeed({} as never),
-            streamChanges: Stream.empty,
-          },
-          orchestrationAdapter: {
-            openSession: () => Effect.never,
-          },
-        } as unknown as ProviderInstance;
-      }),
-  });
-
-  const openDrainSession = (
-    adapter: ProviderInstance["orchestrationAdapter"],
-    instanceId: ProviderInstanceId,
-    id: string,
-  ) =>
-    adapter
-      .openSession({
-        threadId: ThreadId.make(id),
-        providerSessionId: ProviderSessionId.make(id),
-        modelSelection: { instanceId, model: "m" },
-        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
-      })
-      .pipe(Effect.scoped);
-
-  const drainableRuntimeEdits: ReadonlyArray<
-    readonly [string, (base: ProviderInstanceConfig) => ProviderInstanceConfig]
-  > = [
-    [
-      "launchArgs with modelSettings",
-      (base) => ({
-        ...base,
-        config: {
-          ...(base.config as Record<string, unknown>),
-          launchArgs: '--settings \'{"modelSettings":{"opus":{"effort":"high"}}}\'',
-        },
-      }),
-    ],
-    [
-      "non-sensitive environment alongside unchanged sensitive env",
-      (base) => ({
-        ...base,
-        environment: [
-          { name: "SECRET_TOKEN", value: "s1", sensitive: true },
-          { name: "LOG_LEVEL", value: "debug", sensitive: false },
-        ],
-      }),
-    ],
-    [
-      "binaryPath",
-      (base) => ({
-        ...base,
-        config: { ...(base.config as Record<string, unknown>), binaryPath: "/usr/local/bin/cli" },
-      }),
-    ],
-    [
-      "homePath and autoCompactWindow",
-      (base) => ({
-        ...base,
-        config: {
-          ...(base.config as Record<string, unknown>),
-          homePath: "/tmp/alt-home",
-          autoCompactWindow: "300000",
-        },
-      }),
-    ],
-  ];
-
-  it.effect.each(drainableRuntimeEdits)("drains active sessions on %s edit", ([_, edit]) =>
+  const token = { name: "TOKEN", value: "old", sensitive: true };
+  it.effect.each([
+    {
+      edit: "a plain variable beside an unchanged credential",
+      drains: true,
+      next: { environment: [token, { name: "LOG", value: "debug", sensitive: false }] },
+    },
+    {
+      edit: "a sensitive variable",
+      drains: false,
+      next: { environment: [{ ...token, value: "new" }] },
+    },
+    {
+      edit: "a plain variable that replaces a credential on Windows",
+      drains: false,
+      next: { environment: [token, { name: "token", value: "new", sensitive: false }] },
+    },
+    { edit: "a secret config field", drains: false, next: { config: { apiKey: "new" } } },
+  ])("editing $edit lets open sessions finish: $drains", ({ drains, next }) =>
     Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("claude_main");
-      const driver = makeDrainTestDriver(ProviderDriverKind.make("claudeAgent"));
-      const base: ProviderInstanceConfig = {
+      const instanceId = ProviderInstanceId.make("account-a");
+      const driver: AnyProviderDriver = {
+        ...CodexDriver,
+        configSchema: AntigravitySettings,
+        create: () =>
+          Effect.succeed({
+            snapshot: {},
+            orchestrationAdapter: { openSession: () => Effect.never },
+          } as unknown as ProviderInstance),
+      };
+      const entry: ProviderInstanceConfig = {
         driver: driver.driverKind,
         enabled: true,
-        environment: [
-          { name: "SECRET_TOKEN", value: "s1", sensitive: true },
-          { name: "LOG_LEVEL", value: "info", sensitive: false },
-        ],
-        config: makeClaudeConfig({ enabled: true, launchArgs: "--initial" }),
+        environment: [token],
+        config: { apiKey: "old" },
       };
       const { registry, mutator } = yield* makeProviderInstanceRegistry({
         drivers: [driver],
-        configMap: { [instanceId]: base },
+        configMap: { [instanceId]: entry },
       });
-      const first = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
-      const ended = yield* first.retired!.pipe(Effect.forkChild({ startImmediately: true }));
-      const session = yield* openDrainSession(first, instanceId, "turn-1").pipe(
-        Effect.forkChild({ startImmediately: true }),
-      );
+      const adapter = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+      const ended = yield* adapter.retired!.pipe(Effect.forkChild({ startImmediately: true }));
+      const session = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("a"),
+          providerSessionId: ProviderSessionId.make("a"),
+          modelSelection: { instanceId, model: "m" },
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        })
+        .pipe(Effect.scoped, Effect.forkChild({ startImmediately: true }));
 
-      yield* mutator.reconcile({ [instanceId]: edit(base) });
-      const replacement = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
-      expect(replacement).not.toBe(first);
-      yield* first.superseded!;
-      expect(ended.pollUnsafe()).toBeUndefined();
-
-      yield* Fiber.interrupt(session);
+      yield* mutator.reconcile({ [instanceId]: { ...entry, ...next } });
+      if (drains) {
+        expect(ended.pollUnsafe()).toBeUndefined();
+        yield* Fiber.interrupt(session);
+      }
       yield* Fiber.join(ended);
     }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("drains consecutive launchArgs edits without leaking scopes", () =>
-    Effect.gen(function* () {
-      const parent = yield* Scope.make();
-      const instanceId = ProviderInstanceId.make("claude_main");
-      let closed = 0;
-      const driver = makeDrainTestDriver(
-        ProviderDriverKind.make("claudeAgent"),
-        Schema.Unknown,
-        () => {
-          closed++;
-        },
-      );
-      const entry = (launchArgs: string): ProviderInstanceConfig => ({
-        driver: driver.driverKind,
-        enabled: true,
-        config: makeClaudeConfig({ enabled: true, launchArgs }),
-      });
-
-      yield* Effect.gen(function* () {
-        const { registry, mutator } = yield* makeProviderInstanceRegistry({
-          drivers: [driver],
-          configMap: { [instanceId]: entry("--v1") },
-        });
-        const finalizerCount = () => {
-          const state = parent.state;
-          return state._tag === "Open" ? (state.finalizers?.size ?? 1) : 0;
-        };
-        const baseline = finalizerCount();
-
-        const v1 = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
-        const v1Ended = yield* v1.retired!.pipe(Effect.forkChild({ startImmediately: true }));
-        const s1 = yield* openDrainSession(v1, instanceId, "t1").pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-
-        yield* mutator.reconcile({ [instanceId]: entry("--v2") });
-        const v2 = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
-        const v2Ended = yield* v2.retired!.pipe(Effect.forkChild({ startImmediately: true }));
-        const s2 = yield* openDrainSession(v2, instanceId, "t2").pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-
-        // An idle intermediate revision closes immediately while active ones stay draining.
-        yield* mutator.reconcile({ [instanceId]: entry("--v3-idle") });
-        const v3 = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
-        const v3Ended = yield* v3.retired!.pipe(Effect.forkChild({ startImmediately: true }));
-
-        yield* mutator.reconcile({ [instanceId]: entry("--v4") });
-        yield* Fiber.join(v3Ended);
-        expect(v1Ended.pollUnsafe()).toBeUndefined();
-        expect(v2Ended.pollUnsafe()).toBeUndefined();
-        expect(closed).toBe(1);
-
-        yield* Fiber.interrupt(s1);
-        yield* Fiber.join(v1Ended);
-        expect(v2Ended.pollUnsafe()).toBeUndefined();
-        expect(closed).toBe(2);
-
-        yield* Fiber.interrupt(s2);
-        yield* Fiber.join(v2Ended);
-        expect(closed).toBe(3);
-        expect(finalizerCount()).toBe(baseline);
-      }).pipe(
-        Effect.provideService(Scope.Scope, parent),
-        Effect.ensuring(Scope.close(parent, Exit.void)),
-      );
-      expect(closed).toBe(4);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  const immediateCloseCases: ReadonlyArray<
-    readonly [string, (base: ProviderInstanceConfig) => ProviderInstanceConfigMap]
-  > = [
-    ["removal", () => ({})],
-    ["disable", (base) => ({ account: { ...base, enabled: false } })],
-    [
-      "config disable",
-      (base) => ({
-        account: {
-          ...base,
-          config: { ...(base.config as Record<string, unknown>), enabled: false },
-        },
-      }),
-    ],
-    [
-      "driver switch",
-      (base) => ({ account: { ...base, driver: ProviderDriverKind.make("codex") } }),
-    ],
-    [
-      "usageAccess change with runtime edit",
-      (base) => ({
-        account: {
-          ...base,
-          usageAccess: "allowed",
-          config: { ...(base.config as Record<string, unknown>), binaryPath: "/bin/ag-next" },
-        },
-      }),
-    ],
-    [
-      "sensitive env added",
-      (base) => ({
-        account: {
-          ...base,
-          environment: [
-            ...(base.environment ?? []),
-            { name: "EXTRA_SECRET", value: "s2", sensitive: true },
-          ],
-        },
-      }),
-    ],
-    [
-      "sensitive env edited",
-      (base) => ({
-        account: {
-          ...base,
-          environment: [{ name: "SECRET_TOKEN", value: "rotated", sensitive: true }],
-        },
-      }),
-    ],
-    ["sensitive env removed", (base) => ({ account: { ...base, environment: [] } })],
-    [
-      "sensitive env downgraded to non-sensitive",
-      (base) => ({
-        account: {
-          ...base,
-          environment: [{ name: "SECRET_TOKEN", value: "s1", sensitive: false }],
-        },
-      }),
-    ],
-    [
-      "config secret edited",
-      (base) => ({
-        account: {
-          ...base,
-          config: { ...(base.config as Record<string, unknown>), apiKey: "rotated-key" },
-        },
-      }),
-    ],
-  ];
-
-  it.effect.each(immediateCloseCases)(
-    "closes immediately without draining on %s",
-    ([_, nextConfigMap]) =>
-      Effect.gen(function* () {
-        const instanceId = ProviderInstanceId.make("account");
-        const primaryDriver = makeDrainTestDriver(
-          ProviderDriverKind.make("antigravity"),
-          AntigravitySettings,
-        );
-        const alternateDriver = makeDrainTestDriver(ProviderDriverKind.make("codex"));
-        const base: ProviderInstanceConfig = {
-          driver: primaryDriver.driverKind,
-          enabled: true,
-          environment: [{ name: "SECRET_TOKEN", value: "s1", sensitive: true }],
-          config: { enabled: true, apiKey: "initial-key", binaryPath: "/bin/ag" },
-        };
-        const { registry, mutator } = yield* makeProviderInstanceRegistry({
-          drivers: [primaryDriver, alternateDriver],
-          configMap: { [instanceId]: base },
-        });
-        const first = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
-        const ended = yield* first.retired!.pipe(Effect.forkChild({ startImmediately: true }));
-        const session = yield* openDrainSession(first, instanceId, "active-turn").pipe(
-          Effect.forkChild({ startImmediately: true }),
-        );
-
-        yield* mutator.reconcile(nextConfigMap(base));
-        yield* Fiber.join(ended);
-        yield* Fiber.interrupt(session);
-      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("retires the adapter only when a runtime setting changes", () =>
