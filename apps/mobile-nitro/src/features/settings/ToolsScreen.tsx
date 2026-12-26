@@ -23,11 +23,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { McpServerIcon } from "../../ui/McpServerIcon.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { isMcpSignInSheetOpen, openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
 import { ActionRow, Note, SettingsPage } from "./controls.tsx";
 import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
-import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
+import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { useTools, useToolsEnvironment } from "./tools.ts";
 
@@ -40,7 +39,6 @@ export const TOOLS_TITLE = msg("Tools");
 export function ToolsScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
-  const environmentMenu = useSettingsEnvironmentMenu();
   const { environments, online, rows, projectSelected } = useTools();
   const addable = online.filter(
     (environment) => toolAddLock(environment, projectSelected) === null,
@@ -55,11 +53,7 @@ export function ToolsScreen() {
   const footer = [addLock, gatewayOffNote(online)].flatMap((line) => line ?? []);
   return (
     <View layout={{ flex: 1 }}>
-      <NavigationBar
-        itemStyle="standard"
-        title={{ text: m(TOOLS_TITLE) }}
-        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
-      />
+      <SettingsFilterBar title={m(TOOLS_TITLE)} />
       <SettingsPage lazy>
         {online.length === 0 ? (
           <Note key="none">
