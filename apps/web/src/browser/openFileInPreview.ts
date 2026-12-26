@@ -2,11 +2,11 @@ import type { AssetCreateUrlResult, AssetResource } from "@t3tools/contracts/ass
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewOpenInput, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
-import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import {
   type AtomCommandResult,
   mapAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -118,6 +118,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
+  readonly draft?: boolean;
   readonly httpBaseUrl: string;
   readonly createAssetUrl: (input: {
     readonly environmentId: EnvironmentId;
@@ -143,17 +144,18 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   }
   const hostRef = rightPanelHostRef(input.threadRef);
   const openPanel = startPanelOpen();
-  const insideWorkspace =
-    mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
+  const resource: AssetResource =
+    input.workspaceRoot === undefined
+      ? { _tag: "media-file", threadId: input.threadRef.threadId, path: input.filePath }
+      : workspaceAssetResource({
+          kind: "workspace-file",
+          threadId: input.draft === true ? null : input.threadRef.threadId,
+          workspaceRoot: input.workspaceRoot,
+          absolutePath: input.filePath,
+        });
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
-    input: {
-      resource: {
-        _tag: insideWorkspace ? "workspace-file" : "media-file",
-        threadId: input.threadRef.threadId,
-        path: input.filePath,
-      },
-    },
+    input: { resource },
   });
   if (assetResult._tag === "Failure") {
     return AsyncResult.failure(assetResult.cause);

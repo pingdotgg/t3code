@@ -34,6 +34,7 @@ export default function LargeFilePreview(props: {
   /** Renders the file as Markdown resolving links against this workspace; null shows source. */
   readonly markdownCwd: string | null;
   readonly threadRef: ScopedThreadRef;
+  readonly draft: boolean;
   readonly workspaceMutationId: string | null;
   readonly copyContents: RefObject<(() => Promise<string>) | null>;
   readonly onRetry: () => void;
@@ -103,6 +104,7 @@ function MarkdownText(
       cwd={props.markdownCwd}
       relativePath={props.name}
       threadRef={props.threadRef}
+      draft={props.draft}
       workspaceMutationId={props.workspaceMutationId}
     />
   );

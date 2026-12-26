@@ -1,5 +1,6 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { useMemo } from "react";
 
 import { useImageAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
@@ -25,22 +26,20 @@ export function useWorkspaceFileAssetUrlState(props: {
   const relativePath = props.relativePath;
   const draftCwd = props.draftCwd ?? null;
   const resource = useMemo<AssetResource | null>(() => {
-    if (absolutePath === null || relativePath === null) return null;
-    if (props.threadId !== null) {
-      return {
-        _tag:
-          isVideoPreviewFile(absolutePath) ||
-          isAudioPreviewFile(absolutePath) ||
-          isAbsolutePath(relativePath)
-            ? "media-file"
-            : "workspace-file",
-        threadId: props.threadId,
-        path: absolutePath,
-      };
-    }
-    if (draftCwd === null) return null;
-    return { _tag: "draft-workspace-file", cwd: draftCwd, path: relativePath };
-  }, [absolutePath, relativePath, props.threadId, draftCwd]);
+    const workspaceRoot = props.threadId === null ? draftCwd : props.cwd;
+    if (absolutePath === null || relativePath === null || workspaceRoot === null) return null;
+    return workspaceAssetResource({
+      kind:
+        isVideoPreviewFile(absolutePath) ||
+        isAudioPreviewFile(absolutePath) ||
+        isAbsolutePath(relativePath)
+          ? "media-file"
+          : "workspace-file",
+      threadId: props.threadId,
+      workspaceRoot,
+      absolutePath,
+    });
+  }, [absolutePath, relativePath, props.threadId, props.cwd, draftCwd]);
   // An open file stays on screen through a dropped connection.
   const state = useImageAssetUrlState(props.environmentId, resource);
   const refresh = useRefreshAssetUrl(props.environmentId, resource);

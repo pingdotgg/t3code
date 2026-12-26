@@ -227,6 +227,7 @@ export function ChunkedMarkdown(props: {
   readonly cwd: string;
   readonly relativePath: string;
   readonly threadRef: ScopedThreadRef;
+  readonly draft?: boolean | undefined;
   readonly workspaceMutationId: string | null;
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
@@ -353,7 +354,7 @@ export function ChunkedMarkdown(props: {
           });
         }}
         // Rows re-render only when this changes; a new workspace revision re-mints their images.
-        extraData={props.workspaceMutationId}
+        extraData={`${props.draft ? "draft" : ""}\0${props.workspaceMutationId ?? ""}`}
         {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
         keyExtractor={(_piece, index) => String(index)}
         estimatedItemSize={
@@ -378,6 +379,7 @@ export function ChunkedMarkdown(props: {
                 cwd={props.cwd}
                 relativePath={props.relativePath}
                 threadRef={props.threadRef}
+                draft={props.draft}
                 workspaceMutationId={props.workspaceMutationId}
                 onTaskListChange={props.onTaskListChange}
               />

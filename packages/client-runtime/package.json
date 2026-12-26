@@ -122,6 +122,7 @@
     "./markdown-images": "./src/markdownImages.ts",
     "./media-reference": "./src/mediaReference.ts",
     "./media-source": "./src/mediaSource.ts",
+    "./workspace-asset-resource": "./src/workspaceAssetResource.ts",
     "./media-actions": "./src/mediaActions.ts",
     "./errors": "./src/errors/index.ts",
     "./rpc": "./src/rpc/index.ts",
