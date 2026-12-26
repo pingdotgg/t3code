@@ -14,6 +14,8 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { msg, n, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { formatWorktreePathForDisplay } from "../../lib/worktreeCleanup.ts";
 import {
   AlarmClock,
   AlarmClockOff,
@@ -320,6 +322,8 @@ export interface RowView {
   readonly age: string;
   /** The row the thread shows under, as the props list it, and its icon file. */
   readonly project: SidebarProject | undefined;
+  /** The branch item: the branch, else what names a worktree that has none. */
+  readonly checkout: Checkout;
   readonly favicon: string | null;
   /** The icon file of the thread's own project, when grouping folded it under `project`. */
   readonly memberFavicon: string | null;
@@ -358,6 +362,34 @@ export function rowLayoutOf(stored: StoredSidebarRowLayout): SidebarRowLayout {
   return lastLayout;
 }
 
+export interface Checkout {
+  readonly label: string | null;
+  readonly worktree: boolean;
+}
+
+/**
+ * apps/web's branch item: a worktree thread shows its worktree icon also on a detached HEAD, and a
+ * folder-tracking project's worktree names its folder. A "No project" thread's folder is no
+ * worktree.
+ */
+export function checkoutOf(
+  thread: Pick<SidebarThread, "branch" | "worktreePath">,
+  project: SidebarProject | undefined,
+  scratchRoot: string | null | undefined,
+  m: M,
+): Checkout {
+  const scratch = project !== undefined && isScratchProject(project, scratchRoot);
+  const worktreePath = scratch ? null : thread.worktreePath?.trim() || null;
+  const label =
+    thread.branch ||
+    (worktreePath === null
+      ? null
+      : project?.tracksFolders === true
+        ? formatWorktreePathForDisplay(worktreePath)
+        : m(msg("Detached HEAD")));
+  return { label, worktree: worktreePath !== null };
+}
+
 export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: number): RowView {
   const { model, props, derived } = ctx;
   const isActive = sameThreadRef(props.selectedThread, thread.ref);
@@ -387,6 +419,12 @@ export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: num
     canSnooze: canSnoozeNow(thread, derived.now),
     age: shortAge(threadActivityTimestamp(thread), ctx.nowMs, ctx.m),
     project: derived.projectRowByKey.get(groupKey),
+    checkout: checkoutOf(
+      thread,
+      derived.projectRowByKey.get(own === undefined ? groupKey : projectKey(own.ref)),
+      derived.scratchRoots.get(thread.ref.environmentId),
+      ctx.m,
+    ),
     favicon: model.favicons[groupKey] ?? null,
     memberFavicon: own === undefined ? null : (model.favicons[projectKey(own.ref)] ?? null),
     driver: model.environment.providers.find((provider) => provider.instanceId === thread.provider)
@@ -795,6 +833,8 @@ export function ThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpInd
     view.canSnooze,
     view.age,
     view.project,
+    view.checkout.label,
+    view.checkout.worktree,
     view.favicon,
     view.memberFavicon,
     view.driver,
@@ -829,6 +869,8 @@ function drawCard(
   canSnooze: boolean,
   age: string,
   project: SidebarProject | undefined,
+  checkoutLabel: string | null,
+  worktree: boolean,
   favicon: string | null,
   memberFavicon: string | null,
   driver: string | undefined,
@@ -859,6 +901,7 @@ function drawCard(
     canSnooze,
     age,
     project,
+    checkout: { label: checkoutLabel, worktree },
     favicon,
     memberFavicon,
     driver,
@@ -1009,6 +1052,7 @@ function OutlineLines(h: H, view: RowView, thread: SidebarThread) {
     m,
     avatar: undefined,
     projectName: null,
+    checkout: view.checkout,
     environmentLabel: view.environmentLabel,
     driver: view.driver,
     dark: view.dark,
@@ -1108,6 +1152,7 @@ export interface CardLook {
   readonly layout: SidebarRowLayout;
   readonly avatar: SidebarProject | undefined;
   readonly projectName: string | null;
+  readonly checkout: Checkout;
   readonly environmentLabel: string | null;
   readonly driver: string | undefined;
   readonly dark: boolean;
@@ -1121,7 +1166,10 @@ export interface CardLook {
 function rowItem<Msg>(
   h: Html.H<Msg>,
   thread: SidebarThread,
-  look: Pick<CardLook, "m" | "avatar" | "projectName" | "environmentLabel" | "driver" | "dark">,
+  look: Pick<
+    CardLook,
+    "m" | "avatar" | "projectName" | "checkout" | "environmentLabel" | "driver" | "dark"
+  >,
   slots: Pick<CardSlots<Msg>, "pullRequest" | "issues" | "terminals">,
   token: SidebarRowToken,
   flex: string,
@@ -1151,14 +1199,10 @@ function rowItem<Msg>(
         ? iconOnly(look.environmentLabel, Laptop, "size-3.5 shrink-0 text-icon-muted")
         : EnvironmentItem(h, look.environmentLabel, flex);
     case "branch": {
-      if (!thread.branch) return null;
-      const worktree = Boolean(thread.worktreePath?.trim());
+      const { label, worktree } = look.checkout;
+      if (label === null) return null;
       return token.form === "compact"
-        ? iconOnly(
-            thread.branch,
-            worktree ? FolderGit2 : GitBranch,
-            "size-3 shrink-0 text-icon-muted",
-          )
+        ? iconOnly(label, worktree ? FolderGit2 : GitBranch, "size-3 shrink-0 text-icon-muted")
         : h.span
             .class("flex items-center gap-1.5 text-xs text-secondary-label", flex)
             .children(
@@ -1167,7 +1211,7 @@ function rowItem<Msg>(
                   "class",
                   "size-3 shrink-0 text-icon-muted",
                 ),
-              h.span.attr("dir", "ltr").class("min-w-0 truncate").children(thread.branch),
+              h.span.attr("dir", "ltr").class("min-w-0 truncate").children(label),
             );
     }
     case "terminals":
@@ -1385,6 +1429,7 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
               layout: view.layout,
               avatar: state.avatar,
               projectName: state.project?.repoName ?? state.project?.title ?? null,
+              checkout: view.checkout,
               environmentLabel: view.environmentLabel,
               driver: view.driver,
               dark: view.dark,

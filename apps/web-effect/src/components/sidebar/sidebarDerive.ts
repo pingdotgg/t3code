@@ -46,6 +46,7 @@ export interface SidebarDerived {
   readonly projectByKey: ReadonlyMap<string, SidebarProject>;
   /** The props' project rows by `projectKey`, without their icon files. */
   readonly projectRowByKey: ReadonlyMap<string, SidebarProject>;
+  readonly scratchRoots: ScratchRoots;
   /** By `threadKey`; `threadOf` reads it. */
   readonly threadByKey: ReadonlyMap<string, SidebarThread>;
   readonly partition: SidebarPartition;
@@ -465,6 +466,7 @@ export function deriveSidebar(
     now,
     projectByKey,
     projectRowByKey,
+    scratchRoots,
     threadByKey,
     partition,
     folders,
