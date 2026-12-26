@@ -6827,7 +6827,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               previous?.itemOrdinal ??
               (yield* resolveItemOrdinal(context, codexFailureItemKey(context)));
             // Codex sleeps until Retry-After but omits the deadline from reconnect notices.
-            // Leave native capacity waits to the session manager's silence watchdog.
             const watchdogStartedAt = previous?.watchdogStartedAt ?? updatedAt;
             const waitingForCapacity =
               code === "serverOverloaded" ||
@@ -6855,7 +6854,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               updated.set(context.providerTurnId, state);
               return updated;
             });
-            if (!waitingForCapacity) yield* watchProviderRetry(context, state);
+            // The session manager interrupts silent retries. A child must fail to wake its idle parent.
+            if (!waitingForCapacity || context.subagent !== null) {
+              yield* watchProviderRetry(context, state);
+            }
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CODEX_PROVIDER,

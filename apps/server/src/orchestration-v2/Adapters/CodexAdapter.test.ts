@@ -6475,6 +6475,40 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
 describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
   const childThreadId = "native-child-thread";
 
+  it.effect("wakes an idle parent when a native child's capacity retry stalls", () =>
+    Effect.gen(function* () {
+      const childTurnId = "child-turn-1";
+      const { harness, thread, controller, continuationRequests } = yield* openCodexHarness({
+        scenario: "codex-child-capacity-stall",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitSubagentStarted({
+                parentThreadId: threadId,
+                parentTurnId: turnId,
+                childThreadId,
+                childTurnId,
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Spawn child.");
+      yield* controller.emitError({
+        threadId: childThreadId,
+        turnId: childTurnId,
+        willRetry: true,
+        message: "Reconnecting... 1/5",
+        additionalDetails: "Selected model is at capacity.",
+        codexErrorInfo: "serverOverloaded",
+      });
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* TestClock.adjust("10 minutes");
+      assert.equal(harness.subagents().at(-1)?.status, "failed");
+      assert.lengthOf(continuationRequests, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "wakes the parent when a native child finishes after the parent's turn, but not during a second root turn",
     () =>
