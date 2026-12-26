@@ -1,3 +1,7 @@
+import {
+  isNativeMarkdownTooLarge,
+  nativeMarkdownSnippetAsMarkdown,
+} from "@t3tools/shared/markdownNativeSize";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
@@ -264,15 +268,30 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [gt],
   );
   const { windowsDrivePaths, localFileLinks = true } = props;
-  const { markdown, fileHrefs } = useMemo(
-    () =>
-      nativeMarkdown(props.markdown, {
-        fileLink: localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined,
-        math: mathEnabled,
-        fileEmbedLabel,
-      }),
-    [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, localFileLinks],
-  );
+  const { markdown, fileHrefs, oversized } = useMemo(() => {
+    if (isNativeMarkdownTooLarge(props.markdown)) {
+      return {
+        markdown: nativeMarkdownSnippetAsMarkdown(props.markdown),
+        fileHrefs: new Set<string>(),
+        oversized: true,
+      };
+    }
+    const prepared = nativeMarkdown(props.markdown, {
+      fileLink: localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined,
+      math: mathEnabled,
+      fileEmbedLabel,
+    });
+    if (isNativeMarkdownTooLarge(prepared.markdown)) {
+      return {
+        markdown: nativeMarkdownSnippetAsMarkdown(props.markdown),
+        fileHrefs: new Set<string>(),
+        oversized: true,
+      };
+    }
+    return { ...prepared, oversized: false };
+  }, [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, localFileLinks]);
+  // Literal escaped source does not match rendered citation offsets, so omit Cite on oversized fallbacks.
+  const onCiteText = oversized ? undefined : props.onCiteText;
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
@@ -451,17 +470,17 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           flavor="github"
           selectable
           contextMenuItems={
-            props.onCopyThought || props.onCiteText || props.onReadFromSelection
+            props.onCopyThought || onCiteText || props.onReadFromSelection
               ? [
                   ...(props.onCopyThought
                     ? [{ text: gt`Copy thought`, icon: "doc.on.doc", onPress: props.onCopyThought }]
                     : []),
-                  ...(props.onCiteText
+                  ...(onCiteText
                     ? [
                         {
                           text: gt({ context: "verb, quote selected text" })`Cite`,
                           icon: "quote.bubble",
-                          onPress: ({ text }: { text: string }) => props.onCiteText?.(text),
+                          onPress: ({ text }: { text: string }) => onCiteText(text),
                         },
                       ]
                     : []),
@@ -491,7 +510,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           selectionHandleColor={props.textStyle.selectionHandleColor}
           md4cFlags={{
             latexMath: mathEnabled,
-            hardSoftBreaks: props.preserveSoftBreaks ?? false,
+            hardSoftBreaks: oversized ? true : (props.preserveSoftBreaks ?? false),
             admonitions: true,
             preserveWindowsPaths: true,
           }}

@@ -5,6 +5,14 @@ import {
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { describe, expect, it } from "vite-plus/test";
+import {
+  isNativeMarkdownTooLarge,
+  NATIVE_MARKDOWN_LINE_LIMIT,
+  NATIVE_MARKDOWN_SNIPPET_LIMIT,
+  NATIVE_MARKDOWN_TOTAL_LIMIT,
+  NATIVE_MARKDOWN_URL_LIMIT,
+  nativeMarkdownSnippetAsMarkdown,
+} from "@t3tools/shared/markdownNativeSize";
 
 import {
   androidMathJson,
@@ -26,6 +34,58 @@ it("locates the selected copy of repeated text across an image", () => {
   const parts = markdownParts("same\n\n![](https://example.com/a.png)\n\nsame");
   const range = markdownCitationRange(parts, 2, () => "same", 0, 4);
   expect(range).toEqual({ text: "same\nsame", start: 5, end: 9 });
+});
+
+describe("nativeMarkdownSnippetAsMarkdown", () => {
+  it("escapes Markdown punctuation, neutralizes leading indentation, and keeps line breaks", () => {
+    expect(
+      nativeMarkdownSnippetAsMarkdown("**bold** `code`\n# head\n    **indented**\n\t`tab`"),
+    ).toBe(
+      "\\*\\*bold\\*\\* \\`code\\`\n\\# head\n\u2060    \\*\\*indented\\*\\*\n\u2060\t\\`tab\\`",
+    );
+  });
+
+  it("budgets final output after escaping punctuation and neutralizing indentation", () => {
+    const escapedPunct = nativeMarkdownSnippetAsMarkdown("*".repeat(NATIVE_MARKDOWN_SNIPPET_LIMIT));
+    expect(escapedPunct.length).toBeLessThanOrEqual(NATIVE_MARKDOWN_SNIPPET_LIMIT);
+    expect(escapedPunct.endsWith("\\*…")).toBe(true);
+
+    const indented = nativeMarkdownSnippetAsMarkdown(`${"\t".repeat(4000)}${"x".repeat(9000)}`);
+    expect(indented.length).toBeLessThanOrEqual(NATIVE_MARKDOWN_SNIPPET_LIMIT);
+    expect(indented.startsWith("\u2060\t")).toBe(true);
+    expect(indented.endsWith("…")).toBe(true);
+  });
+
+  it("does not split a surrogate pair at the truncation cut", () => {
+    const markdown = `${"a".repeat(NATIVE_MARKDOWN_SNIPPET_LIMIT - 2)}😀tail`;
+    expect(nativeMarkdownSnippetAsMarkdown(markdown)).toBe(
+      `${"a".repeat(NATIVE_MARKDOWN_SNIPPET_LIMIT - 2)}…`,
+    );
+  });
+});
+
+describe("isNativeMarkdownTooLarge", () => {
+  it("accepts ordinary multi-line markdown", () => {
+    const markdown = Array.from({ length: 600 }, () => "word ".repeat(15).trim()).join("\n");
+    expect(markdown.length).toBeGreaterThan(40_000);
+    expect(isNativeMarkdownTooLarge(markdown)).toBe(false);
+  });
+
+  it("rejects a document over the total limit even when its lines are short", () => {
+    const markdown = Array.from({ length: 1500 }, () => "x".repeat(100)).join("\n");
+    expect(markdown.length).toBeGreaterThan(NATIVE_MARKDOWN_TOTAL_LIMIT);
+    expect(isNativeMarkdownTooLarge(markdown)).toBe(true);
+  });
+
+  it("rejects a single line over the line limit", () => {
+    expect(isNativeMarkdownTooLarge("x".repeat(NATIVE_MARKDOWN_LINE_LIMIT))).toBe(false);
+    expect(isNativeMarkdownTooLarge("x".repeat(NATIVE_MARKDOWN_LINE_LIMIT + 1))).toBe(true);
+  });
+
+  it("counts each CRLF line separately", () => {
+    const line = "x".repeat(NATIVE_MARKDOWN_LINE_LIMIT);
+    expect(isNativeMarkdownTooLarge(`${line}\r\n${line}`)).toBe(false);
+  });
 });
 
 it("keeps artifact tasks read-only without changing links or code examples", () => {
@@ -54,6 +114,11 @@ describe("markdownWithNativeAutolinks", () => {
     "[docs](https://demo--app.example.xyz) and [https://demo--app.example.xyz now](u)",
     "<https://demo--app.example.xyz> as written",
   ])("leaves code and links alone: %s", (markdown) => {
+    expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
+  });
+
+  it("does not wrap a bare URL over the native autolink limit", () => {
+    const markdown = `See https://example.xyz/${"x".repeat(NATIVE_MARKDOWN_URL_LIMIT)} now`;
     expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
   });
 });
