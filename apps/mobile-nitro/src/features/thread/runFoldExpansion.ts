@@ -36,8 +36,8 @@ export function isRunFoldLoadFailed(
 export interface RunFoldExpansionController {
   readonly getState: () => RunFoldExpansionState;
   readonly toggle: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
-  /** Applies client-runtime's fold rules and returns the state after them, for the same pass to use. */
-  readonly updateFolds: (update: (folds: RunFolds) => RunFolds) => RunFoldExpansionState;
+  /** Applies client-runtime's fold rules for the pass presenting them, so it notifies nobody. */
+  readonly updateFolds: (update: (folds: RunFolds) => RunFolds) => RunFolds;
   readonly syncPresentedFolds: (presented: ReadonlyArray<ThreadFeedEntry>) => void;
   readonly activate: () => void;
   readonly dispose: () => void;
@@ -117,8 +117,8 @@ export function createRunFoldExpansionController(input: {
     },
     updateFolds: (update) => {
       const runFolds = update(state.runFolds);
-      if (!disposed && runFolds !== state.runFolds) setState({ ...state, runFolds });
-      return state;
+      if (runFolds !== state.runFolds) state = { ...state, runFolds };
+      return runFolds;
     },
     syncPresentedFolds: (presented) => {
       if (disposed) return;

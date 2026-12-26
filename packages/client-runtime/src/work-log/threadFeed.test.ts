@@ -26,6 +26,7 @@ import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { INITIAL_RUN_FOLDS, latestFoldTurn, runFoldsAfterLatestTurnChange } from "./runFolds.ts";
 import {
   buildThreadFeed,
   createWorkRowCopyCoordinator,
@@ -36,6 +37,7 @@ import {
   createThreadFeedCache,
   feedReplyIsInProgress,
   deriveThreadFeedPresentation,
+  lastRunlessFoldRunId,
   messageFoldRunId,
   runFoldIds,
   threadFeedEntryMatchesSource,
@@ -548,13 +550,42 @@ it("opens the steer fold that holds a subagent wake's rows", () => {
     startedAt: at(10),
     completedAt: at(12),
   };
-  const shown = (expanded: ReadonlySet<RunId>) =>
-    deriveThreadFeedPresentation(feed, latestRun, expanded).some((row) =>
-      row.id.includes("wake-work"),
-    );
+  const shown = (expanded: ReadonlySet<RunId>, id: string) =>
+    deriveThreadFeedPresentation(feed, latestRun, expanded).some((row) => row.id.includes(id));
+  const opened = new Set(runFoldIds(feed, wakeRunId, latestRun, { toolCallVisibility: "showAll" }));
 
-  expect(shown(new Set())).toBe(false);
-  expect(shown(new Set(runFoldIds(feed, wakeRunId, latestRun)))).toBe(true);
+  expect(shown(new Set(), "wake-work")).toBe(false);
+  expect(shown(opened, "wake-work")).toBe(true);
+  expect(shown(opened, "before-steer")).toBe(false);
+});
+
+it.each([
+  { followsEnd: false, keepsReplies: true },
+  { followsEnd: true, keepsReplies: false },
+])("a child chat ending with followsEnd $followsEnd keeps its replies: $keepsReplies", (row) => {
+  const at = "2026-06-20T00:00:01.000Z";
+  const items = [
+    userMessage(at),
+    ...["interim-1", "interim-2", "final"].map((id, index) => ({
+      ...assistantMessage(at),
+      ...base(id, at, index + 1),
+      messageId: MessageId.make(id),
+    })),
+  ];
+  const feed = buildThreadFeed(
+    items.map((item, index) => projected({ ...item, runId: null }, index)),
+  );
+  const live = latestFoldTurn(null, lastRunlessFoldRunId(feed), null);
+  const { expandedRunIds } = runFoldsAfterLatestTurnChange(
+    INITIAL_RUN_FOLDS,
+    live,
+    latestFoldTurn(null, null, live),
+    { followsEnd: row.followsEnd, endedRunFoldIds: () => [] },
+  );
+  const rows = deriveThreadFeedPresentation(feed, null, expandedRunIds);
+
+  expect(rows.some((entry) => entry.id === "final")).toBe(true);
+  expect(rows.some((entry) => entry.id === "interim-1")).toBe(row.keepsReplies);
 });
 
 it("keeps a long answer visible when a delegated task wakes the run after it", () => {

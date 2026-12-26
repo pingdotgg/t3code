@@ -57,6 +57,7 @@ import {
   failedFeedRunIds,
   feedReplyIsInProgress,
   isContextCompactionActivityGroup,
+  lastRunlessFoldRunId,
   runFoldIds,
   terminalAnswerIds,
   type ThreadFeedEntry,
@@ -65,8 +66,8 @@ import {
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
-  latestRunEnded,
-  runFoldsAfterLatestRunChange,
+  latestFoldTurn,
+  runFoldsAfterLatestTurnChange,
 } from "@t3tools/client-runtime/work-log/run-folds";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -1649,8 +1650,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     foldExpansion.activate();
     return () => foldExpansion.dispose();
   }, [foldExpansion]);
-  const { runFolds, failedAnchorsByRun } = foldExpansionState;
-  const foldedLatestRunRef = useRef(latestRun);
+  const foldTurnRef = useRef(latestFoldTurn(latestRun, null, null));
   const threadKey = scopedThreadKey(threadRef);
   const jumpId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(threadKey),
@@ -1767,21 +1767,21 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       locale,
     });
     const runlessWorkActive = runlessWorkStartedAt !== null;
-    const previousRun = foldedLatestRunRef.current;
-    foldedLatestRunRef.current = latestRun;
+    const previousTurn = foldTurnRef.current;
+    const latestTurn = latestFoldTurn(
+      latestRun,
+      latestRun === null && runlessWorkActive ? lastRunlessFoldRunId(feed) : null,
+      previousTurn,
+    );
+    foldTurnRef.current = latestTurn;
     // Applied in this pass: rows folded for even one snapshot would already move the reader.
-    const { expandedRunIds } =
-      latestRun !== null && previousRun !== null && latestRun !== previousRun
-        ? foldExpansion.updateFolds((folds) =>
-            runFoldsAfterLatestRunChange(folds, previousRun, latestRun, {
-              followsEnd: followsEndRef.current,
-              endedRunFoldIds:
-                !followsEndRef.current && latestRunEnded(previousRun, latestRun)
-                  ? runFoldIds(feed, previousRun.runId, latestRun)
-                  : [],
-            }),
-          ).runFolds
-        : runFolds;
+    const { expandedRunIds } = foldExpansion.updateFolds((folds) =>
+      runFoldsAfterLatestTurnChange(folds, previousTurn, latestTurn, {
+        followsEnd: followsEndRef.current,
+        endedRunFoldIds: (runId) =>
+          runFoldIds(feed, runId, latestRun, { toolCallVisibility, hasSubagents }),
+      }),
+    );
     const presented = deriveThreadFeedPresentation(
       feed,
       latestRun,
@@ -1851,7 +1851,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           showAssistantMeta,
           ...(continuesSteer ? { continuesSteer } : {}),
           compactionActive,
-          foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
+          foldLoadFailed: isRunFoldLoadFailed(entry, foldExpansionState.failedAnchorsByRun),
           dimmed: syncingMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
@@ -2089,10 +2089,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     environmentId,
     expandedGroups,
     expandedRows,
-    runFolds,
-    failedAnchorsByRun,
     feedCache,
     foldExpansion,
+    foldExpansionState,
     followsEndRef,
     guestShare?.guestName,
     hasMoreHistory,

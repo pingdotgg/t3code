@@ -1,4 +1,4 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
 
 export interface RunFolds {
@@ -7,7 +7,7 @@ export interface RunFolds {
   readonly autoExpandedRunIds: ReadonlySet<RunId>;
 }
 
-interface LatestRun {
+export interface LatestTurn {
   readonly runId: RunId;
   readonly status: OrchestrationV2RunStatus;
 }
@@ -51,10 +51,33 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus> = new Set([
   "running",
   "waiting",
 ]);
-const runIsActive = (run: LatestRun) => ACTIVE_RUN_STATUSES.has(run.status);
+const runIsActive = (run: LatestTurn) => ACTIVE_RUN_STATUSES.has(run.status);
 
-/** Whether the previous latest run ended in this change, including when the next run replaced it at once. */
-export function latestRunEnded(previous: LatestRun, latest: LatestRun): boolean {
+const RUNLESS_FOLD_PREFIX = "runless:";
+
+/** The key a response with no app run folds under: the prompt above it. */
+export function runlessFoldRunId(promptId: string): RunId {
+  return RunId.make(`${RUNLESS_FOLD_PREFIX}${promptId}`);
+}
+
+/**
+ * The turn the fold rule follows. A provider-native child thread never gets app runs, so its live
+ * response stands in for one, and stays the latest turn as completed once its work stops.
+ */
+export function latestFoldTurn(
+  latestRun: LatestTurn | null,
+  liveRunlessFoldId: RunId | null,
+  previous: LatestTurn | null,
+): LatestTurn | null {
+  if (latestRun !== null) return latestRun;
+  if (liveRunlessFoldId !== null) return { runId: liveRunlessFoldId, status: "running" };
+  return previous?.runId.startsWith(RUNLESS_FOLD_PREFIX)
+    ? { runId: previous.runId, status: "completed" }
+    : null;
+}
+
+/** Whether the previous latest turn ended in this change, including when the next one replaced it at once. */
+function latestTurnEnded(previous: LatestTurn, latest: LatestTurn): boolean {
   return runIsActive(previous) && (latest.runId !== previous.runId || !runIsActive(latest));
 }
 
@@ -63,22 +86,35 @@ export function latestRunEnded(previous: LatestRun, latest: LatestRun): boolean 
  * away from the end: folding it would remove the rows being read and drop the reader at the end.
  * The next run closes them again once the reader follows the end. Folds the reader opened stay.
  */
-export function runFoldsAfterLatestRunChange(
+export function runFoldsAfterLatestTurnChange(
   folds: RunFolds,
-  previous: LatestRun,
-  latest: LatestRun,
+  previous: LatestTurn | null,
+  latest: LatestTurn | null,
   reader: {
     readonly followsEnd: boolean;
     /** Every fold holding the ended run's rows; steers and wakes fold under other keys. */
-    readonly endedRunFoldIds: ReadonlyArray<RunId>;
+    readonly endedRunFoldIds: (runId: RunId) => ReadonlyArray<RunId>;
   },
 ): RunFolds {
+  if (previous === null || latest === null) return folds;
   let next = folds;
-  if (latest.runId !== previous.runId && reader.followsEnd) {
-    for (const runId of folds.autoExpandedRunIds) next = collapseRunFold(next, runId);
+  if (latest.runId !== previous.runId && reader.followsEnd && folds.autoExpandedRunIds.size > 0) {
+    next = {
+      expandedRunIds: new Set(
+        [...folds.expandedRunIds].filter((runId) => !folds.autoExpandedRunIds.has(runId)),
+      ),
+      autoExpandedRunIds: new Set(),
+    };
   }
-  if (!latestRunEnded(previous, latest)) return next;
-  if (!reader.followsEnd) return autoExpandRunFolds(next, reader.endedRunFoldIds);
+  if (!latestTurnEnded(previous, latest)) return next;
+  if (!reader.followsEnd) {
+    return autoExpandRunFolds(
+      next,
+      previous.runId.startsWith(RUNLESS_FOLD_PREFIX)
+        ? [previous.runId]
+        : reader.endedRunFoldIds(previous.runId),
+    );
+  }
   return latest.runId === previous.runId && latest.status === "interrupted"
     ? autoExpandRunFolds(next, [latest.runId])
     : next;

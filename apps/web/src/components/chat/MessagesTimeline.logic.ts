@@ -9,6 +9,7 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
+import { runlessFoldRunId } from "@t3tools/client-runtime/work-log/run-folds";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
@@ -3141,17 +3142,36 @@ export function timelineTurnFoldRunIdsByEntryId(
   return byEntryId;
 }
 
-/** The folds holding a run's rows: its own, one per steer, or the turn a wake folds into. */
+/** The key the last response folds under when it has no app run. */
+export function lastRunlessFoldRunId(timelineEntries: ReadonlyArray<TimelineEntry>): RunId | null {
+  const boundary = timelineEntries.findLast(timelineEntryStartsResponse);
+  return boundary !== undefined && responseBoundaryRunId(boundary) === null
+    ? runlessFoldRunId(boundary.id)
+    : null;
+}
+
+/**
+ * The folds holding a run's rows: its own, one per steer, or the turn a wake folds into. Reads only
+ * from the prompt above the run's last row, since a wake folds into no earlier turn.
+ */
 export function timelineRunFoldIds(
   input: Parameters<typeof timelineTurnFoldRunIdsByEntryId>[0],
   runId: RunId,
   m: M,
 ): ReadonlyArray<RunId> {
-  const foldIdByEntryId = timelineTurnFoldRunIdsByEntryId(input, m);
+  const isOwn = (entry: TimelineEntry) => timelineEntryFoldRunId(entry, null) === runId;
+  const last = input.timelineEntries.findLastIndex(isOwn);
+  if (last < 0) return [];
+  const start = input.timelineEntries.findLastIndex(
+    (entry, index) =>
+      index < last && entry.kind === "message" && timelineEntryStartsResponse(entry),
+  );
+  const timelineEntries = input.timelineEntries.slice(Math.max(start, 0));
+  const foldIdByEntryId = timelineTurnFoldRunIdsByEntryId({ ...input, timelineEntries }, m);
   const foldIds = new Set<RunId>();
-  for (const entry of input.timelineEntries) {
+  for (const entry of timelineEntries) {
     const foldId = foldIdByEntryId.get(entry.id);
-    if (foldId !== undefined && timelineEntryFoldRunId(entry, null) === runId) foldIds.add(foldId);
+    if (foldId !== undefined && isOwn(entry)) foldIds.add(foldId);
   }
   return [...foldIds];
 }

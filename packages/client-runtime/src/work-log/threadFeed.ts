@@ -18,6 +18,7 @@ import {
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
+import { runlessFoldRunId } from "./runFolds.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
@@ -1527,27 +1528,59 @@ export function messageFoldRunId(
   return null;
 }
 
-/** Every key a run's rows may fold under: the turn holding them (its own, or a wake's) and that turn's steers above them. */
+/** The key the last response folds under when its prompt has no app run. */
+export function lastRunlessFoldRunId(feed: ReadonlyArray<ThreadFeedEntry>): RunId | null {
+  const prompt = feed.findLast(isUserMessageEntry);
+  return prompt !== undefined && feedEntryRunId(prompt) === null
+    ? runlessFoldRunId(prompt.id)
+    : null;
+}
+
+/**
+ * The keys of the folds holding a run's rows: its own, one per steer, or those of the turn a wake
+ * folds into. Reads only from the prompt above the run's last row, since a wake folds into no
+ * earlier turn.
+ */
 export function runFoldIds(
   feed: ReadonlyArray<ThreadFeedEntry>,
   runId: RunId,
   latestRun: ThreadFeedLatestRun | null,
+  display: Pick<ThreadFeedDisplay, "toolCallVisibility" | "hasSubagents">,
 ): ReadonlyArray<RunId> {
+  const isOwn = (entry: ThreadFeedEntry) => feedEntryFoldRunId(entry, null) === runId;
+  const last = feed.findLastIndex(isOwn);
+  if (last < 0) return [];
+  const start = feed.findLastIndex(
+    (entry, index) =>
+      index < last &&
+      entry.type === "message" &&
+      entry.message.role === "user" &&
+      !isSteerMessage(entry.message),
+  );
+  // Output hidden before a steer leaves no split, so the segments have to come from the shown rows.
+  const shown = feed
+    .slice(Math.max(start, 0))
+    .filter(
+      (entry) => entry.type !== "activity-group" || shownActivityGroup(entry, display) !== null,
+    );
   const { groupsByRunId, wakeTargetByRunId } = groupFeedEntriesByRun(
-    feed,
+    shown,
     separateSubagentWakeRunIds(latestRun),
   );
   const foldId = wakeTargetByRunId.get(runId) ?? runId;
   const group = groupsByRunId.get(foldId);
-  const steerFoldIds = (group?.steerSegments ?? []).flatMap(({ startIndex, steer }, index, all) =>
-    group?.entries
-      .slice(startIndex, all[index + 1]?.startIndex)
-      .some((entry) => feedEntryFoldRunId(entry, null) === runId)
-      ? [steerFoldRunId(foldId, steer.id)]
+  if (group === undefined) return [];
+  return [
+    { startIndex: 0, foldId },
+    ...group.steerSegments.map(({ startIndex, steer }) => ({
+      startIndex,
+      foldId: steerFoldRunId(foldId, steer.id),
+    })),
+  ].flatMap((segment, index, segments) =>
+    group.entries.slice(segment.startIndex, segments[index + 1]?.startIndex).some(isOwn)
+      ? [segment.foldId]
       : [],
   );
-  // Tool visibility can drop all output before a steer, which leaves the rows after it under `foldId`.
-  return [foldId, ...steerFoldIds];
 }
 
 function steerFoldRunId(runId: RunId, steerEntryId: string): RunId {
@@ -2182,6 +2215,15 @@ function activityGroupForVisibility(
   return group;
 }
 
+function shownActivityGroup(
+  entry: ThreadFeedActivityGroup,
+  display: Pick<ThreadFeedDisplay, "toolCallVisibility" | "hasSubagents">,
+): ThreadFeedActivityGroup | null {
+  return display.toolCallVisibility === "showAll" || (display.hasSubagents && isAgentGroup(entry))
+    ? entry
+    : activityGroupForVisibility(entry, display.toolCallVisibility);
+}
+
 const trailingActivityGroups = new WeakMap<
   ThreadFeedActivityGroup,
   ReadonlyArray<ThreadFeedActivityGroup>
@@ -2543,12 +2585,8 @@ export function deriveThreadFeedPresentation(
       if (!firstEntryByRun.has(runId)) firstEntryByRun.set(runId, index);
       lastEntryByRun.set(runId, index);
     }
-    if (
-      entry.type === "activity-group" &&
-      toolCallVisibility !== "showAll" &&
-      !(display.hasSubagents && isAgentGroup(entry))
-    ) {
-      const shown = activityGroupForVisibility(entry, toolCallVisibility);
+    if (entry.type === "activity-group") {
+      const shown = shownActivityGroup(entry, display);
       if (shown === null) continue;
       entry = shown;
     } else if (

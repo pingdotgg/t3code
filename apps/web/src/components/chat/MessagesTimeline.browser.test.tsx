@@ -515,25 +515,52 @@ describe("MessagesTimeline work rows", () => {
   });
 
   it.each([
-    { opened: "by the reader", staysOpen: true },
-    { opened: "by ending while the reader was scrolled up", staysOpen: false },
-  ])("when the next run starts, a turn opened $opened stays open: $staysOpen", async (row) => {
-    const readRunId = RunId.make("read-run");
-    const nextRunId = RunId.make("next-run");
-    const settled = { startedAt: CREATED_AT, completedAt: CREATED_AT };
-    const entries = [
-      message("Check the services", { runId: readRunId }, "prompt"),
-      message("Interim findings", { role: "assistant", runId: readRunId }, "interim"),
-      work("work-step", { runId: readRunId, label: "Ran check", tone: "tool" }),
-      work("work-test", { runId: readRunId, label: "Ran tests", tone: "tool" }),
-      message("Done", { role: "assistant", runId: readRunId }, "final"),
-    ];
-    const props = {
-      ...baseProps(),
-      latestRun: { runId: readRunId, status: "completed" as const, ...settled },
+    { opened: "by the reader", staysOpen: true, childChat: false },
+    { opened: "by ending while the reader was scrolled up", staysOpen: false, childChat: false },
+    {
+      opened: "in a child chat, which has no runs, the same way",
+      staysOpen: false,
+      childChat: true,
+    },
+  ])("when the next turn starts, a turn opened $opened stays open: $staysOpen", async (row) => {
+    const turn = (id: string) => {
+      const runId = row.childChat ? null : RunId.make(id);
+      const latestRun = (status: "running" | "completed") =>
+        runId && {
+          runId,
+          status,
+          startedAt: CREATED_AT,
+          completedAt: status === "running" ? null : CREATED_AT,
+        };
+      return {
+        runId,
+        live: {
+          isWorking: true,
+          runlessWorkActive: row.childChat,
+          runningRunId: runId,
+          latestRun: latestRun("running"),
+        },
+        ended: { latestRun: latestRun("completed") },
+      };
     };
+    const read = turn("read-run");
+    const next = turn("next-run");
+    const { runId } = read;
+    const entries = [
+      message("Check the services", { runId }, "prompt"),
+      message("Interim findings", { role: "assistant", runId }, "interim"),
+      work("work-step", { runId, label: "Ran check", tone: "tool" }),
+      work("work-test", { runId, label: "Ran tests", tone: "tool" }),
+      message("Done", { role: "assistant", runId }, "final"),
+    ];
+    const props = baseProps();
     const ended = (
-      <MessagesTimeline {...props} liveFollowEnabled={row.staysOpen} timelineEntries={entries} />
+      <MessagesTimeline
+        {...props}
+        {...read.ended}
+        liveFollowEnabled={row.staysOpen}
+        timelineEntries={entries}
+      />
     );
     await using screen = await renderElement(
       row.staysOpen ? (
@@ -541,10 +568,8 @@ describe("MessagesTimeline work rows", () => {
       ) : (
         <MessagesTimeline
           {...props}
+          {...read.live}
           liveFollowEnabled={false}
-          isWorking
-          runningRunId={readRunId}
-          latestRun={{ ...props.latestRun, status: "running", completedAt: null }}
           timelineEntries={entries.slice(0, -1)}
         />
       ),
@@ -557,15 +582,8 @@ describe("MessagesTimeline work rows", () => {
     await screen.rerender(
       <MessagesTimeline
         {...props}
-        isWorking
-        runningRunId={nextRunId}
-        latestRun={{
-          runId: nextRunId,
-          status: "running",
-          startedAt: CREATED_AT,
-          completedAt: null,
-        }}
-        timelineEntries={[...entries, message("Follow-up", { runId: nextRunId }, "follow-up")]}
+        {...next.live}
+        timelineEntries={[...entries, message("Follow-up", { runId: next.runId }, "follow-up")]}
       />,
     );
 
