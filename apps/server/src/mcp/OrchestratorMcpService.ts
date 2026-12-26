@@ -103,6 +103,7 @@ import { foldSearchText } from "@t3tools/shared/path";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { visibleDefaultModel } from "@t3tools/shared/scheduledTaskModel";
 import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
@@ -1810,8 +1811,13 @@ const make = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
-    const selection = resolveProjectSettings(settings, project.id, project).settings
-      .defaultModelSelection;
+    const selection = visibleDefaultModel(
+      {
+        settings: resolveProjectSettings(settings, project.id, project).settings,
+        providers: yield* providerRegistry.getProviders,
+      },
+      project.id,
+    );
     if (selection === null)
       return yield* failure(
         "invalid_request",

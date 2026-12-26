@@ -43,7 +43,7 @@ import {
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
-import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { scheduledTaskDefaultModel } from "@t3tools/shared/scheduledTaskModel";
 import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,

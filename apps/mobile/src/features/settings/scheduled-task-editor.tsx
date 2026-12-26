@@ -1,7 +1,7 @@
 import { msg, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { scheduledTaskDefaultModel } from "@t3tools/shared/scheduledTaskModel";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useMemo, useCallback, type Dispatch, type SetStateAction } from "react";
 

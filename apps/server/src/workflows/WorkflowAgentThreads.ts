@@ -14,6 +14,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { visibleDefaultModel } from "@t3tools/shared/scheduledTaskModel";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -205,12 +206,16 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
+      const available = yield* providers.getProviders;
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
-              defaultSelection: defaults.defaultModelSelection,
+              defaultSelection: visibleDefaultModel(
+                { settings: defaults, providers: available },
+                projectId,
+              ),
               fallbackSelection: defaults.fallbackModelSelection,
-              providers: yield* providers.getProviders,
+              providers: available,
               settings: defaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),

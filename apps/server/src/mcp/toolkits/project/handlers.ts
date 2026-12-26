@@ -41,6 +41,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
+import { visibleDefaultModel } from "@t3tools/shared/scheduledTaskModel";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -629,17 +630,22 @@ const launchesThread = McpToolAccess.startsThreads(
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
+      const defaultProviders =
+        projectDefaults === undefined
+          ? []
+          : yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
       const modelSelection =
         launchedModel ??
         validatedModelSelection ??
         caller?.modelSelection ??
         (projectDefaults
           ? resolveNewThreadModelSelection({
-              defaultSelection: projectDefaults.defaultModelSelection,
-              fallbackSelection: projectDefaults.fallbackModelSelection,
-              providers: yield* ProviderRegistry.ProviderRegistry.pipe(
-                Effect.flatMap((registry) => registry.getProviders),
+              defaultSelection: visibleDefaultModel(
+                { settings: projectDefaults, providers: defaultProviders },
+                projectId,
               ),
+              fallbackSelection: projectDefaults.fallbackModelSelection,
+              providers: defaultProviders,
               settings: projectDefaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),

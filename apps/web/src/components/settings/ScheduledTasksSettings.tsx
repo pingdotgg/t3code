@@ -66,7 +66,7 @@ import {
   nextLocalHour,
   scheduleTimeZoneLabel,
 } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
+import { scheduledTaskDefaultModel } from "@t3tools/shared/scheduledTaskModel";
 import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,

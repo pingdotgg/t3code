@@ -7,11 +7,8 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
-import { normalizeSelectionOptions } from "@t3tools/shared/model";
-import {
-  resolveProjectSettings,
-  type LegacyProjectSettingsFields,
-} from "@t3tools/shared/projectSettings";
+import { normalizeSelectionOptions } from "./model.ts";
+import { resolveProjectSettings, type LegacyProjectSettingsFields } from "./projectSettings.ts";
 
 export type ScheduledTaskModelSource = {
   readonly settings: ServerSettings;
@@ -25,6 +22,37 @@ function findModel(provider: ServerProvider, model: string) {
     provider.models.find((candidate) => candidate.slug === model) ??
     provider.models.find((candidate) => candidate.aliases?.includes(model))
   );
+}
+
+/** The picker lists custom models even when their slug is marked hidden. */
+function isHiddenSelection(
+  settings: ServerSettings,
+  provider: ServerProvider,
+  selection: ModelSelection,
+): boolean {
+  const model = findModel(provider, selection.model);
+  return (
+    !model?.isCustom &&
+    settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels.includes(
+      model?.slug ?? selection.model,
+    ) === true
+  );
+}
+
+/**
+ * The saved default for a thread started without a model, passing over one the user hid.
+ * Expects settings already resolved for the project.
+ */
+export function visibleDefaultModel(
+  source: ScheduledTaskModelSource,
+  projectId: ProjectId,
+): ModelSelection | null {
+  const selection = source.settings.defaultModelSelection;
+  const provider = source.providers.find(({ instanceId }) => instanceId === selection?.instanceId);
+  if (!selection || !provider || !isHiddenSelection(source.settings, provider, selection)) {
+    return selection;
+  }
+  return scheduledTaskDefaultModel(source, { id: projectId }) ?? selection;
 }
 
 /**
@@ -46,8 +74,6 @@ export function scheduledTaskDefaultModel(
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
     provider.availability !== "unavailable";
-  const hiddenModels = (provider: ServerProvider) =>
-    new Set(settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels ?? []);
 
   const configured = resolveProjectSettings(settings, projectId, project).settings
     .defaultModelSelection;
@@ -58,7 +84,7 @@ export function scheduledTaskDefaultModel(
     if (!provider || !runnable(provider)) continue;
     const model = findModel(provider, selection.model);
     if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
-    if (!model?.isCustom && hiddenModels(provider).has(model?.slug ?? selection.model)) {
+    if (isHiddenSelection(settings, provider, selection)) {
       hiddenDefaultInstanceId ??= provider.instanceId;
       continue;
     }
@@ -67,7 +93,7 @@ export function scheduledTaskDefaultModel(
 
   const listed = providers.filter(runnable).flatMap((provider) => {
     const preferences = settings.providerModelPreferences?.[provider.instanceId];
-    const hidden = hiddenModels(provider);
+    const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     return provider.models
       .filter((model) => !model.isLegacy && (model.isCustom || !hidden.has(model.slug)))

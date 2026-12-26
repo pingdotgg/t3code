@@ -145,6 +145,7 @@
     "./wrappedMachines": "./src/wrappedMachines.ts",
     "./wrappedReport": "./src/wrappedReport.ts",
     "./usageFormat": "./src/usageFormat.ts",
+    "./scheduledTaskModel": "./src/scheduledTaskModel.ts",
     "./usageLimits": "./src/usageLimits.ts",
     "./desktopAppControl": "./src/desktopAppControl.ts",
     "./thirdPartyLicenses": "./src/thirdPartyLicenses.ts",

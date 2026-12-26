@@ -5,7 +5,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 
-import { scheduledTaskDefaultModel } from "./scheduledTaskModel.ts";
+import { scheduledTaskDefaultModel, visibleDefaultModel } from "./scheduledTaskModel.ts";
 
 const codex = ProviderInstanceId.make("codex");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -113,5 +113,24 @@ describe("scheduledTaskDefaultModel", () => {
       }) as unknown as ServerConfig;
     expect(scheduledTaskDefaultModel(withSavedDefault(true), null)?.model).toBe("hidden");
     expect(scheduledTaskDefaultModel(withSavedDefault(false), null)?.model).toBe("listed");
+  });
+});
+
+describe("visibleDefaultModel", () => {
+  const source = (hiddenModels: ReadonlyArray<string>, saved: string | null = "saved") =>
+    ({
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: saved === null ? null : { instanceId: codex, model: saved },
+        providerModelPreferences: { [codex]: { hiddenModels, modelOrder: [] } },
+      },
+      providers: [provider(codex, [{ slug: "saved" }, { slug: "listed", isDefault: true }])],
+    }) as unknown as ServerConfig;
+
+  it("replaces only a hidden default, and never invents one", () => {
+    expect(visibleDefaultModel(source([]), projectId)?.model).toBe("saved");
+    expect(visibleDefaultModel(source(["saved"]), projectId)?.model).toBe("listed");
+    expect(visibleDefaultModel(source(["saved", "listed"]), projectId)?.model).toBe("saved");
+    expect(visibleDefaultModel(source([], null), projectId)).toBeNull();
   });
 });
