@@ -1235,7 +1235,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                       disabled={!check.url}
                       onClick={() => check.url && openCheck(check.url)}
                       className={cn(
-                        "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 [&>svg]:mt-0.5",
+                        "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 *:first:mt-0.5",
                         check.url ? "cursor-pointer" : "cursor-default",
                       )}
                     >
