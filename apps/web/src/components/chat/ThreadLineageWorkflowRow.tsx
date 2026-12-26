@@ -1,5 +1,6 @@
 import {
   workflowMemberModelSelection,
+  workflowProgress,
   type SubagentWorkflowGroup,
   type RuntimeSubagent,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -62,6 +63,39 @@ function phaseStatusLabel(phase: SubagentWorkflowGroup["phases"][number]) {
     return "stopped";
   }
   return phase.state === "done" ? "done" : "not started";
+}
+
+function WorkflowAgentCount({ settled, count }: { settled: number; count: number }) {
+  const gt = useGT();
+  return gt`${plural(
+    { count },
+    {
+      one: part`${{ settled }}/${{ count }} agent`,
+      other: part`${{ settled }}/${{ count }} agents`,
+    },
+  )}`;
+}
+
+/** The second line of a workflow's Lineage row, which tells it apart from a plain subagent. */
+export function WorkflowRowDetail({ group }: { readonly group: SubagentWorkflowGroup }) {
+  const gt = useGT();
+  const { phaseTitle, settledCount, agentCount } = workflowProgress(group);
+  return (
+    <span className="truncate text-2xs font-normal leading-4 tabular-nums text-muted-foreground">
+      {gt({ context: "kind of agent, next to its name" })`Workflow`}
+      {agentCount === 0 ? null : phaseTitle === null ? (
+        <>
+          {" · "}
+          <WorkflowAgentCount settled={settledCount} count={agentCount} />
+        </>
+      ) : (
+        <>
+          {` · ${settledCount}/${agentCount} `}
+          <bdi dir={textDirection(phaseTitle)}>{phaseTitle}</bdi>
+        </>
+      )}
+    </span>
+  );
 }
 
 function WorkflowMemberRow({
@@ -247,13 +281,10 @@ export function ThreadLineageWorkflowRow({
                         </SectionHeaderStatus>
                       ) : null}
                       <span className="shrink-0 text-2xs font-normal tabular-nums">
-                        {gt`${plural(
-                          { count: phase.members.length },
-                          {
-                            one: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agent`,
-                            other: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agents`,
-                          },
-                        )}`}
+                        <WorkflowAgentCount
+                          settled={phase.settledCount}
+                          count={phase.members.length}
+                        />
                       </span>
                       <span className="shrink-0 text-2xs font-normal tabular-nums empty:hidden">
                         <AgentElapsed environmentId={environmentId} agent={phaseElapsed(phase)} />

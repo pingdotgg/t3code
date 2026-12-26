@@ -45,6 +45,7 @@ import {
   GitBranchIcon,
   GitForkIcon,
   SquareIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
@@ -657,6 +658,7 @@ function SubagentRowItem(props: {
               providerInstanceId={providerInstanceId}
               driver={driver}
               status={status}
+              icon={workflowGroup === null ? undefined : WorkflowIcon}
             />
           ) : (
             <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted">

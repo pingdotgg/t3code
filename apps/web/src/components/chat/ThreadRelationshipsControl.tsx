@@ -56,6 +56,7 @@ import {
   PlusIcon,
   SquareIcon,
   UnplugIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -93,7 +94,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
-import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+import { ThreadLineageWorkflowRow, WorkflowRowDetail } from "./ThreadLineageWorkflowRow";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -1051,19 +1052,20 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     const relationshipContent = (
       <>
         <ThreadRelationshipIcon
-          driver={isSubagent && !isParent ? providerDriver : undefined}
+          driver={isSubagent && !isParent && !workflowGroup ? providerDriver : undefined}
           provider={provider}
           providerEntries={providerEntries}
-          fallbackIcon={RelationshipIcon}
+          fallbackIcon={workflowGroup ? WorkflowIcon : RelationshipIcon}
           status={rowStatus}
         />
-        <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span
             className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
             dir={textDirection(threadTitle)}
           >
             {threadTitle}
           </span>
+          {workflowGroup ? <WorkflowRowDetail group={workflowGroup} /> : null}
         </span>
         {agent ? null : (
           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
@@ -1099,6 +1101,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
               size="sm"
               variant="ghost"
               part={workflowGroup ? "primary" : "row"}
+              multiline={workflowGroup !== undefined}
               {...openProps}
             />
           }
