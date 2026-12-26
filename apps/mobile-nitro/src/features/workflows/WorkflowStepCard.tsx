@@ -11,7 +11,6 @@ import {
   answeredAgo,
   answeredByAgo,
   answeredByYouAgo,
-  formatRelativeTimeSentence,
 } from "@t3tools/client-runtime/relative-time";
 import {
   buildWorkflowFeed,
@@ -26,15 +25,13 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@t3tools/client-runtime/workflows";
-import {
-  EnvironmentId,
-  ThreadId,
-  type ScopedThreadRef,
-  type WorkflowRunDetail,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { WorkflowRunDetail } from "@t3tools/contracts/workflow";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -44,6 +41,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { environmentSession } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
@@ -256,17 +254,18 @@ export function BeatCard(props: {
         </Text>
       )}
       {answer === null || answeredAt === null ? null : (
-        <Text fontSize={12} color={theme.muted}>
-          {formatRelativeTimeSentence(
-            answeredAt,
+        <RelativeTimeText
+          timestamp={answeredAt}
+          sentence={
             isOwnWorkflowAnswer(answer, props.sessionId)
               ? answeredByYouAgo
               : answer.answeredBy === null
                 ? answeredAgo
-                : answeredByAgo(answer.answeredBy),
-            m,
-          )}
-        </Text>
+                : answeredByAgo(answer.answeredBy)
+          }
+          fontSize={12}
+          color={theme.muted}
+        />
       )}
       {withdrawal === null ? null : (
         <Text fontSize={14} color={theme.foreground}>

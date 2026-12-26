@@ -1,24 +1,27 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type {
-  EditorId,
-  ProjectId,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
-import { Suspense, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, Suspense, useState } from "react";
 
 import type { DraftId } from "../../composerDraftStore";
 import { readLocalStorageValue, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { getClientSettings } from "../../hooks/useSettings";
+import { resolveShortcutCommand } from "../../keybindings";
 import { lazyPanel } from "../../lib/lazyPanel";
-import { useOwnerWindow } from "../../lib/ownerWindow";
-import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
+import { isMacPlatform } from "../../lib/utils";
+import {
+  nextFileRevealRequestId,
+  rightPanelHostRef,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   closeThreadOverlay,
   makeThreadOverlayAtom,
@@ -40,7 +43,6 @@ const filePreviewDialogAtom = makeThreadOverlayAtom<{
   readonly line: number | undefined;
   readonly revealRequestId: number;
 }>("file-preview-dialog");
-let lastRevealRequestId = 0;
 
 interface Opener {
   readonly element: Element | null;
@@ -70,6 +72,25 @@ function refocusOpener({ element, focusVisible }: Opener): false {
   return false;
 }
 
+/** Focus starts on the header, and only a key press opens the code's search, so pass it on. */
+function passFindToCode(
+  { target, currentTarget, nativeEvent }: ReactKeyboardEvent<HTMLElement>,
+  keybindings: ResolvedKeybindingsConfig,
+) {
+  const viewer = currentTarget.querySelector("diffs-container");
+  const code = viewer?.shadowRoot?.querySelector("[data-content]");
+  if (!code || !isElementOfAnyWindow(target) || !currentTarget.contains(target)) return;
+  if (viewer?.contains(target) || nativeEvent.defaultPrevented) return;
+  const context = { previewFocus: true };
+  if (resolveShortcutCommand(nativeEvent, keybindings, { context }) !== "preview.find") return;
+  // The code answers only its own Find key. The marker keeps app shortcuts on that key from it.
+  const mod = isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey";
+  const find = { key: "f", [mod]: true, cancelable: true, composed: true };
+  viewer?.setAttribute("data-keybinding-capture", "");
+  if (!code.dispatchEvent(new KeyboardEvent("keydown", find))) nativeEvent.preventDefault();
+  viewer?.removeAttribute("data-keybinding-capture");
+}
+
 /** Opens a file link where the user chose: in a dialog over the chat, or in the side panel. */
 export function openFileLinkFromChat(
   threadRef: ScopedThreadRef,
@@ -91,7 +112,28 @@ export function openFileLinkFromChat(
   panels.markUserAction(hostRef);
   appAtomRegistry.set(filePreviewDialogAtom, {
     threadKey: scopedThreadKey(hostRef),
-    value: { relativePath, line, revealRequestId: ++lastRevealRequestId },
+    value: { relativePath, line, revealRequestId: nextFileRevealRequestId() },
+  });
+}
+
+function settleDialogFileReveal(
+  threadKey: string,
+  relativePath: string,
+  revealRequestId: number,
+): void {
+  const entry = appAtomRegistry.get(filePreviewDialogAtom);
+  if (
+    entry === null ||
+    entry.threadKey !== threadKey ||
+    entry.value.relativePath !== relativePath ||
+    entry.value.line === undefined ||
+    entry.value.revealRequestId !== revealRequestId
+  ) {
+    return;
+  }
+  appAtomRegistry.set(filePreviewDialogAtom, {
+    threadKey: entry.threadKey,
+    value: { ...entry.value, line: undefined },
   });
 }
 
@@ -115,8 +157,6 @@ useRightPanelStore.subscribe((state, previous) => {
 
 export function FilePreviewDialogHost(props: {
   readonly threadRef: ScopedThreadRef;
-  /** Shown without the thread's side panel, as in a workflow run, so the panel needs its page. */
-  readonly panelOnThreadPage: boolean;
   readonly workspaceRoot: string | undefined;
   readonly projectName: string | null;
   readonly projectId: ProjectId | undefined;
@@ -128,7 +168,8 @@ export function FilePreviewDialogHost(props: {
   readonly workspaceMutationId: string | null;
 }) {
   const { threadRef, workspaceRoot, projectName } = props;
-  const file = useThreadOverlay(filePreviewDialogAtom, scopedThreadKey(threadRef));
+  const threadKey = scopedThreadKey(threadRef);
+  const file = useThreadOverlay(filePreviewDialogAtom, threadKey);
   const open = file !== null && workspaceRoot !== undefined && projectName !== null;
   const doc = useOwnerWindow().document;
   const [opener, setOpener] = useState(() => readOpener(doc));
@@ -137,15 +178,8 @@ export function FilePreviewDialogHost(props: {
     setWasOpen(open);
     if (open) setOpener(readOpener(doc));
   }
-  const navigate = useNavigate();
   const openPanelFile = (relativePath: string, line?: number) => {
     useRightPanelStore.getState().openFile(threadRef, relativePath, line);
-    if (props.panelOnThreadPage) {
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(threadRef),
-      });
-    }
   };
   const openInPanel = (relativePath: string, line: number | undefined) => {
     // The panel remembers its own Markdown view; keep the one being read.
@@ -162,14 +196,22 @@ export function FilePreviewDialogHost(props: {
   return (
     <Dialog
       open={open}
-      onOpenChange={(nextOpen) => {
+      onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
+        // An Escape used in the code's search box closed the search. The code text marks every
+        // Escape as used, even with nothing to close, so that alone must not keep the file open.
+        const [source = null] = eventDetails.event.composedPath();
+        const inSearch = isElementOfAnyWindow(source) && source.closest("[data-search-panel]");
+        if (eventDetails.reason === "escape-key" && eventDetails.event.defaultPrevented && inSearch)
+          return eventDetails.cancel();
         // A link clicked in the dialog may still be looking up its file; it must not reopen this.
         useRightPanelStore.getState().markUserAction(threadRef);
         closeThreadOverlay(filePreviewDialogAtom);
       }}
     >
       <DialogPopup
+        id={open ? FILE_PREVIEW_DIALOG_ID : undefined}
+        onKeyDown={(event) => passFindToCode(event, props.keybindings)}
         className="h-[min(85dvh,56rem)] max-w-5xl overflow-hidden"
         closeButtonSize="icon-xs"
         finalFocus={() => refocusOpener(opener)}
@@ -205,6 +247,9 @@ export function FilePreviewDialogHost(props: {
                   relativePath={file.relativePath}
                   revealLine={file.line ?? null}
                   revealRequestId={file.revealRequestId}
+                  onSettleReveal={(relativePath, revealRequestId) =>
+                    settleDialogFileReveal(threadKey, relativePath, revealRequestId)
+                  }
                   onOpenFile={(path) => openFileLinkFromChat(threadRef, path, undefined)}
                   onNavigateFolder={(path) => openPanelFile(path || ".")}
                   folderTrail={undefined}

@@ -1,4 +1,4 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -50,9 +50,17 @@ describe("openCodeToolTurnItem", () => {
       name: "deletion",
       toolName: "edit",
       input: { oldString: "old\n", newString: "", newText: "fallback" },
-      expected: { oldStr: "old\n", newStr: "" },
+      metadata: undefined,
+      expected: { oldStr: "old\n", newStr: "", operation: "edit" },
     },
-  ])("preserves exact file content for $name", ({ toolName, input, expected }) => {
+    {
+      name: "new file",
+      toolName: "write",
+      input: { content: "new\n" },
+      metadata: { exists: false },
+      expected: { newStr: "new\n", operation: "create" },
+    },
+  ])("preserves exact file content for $name", ({ toolName, input, metadata, expected }) => {
     const item = openCodeToolTurnItem(
       {
         id: TurnItemId.make("tool-item"),
@@ -74,7 +82,7 @@ describe("openCodeToolTurnItem", () => {
         name: toolName,
         input: { filePath: "src/index.ts", ...input },
         output: undefined,
-        completedMetadata: undefined,
+        completedMetadata: metadata,
       },
     );
     expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });

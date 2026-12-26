@@ -1,5 +1,7 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -75,7 +77,12 @@ export function startIdleThreadPageSaver(input: {
   readonly save: (ref: ScopedThreadRef) => void;
 }): () => void {
   let seen: ReadonlyMap<string, SeenThread> = new Map();
-  const update = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
+  let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+  const update = (listed: ReadonlyArray<EnvironmentThreadShell>) => {
+    // Streaming updates one row at a time, and a row that kept its object is already in `seen`.
+    const threads = listed.filter((thread, index) => thread !== previous[index]);
+    previous = listed;
+    if (threads.length === 0) return;
     // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
     const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
     seen = result.seen;

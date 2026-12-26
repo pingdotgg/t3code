@@ -1,4 +1,4 @@
-import { CommandId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -35,12 +35,10 @@ const make = Effect.gen(function* () {
   const announce = Effect.fn("McpSignInNotices.announce")(
     function* (threadId: ThreadId, server: string, requested?: boolean) {
       if (!requested && (yield* ServerSettings.mcpSignInNoticeDismissed(settings, server))) return;
-      const records = yield* projections.getThreadRecords(threadId, ["runs"]);
-      const run = records.runs.findLast(
-        (candidate) =>
-          (candidate.status === "running" || candidate.status === "waiting") &&
-          candidate.providerThreadId !== null,
-      );
+      const records = yield* projections.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["running", "waiting"],
+      });
+      const run = records.runs.findLast((candidate) => candidate.providerThreadId !== null);
       if (run === undefined) return;
       const now = yield* DateTime.now;
       const kind = requested ? "requested-sign-in" : "sign-in";
