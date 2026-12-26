@@ -214,10 +214,15 @@ function apiProviderAuthMetadata(
   apiProvider: string | undefined,
 ): { readonly type: string; readonly label: string } | undefined {
   if (apiProvider === undefined || apiProvider === "firstParty") return undefined;
+  if (apiProvider === "bedrock") return { type: "bedrock", label: "Amazon Bedrock" };
   // Any API provider that is not Anthropic's own is a cloud deployment with its own model names.
-  return apiProvider === "bedrock"
-    ? { type: "bedrock", label: "Amazon Bedrock" }
-    : { type: "cloudProvider", label: "Cloud provider" };
+  const label =
+    apiProvider === "vertex"
+      ? "Google Vertex AI"
+      : apiProvider === "foundry"
+        ? "Microsoft Foundry"
+        : "Cloud provider";
+  return { type: "cloudProvider", label };
 }
 
 /** Probe completion only proves Claude started. Only tokenSource: "none" disproves auth. */
