@@ -802,3 +802,60 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a text generator moved to a new URL leaves its key behind, saves while off, and one a policy manages stays as it is, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const local = ProviderInstanceId.make("local");
+      yield* play
+        .expect(HtmlLocator.role("group", { name: "OpenAI" }))
+        .toHaveAttribute("aria-description", "Managed by Acme.");
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for 127.0.0.1:1234" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
+      const url = HtmlLocator.role("textbox", { name: "Base URL" });
+      yield* play.type(url, "http://127.0.0.1:5678/v1");
+      yield* play
+        .expect(
+          Locator.text(
+            "The saved key isn't sent to a new URL. Enter it again if the new URL needs it.",
+          ),
+        )
+        .toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Save" }));
+      yield* play.expect(Locator.text("Saved 127.0.0.1:5678")).toExist();
+      yield* play.expect(url).toHaveCount(0);
+      const saved = host.serverConfig.settings.textGenerators[local];
+      assert.strictEqual(saved?.baseUrl, "http://127.0.0.1:5678/v1");
+      assert.strictEqual(saved?.apiKey, "");
+      assert.strictEqual(saved?.enabled, false);
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [codex, claude],
+            managedPolicy: { organization: "Acme", lockedSettings: ["textGenerators.openai"] },
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              textGenerators: {
+                [ProviderInstanceId.make("openai")]: {
+                  kind: "openaiCompatible",
+                  baseUrl: "https://api.openai.com/v1",
+                  apiKey: "sk-saved",
+                  enabled: true,
+                },
+                [ProviderInstanceId.make("local")]: {
+                  kind: "openaiCompatible",
+                  baseUrl: "http://127.0.0.1:1234/v1",
+                  apiKey: "sk-saved",
+                  enabled: false,
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);

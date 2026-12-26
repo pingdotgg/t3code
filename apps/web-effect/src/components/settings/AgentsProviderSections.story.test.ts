@@ -7,6 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Story from "effect/ui/testing/Story";
+import { Toast } from "../../ui/index.ts";
 
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import type { AgentsProviderSettings } from "../../domain/settings/AgentsProvidersModel.ts";
@@ -116,7 +117,10 @@ describe("TextGeneratorsSettings", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         patch: { textGenerators: { [generatorId]: null } },
       });
-      s.resolve(SaveServerSettings, undefined);
+      s.resolve(SaveServerSettings, undefined).sent(
+        Toast.Owner,
+        Toast.add({ id: "text-generator-removed", variant: "success", title: "Removed OpenAI" }),
+      );
     }),
   );
 
@@ -211,6 +215,7 @@ describe("UsageSourcesSettings", () => {
       const s = yield* Story.make(UsageSourcesSettings, { environmentId });
       s.loaded("settings", settingsWith({}))
         .loaded("environment", environment)
+        .keepPending("config")
         .send({ _tag: "PressedAddSource", kind: "cliproxy" })
         .send({ _tag: "ChangedDraftUrl", value: "https://hub.example.test:8318" })
         .send({ _tag: "ChangedDraftKeyReference", secret: reference })
@@ -220,7 +225,15 @@ describe("UsageSourcesSettings", () => {
         JSON.stringify(s.pending[0]?.command.args).includes('"reference":"hub/key"'),
         true,
       );
-      s.resolve(SaveServerSettings, undefined);
+      s.resolve(SaveServerSettings, undefined).sent(
+        Toast.Owner,
+        Toast.add({
+          id: "usage-source-saved",
+          variant: "success",
+          title: "Added hub.example.test:8318",
+          description: "Its limits show in Usage → Limits.",
+        }),
+      );
     }),
   );
 
@@ -236,6 +249,7 @@ describe("UsageSourcesSettings", () => {
         }),
       )
         .loaded("environment", environment)
+        .keepPending("config")
         .send({ _tag: "PressedRemove", id: sourceId })
         .expectNone()
         .send({ _tag: "PressedConfirmRemove" })
@@ -243,7 +257,14 @@ describe("UsageSourcesSettings", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         patch: { usageLimitSources: { [sourceId]: null } },
       });
-      s.resolve(SaveServerSettings, undefined);
+      s.resolve(SaveServerSettings, undefined).sent(
+        Toast.Owner,
+        Toast.add({
+          id: "usage-source-removed",
+          variant: "success",
+          title: "Removed hub.example.test:8318",
+        }),
+      );
     }),
   );
 });

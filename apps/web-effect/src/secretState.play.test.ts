@@ -189,6 +189,7 @@ it("text generators: the typed API key is cleared on save, the saved id is kept"
       checkError: null,
       savedId,
       modelCount: 3,
+      attempted: true,
     },
     removing: null,
     showingModels: null,
