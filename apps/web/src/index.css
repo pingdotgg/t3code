@@ -819,7 +819,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility live-tool-shine {
   & > .live-activity-focus {
-    width: calc(100% + var(--live-activity-focus-width));
+    /* Let layout account for the left overhang in both boxes. Adding and subtracting
+       it with calc() can leave the text a fraction too narrow in Gecko. */
+    right: 0;
+    width: auto;
     -webkit-mask-image: linear-gradient(
       to right,
       transparent,
@@ -835,8 +838,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 
   .live-activity-focus-aligned {
-    /* Allow half a pixel for rounding so Gecko doesn't ellipsize an exact fit during the sweep. */
-    width: calc(100% - var(--live-activity-focus-width) + 0.5px);
+    width: auto;
     /* The overlay only overhangs on the left, so a right-to-left label needs the physical margin. */
     margin-inline: 0;
     margin-left: var(--live-activity-focus-width);
