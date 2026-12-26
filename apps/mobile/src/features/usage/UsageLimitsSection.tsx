@@ -13,6 +13,7 @@ import type {
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
+  bankedResetCreditCount,
   type ResetCreditChoice,
   paceOf,
   paceRemainingPercent,
@@ -272,7 +273,7 @@ export function ResetCredits(props: {
   const [status, setStatus] = useState<string | null>(null);
   const gt = useGT();
   const m = useMessages();
-  if (dense && credits.availableCount === 0 && status === null) return null;
+  if (dense && bankedResetCreditCount(credits) === 0 && status === null) return null;
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
@@ -300,7 +301,7 @@ export function ResetCredits(props: {
       {resetCreditChoices(credits, input, now, false, m).map((choice) => (
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
-          {choice.availableCount > 0 ? (
+          {choice.canUse ? (
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ disabled: busyKey !== null || !canManageProviders }}
