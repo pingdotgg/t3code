@@ -264,6 +264,40 @@ function delegatedCompletionNotification(
   };
 }
 
+/** The part of a queued prompt's timeline item that its message decides. */
+export function messagePromptFields(message: OrchestrationV2ConversationMessage) {
+  return {
+    type: "user_message" as const,
+    messageId: message.id,
+    inputIntent: "queued_turn" as const,
+    text: message.text,
+    attachments: message.attachments,
+    createdBy: message.createdBy,
+    creationSource: message.creationSource,
+    ...(message.context === undefined ? {} : { context: message.context }),
+    ...(message.scheduledTaskId === undefined ? {} : { scheduledTaskId: message.scheduledTaskId }),
+    ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    ...(message.linkedSender === undefined ? {} : { linkedSender: message.linkedSender }),
+    ...(message.idleCompaction === undefined ? {} : { idleCompaction: message.idleCompaction }),
+  };
+}
+
+/** Leaves out an update's sections and approval batch, which repeat its text and only its message needs. */
+function timelineSource(
+  source: OrchestrationV2Notification["source"],
+): OrchestrationV2Notification["source"] {
+  if (source.kind !== "monitor" || source.pullRequest === undefined) return source;
+  const { approvalBatch: _approvalBatch, ...monitor } = source;
+  const { section: _section, ...pullRequest } = source.pullRequest;
+  return {
+    ...monitor,
+    pullRequest,
+    ...(source.otherPullRequests === undefined
+      ? {}
+      : { otherPullRequests: source.otherPullRequests.map(({ section: _, ...stamp }) => stamp) }),
+  };
+}
+
 export function notificationTurnItem(
   item: OrchestrationV2TurnItem,
   message: Pick<OrchestrationV2ConversationMessage, "notification" | "delegatedCompletion">,
@@ -287,5 +321,29 @@ export function notificationTurnItem(
     modelSwitch: _modelSwitch,
     ...base
   } = item;
-  return { ...base, type: "notification", ...notification };
+  return {
+    ...base,
+    type: "notification",
+    ...notification,
+    source: timelineSource(notification.source),
+  };
+}
+
+/** Undoes `notificationTurnItem`, for a message that still has to reach the agent. */
+export function notificationPromptItem(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "notification" }>,
+  message: OrchestrationV2ConversationMessage,
+): Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> {
+  const {
+    type: _type,
+    source: _source,
+    sourceRunId: _sourceRunId,
+    outcome: _outcome,
+    summary: _summary,
+    detail: _detail,
+    detailTruncated: _detailTruncated,
+    threads: _threads,
+    ...base
+  } = item;
+  return { ...base, ...messagePromptFields(message) };
 }

@@ -1707,7 +1707,7 @@ const OrchestrationV2NotificationOutcome = Schema.Literals([
   "updated",
   "unknown",
 ]);
-/** One pull request's part of a wake, which stands alone once the others are outdated. */
+/** One update's part of a wake, which stands alone once the others are outdated. */
 const PullRequestWakeSection = Schema.Struct({
   text: Schema.String,
   outcome: OrchestrationV2NotificationOutcome,
@@ -1719,7 +1719,7 @@ const MonitorPullRequestStamp = Schema.Struct({
   /** Null when the wake is not about one head, so a newer push does not outdate it. */
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   watchEnded: Schema.optional(Schema.Boolean),
-  /** Set on a wake covering several pull requests. */
+  /** Set on a wake covering several updates. */
   section: Schema.optional(PullRequestWakeSection),
 });
 
@@ -1765,7 +1765,7 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
           lines: Schema.Array(Schema.String),
         }),
       ),
-      /** The other pull requests one wake covers; outdated ones leave it before it starts. */
+      /** The other updates one wake covers, which can repeat a pull request; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
     }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),

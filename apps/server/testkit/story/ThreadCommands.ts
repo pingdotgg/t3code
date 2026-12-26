@@ -700,6 +700,47 @@ export const Thread = {
       }),
   }),
 
+  /** What the server's watch tells the agent after it read a watched pull request. */
+  prUpdate: (
+    threadId: ThreadId,
+    number: number,
+    text: string,
+    options: {
+      readonly headSha?: string;
+      readonly includesRemarks?: true;
+      readonly outcome?: OrchestrationV2Notification["outcome"];
+    } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `prUpdate (#${number}) ${quote(text)}`,
+    threadId,
+    build: Effect.fn("ThreadCommands.prUpdate")(function* (ctx, tid) {
+      const { headSha = "aaaaaaaaaa", outcome = "updated", includesRemarks } = options;
+      const { thread } = yield* projectionOf(ctx.orchestrator, tid);
+      const link = thread.pullRequests?.find((candidate) => candidate.number === number);
+      if (link?.watch == null) {
+        return yield* new StepFailed({ message: `prUpdate: #${number} is not watched on ${tid}` });
+      }
+      const { host, repository, watch } = link;
+      return {
+        type: "thread.pull-request-watch.sync",
+        commandId: ctx.nextCommandId("pr-update"),
+        threadId: tid,
+        host,
+        repository,
+        number,
+        startedAt: watch.startedAt,
+        watch: { ...watch, headSha, checksPending: false, wakes: 1 },
+        wake: {
+          messageId: ctx.nextMessageId("pr-update"),
+          text,
+          ...(includesRemarks === undefined ? {} : { includesRemarks }),
+          notification: { source: { kind: "monitor" }, outcome, summary: `#${number}: ${text}` },
+        },
+      } satisfies OrchestrationV2ServerCommand;
+    }),
+  }),
+
   unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `unwatchPr (#${number})`,

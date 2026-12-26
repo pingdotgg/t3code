@@ -605,6 +605,109 @@ it.effect(
   },
 );
 
+it.effect("waitForThread answers with the awaited run after it moved behind a wake", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:moved-behind"), now);
+    const wake = makeRun(thread.id, RunId.make("wake"), now, { status: "queued" });
+    const awaited = makeRun(thread.id, RunId.make("awaited"), now, {
+      ordinal: 2,
+      status: "queued",
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("thread", thread),
+        runEvent("wake", "run.created", wake),
+        runEvent("awaited", "run.created", awaited),
+        messageUpdatedEvent(
+          "wake-message",
+          makeMessage(thread.id, wake.userMessageId, now, {
+            role: "user",
+            runId: wake.id,
+            notification: { source: { kind: "monitor" }, outcome: "updated", summary: "Updated" },
+          }),
+        ),
+        messageUpdatedEvent(
+          "awaited-message",
+          makeMessage(thread.id, awaited.userMessageId, now, { role: "user", runId: awaited.id }),
+        ),
+      ],
+    });
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        runId: awaited.id,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 15_000,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    const ended = { status: "completed", startedAt: now, completedAt: now } as const;
+    yield* sink.write({
+      events: [
+        runEvent("wake-ended", "run.updated", { ...wake, ...ended, ordinal: 3 }),
+        runEvent("awaited-ended", "run.updated", { ...awaited, ...ended, ordinal: 4 }),
+      ],
+    });
+
+    const waited = yield* Fiber.join(waiter);
+    expect(waited.run?.id).toBe(awaited.id);
+    expect(waited.resultRun?.id).toBe(awaited.id);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("an open wait follows a queued wake to the run that tells it", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:retold"), now);
+    const first = makeRun(thread.id, RunId.make("first"), now, { status: "queued" });
+    const message = makeMessage(thread.id, first.userMessageId, now, {
+      role: "user",
+      runId: first.id,
+    });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("thread", thread),
+        runEvent("first", "run.created", first),
+        messageUpdatedEvent("first-message", message),
+      ],
+    });
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 15_000,
+      })
+      .pipe(Effect.forkChild);
+    yield* TestClock.adjust(0);
+    const second = makeRun(thread.id, RunId.make("second"), now, {
+      ordinal: 2,
+      status: "completed",
+      startedAt: now,
+      completedAt: now,
+    });
+    yield* sink.write({
+      events: [
+        runEvent("second", "run.created", second),
+        runEvent("first-cancelled", "run.updated", {
+          ...first,
+          status: "cancelled",
+          completedAt: now,
+        }),
+        messageUpdatedEvent("first-moved", { ...message, runId: second.id }),
+      ],
+    });
+
+    expect((yield* Fiber.join(waiter)).run?.id).toBe(second.id);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 /** A queued message that Send now moved into the running turn, and named waits on it. */
 const promotedMessage = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;

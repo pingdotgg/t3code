@@ -24,6 +24,7 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -54,7 +55,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
-  combinePullRequestWatchWakes,
+  combinePullRequestWakeSections,
   evaluatePullRequestWatch,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
@@ -555,6 +556,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   ) {
     const [first, ...rest] = items;
     const uuid = yield* random.uuidV4();
+    const sections = Arr.map(items, ({ wake }) => ({
+      text: wake.text,
+      outcome: wake.notification.outcome,
+      summary: wake.notification.summary,
+    }));
+    const { text, outcome, summary } = combinePullRequestWakeSections(sections);
     yield* engine.dispatch({
       type: "thread.pull-request-watch.sync",
       commandId: CommandId.make(`server:pr-watch:${first.target.thread.id}:${uuid}`),
@@ -573,13 +580,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         ...(item.wake.includesRemarks === true ? { includesRemarks: true } : {}),
       })),
       wake: {
-        ...combinePullRequestWatchWakes([first.wake, ...rest.map((item) => item.wake)]),
+        text,
+        notification: { source: { kind: "monitor" }, outcome, summary },
         ...(first.wake.includesRemarks === true ? { includesRemarks: true } : {}),
-        sections: items.map(({ wake }) => ({
-          text: wake.text,
-          outcome: wake.notification.outcome,
-          summary: wake.notification.summary,
-        })),
+        sections,
         messageId: MessageId.make(`message:pr-watch:${uuid}`),
       },
     });

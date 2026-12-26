@@ -87,6 +87,8 @@ import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { notificationPromptItem } from "@t3tools/provider-core/server/notification";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -1149,7 +1151,10 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
-  /** Handoff candidates with command text shortened. Full inputs and outputs stay in the timeline. */
+  /**
+   * Handoff candidates with command text shortened. Full inputs and outputs stay in the timeline.
+   * A pull request update the agent has yet to be told comes back as the user message that tells it.
+   */
   readonly getTurnStartHistory: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -1169,7 +1174,10 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
-  /** Includes non-message rows for fork visibility, summaries and coverage. */
+  /**
+   * Includes non-message rows for fork visibility, summaries and coverage. An undelivered pull
+   * request update comes back as in `getTurnStartHistory`.
+   */
   readonly getHandoffItems: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
@@ -1196,7 +1204,7 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<Extract<OrchestrationV2TurnItem, { readonly type: "error" }>>,
     ProjectionStoreV2Error
   >;
-  /** `null` selects imported rows. */
+  /** Like `getTurnStartHistory`, with a marker for each item left out. `null` selects imported rows. */
   readonly getProviderSwitchHistory: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
@@ -8677,6 +8685,76 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }
     });
 
+    // A pull request update whose prompt was dropped has to reach the agent like any undelivered
+    // message. The next delivered prompt carried it, unless that may have been a slash command, so
+    // any text starting with "/" leaves it owed. So does a Resume, unless it resent this update,
+    // because its own message does not say what it sent, and a handoff records the items it carried.
+    const readUndeliveredUpdates = Effect.fn("ProjectionStore.readUndeliveredUpdates")(function* (
+      threadId: ThreadId,
+      runIds: ReadonlyArray<RunId | null> | undefined,
+    ) {
+      const rows = yield* sql<{ readonly item: string; readonly message: string }>`
+        SELECT item.payload_json AS item, message.payload_json AS message
+        FROM orchestration_v2_projection_runs AS run
+        CROSS JOIN orchestration_v2_projection_messages AS message
+          ON message.run_id = run.run_id AND message.role = 'user'
+        CROSS JOIN orchestration_v2_projection_turn_items AS item
+          ON item.run_id = run.run_id AND item.type = 'notification'
+        WHERE run.thread_id = ${threadId} AND run.status IN ('failed', 'interrupted', 'cancelled')
+          ${runIds === undefined ? sql`` : sql`AND run.run_id IN (SELECT value FROM json_each(${encodeIdList(runIds.filter((id) => id !== null))}))`}
+          AND json_extract(message.payload_json, '$.notification.source.pullRequest') IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs AS told
+              INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+            CROSS JOIN orchestration_v2_projection_run_attempts AS attempt
+              ON attempt.run_id = told.run_id
+            CROSS JOIN orchestration_v2_projection_provider_turns AS turn
+              ON turn.run_attempt_id = attempt.attempt_id
+            WHERE told.thread_id = run.thread_id AND told.ordinal >= run.ordinal
+              AND told.provider_thread_id IS run.provider_thread_id
+              AND told.status <> 'rolled_back'
+              AND json_extract(turn.payload_json, '$.promptDropped') IS NOT 1
+              AND CASE
+                WHEN told.run_id = run.run_id THEN 1
+                WHEN json_extract(told.payload_json, '$.manualContinuationOfRunId') IS NOT NULL
+                  AND json_extract(attempt.payload_json, '$.reason') <> 'steering_restart'
+                THEN message.message_id = json_extract(run.payload_json, '$.userMessageId')
+                  AND run.run_id IN (
+                    WITH RECURSIVE resumed(run_id) AS (
+                      SELECT json_extract(told.payload_json, '$.manualContinuationOfRunId')
+                      UNION
+                      SELECT json_extract(source.payload_json, '$.manualContinuationOfRunId')
+                      FROM resumed
+                      CROSS JOIN orchestration_v2_projection_runs AS source
+                        ON source.run_id = resumed.run_id
+                    )
+                    SELECT run_id FROM resumed WHERE run_id IS NOT NULL
+                  )
+                ELSE attempt.attempt_id = json_extract(told.payload_json, '$.activeAttemptId')
+                  AND json_extract(told.payload_json, '$.userMessageId') NOT IN (
+                    SELECT message_id FROM orchestration_v2_projection_messages
+                      INDEXED BY orchestration_v2_projection_messages_deferred_command_idx
+                    WHERE thread_id = ${threadId}
+                      AND ${sql.literal(DEFERRED_COMMAND_MESSAGE_CONDITION)}
+                  )
+                END
+          )
+      `;
+      const updates = new Map<TurnItemId, OrchestrationV2TurnItem>();
+      for (const row of rows) {
+        const item = yield* decodeTurnItemPayload(row.item);
+        const message = yield* decodeMessagePayload(row.message);
+        // A run can hold other notifications beside its prompt.
+        if (
+          item.type === "notification" &&
+          item.id === IdAllocator.derive.userTurnItem({ messageId: message.id })
+        ) {
+          updates.set(item.id, notificationPromptItem(item, message));
+        }
+      }
+      return updates;
+    });
+
     // Sort only keys, never payloads. A single SQLite snapshot keeps rowids stable across pages.
     const visitHistory = Effect.fn("ProjectionStore.visitHistory")(
       function* (
@@ -8699,7 +8777,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (!threads.length) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
         }
         if (runIds?.length === 0) return;
-        const eligible = sql`type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}`;
+        const updates = yield* readUndeliveredUpdates(threadId, runIds);
+        const historical = sql`type IN ${sql.literal(HANDOFF_HISTORY_ITEM_TYPES_LIST)}`;
+        const eligible =
+          updates.size === 0
+            ? historical
+            : sql`(${historical} OR turn_item_id IN ${sql.in([...updates.keys()])})`;
+        const visitPayload = (payload: string | undefined) =>
+          decodeTurnItemPayload(payload).pipe(
+            Effect.map((item) => visit(updates.get(item.id) ?? item)),
+          );
         if (!("leaveOut" in options)) {
           const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
             SELECT rowid, octet_length(payload_json) AS bytes
@@ -8712,7 +8799,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           `;
           return yield* visitPayloadPages(
             keys,
-            (_key, payload) => decodeTurnItemPayload(payload).pipe(Effect.map(visit)),
+            (_key, payload) => visitPayload(payload),
             options.isDone,
           );
         }
@@ -8753,7 +8840,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             return past.has(row) ? { ...key, unread: true } : key;
           }),
           (key, payload) => {
-            if (key.bytes !== null) return decodeTurnItemPayload(payload).pipe(Effect.map(visit));
+            if (key.bytes !== null) return visitPayload(payload);
             const id = TurnItemId.make(key.turn_item_id);
             return Effect.sync(() =>
               options.leaveOut(

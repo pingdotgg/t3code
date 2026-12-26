@@ -30,7 +30,6 @@ import {
   type ThreadGroup,
   type OrchestrationV2InternalCommand,
   type OrchestrationV2LimitRecoveryUpdate,
-  type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextHandoff,
@@ -130,10 +129,11 @@ import {
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import {
-  combinePullRequestWatchWakes,
   pullRequestWatchChecksRunning,
   extendQueuedApproval,
-  type PullRequestWatchWake,
+  foldPullRequestWatchWakes,
+  type MonitorPullRequestStamp,
+  monitorPullRequestStamps,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { BACKGROUND_WORK_REFUSALS, userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
@@ -205,7 +205,11 @@ import {
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
-import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
+import {
+  messagePromptFields,
+  notificationPromptItem,
+  notificationTurnItem,
+} from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
   carriesAwaitedWorkOf,
@@ -1311,9 +1315,14 @@ function worktreeSetupPending(
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
-  return queuedRunsInDeliveryOrder(projection).find(
-    (run) => run.queueHeld !== true && !pullRequestWatchWakeAwaitsRead(projection, run),
-  );
+  return queuedRunsInDeliveryOrder(projection).find((run) => isStartableQueuedRun(projection, run));
+}
+
+function isStartableQueuedRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
+  run: OrchestrationV2Run,
+): boolean {
+  return run.queueHeld !== true && !pullRequestWatchWakeAwaitsRead(projection, run);
 }
 
 // Delegated completions, monitor notifications and queued messages that name no model never choose a
@@ -1422,17 +1431,6 @@ function pullRequestSnapshotEndsWatch(
   );
 }
 
-type MonitorPullRequestStamp = NonNullable<
-  Extract<OrchestrationV2Notification["source"], { readonly kind: "monitor" }>["pullRequest"]
->;
-
-function monitorPullRequestStamps(
-  source: OrchestrationV2Notification["source"] | undefined,
-): ReadonlyArray<MonitorPullRequestStamp> {
-  if (source?.kind !== "monitor" || source.pullRequest === undefined) return [];
-  return [source.pullRequest, ...(source.otherPullRequests ?? [])];
-}
-
 function isStalePullRequestWatchStamp(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   stamp: MonitorPullRequestStamp,
@@ -1450,7 +1448,7 @@ function isStalePullRequestWatchStamp(
   if (link.watch === undefined) {
     // A watch the server ended with a final notice still owes the wakes it queued before it.
     const endedWithNotice = projection.messages.some((message) =>
-      monitorPullRequestStamps(message.notification?.source).some(
+      monitorPullRequestStamps(message).some(
         (ending) =>
           ending.watchEnded === true &&
           ending.watchStartedAt === stamp.watchStartedAt &&
@@ -1470,6 +1468,13 @@ function isStalePullRequestWatchStamp(
   );
 }
 
+function promptMessage(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages">,
+  run: OrchestrationV2Run,
+): OrchestrationV2ConversationMessage | undefined {
+  return projection.messages.find((message) => message.id === run.userMessageId);
+}
+
 /**
  * A push cleared the answer of every watch this wake names, and none has read its new head yet. The
  * wake waits for those reads, which start the queue again; later queued work goes ahead of it. A
@@ -1480,9 +1485,9 @@ function pullRequestWatchWakeAwaitsRead(
   run: OrchestrationV2Run,
 ): boolean {
   // Sections already stale are dropped when the wake starts, so only the others decide.
-  const stamps = monitorPullRequestStamps(
-    projection.messages.find((message) => message.id === run.userMessageId)?.notification?.source,
-  ).filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
+  const stamps = monitorPullRequestStamps(promptMessage(projection, run)).filter(
+    (stamp) => !isStalePullRequestWatchStamp(projection, stamp),
+  );
   return (
     stamps.length > 0 &&
     stamps.every(
@@ -1505,52 +1510,54 @@ function isStalePullRequestWatchWake(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   run: OrchestrationV2Run,
 ): boolean {
-  const stamps = monitorPullRequestStamps(
-    projection.messages.find((message) => message.id === run.userMessageId)?.notification?.source,
-  );
+  const stamps = monitorPullRequestStamps(promptMessage(projection, run));
   return (
     stamps.length > 0 && stamps.every((stamp) => isStalePullRequestWatchStamp(projection, stamp))
   );
 }
 
-/**
- * A queued wake covering several pull requests, rebuilt from the ones still current, or
- * undefined when it needs no change.
- */
-function currentPullRequestWatchWake(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
-  run: OrchestrationV2Run,
-): OrchestrationV2ConversationMessage | undefined {
-  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-  const stamps = monitorPullRequestStamps(message?.notification?.source);
-  if (message === undefined || stamps.length < 2) return undefined;
-  const current = stamps.filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
-  const [first, ...rest] = current;
-  if (first === undefined || rest.length === stamps.length - 1) return undefined;
-  const sections = current.flatMap(({ section }) => (section === undefined ? [] : [section]));
-  if (sections.length !== current.length) return undefined;
-  const wake = combinePullRequestWatchWakes(
-    sections.map(({ text, outcome, summary }) => ({
-      text,
-      notification: { source: { kind: "monitor" }, outcome, summary },
-    })) as [PullRequestWatchWake, ...Array<PullRequestWatchWake>],
+function foldQueuedPullRequestWatchWakes(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+  next: OrchestrationV2Run,
+) {
+  const message = promptMessage(projection, next);
+  if (message === undefined || monitorPullRequestStamps(message).length === 0) return undefined;
+  const queued = queuedRunsInDeliveryOrder(projection);
+  const waiting = queued
+    .slice(queued.indexOf(next) + 1)
+    .filter((run) => isStartableQueuedRun(projection, run))
+    .flatMap((run) => {
+      const message = promptMessage(projection, run);
+      return message === undefined ? [] : [{ run, message }];
+    });
+  return foldPullRequestWatchWakes({ run: next, message }, waiting, (stamp) =>
+    isStalePullRequestWatchStamp(projection, stamp),
   );
-  return {
-    ...message,
-    text: wake.text,
-    notification: {
-      ...wake.notification,
-      source: {
-        kind: "monitor",
-        pullRequest: rest.length === 0 ? withoutSection(first) : first,
-        ...(rest.length === 0 ? {} : { otherPullRequests: rest }),
-      },
-    },
-  };
 }
 
-function withoutSection({ section: _, ...stamp }: MonitorPullRequestStamp) {
-  return stamp;
+/** Builds the timeline item of a queued message. One returned to the queue can have its own. */
+function queuedPromptItem(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+  now: DateTime.Utc,
+): Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> {
+  return {
+    id: IdAllocator.derive.userTurnItem({ messageId: message.id }),
+    threadId: run.threadId,
+    runId: run.id,
+    nodeId: run.rootNodeId,
+    providerThreadId: run.providerThreadId,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: run.ordinal * 100,
+    status: "completed",
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    ...messagePromptFields(message),
+  };
 }
 
 /**
@@ -1570,7 +1577,7 @@ function resumedPullRequestWatchWake(
     stamp.watchEnded !== true &&
     stamp.watchStartedAt === endedStartedAt &&
     threadPullRequestKeysEqual(stamp, key);
-  if (source.pullRequest === undefined || !monitorPullRequestStamps(source).some(resumes)) {
+  if (source.pullRequest === undefined || !monitorPullRequestStamps(message).some(resumes)) {
     return undefined;
   }
   const resumed = (stamp: MonitorPullRequestStamp) =>
@@ -2896,6 +2903,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
+  const queuedRunStartOrdinal = Effect.fn("Orchestrator.queuedRunStartOrdinal")(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+    queuedRun: OrchestrationV2Run,
+  ) {
+    const newerRunIds = projection.runs
+      .filter((run) => run.status !== "queued" && run.ordinal > queuedRun.ordinal)
+      .map((run) => run.id);
+    if (newerRunIds.length === 0) return queuedRun.ordinal;
+    // Started runs have prompts; cancelled queued messages do not.
+    const { turnItems } = yield* projectionStore.getThreadRecords(
+      queuedRun.threadId,
+      ["turnItems"],
+      { turnItemTypes: ["user_message", "notification"], turnItemRunIds: newerRunIds },
+    );
+    return turnItems.length > 0 ? nextRunOrdinal(projection) : queuedRun.ordinal;
+  });
+
   const failQueuedRunStart = Effect.fn("Orchestrator.failQueuedRunStart")(function* (
     threadId: ThreadId,
     cause: unknown,
@@ -2906,11 +2931,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["runs", "nodes", "attempts", "providerThreads", "turnItems", "messages"],
       { turnItemTypes: ["user_message"], messageRoles: ["user"] },
     );
-    const queuedRun =
+    const storedRun =
       queuedRunId === undefined
         ? nextQueuedRun(projection)
         : projection.runs.find((run) => run.id === queuedRunId && run.status === "queued");
-    if (queuedRun === undefined) return;
+    if (storedRun === undefined) return;
+    const message = promptMessage(projection, storedRun);
+    const update = monitorPullRequestStamps(message).length > 0 ? message : undefined;
+    // Only an update's prompt is resent: by the thread the conversation is on now, after the runs
+    // that overtook it.
+    const queuedRun =
+      update === undefined
+        ? storedRun
+        : {
+            ...storedRun,
+            providerThreadId:
+              conversationProviderThread(projection)?.id ?? storedRun.providerThreadId,
+            ordinal: yield* queuedRunStartOrdinal(projection, storedRun),
+          };
     // A steer that fell back to the queue keeps its user item, hidden while the
     // run is queued. Republish it before the failure so clients whose bounded
     // snapshot omitted it can show the prompt beside the error.
@@ -2918,6 +2956,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       item.type === "user_message" && item.runId === queuedRun.id ? [item] : [],
     );
     const now = yield* DateTime.now;
+    // History resends an undelivered update from its timeline item. A waiting one has none, or one a
+    // restart left in the conversation it was queued on.
+    const promptItems =
+      update === undefined ? retainedUserItems : [queuedPromptItem(queuedRun, update, now)];
     const rootNode = projection.nodes.find((node) => node.id === queuedRun.rootNodeId);
     const attempt = projection.attempts.find((entry) => entry.id === queuedRun.activeAttemptId);
     const providerThread = projection.providerThreads.find(
@@ -2942,7 +2984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       class: handoffUnsupported ? "validation_error" : "unknown",
     });
     yield* writeSystemEvents([
-      ...retainedUserItems.map((item) => {
+      ...promptItems.map((item) => {
         const failedItem = {
           ...item,
           status: "failed" as const,
@@ -2974,7 +3016,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               nodeId: rootNode.id,
               providerInstanceId: queuedRun.providerInstanceId,
               occurredAt: now,
-              payload: { ...attempt, status: "failed" as const, completedAt: now },
+              payload: {
+                ...attempt,
+                providerThreadId: queuedRun.providerThreadId ?? attempt.providerThreadId,
+                status: "failed" as const,
+                completedAt: now,
+              },
             },
           ]
         : []),
@@ -2988,7 +3035,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               nodeId: rootNode.id,
               providerInstanceId: queuedRun.providerInstanceId,
               occurredAt: now,
-              payload: { ...rootNode, status: "failed" as const, completedAt: now },
+              payload: {
+                ...rootNode,
+                providerThreadId: queuedRun.providerThreadId,
+                status: "failed" as const,
+                completedAt: now,
+              },
             },
           ]),
       ...(rootNode === undefined || providerThread === undefined
@@ -3244,34 +3296,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = nextQueuedRun(projection);
       }
-      // A wake that outlived some of its pull requests tells only the current ones.
-      const currentWake =
-        storedQueuedRun === undefined
-          ? undefined
-          : currentPullRequestWatchWake(projection, storedQueuedRun);
-      if (storedQueuedRun !== undefined && currentWake !== undefined) {
-        const now = yield* DateTime.now;
-        yield* writeSystemEvents([
-          {
-            type: "message.updated",
-            threadId,
-            runId: storedQueuedRun.id,
-            ...(storedQueuedRun.rootNodeId === null ? {} : { nodeId: storedQueuedRun.rootNodeId }),
-            providerInstanceId: storedQueuedRun.providerInstanceId,
-            occurredAt: now,
-            payload: { ...currentWake, updatedAt: now },
-          },
-        ]);
-        const runId = storedQueuedRun.id;
-        projection = yield* readCommandProjection(threadId, recentRuns);
-        storedQueuedRun = projection.runs.find((run) => run.id === runId);
-      }
       if (storedQueuedRun === undefined) {
         return;
       }
-      const queuedMessage = projection.messages.find(
-        (candidate) => candidate.id === storedQueuedRun.userMessageId,
-      );
+      // The last wake it covers tells them all, so the rest, cancelled unstarted, never outrank it
+      // as the thread's latest run. Written only with the start, so one that waits changes nothing.
+      const wakeFold = foldQueuedPullRequestWatchWakes(projection, storedQueuedRun);
+      if (wakeFold !== undefined) storedQueuedRun = wakeFold.run;
+      const queuedMessage = wakeFold?.message ?? promptMessage(projection, storedQueuedRun);
       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
       const queuedRun = {
         ...storedQueuedRun,
@@ -3357,18 +3389,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         return unheld.length > 0;
       }
-      // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
-      // Started runs have prompts; cancelled queued messages do not.
-      const newerRunIds = projection.runs
-        .filter((run) => run.status !== "queued" && run.ordinal > queuedRun.ordinal)
-        .map((run) => run.id);
-      const startedAhead =
-        newerRunIds.length > 0 &&
-        (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-          turnItemTypes: ["user_message", "notification"],
-          turnItemRunIds: newerRunIds,
-        })).turnItems.length > 0;
-      const ordinal = startedAhead ? nextRunOrdinal(projection) : queuedRun.ordinal;
+      const ordinal = yield* queuedRunStartOrdinal(projection, queuedRun);
       const commandId = CommandId.make(`command:system:start-queued:${queuedRun.id}`);
       const rootNodeId = queuedRun.rootNodeId;
       const attemptId = queuedRun.activeAttemptId;
@@ -3904,38 +3925,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       };
       const userTurnItem: OrchestrationV2TurnItem = {
-        ...(legacyQueuedTurnItem ?? {
-          id: idAllocator.derive.userTurnItem({ messageId: queuedMessage.id }),
-          threadId,
-          runId: queuedRun.id,
-          nodeId: rootNodeId,
-          providerThreadId: queuedProviderThread.id,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: ordinal * 100,
-          status: "completed",
-          title: null,
-          type: "user_message",
-          messageId: queuedMessage.id,
-          text: queuedMessage.text,
-          attachments: queuedMessage.attachments,
-          ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
-          createdBy: queuedMessage.createdBy,
-          creationSource: queuedMessage.creationSource,
-          ...(queuedMessage.scheduledTaskId === undefined
-            ? {}
-            : { scheduledTaskId: queuedMessage.scheduledTaskId }),
-          ...(queuedMessage.senderThreadId === undefined
-            ? {}
-            : { senderThreadId: queuedMessage.senderThreadId }),
-          ...(queuedMessage.linkedSender === undefined
-            ? {}
-            : { linkedSender: queuedMessage.linkedSender }),
-          ...(queuedMessage.idleCompaction === undefined
-            ? {}
-            : { idleCompaction: queuedMessage.idleCompaction }),
-        }),
+        ...(legacyQueuedTurnItem ??
+          queuedPromptItem({ ...queuedRun, ordinal }, queuedMessage, now)),
         ...(freshContext ? { freshContext: true } : {}),
         providerThreadId: queuedProviderThread.id,
         inputIntent: "queued_turn",
@@ -4166,6 +4157,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: providerThread,
           },
+          ...(wakeFold === undefined
+            ? []
+            : [
+                // As when Send now moves one, a message names the run that tells it.
+                ...[
+                  wakeFold.message,
+                  ...projection.messages.filter(({ runId }) =>
+                    wakeFold.folded.some((run) => run.id === runId),
+                  ),
+                ].map((message) => ({
+                  type: "message.updated" as const,
+                  threadId,
+                  runId: queuedRun.id,
+                  nodeId: rootNodeId,
+                  providerInstanceId: queuedRun.providerInstanceId,
+                  occurredAt: now,
+                  payload: { ...message, runId: queuedRun.id, nodeId: rootNodeId, updatedAt: now },
+                })),
+                ...wakeFold.folded.flatMap((run) =>
+                  queuedRunCancellationEvents(projection, run, now),
+                ),
+              ]),
           {
             type: "turn-item.updated",
             threadId,
@@ -10379,7 +10392,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: message,
       });
-      if (existingItem?.type === "user_message") {
+      const promptItem =
+        existingItem?.type === "notification" && existingItem.runId === command.steerFollowUpOfRunId
+          ? notificationPromptItem(existingItem, message)
+          : existingItem;
+      if (promptItem?.type === "user_message") {
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: command.threadId,
@@ -10388,7 +10405,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
           payload: {
-            ...existingItem,
+            ...promptItem,
             runId,
             nodeId: rootNodeId,
             providerThreadId: queuedProviderThread.id,
@@ -10398,52 +10415,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             startedAt: null,
             completedAt: null,
             updatedAt: now,
-          },
-        });
-      } else if (
-        existingItem?.type === "notification" &&
-        existingItem.runId === command.steerFollowUpOfRunId
-      ) {
-        yield* emitEvent({
-          type: "turn-item.updated",
-          threadId: command.threadId,
-          runId,
-          nodeId: rootNodeId,
-          providerInstanceId: modelSelection.instanceId,
-          occurredAt: now,
-          payload: {
-            id: existingItem.id,
-            threadId: command.threadId,
-            runId,
-            nodeId: rootNodeId,
-            providerThreadId: queuedProviderThread.id,
-            providerTurnId: null,
-            nativeItemRef: existingItem.nativeItemRef,
-            parentItemId: existingItem.parentItemId,
-            ordinal: existingItem.ordinal,
-            status: "pending",
-            title: existingItem.title,
-            startedAt: null,
-            completedAt: null,
-            updatedAt: now,
-            createdBy: command.createdBy,
-            creationSource: command.creationSource,
-            ...(command.scheduledTaskId === undefined
-              ? {}
-              : { scheduledTaskId: command.scheduledTaskId }),
-            ...(command.senderThreadId === undefined
-              ? {}
-              : { senderThreadId: command.senderThreadId }),
-            ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
-            ...(command.idleCompaction === undefined
-              ? {}
-              : { idleCompaction: command.idleCompaction }),
-            type: "user_message",
-            messageId: command.messageId,
-            inputIntent: "queued_turn",
-            text: dispatchText,
-            attachments: command.attachments,
-            ...(command.context ? { context: command.context } : {}),
           },
         });
       }

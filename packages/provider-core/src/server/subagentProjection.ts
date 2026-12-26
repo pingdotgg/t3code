@@ -254,7 +254,7 @@ function withStopNotice(
   return notice === undefined ? text : `${text}\n\n${notice.message}`;
 }
 
-type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notification">;
+type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "id" | "notification">;
 
 /**
  * Monitor-update runs that are never a task's work: queued ones, which can wait on a usage limit
@@ -263,20 +263,21 @@ type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notific
  */
 export function monitorUpdateRunIds(
   messages: ReadonlyArray<MonitorNotice>,
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status">>,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "userMessageId">>,
 ) {
-  const updateRunIds = new Set(
+  const updateMessageIds = new Set(
     messages
       .filter(
         (message) =>
           message.notification?.source.kind === "monitor" &&
           message.notification.outcome === "updated",
       )
-      .map((message) => message.runId),
+      .map((message) => message.id),
   );
   return new Set(
     runs.flatMap((run) =>
-      (run.status === "completed" || run.status === "queued") && updateRunIds.has(run.id)
+      (run.status === "completed" || run.status === "queued") &&
+      updateMessageIds.has(run.userMessageId)
         ? [run.id]
         : [],
     ),
@@ -436,7 +437,7 @@ export function delegatedTaskProgress(
   projection: {
     readonly runs: OrchestrationV2ThreadProjection["runs"];
     readonly messages: ReadonlyArray<
-      Pick<OrchestrationV2ConversationMessage, "runId" | "notification" | "createdBy">
+      Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "notification" | "createdBy">
     >;
     readonly subagents: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">
