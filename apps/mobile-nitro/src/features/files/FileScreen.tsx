@@ -163,7 +163,11 @@ export function ThreadFileScreen() {
                     initialDirectory={isAbsolutePath(params.path) ? "" : parent}
                     selectedPath={params.path}
                     onSelectFile={(nextPath) =>
-                      navigation.setParams({ path: nextPath, line: undefined })
+                      navigation.setParams({
+                        path: nextPath,
+                        line: undefined,
+                        snapshotId: undefined,
+                      })
                     }
                   />
                 ),
