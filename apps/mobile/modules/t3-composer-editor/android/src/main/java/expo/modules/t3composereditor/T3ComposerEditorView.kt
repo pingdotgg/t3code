@@ -109,6 +109,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       InputType.TYPE_CLASS_TEXT or
       InputType.TYPE_TEXT_FLAG_MULTI_LINE or
       InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    // Left unset, a keyboard's Done (TalkBack braille's submit) moves focus to the message below.
+    editor.imeOptions = EditorInfo.IME_ACTION_DONE
     editor.setTextColor(Color.BLACK)
     editor.setHintTextColor(Color.GRAY)
     editor.setPadding(0, 0, 0, 0)

@@ -5,22 +5,26 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   threadGroupEditTargets,
   threadGroupName,
+  type ThreadGroupDestination,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   resolveThreadGroupHeadingAction,
   type ThreadGroupHeadingAction,
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
+import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
+import { beginNewChatInGroup } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
-import { alert, confirm, impactHaptic, prompt } from "../../ui/uikit.ts";
+import { alert, chooseOption, confirm, impactHaptic, prompt } from "../../ui/uikit.ts";
 import * as Actions from "./threadListActions.ts";
 
 // Native menus and prompts call these outside React, matching apps/mobile's threadGroupActions.ts.
@@ -187,4 +191,34 @@ export async function runThreadGroupHeadingAction(
     case "cannot-snooze":
       alert(m(msg("Could not snooze group")), m(plan.reason));
   }
+}
+
+function destinationTitle(destination: ThreadGroupDestination): string {
+  return destination.environmentLabel === null
+    ? destination.projectLabel
+    : `${destination.projectLabel} · ${destination.environmentLabel}`;
+}
+
+export function startNewThreadInGroup(group: ThreadGroup, destination: ThreadGroupDestination) {
+  beginNewChatInGroup(destination.projectRef, group);
+  openNewChatWithDraft();
+}
+
+/** The ⋯ menu has no submenus, so a group on several projects asks for one in a sheet. */
+export async function chooseNewThreadInGroup(
+  group: ThreadGroup,
+  destinations: ReadonlyArray<ThreadGroupDestination>,
+): Promise<void> {
+  const index =
+    destinations.length === 1
+      ? 0
+      : await chooseOption(
+          m(msg("New thread in group")),
+          destinations.map((destination) => ({
+            title: destinationTitle(destination),
+            selected: false,
+          })),
+        );
+  const destination = destinations[index];
+  if (destination) startNewThreadInGroup(group, destination);
 }
