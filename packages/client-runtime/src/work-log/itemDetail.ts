@@ -8,6 +8,7 @@ import type {
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { hideConcealedOutput } from "@t3tools/shared/terminalOutput";
 import {
   collectToolFilePaths,
   isJavaScriptReplTool,
@@ -660,8 +661,8 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
     case "notification":
       return item.detail?.trim() || null;
     case "command_execution": {
-      const output = commandItemOutput(item);
-      return output?.trim() ? output : null;
+      const output = hideConcealedOutput(commandItemOutput(item) ?? "");
+      return output.trim() ? output : null;
     }
     case "dynamic_tool":
       return item.outputOmitted === true ? null : dynamicToolOutputText(item);

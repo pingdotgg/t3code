@@ -23,6 +23,8 @@ export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
 
 const ESC = "\u001b";
 const SGR = new RegExp(`${ESC}\\[[\\d;:]*m`, "gu");
+/** Also matches colours that use the value 8. */
+const MAY_CONCEAL = new RegExp(`${ESC}\\[(?:[\\d;:]*[;:])?0*8[;:m]`, "u");
 
 // A new line or escape ends a control string (OSC, DCS, SOS, PM, APC) that never terminates, and
 // any character outside its grammar ends an escape, so broken output cannot hide what follows.
@@ -53,50 +55,15 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
   return sequence === `${ESC}[J` || sequence === `${ESC}[0J` ? `${ESC}[K` : "";
 }
 
-function maskConcealed(text: string): string {
-  return text.replace(/[^\t\n\r]/gu, " ");
-}
-
-/** Strips SGR sequences while keeping concealed text hidden. */
-function plainConcealed(text: string, initialPen: Pen): string {
-  let pen = initialPen;
-  let plain = "";
-  let cursor = 0;
-  for (const match of text.matchAll(SGR)) {
-    if (match.index > cursor) {
-      const segment = text.slice(cursor, match.index);
-      plain += pen.conceal ? maskConcealed(segment) : segment;
-    }
-    cursor = match.index + match[0].length;
-    pen = applySgr(pen, match[0]);
-  }
-  if (cursor < text.length) {
-    const rest = text.slice(cursor);
-    plain += pen.conceal ? maskConcealed(rest) : rest;
-  }
-  return plain;
-}
-
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
 function foldLine(line: string, linePen: Pen) {
   let pen = linePen;
   if (!CURSOR_MOVE.test(line)) {
-    if (!pen.conceal && !line.includes(ESC)) return { text: line, cursor: "", pen };
-    let text = "";
-    let cursor = 0;
-    for (const match of line.matchAll(SGR)) {
-      if (match.index > cursor) {
-        const segment = line.slice(cursor, match.index);
-        text += pen.conceal ? maskConcealed(segment) : segment;
-      }
-      text += match[0];
-      cursor = match.index + match[0].length;
-      pen = applySgr(pen, match[0]);
-    }
-    if (cursor < line.length) {
-      const rest = line.slice(cursor);
-      text += pen.conceal ? maskConcealed(rest) : rest;
-    }
+    const text = line.replace(LINE_TOKEN, (token, _param, final) => {
+      if (final === undefined) return pen.conceal ? token.replace(/[^\t]/gu, " ") : token;
+      pen = applySgr(pen, token);
+      return token;
+    });
     return { text, cursor: "", pen };
   }
   const plain = penSgr({});
@@ -204,7 +171,8 @@ export function appendTerminalOutput(
   return {
     text,
     pending: folded.pending,
-    linePen: folded.linePen,
+    // A cut inside the last line leaves text that sets its own style.
+    linePen: text.includes("\n") ? folded.linePen : {},
     truncated: state.truncated || text.length < full.length,
   };
 }
@@ -219,6 +187,11 @@ export function normalizeTerminalOutput(
 
 export function terminalOutputPlainText(text: string): string {
   return foldTerminalOutput(text, {}).text.replace(SGR, "");
+}
+
+/** For views that show output as stored: leaves it alone unless it may conceal text. */
+export function hideConcealedOutput(text: string): string {
+  return MAY_CONCEAL.test(text) ? terminalOutputPlainText(text) : text;
 }
 
 export interface TerminalSpan {
@@ -442,26 +415,16 @@ export function terminalOutputSpans(
   let cursor = 0;
   for (const match of text.matchAll(SGR)) {
     if (match.index > cursor) {
-      const segment = text.slice(cursor, match.index);
-      spans.push({
-        text: pen.conceal ? maskConcealed(segment) : segment,
-        style: spanStyle(pen, palette),
-      });
+      spans.push({ text: text.slice(cursor, match.index), style: spanStyle(pen, palette) });
     }
     cursor = match.index + match[0].length;
     pen = applySgr(pen, match[0]);
     if (spans.length >= maxSpans) {
-      const rest = plainConcealed(text.slice(cursor), pen);
-      if (rest !== "") spans.push({ text: rest, style: null });
-      return spans;
+      pen = {};
+      break;
     }
   }
-  if (cursor < text.length) {
-    const rest = text.slice(cursor);
-    spans.push({
-      text: pen.conceal ? maskConcealed(rest) : rest,
-      style: spanStyle(pen, palette),
-    });
-  }
+  const rest = text.slice(cursor).replace(SGR, "");
+  if (rest !== "") spans.push({ text: rest, style: spanStyle(pen, palette) });
   return spans;
 }
