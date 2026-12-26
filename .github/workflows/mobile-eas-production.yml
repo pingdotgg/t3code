@@ -128,7 +128,8 @@ jobs:
         if: steps.expo-token.outputs.present == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          # The steps below read only HEAD, and the build tags come from ls-remote.
+          fetch-depth: 1
           # No sparse-checkout here: it makes actions/checkout fetch with
           # --filter=blob:none, and eas-cli archives the project via
           # `git clone --depth 1 file://<workspace>`, which fails (exit 128)
@@ -311,6 +312,17 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
         run: |
           failed=0
+          # Names only: this checkout has no tags, and fetching them brings every build's commit.
+          # Not piped, so a failed lookup stops here instead of reading as "no build yet".
+          build_tags="$(git ls-remote --tags origin 'refs/tags/mobile-android-build/*' 'refs/tags/mobile-ios-build/*')"
+          has_build_tag() {
+            local ref
+            while IFS=$'\t' read -r _ ref; do
+              # shellcheck disable=SC2053 # $1 is a glob, as `git tag -l` took.
+              if [[ "$ref" == refs/tags/$1 ]]; then return 0; fi
+            done <<<"$build_tags"
+            return 1
+          }
           message="$(git log -1 --pretty=%s | head -c 120) ($(git rev-parse --short=9 HEAD))"
           for target in ios:production ios:testflight android:production; do
             platform="${target%%:*}"
@@ -336,10 +348,10 @@ jobs:
             else
               tag_prefix="mobile-ios-build/$profile"
             fi
-            if [ -n "$(git tag -l "$tag_prefix/*/$hash")" ]; then
+            if has_build_tag "$tag_prefix/*/$hash"; then
               finished=$((finished + 1))
             fi
-            if [ -n "$(git tag -l "$tag_prefix/$version/*")" ]; then
+            if has_build_tag "$tag_prefix/$version/*"; then
               latest_version="$version"
             fi
 
