@@ -501,6 +501,21 @@ const makeFaviconWebContents = (options?: {
   };
 };
 
+const askToSignIn = (
+  guest: Pick<ReturnType<typeof makeFaviconWebContents>, "listeners">,
+  callback: (username?: string, password?: string) => void,
+  isRequestForNavigation = true,
+) => {
+  const preventDefault = vi.fn();
+  (guest.listeners.get("login") as unknown as (...args: ReadonlyArray<unknown>) => void)(
+    { preventDefault },
+    { url: "http://127.0.0.1:18714/", pid: 1, isRequestForNavigation },
+    { isProxy: false, scheme: "basic", host: "127.0.0.1", port: 18714, realm: "test" },
+    callback,
+  );
+  return preventDefault;
+};
+
 // Electron mocks and state subscribers call `notify`, so a wait re-checks its
 // predicate exactly when the state it reads changes.
 const makeChangeSignal = () => {
@@ -1083,6 +1098,114 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("a first page's sign-in waits for its tab, one answer at a time", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const changes = makeChangeSignal();
+        const guest = makeFaviconWebContents();
+        const preview = {
+          ...guest,
+          webContents: Object.assign(guest.webContents, { once: vi.fn() }),
+        };
+        fromId.mockReturnValue(preview.webContents);
+        let challenge: PreviewManager.PreviewTabState["authChallenge"] = null;
+        yield* manager.subscribeStateChanges((_tabId, state) =>
+          Effect.sync(() => {
+            challenge = state.authChallenge;
+            changes.notify();
+          }),
+        );
+        yield* manager.createTab("tab_auth");
+        yield* manager.prepareWebview(preview.webContents);
+        // The server attaches only once a first page has loaded, so its 401 is let through.
+        const blank = vi.fn();
+        askToSignIn(preview, blank);
+        expect(blank.mock.calls).toEqual([[]]);
+        (preview.listeners.get("did-navigate") as unknown as () => void)();
+        yield* manager.registerWebview("tab_auth", 42);
+        yield* changes.until(() => challenge !== null);
+        expect(challenge).toMatchObject({
+          origin: "http://127.0.0.1:18714",
+          realm: "test",
+          isProxy: false,
+        });
+        const { id } = challenge!;
+
+        const second = vi.fn();
+        askToSignIn(preview, second);
+        expect(second.mock.calls).toEqual([[]]);
+
+        yield* manager.respondToAuth("tab_auth", "stale", null);
+        expect(guest.reload).not.toHaveBeenCalled();
+        yield* manager.respondToAuth("tab_auth", id, { username: "tester", password: "secret" });
+        expect(guest.reload).toHaveBeenCalledOnce();
+        const first = vi.fn();
+        askToSignIn(preview, first);
+        expect(first.mock.calls).toEqual([["tester", "secret"]]);
+        yield* changes.until(() => challenge === null);
+
+        // A fetch or image stays with Electron, which cancels it so the page gets its 401.
+        const subresource = vi.fn();
+        expect(askToSignIn(preview, subresource, false)).not.toHaveBeenCalled();
+        expect(subresource).not.toHaveBeenCalled();
+        expect(challenge).toBeNull();
+
+        const abandoned = vi.fn();
+        askToSignIn(preview, abandoned);
+        yield* changes.until(() => challenge !== null);
+        (
+          preview.listeners.get("did-start-navigation") as unknown as (event: {
+            isMainFrame: boolean;
+            isSameDocument: boolean;
+          }) => void
+        )({ isMainFrame: true, isSameDocument: false });
+        expect(abandoned.mock.calls).toEqual([[]]);
+        yield* changes.until(() => challenge === null);
+      }),
+    ),
+  );
+
+  effectIt.effect("reports a server tab's HTTP sign-in to the server and takes its answer", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+      const manager = yield* PreviewManager.PreviewManager;
+      const preview = makeFaviconWebContents();
+      fromId.mockReturnValue(preview.webContents);
+      const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+      const sent = yield* Queue.unbounded<Record<string, unknown>>();
+      yield* host.events.pipe(
+        Stream.runForEach((line) =>
+          Queue.offer(sent, JSON.parse(new TextDecoder().decode(line)) as Record<string, unknown>),
+        ),
+        Effect.forkScoped,
+      );
+      const nextOfType = (type: string) =>
+        Effect.gen(function* () {
+          let event = yield* Queue.take(sent);
+          while (event["type"] !== type) event = yield* Queue.take(sent);
+          return event;
+        });
+      yield* manager.createTab("tab_auth", { serverTab });
+      yield* manager.registerWebview("tab_auth", 42);
+      yield* nextOfType("attached");
+      const callback = vi.fn();
+      askToSignIn(preview, callback);
+
+      // Agents and streamed viewers see it through the server's dialog.
+      const reported = yield* nextOfType("authChallenge");
+      expect(reported).toMatchObject({
+        ...serverTab,
+        challenge: { origin: "http://127.0.0.1:18714", realm: "test", isProxy: false },
+      });
+      const challengeId = (reported["challenge"] as { id: string }).id;
+      yield* host.handleCommandLine(
+        JSON.stringify({ type: "authRespond", ...serverTab, challengeId, credentials: null }),
+      );
+      expect(yield* nextOfType("authChallenge")).toMatchObject({ challenge: null });
+      expect(callback.mock.calls).toEqual([[]]);
+    }).pipe(Effect.provide(managerLayer()), Effect.scoped),
+  );
+
   effectIt.effect("preserves postBody on in-place window-open navigations", () =>
     withManager((manager) =>
       Effect.gen(function* () {
@@ -1196,6 +1319,31 @@ describe("PreviewManager", () => {
           operation: "navigate.loadURL",
           cause: { errno: -105 },
         });
+      }),
+    ),
+  );
+
+  effectIt.effect("claims an HTTP Basic Auth challenge instead of letting Electron cancel it", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_basic_auth");
+        yield* manager.registerWebview("tab_basic_auth", 42);
+
+        // Electron cancels the challenge unless a `login` handler calls preventDefault.
+        const event = { preventDefault: vi.fn() };
+        const listener = preview.listeners.get("login") as
+          | ((...args: ReadonlyArray<unknown>) => void)
+          | undefined;
+        listener?.(
+          event,
+          { url: "http://127.0.0.1:18714/", pid: 1 },
+          { isProxy: false, scheme: "basic", host: "127.0.0.1", port: 18714, realm: "test" },
+          vi.fn(),
+        );
+
+        expect(event.preventDefault).toHaveBeenCalledOnce();
       }),
     ),
   );

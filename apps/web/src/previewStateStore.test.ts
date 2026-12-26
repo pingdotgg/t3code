@@ -153,6 +153,7 @@ describe("previewStateStore (single-tab)", () => {
       audible: false,
       controller: "none" as const,
       viewerSize: null,
+      authChallenge: null,
       favicon: {
         dataUrl: "data:image/png;base64,AA==",
         pageUrl: "https://example.com",
@@ -210,6 +211,7 @@ describe("previewStateStore (single-tab)", () => {
       audible: false,
       controller: "none",
       viewerSize: null,
+      authChallenge: null,
       favicon: null,
     });
     setActivePreviewTab(ref, first.tabId);
@@ -241,6 +243,7 @@ describe("previewStateStore (single-tab)", () => {
       audible: false,
       controller: "none",
       viewerSize: null,
+      authChallenge: null,
       favicon: null,
     });
 

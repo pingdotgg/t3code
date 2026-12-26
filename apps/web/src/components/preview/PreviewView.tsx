@@ -290,8 +290,10 @@ export function PreviewView({
   const canGoBack = desktopOverlay?.canGoBack ?? snapshot?.canGoBack ?? false;
   const canGoForward = desktopOverlay?.canGoForward ?? snapshot?.canGoForward ?? false;
   const refreshDisabled = navStatus._tag === "Idle";
-  const isUnreachable = navStatus._tag === "LoadFailed";
-  const showEmptyState = navStatus._tag === "Idle";
+  // A page waiting on a sign-in may have loaded nothing, but its card must stay on screen.
+  const asksToSignIn = desktopOverlay?.authChallenge != null;
+  const isUnreachable = navStatus._tag === "LoadFailed" && !asksToSignIn;
+  const showEmptyState = navStatus._tag === "Idle" && !asksToSignIn;
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";

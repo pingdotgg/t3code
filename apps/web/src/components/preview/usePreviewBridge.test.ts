@@ -25,6 +25,7 @@ function state(navStatus: DesktopPreviewTabState["navStatus"]): DesktopPreviewTa
     controller: "none",
     capturing: false,
     viewerSize: null,
+    authChallenge: null,
     favicon,
     updatedAt: "2026-08-09T00:00:00.000Z",
   };

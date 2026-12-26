@@ -7,6 +7,7 @@ import {
   DesktopPreviewRecordingInputSchema,
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
   type DesktopPreviewAnnotationTheme,
+  type DesktopPreviewAuthChallenge,
   type DesktopPreviewAnnotationVoiceConfig,
   type DesktopPreviewAnnotationVoiceState,
   type DesktopPreviewColorScheme,
@@ -117,9 +118,12 @@ export interface PreviewTabState {
   capturing: boolean;
   viewerSize: { readonly width: number; readonly height: number } | null;
   favicon?: DesktopPreviewFavicon;
+  authChallenge: DesktopPreviewAuthChallenge | null;
   serverTab?: { readonly threadId: string; readonly tabId: string };
   updatedAt: string;
 }
+
+type LoginCredentials = { readonly username: string; readonly password: string };
 
 const ZOOM_LEVELS: ReadonlyArray<number> = [
   0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
@@ -647,6 +651,23 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const tabLifecycleGenerations = new Map<string, number>();
   // A guest can fail its first load before registerWebview installs its tab listeners.
   const guestLoadFailures = new Map<number, PreviewAutomationLoadError>();
+  // By guest, because a page can ask to sign in before registerWebview ties its guest to a tab.
+  const pendingLogins = new Map<
+    number,
+    {
+      readonly challenge: DesktopPreviewAuthChallenge;
+      readonly answer: (credentials: LoginCredentials | null) => void;
+    }
+  >();
+  const loginGuests = new WeakSet<Electron.WebContents>();
+  // Guests with no document yet, and the sign-in their first page asked for.
+  const blankGuests = new Map<number, DesktopPreviewAuthChallenge | null>();
+  // An answer waiting for the reloaded first page to ask again.
+  const retryLogins = new Map<
+    number,
+    { readonly challenge: DesktopPreviewAuthChallenge; readonly credentials: LoginCredentials }
+  >();
+  let nextAuthChallengeId = 0;
 
   const attempt = <A>(errorContext: PreviewOperationContext, evaluate: () => A) =>
     Effect.try({
@@ -956,6 +977,113 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const isTabAudioMuted = (tab: PreviewTabState) =>
     tab.audioMuted || (tab.serverTab !== undefined && !browserHost.isShown(tab.serverTab));
+
+  /** Shows the guest's pending sign-in, read at call time, on its tab and to the server. */
+  const syncAuthChallenge = Effect.fn("PreviewManager.syncAuthChallenge")(function* (
+    webContentsId: number,
+  ) {
+    const pending = () => pendingLogins.get(webContentsId)?.challenge ?? null;
+    const updatedAt = yield* currentIso;
+    const next = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
+      const current = Array.from(tabs.values()).find((tab) => tab.webContentsId === webContentsId);
+      if (!current || current.authChallenge === pending()) {
+        return [Option.none<PreviewTabState>(), tabs] as const;
+      }
+      const state: PreviewTabState = { ...current, authChallenge: pending(), updatedAt };
+      return [
+        Option.some(state),
+        replaceMap(tabs, (copy) => {
+          copy.set(state.tabId, state);
+        }),
+      ] as const;
+    });
+    if (Option.isSome(next)) yield* emitIfCurrent(next.value.tabId, next.value);
+    const tab = Array.from((yield* SynchronizedRef.get(tabsRef)).values()).find(
+      (candidate) => candidate.webContentsId === webContentsId,
+    );
+    if (tab?.serverTab) browserHost.authChallenge(tab.serverTab, pending());
+  });
+
+  const settleLogin = (webContentsId: number, credentials: LoginCredentials | null) => {
+    const login = pendingLogins.get(webContentsId);
+    if (!login) return;
+    pendingLogins.delete(webContentsId);
+    login.answer(credentials);
+    runFork(syncAuthChallenge(webContentsId));
+  };
+
+  /** Electron cancels an HTTP sign-in nobody claims, so the guest holds it until it is answered. */
+  const holdLogins = (wc: Electron.WebContents) => {
+    if (loginGuests.has(wc)) return;
+    loginGuests.add(wc);
+    const webContentsId = wc.id;
+    wc.on("login", (event, details, authInfo, callback) => {
+      // Only documents ask, as in the server browser; a page handles its own fetch and image 401s.
+      if (details.isRequestForNavigation === false) return;
+      event.preventDefault();
+      const challenge: DesktopPreviewAuthChallenge = {
+        id: String(++nextAuthChallengeId),
+        origin: authInfo.isProxy
+          ? `${authInfo.host}:${authInfo.port}`
+          : (safeHttpOrigin(details.url) ?? `${authInfo.host}:${authInfo.port}`),
+        realm: authInfo.realm.slice(0, 4_000),
+        isProxy: authInfo.isProxy,
+      };
+      const retry = retryLogins.get(webContentsId);
+      retryLogins.delete(webContentsId);
+      if (
+        retry?.challenge.origin === challenge.origin &&
+        retry.challenge.realm === challenge.realm &&
+        retry.challenge.isProxy === challenge.isProxy
+      ) {
+        return callback(retry.credentials.username, retry.credentials.password);
+      }
+      // Playwright cannot connect to a guest while a navigation is held, so the server would never
+      // attach to a tab whose first page waits here; see askForFirstPage.
+      if (blankGuests.has(webContentsId)) {
+        blankGuests.set(webContentsId, challenge);
+        return callback();
+      }
+      // Only one sign-in can be answered at a time.
+      if (pendingLogins.has(webContentsId)) return callback();
+      pendingLogins.set(webContentsId, {
+        challenge,
+        answer: (credentials) =>
+          credentials ? callback(credentials.username, credentials.password) : callback(),
+      });
+      runFork(syncAuthChallenge(webContentsId));
+    });
+  };
+
+  /** A first page shows its 401 response while it asks; credentials load it again. */
+  const askForFirstPage = (wc: Electron.WebContents) => {
+    const challenge = blankGuests.get(wc.id);
+    blankGuests.delete(wc.id);
+    retryLogins.delete(wc.id);
+    if (!challenge) return;
+    pendingLogins.set(wc.id, {
+      challenge,
+      answer: (credentials) => {
+        if (!credentials || wc.isDestroyed()) return;
+        retryLogins.set(wc.id, { challenge, credentials });
+        wc.reload();
+      },
+    });
+    runFork(syncAuthChallenge(wc.id));
+  };
+
+  /** A stale `challengeId` is ignored. */
+  const respondToAuth = Effect.fn("PreviewManager.respondToAuth")(function* (
+    tabId: string,
+    challengeId: string,
+    credentials: LoginCredentials | null,
+  ) {
+    const webContentsId = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.webContentsId;
+    if (webContentsId == null) return;
+    if (pendingLogins.get(webContentsId)?.challenge.id === challengeId) {
+      settleLogin(webContentsId, credentials);
+    }
+  });
 
   /** Read committed mute and current guest at call time so stale snapshots cannot roll back newer actions. */
   const assertTabAudioMuted = Effect.fn("PreviewManager.assertTabAudioMuted")(function* (
@@ -1323,7 +1451,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
       if (event.isMainFrame) leavingGuests.delete(wc.id);
-      if (event.isMainFrame && !event.isSameDocument) cancelFaviconCapture();
+      if (!event.isMainFrame || event.isSameDocument) return;
+      cancelFaviconCapture();
+      // A new navigation abandons the sign-in, as the server browser does.
+      settleLogin(wc.id, null);
     };
     // Electron drops a blocked unload unless this prevents the default before it returns, so the
     // box is synchronous. Only for this window's own toolbar: a viewer or agent is asked by the server.
@@ -1772,6 +1903,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const install = Effect.fn("PreviewManager.installWebContentsListeners")(function* () {
       yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
         wc.setIgnoreMenuShortcuts(true);
+        holdLogins(wc);
         wc.on("did-start-navigation", navigationStarted);
         wc.on("will-prevent-unload", unloadBlocked);
         wc.on("did-navigate", syncNavigation);
@@ -1899,6 +2031,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           controller: "none",
           capturing: false,
           viewerSize: null,
+          authChallenge: null,
           updatedAt,
         };
         return [
@@ -1952,6 +2085,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const closedTab = tab.value;
     if (closedTab.serverTab) {
       browserHost.setShown(closedTab.serverTab, undefined);
+      browserHost.authChallenge(closedTab.serverTab, null);
       browserHost.setCaptureDrawn(closedTab.serverTab, undefined);
     }
     if (closedTab.webContentsId != null) {
@@ -1978,6 +2112,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       controller: "none",
       capturing: false,
       viewerSize: null,
+      authChallenge: null,
       updatedAt,
     };
     yield* emit(tabId, closed);
@@ -2130,6 +2265,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
     runFork(restoreControlSession(tabId, wc));
     yield* emitIfCurrent(tabId, registered);
+    yield* syncAuthChallenge(webContentsId);
     // Ownership checks dropped pre-attach audibility events; reconcile through the event path.
     yield* syncTabAudible(tabId, wc, yield* readAudible);
     yield* attempt({ operation: "registerWebview.sendTheme", tabId, webContentsId }, () => {
@@ -2219,13 +2355,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     wc: Electron.WebContents,
   ) {
     const webContentsId = wc.id;
+    blankGuests.set(webContentsId, null);
+    holdLogins(wc);
+    wc.on("did-navigate", () => askForFirstPage(wc));
     // A guest can start playing before registration associates it with a visible tab.
     yield* attempt({ operation: "prepareWebview.muteAudio", webContentsId }, () =>
       wc.setAudioMuted(true),
     ).pipe(Effect.ignore);
     yield* rendererHistory.register(wc, { surface: "preview" });
     wc.on("did-start-navigation", (event) => {
-      if (event.isMainFrame && !event.isSameDocument) guestLoadFailures.delete(webContentsId);
+      if (!event.isMainFrame || event.isSameDocument) return;
+      guestLoadFailures.delete(webContentsId);
+      if (blankGuests.has(webContentsId)) blankGuests.set(webContentsId, null);
+      settleLogin(webContentsId, null);
     });
     wc.on("did-fail-load", (_event, code, description, validatedUrl, isMainFrame) => {
       if (code === -3 || !isMainFrame) return;
@@ -2234,11 +2376,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         code,
         description,
       });
+      // A 401 without a body fails to load.
+      askForFirstPage(wc);
     });
     wc.once("destroyed", () => {
       guestLoadFailures.delete(webContentsId);
+      pendingLogins.delete(webContentsId);
+      blankGuests.delete(webContentsId);
+      retryLogins.delete(webContentsId);
       runFork(
         Effect.gen(function* () {
+          yield* syncAuthChallenge(webContentsId);
           yield* hideDestroyedGuest(webContentsId);
           const tabId = yield* tabIdForWebContents(webContentsId);
           if (tabId) yield* detachDestroyedWebContents(tabId, webContentsId);
@@ -2304,6 +2452,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         controller: current?.controller ?? "none",
         capturing: current?.capturing ?? false,
         viewerSize: current?.viewerSize ?? null,
+        authChallenge: current?.authChallenge ?? null,
         ...(current?.favicon ? { favicon: current.favicon } : {}),
         ...(current?.serverTab ? { serverTab: current.serverTab } : {}),
         updatedAt,
@@ -2377,7 +2526,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       else leavingGuests.delete(wc.id);
     });
   const refresh = (tabId: string) => leavePage("refresh", tabId, (wc) => wc.reload());
-  const stopLoading = (tabId: string) => withWebContents("stopLoading", tabId, (wc) => wc.stop());
+  const stopLoading = (tabId: string) =>
+    withWebContents("stopLoading", tabId, (wc) => {
+      wc.stop();
+      settleLogin(wc.id, null);
+    });
   const hardReload = (tabId: string) =>
     leavePage("hardReload", tabId, (wc) => wc.reloadIgnoringCache());
   const findInPage = (
@@ -3887,6 +4040,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (tab) yield* update(tab.tabId, { viewerSize: viewer.size });
     },
   );
+  const answerServerAuth = Effect.fn("PreviewManager.answerServerAuth")(function* (response: {
+    readonly key: { readonly threadId: string; readonly tabId: string };
+    readonly challengeId: string;
+    readonly credentials: LoginCredentials | null;
+  }) {
+    const tab = [...(yield* SynchronizedRef.get(tabsRef)).values()].find(
+      (candidate) =>
+        candidate.serverTab?.threadId === response.key.threadId &&
+        candidate.serverTab.tabId === response.key.tabId,
+    );
+    if (tab) yield* respondToAuth(tab.tabId, response.challengeId, response.credentials);
+  });
   let browserHostStarted = false;
   // Subscribes before the attach that follows, so no event falls between the two.
   const listenToBrowserHost = Effect.suspend(() => {
@@ -3898,6 +4063,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         browserHost.pointers.pipe(Stream.runForEach(emitAgentPointer), listen),
         browserHost.painting.pipe(Stream.runForEach(updateServerTabCapturing), listen),
         browserHost.viewerSizes.pipe(Stream.runForEach(updateServerTabViewerSize), listen),
+        browserHost.authResponses.pipe(Stream.runForEach(answerServerAuth), listen),
       ],
       { discard: true },
     );
@@ -3979,6 +4145,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     resetZoom: (tabId: string) => applyZoom(tabId, () => DEFAULT_ZOOM_FACTOR),
     setZoomFactor: (tabId: string, zoomFactor: number) =>
       applyZoom(tabId, () => normalizeZoomFactor(zoomFactor)),
+    respondToAuth,
     revealArtifact,
     saveRecording,
     setAnnotationTheme,
@@ -4199,6 +4366,11 @@ export class PreviewManager extends Context.Service<
     readonly resetZoom: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly reapplyZoom: () => Effect.Effect<void>;
     readonly hardReload: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly respondToAuth: (
+      tabId: string,
+      challengeId: string,
+      credentials: LoginCredentials | null,
+    ) => Effect.Effect<void>;
     readonly findInPage: (
       tabId: string,
       text: string,
@@ -4379,6 +4551,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     resetZoom: operations.resetZoom,
     reapplyZoom: operations.reapplyZoom,
     hardReload: operations.hardReload,
+    respondToAuth: operations.respondToAuth,
     findInPage: operations.findInPage,
     stopFindInPage: operations.stopFindInPage,
     setColorScheme: operations.setColorScheme,

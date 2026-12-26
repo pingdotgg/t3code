@@ -7,6 +7,7 @@ import {
   DesktopBrowserEvent,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
 } from "@t3tools/contracts/desktopBrowser";
+import type { DesktopPreviewAuthChallenge } from "@t3tools/contracts/ipc";
 import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -53,6 +54,15 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly awaitShown: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
     readonly loadFailure: (key: DesktopTabKey) => PreviewAutomationLoadError | undefined;
+    /** The HTTP sign-in the desktop holds for the tab, which only it can answer. */
+    readonly authChallenge: (key: DesktopTabKey) => DesktopPreviewAuthChallenge | undefined;
+    /** Tabs whose sign-in was asked, answered or abandoned. */
+    readonly authChallenges: Stream.Stream<DesktopTabKey>;
+    readonly respondToAuth: (
+      key: DesktopTabKey,
+      challengeId: string,
+      credentials: { readonly username: string; readonly password: string } | null,
+    ) => Effect.Effect<void>;
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
     readonly pointer: (
       key: DesktopTabKey,
@@ -78,6 +88,8 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   const recordingTabs = new Set<string>();
   const shownReports = yield* PubSub.unbounded<string>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
+  const authChallenges = new Map<string, DesktopPreviewAuthChallenge>();
+  const authChallengeChanges = yield* PubSub.unbounded<DesktopTabKey>();
   const inbound = new Map<string, Queue.Queue<string>>();
   const writeLock = yield* Semaphore.make(1);
 
@@ -114,11 +126,16 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
             description: event.description,
           });
           return Effect.void;
+        case "authChallenge":
+          if (event.challenge) authChallenges.set(id, event.challenge);
+          else authChallenges.delete(id);
+          return PubSub.publish(authChallengeChanges, key);
         case "detached": {
           attachedTabs.delete(id);
           shownTabs.delete(id);
           recordingTabs.delete(id);
           loadFailures.delete(id);
+          authChallenges.delete(id);
           const queue = inbound.get(id);
           return (queue ? Queue.shutdown(queue) : Effect.void).pipe(
             Effect.andThen(PubSub.publish(changes, { key, attached: false })),
@@ -139,6 +156,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         shownTabs.clear();
         recordingTabs.clear();
         loadFailures.clear();
+        authChallenges.clear();
       }),
     ),
     Effect.forkScoped,
@@ -254,6 +272,13 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       );
     }),
     loadFailure: (key) => loadFailures.get(keyOf(key)),
+    authChallenge: (key) => authChallenges.get(keyOf(key)),
+    authChallenges: Stream.fromPubSub(authChallengeChanges),
+    respondToAuth: Effect.fn("DesktopBrowserChannel.respondToAuth")(
+      function (key, challengeId, credentials) {
+        return command({ type: "authRespond", ...key, challengeId, credentials });
+      },
+    ),
     endpoint,
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
       return command({ type: "turn", threadId, active });
@@ -301,6 +326,11 @@ const make = Effect.gen(function* () {
         return Effect.succeed(false);
       }),
       loadFailure: () => undefined,
+      authChallenge: () => undefined,
+      authChallenges: Stream.empty,
+      respondToAuth: Effect.fn("DesktopBrowserChannel.respondToAuth")(function () {
+        return Effect.void;
+      }),
     });
   }
 

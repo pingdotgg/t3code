@@ -5,6 +5,7 @@ import {
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
 } from "@t3tools/contracts/desktopBrowser";
+import type { DesktopPreviewAuthChallenge } from "@t3tools/contracts/ipc";
 import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
@@ -243,6 +244,11 @@ export class DesktopBrowserHost extends Context.Service<
     readonly attach: (key: DesktopBrowserTabKey, debuggee: DesktopBrowserTabDebugger) => void;
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
+    /** Tells the server about the tab's pending HTTP sign-in, or null once it is settled. */
+    readonly authChallenge: (
+      key: DesktopBrowserTabKey,
+      challenge: DesktopPreviewAuthChallenge | null,
+    ) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
@@ -273,11 +279,24 @@ export class DesktopBrowserHost extends Context.Service<
       readonly key: DesktopBrowserTabKey;
       readonly size: { readonly width: number; readonly height: number } | null;
     }>;
+    /** The server's answers to a tab's sign-in: an agent's dismissal or a streamed viewer's. */
+    readonly authResponses: Stream.Stream<{
+      readonly key: DesktopBrowserTabKey;
+      readonly challengeId: string;
+      readonly credentials: { readonly username: string; readonly password: string } | null;
+    }>;
   }
 >()("@t3tools/desktop/preview/DesktopBrowserHost") {}
 
 export const make = Effect.gen(function* () {
   const outbox = yield* PubSub.unbounded<DesktopBrowserEventType>();
+  const authResponses = yield* PubSub.unbounded<{
+    readonly key: DesktopBrowserTabKey;
+    readonly challengeId: string;
+    readonly credentials: { readonly username: string; readonly password: string } | null;
+  }>();
+  // Replayed on announce, since a page can ask before the server connects to its tab.
+  const authChallenges = new Map<string, DesktopPreviewAuthChallenge>();
   const pointers = yield* PubSub.sliding<{
     readonly key: DesktopBrowserTabKey;
     readonly phase: "move" | "click";
@@ -306,12 +325,14 @@ export const make = Effect.gen(function* () {
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
   const announcement = (key: DesktopBrowserTabKey): ReadonlyArray<DesktopBrowserEventType> => {
     const shown = shownTabs.get(keyOf(key));
+    const challenge = authChallenges.get(keyOf(key));
     return [
       { type: "attached", ...key },
       ...(shown === undefined ? [] : [{ type: "shown" as const, ...key, shown }]),
       ...(recordingTabs.has(keyOf(key))
         ? [{ type: "recording" as const, ...key, recording: true }]
         : []),
+      ...(challenge === undefined ? [] : [{ type: "authChallenge" as const, ...key, challenge }]),
     ];
   };
 
@@ -1110,6 +1131,14 @@ export const make = Effect.gen(function* () {
     if (tabs.has(keyOf(key))) emit({ type: "loadFailed", ...key, ...failure });
   };
 
+  const authChallenge: DesktopBrowserHost["Service"]["authChallenge"] = (key, challenge) => {
+    const id = keyOf(key);
+    if ((authChallenges.get(id) ?? null) === challenge) return;
+    if (challenge) authChallenges.set(id, challenge);
+    else authChallenges.delete(id);
+    if (tabs.get(id)?.stopWaiting === null) emit({ type: "authChallenge", ...key, challenge });
+  };
+
   const handleCommandLine = (line: string) =>
     Effect.sync(() => {
       const command = decodeCommand(line);
@@ -1132,6 +1161,13 @@ export const make = Effect.gen(function* () {
       }
       if (command.value.type === "viewerSize") {
         setViewerSize(tab, command.value.size);
+        return;
+      }
+      if (command.value.type === "authRespond") {
+        const { threadId, tabId, challengeId, credentials } = command.value;
+        runFork(
+          PubSub.publish(authResponses, { key: { threadId, tabId }, challengeId, credentials }),
+        );
         return;
       }
       if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
@@ -1176,6 +1212,7 @@ export const make = Effect.gen(function* () {
     pointers: Stream.fromPubSub(pointers),
     painting: Stream.fromPubSub(painting),
     viewerSizes: Stream.fromPubSub(viewerSizes),
+    authResponses: Stream.fromPubSub(authResponses),
     // Subscribes before announcing, so no attach falls between the two.
     events: Stream.unwrap(
       Effect.gen(function* () {
@@ -1196,6 +1233,7 @@ export const make = Effect.gen(function* () {
     attach,
     detach,
     loadFailed,
+    authChallenge,
     isShown,
     setShown,
     setRecording,

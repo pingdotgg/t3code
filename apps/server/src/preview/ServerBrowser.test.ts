@@ -15,6 +15,7 @@ import type {
   PreviewAutomationSnapshotMetadata,
   PreviewAutomationStatus,
 } from "@t3tools/contracts/previewAutomation";
+import type { DesktopPreviewAuthChallenge } from "@t3tools/contracts/ipc";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -400,6 +401,12 @@ const shownDesktopTabs = new (class extends Set<string> {
   }
 })();
 const releasedDesktopTabs: Array<string> = [];
+const desktopAuthChallenges = new Map<string, DesktopPreviewAuthChallenge>();
+const desktopAuthResponses: Array<{
+  readonly tabId: string;
+  readonly challengeId: string;
+  readonly credentials: { readonly username: string; readonly password: string } | null;
+}> = [];
 const desktopConnections: Array<{
   endpoint: string;
   context: ReturnType<typeof makeContext>;
@@ -470,6 +477,21 @@ const dependencies = Layer.mergeAll(
             return Effect.sync(() => desktopDetaches.off("shown", onShown));
           }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.succeed(false) })),
     loadFailure: () => undefined,
+    authChallenge: (key) => desktopAuthChallenges.get(key.tabId),
+    authChallenges: Stream.callback<DesktopChannel.DesktopTabKey>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const onAuth = (key: DesktopChannel.DesktopTabKey) => Queue.offerUnsafe(queue, key);
+          desktopDetaches.on("auth", onAuth);
+          return onAuth;
+        }),
+        (onAuth) => Effect.sync(() => desktopDetaches.off("auth", onAuth)),
+      ),
+    ),
+    respondToAuth: (key, challengeId, credentials) =>
+      Effect.sync(() => {
+        desktopAuthResponses.push({ tabId: key.tabId, challengeId, credentials });
+      }),
     endpoint: (key) =>
       Effect.acquireRelease(Effect.succeed(`ws://desktop/${key.tabId}`), () =>
         Effect.sync(() => {
@@ -550,6 +572,8 @@ beforeEach(() => {
   keyCopy = "";
   desktopTabs.clear();
   shownDesktopTabs.clear();
+  desktopAuthChallenges.clear();
+  desktopAuthResponses.length = 0;
   desktopRendersNext = false;
   desktopPageUrl = "about:blank";
   desktopSizeAnswer = null;
@@ -2880,6 +2904,71 @@ it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromi
       );
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a desktop tab's sign-in shows in status and an agent's dismissal reaches the desktop",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker } = yield* ready;
+        const manager = yield* Manager.PreviewManager;
+        desktopRendersNext = true;
+        const opened = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+        const tabId = PreviewTabId.make(opened.tabId);
+        yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
+        const page = desktopConnections[0]!.context.page;
+        const key = { threadId: scope.thread.threadId, tabId };
+        const challenge = {
+          id: "desktop-1",
+          origin: "http://127.0.0.1:18714",
+          realm: "test",
+          isProxy: false,
+        };
+        const answered = Promise.withResolvers<void>();
+        yield* Effect.addFinalizer(() => Effect.sync(() => answered.resolve()));
+        // The desktop holds the navigation until someone answers its sign-in.
+        page.goto.mockImplementationOnce(async () => {
+          desktopAuthChallenges.set(tabId, challenge);
+          desktopDetaches.emit("auth", key);
+          await answered.promise;
+        });
+        yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: "http://127.0.0.1:18714/" },
+        });
+        const pending = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(pending.dialog).toMatchObject({
+          type: "auth",
+          authChallengeId: "desktop-1",
+          message: "http://127.0.0.1:18714 asks you to sign in. It says: test",
+        });
+
+        yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "dialog",
+          input: { accept: false, authChallengeId: "desktop-1" },
+        });
+        expect(desktopAuthResponses).toEqual([
+          { tabId, challengeId: "desktop-1", credentials: null },
+        ]);
+        const settled = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(settled.dialog).toBeFalsy();
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("closing a tab with an unsaved-changes guard still closes it", () =>
