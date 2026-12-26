@@ -293,6 +293,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       lastRead = { token, fingerprint: stored.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
+    // The ACP agent hides this refusal: it lists only the baseline model and every turn fails.
+    // Not probeFailed: that keeps earlier windows, which would hide the refusal in Limits.
+    const ineligible = /Eligibility check failed:(.+)/.exec(stderr.text)?.[1]?.trim();
+    if (ineligible) {
+      return {
+        ...makeUnavailableUsageLimits({ checkedAt, reason: "unsupported", message: ineligible }),
+        ineligible,
+      };
+    }
     if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({

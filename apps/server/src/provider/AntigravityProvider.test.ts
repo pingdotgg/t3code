@@ -51,6 +51,14 @@ const initializeResult = {
   },
 } satisfies EffectAcpSchema.InitializeResponse;
 
+const refusedUsage = (detail: string) =>
+  ({
+    checkedAt: "2026-10-09T12:00:00.000Z",
+    windows: [],
+    unavailable: { reason: "unsupported", message: detail },
+    ineligible: detail,
+  }) satisfies ServerProviderUsageLimits & { readonly ineligible: string };
+
 const modelOptions = [
   { value: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
   { value: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
@@ -1035,6 +1043,109 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* Deferred.succeed(readResult, limits);
       expect((yield* published)?.usageLimits).toEqual(limits);
     }),
+  );
+
+  it.effect("reports Google's refusal of the account until a quota read succeeds", () =>
+    Effect.gen(function* () {
+      const detail = "Your current account is not eligible for Antigravity.";
+      const limits = {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 10 }],
+      } satisfies ServerProviderUsageLimits;
+      const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
+        Effect.succeed(limits),
+      );
+      const harness = yield* makeHarness({ probeUsage: Ref.get(usage).pipe(Effect.flatten) });
+      const first = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      yield* first;
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      const refreshUsage = harness.provider.snapshot.refreshUsage!;
+
+      // The earlier windows must not hide the refusal.
+      yield* Ref.set(usage, Effect.succeed(refusedUsage(detail)));
+      const refused = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits?.unavailable);
+      yield* refreshUsage({ fresh: true });
+      const snapshot = (yield* refused)!;
+      expect(snapshot).toMatchObject({
+        status: "error",
+        message: detail,
+        usageLimits: { windows: [], unavailable: { reason: "unsupported", message: detail } },
+      });
+      // After a restart the registry restores the saved sign-in, which must not hide the refusal.
+      const { message: _message, ...saved } = snapshot;
+      expect(
+        mergeProviderSnapshot(
+          { ...saved, status: "ready", auth: { status: "authenticated", type: "oauth-personal" } },
+          snapshot,
+        ),
+      ).toMatchObject({ status: "error", message: detail, auth: { status: "authenticated" } });
+
+      // A read that fails for another reason keeps the refusal.
+      let transientRead = false;
+      yield* Ref.set(
+        usage,
+        Effect.sync(() => {
+          transientRead = true;
+          return {
+            checkedAt: limits.checkedAt,
+            windows: [],
+            unavailable: { reason: "probeFailed" },
+          };
+        }),
+      );
+      const afterTransient = yield* harness.nextPublish(() => transientRead);
+      // A session start reads again while limits are unavailable.
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      expect(yield* afterTransient).toMatchObject({
+        status: "error",
+        message: detail,
+        usageLimits: { unavailable: { message: detail } },
+      });
+
+      yield* Ref.set(usage, Effect.succeed(limits));
+      const accepted = yield* harness.nextPublish((next) => next.usageLimits?.windows.length === 1);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      const ready = (yield* accepted)!;
+      expect(ready).toMatchObject({ status: "ready", usageLimits: limits });
+      expect(ready.message).toBeUndefined();
+    }),
+  );
+
+  it.effect.each([
+    { name: "a known address", refusedEmail: "refused@example.com" },
+    { name: "no address", refusedEmail: undefined },
+  ])(
+    "does not show the previous account's refusal under a new account with $name",
+    ({ refusedEmail }) =>
+      Effect.gen(function* () {
+        const detail = "Your current account is not eligible for Antigravity.";
+        let email = refusedEmail;
+        const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
+          Effect.succeed(refusedUsage(detail)),
+        );
+        const harness = yield* makeHarness({
+          readAccountEmail: Effect.sync(() => email),
+          probeUsage: Ref.get(usage).pipe(Effect.flatten),
+        });
+        const refused = yield* harness.nextPublish(
+          (snapshot) => !!snapshot.usageLimits?.unavailable,
+        );
+        yield* harness.initialize;
+        const before = (yield* refused)!;
+        expect(before.status).toBe("error");
+        expect(before.auth.email).toBe(refusedEmail);
+
+        // The new account's own read is still running when its health check publishes.
+        email = "other@example.com";
+        yield* Ref.set(usage, Effect.never);
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        const switched = yield* harness.provider.snapshot.refresh;
+        expect(switched.auth.email).toBe(email);
+        expect(switched.status).not.toBe("error");
+        expect(switched.message).not.toBe(detail);
+        expect(switched.usageLimits).toBeUndefined();
+      }),
   );
 
   it.effect(
