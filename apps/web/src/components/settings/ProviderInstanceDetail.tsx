@@ -525,7 +525,7 @@ export function ProviderInstanceDetail({
                 </ManagedControl>
               ) : null}
               {projectName ? (
-                <span className="max-w-64 truncate text-xs text-muted-foreground">
+                <span className="max-w-64 text-end text-xs text-muted-foreground [overflow-wrap:anywhere]">
                   {gt`Use in ${{ project: projectName }}`}
                 </span>
               ) : null}

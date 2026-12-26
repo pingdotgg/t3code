@@ -18,6 +18,7 @@ import {
 } from "../ui/sidebar";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { SettingsSearch } from "./SettingsSearchField";
+import { focusSettingsPageTitle } from "./settingsPageTitle";
 import { SETTINGS_NAV_LABELS, settingsNavGroups, type SettingsPath } from "./settingsSearch";
 import { SETTINGS_DETAIL_PAGE_PARENTS, SETTINGS_SECTION_ICONS } from "./settingsSectionIcons";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
@@ -75,8 +76,9 @@ export function SettingsSidebarNav({
     [],
     collapsedGroupsSchema,
   );
-  const openSection = (to: SettingsPath) => {
+  const openSection = (to: SettingsPath, byKeyboard: boolean) => {
     onNavigate?.();
+    if (byKeyboard) focusSettingsPageTitle(to);
     void navigate({ to, hash: "", replace: true, hashScrollIntoView: false });
   };
 
@@ -134,7 +136,8 @@ export function SettingsSidebarNav({
                               isActive={isActive}
                               onPointerEnter={() => preloadSection(to)}
                               onFocus={() => preloadSection(to)}
-                              onClick={() => openSection(to)}
+                              // A click the keyboard made has no click count.
+                              onClick={(event) => openSection(to, event.detail === 0)}
                             >
                               <Icon />
                               <span className="truncate">{m(SETTINGS_NAV_LABELS[to])}</span>
@@ -214,37 +217,43 @@ export function SettingsAttention({
   );
 }
 
+/** Leaves settings for where the user was before. */
+export function SettingsBackButton({ onNavigate }: { readonly onNavigate: () => void }) {
+  const navigateToMainApp = useNavigateToMainApp();
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          variant="page"
+          className="pointer-coarse:min-h-11"
+          onClick={() => {
+            onNavigate();
+            void navigateToMainApp();
+          }}
+        >
+          <ArrowLeftIcon />
+          <span>
+            <T>Back</T>
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
 /** The settings sections in the thread list's place, for the focus layout. */
 export function SettingsSidebarTakeover({ pathname }: { readonly pathname: string }) {
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const onNavigate = () => {
     if (isMobile) setOpenMobile(false);
   };
-  const navigateToMainApp = useNavigateToMainApp();
   return (
     <div className="absolute inset-0 z-10 flex flex-col bg-sidebar">
       <SidebarChromeHeader isElectron={isElectron} />
       <SettingsSidebarNav
         pathname={pathname}
         onNavigate={onNavigate}
-        footer={
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                variant="page"
-                onClick={() => {
-                  onNavigate();
-                  void navigateToMainApp();
-                }}
-              >
-                <ArrowLeftIcon />
-                <span>
-                  <T>Back</T>
-                </span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        }
+        footer={<SettingsBackButton onNavigate={onNavigate} />}
       />
     </div>
   );

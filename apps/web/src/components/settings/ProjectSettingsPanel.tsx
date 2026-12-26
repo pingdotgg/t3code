@@ -58,7 +58,11 @@ import { SettingsItem } from "./SettingsItem";
 import { SettingsNote } from "./SettingsNote";
 import { SETTINGS_NAV_LABELS } from "./settingsSearch";
 import { SETTINGS_SECTION_ICONS } from "./settingsSectionIcons";
-import { settingsScopeEnvironmentLabel, settingsScopeProjectMachines } from "./settingsScopeAxis";
+import {
+  settingsScopeCheckoutLabel,
+  settingsScopeEnvironmentLabel,
+  settingsScopeProjectMachines,
+} from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const ProjectIconPickerDialog = lazy(() =>
@@ -342,15 +346,20 @@ function ProjectDetail({
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
-  useSettingsDetail(group.displayName, () =>
-    navigate({
-      to: "/settings/projects",
-      search: {
-        project: hasOtherMembers ? group.projectKey : undefined,
-        machine: undefined,
-        checkout: undefined,
-      },
-    }),
+  const openCheckout =
+    hasOtherMembers && group.memberProjects.length === 1 ? group.memberProjects[0]! : null;
+  useSettingsDetail(
+    openCheckout ? settingsScopeCheckoutLabel(openCheckout, allMembers) : group.displayName,
+    () =>
+      navigate({
+        to: "/settings/projects",
+        search: {
+          project: hasOtherMembers ? group.projectKey : undefined,
+          machine: undefined,
+          checkout: undefined,
+        },
+      }),
+    hasOtherMembers ? group.displayName : undefined,
   );
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
     if ((await removeProjectMembers(members, group, allMembers)) && isViewingGroup()) {

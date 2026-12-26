@@ -146,6 +146,7 @@ import {
   SettingsRow,
   SettingsSearchTarget,
   SettingsSection,
+  ThisDeviceTag,
   useSettingsControlLock,
 } from "./settingsLayout";
 import { SettingsEmpty } from "./SettingsEmpty";
@@ -2003,6 +2004,7 @@ export function VoiceSettingsPanel() {
       <SettingsSection
         id="voice-input"
         title={gt`Microphone`}
+        titleAction={<ThisDeviceTag />}
         headerAction={
           <SharedTooltipTrigger
             render={

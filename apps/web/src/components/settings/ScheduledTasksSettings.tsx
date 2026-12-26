@@ -100,6 +100,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
 import {
   useEnvironment,
@@ -1855,17 +1856,17 @@ function ScheduledTaskEditorForm({
         preset.days.every((day) => draft.weekdays.has(day)),
     )?.label ?? selectedDays.map((day) => weekdayShortLabel(day, locale)).join(", ");
   const dayNames = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
-  const [openedAt] = useState(() => Date.now());
+  // Changes each minute, so the preview never names a run that has gone by.
+  const nowMinute = useNowMinute();
+  const now = Date.parse(`${nowMinute}Z`) + 59_999;
   const timeZone = tasksQuery.data?.timeZone;
-  const scheduleSummary = ((): { label: string; detail?: string } | null => {
+  const scheduleDetail = ((): { label: string; detail?: string } | null => {
     const label = (schedule: ScheduledTask["schedule"]) =>
       scheduleLabel(schedule, timestampFormat, timeZone, undefined, messages, locale);
     const nextRun = (runAt: string) =>
-      draft.enabled
-        ? gt`Next run ${{ time: formatUpcomingTimestamp(runAt, timestampFormat, openedAt, timeZone, messages) }}`
-        : gt`Turned off, so it won't run`;
+      gt`Next run ${{ time: formatUpcomingTimestamp(runAt, timestampFormat, now, timeZone, messages) }}`;
     if (draft.scheduleMode === "fixed" && draft.timeOfDay) {
-      const runAt = nextFixedRunAt(draft.timeOfDay, draft.weekdays, timeZone, openedAt);
+      const runAt = nextFixedRunAt(draft.timeOfDay, draft.weekdays, timeZone, now);
       return {
         label: label({
           type: "fixed_time",
@@ -1880,8 +1881,7 @@ function ScheduledTaskEditorForm({
       if (Number.isNaN(runAt.getTime())) return null;
       return {
         label: label({ type: "once", runAt: runAt.toISOString() }),
-        detail:
-          runAt.getTime() > openedAt ? gt`Then it turns itself off` : gt`That time has passed`,
+        detail: runAt.getTime() > now ? gt`Then it turns itself off` : gt`That time has passed`,
       };
     }
     const minutes = Number(draft.intervalMinutes);
@@ -1901,6 +1901,10 @@ function ScheduledTaskEditorForm({
     }
     return null;
   })();
+  const scheduleSummary =
+    scheduleDetail === null || draft.enabled
+      ? scheduleDetail
+      : { label: scheduleDetail.label, detail: gt`Turned off, so it won't run` };
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;

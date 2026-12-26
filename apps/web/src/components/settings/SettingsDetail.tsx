@@ -2,6 +2,8 @@ import { createContext, useContext, useEffectEvent, useLayoutEffect, useRef } fr
 
 export interface SettingsDetail {
   readonly label: string;
+  /** What `onBack` leads to, when that is not the page's list. */
+  readonly parentLabel?: string | undefined;
   readonly onBack: () => void;
 }
 
@@ -16,15 +18,15 @@ export const SettingsDetailOpenContext = createContext(false);
  * One item of a settings list, open as its own page: its name joins the breadcrumb, and Escape
  * and the parent crumb go back to the list. Pass a null label while the list itself shows.
  */
-export function useSettingsDetail(label: string | null, onBack: () => void) {
+export function useSettingsDetail(label: string | null, onBack: () => void, parentLabel?: string) {
   const setDetail = useContext(SettingsDetailContext);
   const goBack = useEffectEvent(onBack);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the breadcrumb lives in the page shell, above the list that knows what is open
   useLayoutEffect(() => {
     if (label === null) return;
-    setDetail({ label, onBack: () => goBack() });
+    setDetail({ label, parentLabel, onBack: () => goBack() });
     return () => setDetail(null);
-  }, [label, setDetail]);
+  }, [label, parentLabel, setDetail]);
 }
 
 /**

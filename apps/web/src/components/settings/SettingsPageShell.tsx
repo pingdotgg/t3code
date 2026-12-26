@@ -17,7 +17,7 @@ import {
   WorkspaceBreadcrumbSeparator,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { SettingsSidebarNav } from "./SettingsSidebarNav";
+import { SettingsBackButton, SettingsSidebarNav } from "./SettingsSidebarNav";
 import { SETTINGS_DETAIL_PAGE_PARENTS } from "./settingsSectionIcons";
 import { settingsTakeSidebar, useSettingsLayout } from "./settingsLayoutPreference";
 import {
@@ -174,7 +174,7 @@ export function SettingsPageShell({
               <>
                 <WorkspaceBreadcrumbItem>
                   <button type="button" className={CRUMB_LINK_CLASS_NAME} onClick={detail.onBack}>
-                    {m(label ?? SETTINGS_LABEL)}
+                    {detail.parentLabel ?? m(label ?? SETTINGS_LABEL)}
                   </button>
                 </WorkspaceBreadcrumbItem>
                 <WorkspaceBreadcrumbSeparator />
@@ -211,6 +211,7 @@ export function SettingsPageShell({
                             pathname={navPathname}
                             autoFocusSearch={!coarsePointer}
                             onNavigate={() => setJumpOpen(false)}
+                            footer={<SettingsBackButton onNavigate={() => setJumpOpen(false)} />}
                           />
                         </div>
                       </PopoverPopup>

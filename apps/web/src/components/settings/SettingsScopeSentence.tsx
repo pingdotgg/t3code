@@ -80,6 +80,14 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   "/settings/open-source-licenses",
 ]);
 
+/** Pages with settings of this device among those of the picked machine. */
+const MIXED_PATHS: ReadonlySet<string> = new Set([
+  "/settings/voice",
+  "/settings/browser",
+  "/settings/devices",
+  "/settings/labs",
+]);
+
 interface SettingsScopeMenuProps {
   readonly value: SettingsScopeSearch;
   readonly groups: readonly SidebarProjectSnapshot[];
@@ -113,13 +121,15 @@ export function SettingsScopePicker() {
       <ProjectScopeMenu {...props} />
       <EnvironmentScopeMenu {...props} />
       <CheckoutScopeMenu {...props} />
-      <ScopeEffect kind={scope.scope.kind} />
+      <ScopeEffect scope={scope.scope} />
     </ScopeGroup>
   );
 }
 
 /** What a narrowed scope means for the values on the page. */
-function ScopeEffect({ kind }: { readonly kind: ResolvedSettingsScope["kind"] }) {
+function ScopeEffect({ scope }: { readonly scope: ResolvedSettingsScope }) {
+  const gt = useGT();
+  const { kind } = scope;
   const pathname = useRenderedSettingsPathname();
   const projectScoped = kind === "project" || kind === "checkout";
   if (
@@ -137,7 +147,15 @@ function ScopeEffect({ kind }: { readonly kind: ResolvedSettingsScope["kind"] })
       ) : projectScoped ? (
         <T>Changes here apply only to this project.</T>
       ) : (
-        <T>Changes here apply only to this machine.</T>
+        <>
+          {gt`Changes here apply only to ${{ environment: scope.label }}.`}
+          {MIXED_PATHS.has(pathname) ? (
+            <>
+              {" "}
+              <T>Rows marked “This device” are saved on the device you are using.</T>
+            </>
+          ) : null}
+        </>
       )}
     </span>
   );

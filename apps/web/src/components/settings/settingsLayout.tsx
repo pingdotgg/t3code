@@ -36,6 +36,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Badge } from "../ui/badge";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import {
   isProjectScopedSettingKey,
@@ -399,6 +400,17 @@ function projectOverrides(
   });
 }
 
+/** Marks what this device keeps, while the page is set to one machine. */
+export function ThisDeviceTag() {
+  const context = useOptionalSettingsScope();
+  if (context === null || context.deviceOnly || context.scope.kind !== "environment") return null;
+  return (
+    <Badge variant="secondary" size="sm">
+      <T>This device</T>
+    </Badge>
+  );
+}
+
 export function SettingsRow({
   title,
   badge,
@@ -605,6 +617,7 @@ export function SettingsRow({
               {title}
             </h3>
             {badge}
+            {devicePreference ? <ThisDeviceTag /> : null}
             {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
                 {renderedReset}

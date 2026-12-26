@@ -1,4 +1,5 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import { useEnvironments } from "../../state/environments";
@@ -21,9 +22,16 @@ export function EachMachine({
   readonly intro?: ReactNode;
   readonly children: ReactNode;
 }) {
-  const { connectedEnvironments } = useSettingsScope();
+  const gt = useGT();
+  const { availableEnvironments, connectedEnvironments, scope } = useSettingsScope();
   const { environments } = useEnvironments();
-  if (connectedEnvironments.length < 2)
+  const offline = availableEnvironments.filter(
+    ({ environmentId }) =>
+      scope.environmentIds.includes(environmentId) &&
+      !connectedEnvironments.some((connected) => connected.environmentId === environmentId),
+  );
+  // One machine left of several still says which one it is.
+  if (connectedEnvironments.length + offline.length < 2 || connectedEnvironments.length === 0)
     return <SettingsPageIntroContext value={intro}>{children}</SettingsPageIntroContext>;
   return (
     <SettingsPageContainer intro={intro} className="gap-8 @lg/settings-page:gap-12">
@@ -40,6 +48,11 @@ export function EachMachine({
           </SettingsMachineGroupContext>
         </MachineScope>
       ))}
+      {offline.length > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          {gt`Offline: ${{ machines: offline.map((environment) => settingsScopeEnvironmentLabel(environment, environments)).join(", ") }}`}
+        </p>
+      ) : null}
     </SettingsPageContainer>
   );
 }
