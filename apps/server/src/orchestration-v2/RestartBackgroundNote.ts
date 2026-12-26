@@ -597,8 +597,6 @@ export interface DelegatedDeliveryStartRetryPlan {
   readonly retryTaskIds: ReadonlySet<NodeId>;
   /** Absent once a background-work refusal has used up the timed retries. */
   readonly delayMs?: number;
-  /** The provider refused the wake to keep its background work alive. */
-  readonly blockedByBackgroundWork?: true;
 }
 
 /** The provider never accepted this delegated completion wake's prompt, so retrying repeats nothing. */
@@ -677,11 +675,7 @@ export function delegatedDeliveryStartRetry(
     if (taskDelay !== undefined) delayMs = Math.max(delayMs ?? 0, taskDelay);
   }
   if (retryTaskIds.size === 0) return;
-  return {
-    retryTaskIds,
-    ...(delayMs === undefined ? {} : { delayMs }),
-    ...(blockedByBackgroundWork ? { blockedByBackgroundWork } : {}),
-  };
+  return { retryTaskIds, ...(delayMs === undefined ? {} : { delayMs }) };
 }
 
 export function latestRestartContinuation(

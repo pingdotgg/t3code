@@ -19139,12 +19139,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         observedByRunId: null,
       });
     }
-    if (reopenedForRetry && retryPlan?.blockedByBackgroundWork) {
+    // The timed retries come first: the refusal can clear, such as by a restored setting, while the
+    // work still runs.
+    if (reopenedForRetry && retryPlan !== undefined && retryPlan.delayMs === undefined) {
       // Held before the probe, so work that ends in between still releases the wake.
       heldDelegatedWakes.set(threadId, { workSeen: true });
       if (!(yield* threadHasBackgroundWork(threadId))) {
-        if (retryPlan.delayMs === undefined) heldDelegatedWakes.set(threadId, { workSeen: false });
-        else heldDelegatedWakes.delete(threadId);
+        heldDelegatedWakes.set(threadId, { workSeen: false });
       }
     }
     yield* settleDelegatedCompletionTasks({
@@ -21052,9 +21053,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.forkScoped,
     );
 
+  // Shares the subscriptions below; without a held wake it is one map lookup per update.
+  const releaseHeldWakesOnUpdate =
+    /* This runs for every provider update; `releaseHeldDelegatedWakes` owns the span. */
+    Effect.fnUntraced(function* ({ event }: OrchestrationV2StoredEvent) {
+      const { threadId } = event;
+      if (!heldDelegatedWakes.has(threadId)) return;
+      const turnRunning =
+        event.type === "provider-turn.updated" && event.payload.status === "running";
+      const rosterEmpty =
+        event.type === "provider-thread.updated" &&
+        (event.payload.pendingBackgroundTasks?.length ?? 0) === 0;
+      if (!turnRunning && !rosterEmpty) return;
+      yield* threadReactions.run(
+        threadId,
+        threadDispatch
+          .withLock(threadId, releaseHeldDelegatedWakes(threadId, turnRunning))
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to offer a held delegated completion", { threadId, cause }),
+            ),
+          ),
+      );
+    });
+
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })
     .pipe(
+      Stream.tap(releaseHeldWakesOnUpdate),
       Stream.filter(
         (stored) =>
           stored.event.type === "provider-turn.updated" &&
@@ -21123,40 +21149,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.forkScoped,
     );
 
-  yield* Stream.merge(
-    eventSink.stream({
-      afterSequence: terminalEventsAfterSequence,
-      eventType: "provider-turn.updated",
-    }),
-    eventSink.stream({
-      afterSequence: terminalEventsAfterSequence,
-      eventType: "provider-thread.updated",
-    }),
-  ).pipe(
-    Stream.filter(
-      ({ event }) =>
-        heldDelegatedWakes.has(event.threadId) &&
-        (event.type === "provider-turn.updated"
-          ? event.payload.status === "running"
-          : event.type === "provider-thread.updated" &&
-            (event.payload.pendingBackgroundTasks?.length ?? 0) === 0),
-    ),
-    Stream.runForEach(({ event: { threadId, type } }) =>
-      threadReactions.run(
-        threadId,
-        threadDispatch
-          .withLock(threadId, releaseHeldDelegatedWakes(threadId, type === "provider-turn.updated"))
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to offer a held delegated completion", { threadId, cause }),
-            ),
-          ),
-      ),
-    ),
-    withoutParentSpan,
-    Effect.forkScoped,
-  );
-
   // A child whose run ends while its background tasks or its own subagents still run has no
   // result yet. When that work settles there is no run update to finalize it, so these events
   // do it. A roster counts when a task seen holding leaves it, since that may be one follow-up's.
@@ -21198,6 +21190,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         eventType: "runtime-request.updated",
       }),
     ),
+    Stream.tap(releaseHeldWakesOnUpdate),
     Stream.filter(settlesChildWork),
     Stream.runForEach(({ event: { threadId } }) =>
       // Let the child's terminal reaction requeue unread steers before reporting its result.

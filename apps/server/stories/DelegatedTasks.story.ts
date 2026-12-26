@@ -765,9 +765,13 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  const releases: ReadonlyArray<"work-ends" | "turn-starts"> = ["work-ends", "turn-starts"];
+  const releases: ReadonlyArray<"refusal-clears" | "work-ends" | "turn-starts"> = [
+    "refusal-clears",
+    "work-ends",
+    "turn-starts",
+  ];
   it.effect.each(releases)(
-    "[#66258] holds a wake refused for background work and delivers it once when %s",
+    "[#66258] delivers a wake refused for background work once when %s",
     (release) => {
       const parent = Thread.ref(`wake-held-${release}-parent`);
       const child = Thread.ref(`wake-held-${release}-child`);
@@ -782,6 +786,25 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           },
         },
       });
+      const refuseWake = [
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+        ),
+      ] as const;
+      const heldAfterRetries = [
+        ...refuseWake,
+        Story.advance("30 seconds"),
+        ...refuseWake,
+        // Out of timed retries with the work still running, so nothing is tried on a timer.
+        Story.advance("10 minutes"),
+        Story.runs(parent, ["completed", "failed", "failed", "failed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "claimed");
+          if (release === "work-ends") working = false;
+        }),
+      ] as const;
       return heldStory(
         Story.runningTurn(parent, "Delegate work"),
         Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
@@ -791,32 +814,31 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
         Story.emit(Provider.turnCompleted(child)),
 
-        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
-        Story.fail(
-          Provider.startTurn,
-          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
-        ),
-        // The work still runs, so nothing is tried again on a timer.
-        Story.advance("10 minutes"),
-        Story.runs(parent, ["completed", "failed"]),
-        Story.projection(parent, (p) => {
-          assert.equal(p.subagents[0]?.completionDelivery?.state, "claimed");
-          if (release === "work-ends") working = false;
-        }),
-
-        ...(release === "work-ends"
-          ? [
-              Story.emit(Provider.backgroundTasks(parent, [])),
-              Story.turnStarts(parent, /CHECKS_PASSED/),
-            ]
-          : [
-              Story.when(Thread.send(parent, "How is it going?")),
-              Story.turnStarts(parent, /How is it going\?/),
-              Story.call(Provider.steerTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
-              Story.succeed(Provider.steerTurn),
-            ]),
+        ...refuseWake,
+        Story.advance("5 seconds"),
+        ...(release === "refusal-clears"
+          ? // A restored setting lets the live process take the wake while its work still runs.
+            [Story.turnStarts(parent, /CHECKS_PASSED/)]
+          : release === "work-ends"
+            ? [
+                ...heldAfterRetries,
+                Story.emit(Provider.backgroundTasks(parent, [])),
+                Story.turnStarts(parent, /CHECKS_PASSED/),
+              ]
+            : [
+                ...heldAfterRetries,
+                Story.when(Thread.send(parent, "How is it going?")),
+                Story.turnStarts(parent, /How is it going\?/),
+                Story.call(Provider.steerTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+                Story.succeed(Provider.steerTurn),
+              ]),
         Story.emit(Provider.turnCompleted(parent)),
-        Story.runs(parent, ["completed", "failed", "completed"]),
+        Story.runs(
+          parent,
+          release === "refusal-clears"
+            ? ["completed", "failed", "completed"]
+            : ["completed", "failed", "failed", "failed", "completed"],
+        ),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
         }),
