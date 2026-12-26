@@ -11,7 +11,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { canMergeQueuedRuns, queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  canMergeQueuedRuns,
+  planQueuedRunDragReorder,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -25,7 +28,7 @@ import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -73,7 +76,16 @@ const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
 );
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-type QueueAction = "steer" | "copy" | "merge" | "edit" | "moveUp" | "moveDown" | "remove";
+type QueueAction = "steer" | "copy" | "merge" | "edit" | "remove";
+
+type QueueDragState = {
+  readonly runId: RunId;
+  readonly startIndex: number;
+  readonly targetIndex: number;
+  readonly draggedHeight: number;
+  readonly translationX: number;
+  readonly translationY: number;
+};
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
@@ -176,14 +188,34 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [resuming, setResuming] = useState(false);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
+  const [dragState, setDragState] = useState<QueueDragState | null>(null);
+  const [optimisticOrder, setOptimisticOrder] = useState<{
+    readonly targetSignature: string;
+    readonly orderedRunIds: ReadonlyArray<RunId>;
+  } | null>(null);
+  const [rowHeight, setRowHeight] = useState(56);
   const busyRef = useRef(false);
-  const queuedRuns = workflow?.queuedRuns ?? [];
+  const serverQueuedRuns = workflow?.queuedRuns ?? [];
+  const serverSignature = serverQueuedRuns.map(({ run }) => run.id).join("\0");
+  const activeOptimisticOrder =
+    optimisticOrder !== null &&
+    optimisticOrder.targetSignature !== serverSignature &&
+    optimisticOrder.orderedRunIds.length === serverQueuedRuns.length &&
+    serverQueuedRuns.every(({ run }) => optimisticOrder.orderedRunIds.includes(run.id))
+      ? optimisticOrder
+      : null;
+  const queuedRuns =
+    activeOptimisticOrder === null
+      ? serverQueuedRuns
+      : activeOptimisticOrder.orderedRunIds.flatMap((runId) => {
+          const entry = serverQueuedRuns.find(({ run }) => run.id === runId);
+          return entry ? [entry] : [];
+        });
   const mentionedModels = useModelMentions(
     target.environmentId,
     queuedRuns.map(({ text }) => text).join("\n"),
   );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
@@ -240,16 +272,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       return;
     }
     const nextEntry = queuedRuns[index + 1];
-    const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action === "merge" && nextEntry === undefined) return;
-    if (
-      action !== "steer" &&
-      action !== "remove" &&
-      action !== "merge" &&
-      beforeRunId === undefined
-    )
-      return;
     if (action === "steer" && workspaceMissing) return;
+    setOptimisticOrder(null);
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -263,36 +288,76 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               sourceRunId: nextEntry.run.id,
             },
           })
-        : beforeRunId !== undefined
-          ? await reorder({
-              ...target,
-              input: { threadId: target.threadId, runId, beforeRunId },
-            })
-          : action === "remove"
-            ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-            : workflow?.canSendNow
-              ? await resume({ ...target, input: { threadId: target.threadId, runId } })
-              : workflow?.activeRun && workflow.canPromoteToSteer
-                ? await promote({
-                    ...target,
-                    input: {
-                      threadId: target.threadId,
-                      queuedRunId: runId,
-                      targetRunId: workflow.activeRun.id,
-                    },
-                  })
-                : null;
+        : action === "remove"
+          ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
+          : workflow?.canSendNow
+            ? await resume({ ...target, input: { threadId: target.threadId, runId } })
+            : workflow?.activeRun && workflow.canPromoteToSteer
+              ? await promote({
+                  ...target,
+                  input: {
+                    threadId: target.threadId,
+                    queuedRunId: runId,
+                    targetRunId: workflow.activeRun.id,
+                  },
+                })
+              : null;
     busyRef.current = false;
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
-        beforeRunId !== undefined
+        action === "merge"
           ? m(msg("Could not save the queued message"))
           : m(msg("Could not send queued message")),
         errorDisplayMessage(error, m) ?? m(msg("Try again.")),
       );
     }
+  };
+
+  const commitDragReorder = async (runId: RunId, targetIndex: number) => {
+    const orderedRunIds = queuedRuns.map(({ run }) => run.id);
+    const overRunId = orderedRunIds[targetIndex];
+    if (overRunId === undefined || overRunId === runId) return;
+    const plan = planQueuedRunDragReorder(orderedRunIds, runId, overRunId);
+    if (plan === null) return;
+    const optimisticNext = {
+      targetSignature: plan.orderedRunIds.join("\0"),
+      orderedRunIds: plan.orderedRunIds,
+    };
+    setOptimisticOrder(optimisticNext);
+    setBusyRunId(runId);
+    const result = await reorder({
+      ...target,
+      input: { threadId: target.threadId, runId: plan.runId, beforeRunId: plan.beforeRunId },
+    });
+    setBusyRunId(null);
+    if (result._tag === "Failure") {
+      setOptimisticOrder((current) => (current === optimisticNext ? null : current));
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(
+          m(msg("Could not save the queued message")),
+          errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+        );
+      }
+    }
+  };
+
+  const startDrag = (runId: RunId, index: number) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setDragState({
+      runId,
+      startIndex: index,
+      targetIndex: index,
+      draggedHeight: rowHeight,
+      translationX: 0,
+      translationY: 0,
+    });
+  };
+
+  const recordRowHeight = (height: number) => {
+    if (height > 0 && Math.abs(height - rowHeight) > 1) setRowHeight(height);
   };
 
   const content = (
@@ -383,10 +448,82 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           editing?.runId === run.id ||
           editing?.runId === nextEntry?.run.id;
         const canCopy = withoutVoiceReferences(text, context, attachments).trim().length > 0;
+        const canDragRow =
+          canOperate &&
+          queuedRuns.length > 1 &&
+          !controls.isEditing &&
+          busyRunId === null &&
+          !resuming &&
+          message?.delegatedCompletion === undefined &&
+          message?.notification === undefined;
+        const isDragged = dragState?.runId === run.id;
+        const draggedHeight = dragState?.draggedHeight ?? 56;
+        const displacedOffset =
+          dragState === null || isDragged
+            ? 0
+            : dragState.startIndex < dragState.targetIndex &&
+                index > dragState.startIndex &&
+                index <= dragState.targetIndex
+              ? -draggedHeight
+              : dragState.startIndex > dragState.targetIndex &&
+                  index >= dragState.targetIndex &&
+                  index < dragState.startIndex
+                ? draggedHeight
+                : 0;
+        const panGesture = Gesture.Pan()
+          .enabled(canDragRow)
+          .activeOffsetY([-6, 6])
+          .runOnJS(true)
+          .onStart(() => startDrag(run.id, index))
+          .onUpdate((event) => {
+            setDragState((current) => {
+              if (current === null || current.runId !== run.id) return current;
+              const step = Math.round(event.translationY / current.draggedHeight);
+              const nextTarget = Math.max(0, Math.min(queuedRuns.length - 1, index + step));
+              if (current.targetIndex !== nextTarget) {
+                void Haptics.selectionAsync();
+              }
+              return {
+                ...current,
+                targetIndex: nextTarget,
+                translationX: event.translationX,
+                translationY: event.translationY,
+              };
+            });
+          })
+          .onEnd(() => {
+            const finalTarget = dragState?.targetIndex ?? index;
+            setDragState(null);
+            if (finalTarget !== index) {
+              void commitDragReorder(run.id, finalTarget);
+            }
+          })
+          .onFinalize(() => {
+            setDragState((current) => (current?.runId === run.id ? null : current));
+          });
         return (
-          <View key={run.id} className="flex-row items-center bg-sheet">
+          <View
+            key={run.id}
+            onLayout={(event) => recordRowHeight(event.nativeEvent.layout.height)}
+            style={
+              isDragged
+                ? {
+                    zIndex: 20,
+                    elevation: 6,
+                    opacity: 0.94,
+                    transform: [
+                      { translateX: dragState.translationX },
+                      { translateY: dragState.translationY },
+                    ],
+                  }
+                : displacedOffset !== 0
+                  ? { transform: [{ translateY: displacedOffset }] }
+                  : undefined
+            }
+            className="flex-row items-center bg-sheet"
+          >
             <QueueRowSwipeable
-              enabled={busyRunId === null && controls.canDismiss}
+              enabled={busyRunId === null && controls.canDismiss && dragState === null}
               background={theme["--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
@@ -406,14 +543,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                           },
                         ]
                       : []),
-                    ...movesFor(index).map(({ id, title, beforeRunId }) => ({
-                      id,
-                      title,
-                      image: id === "moveUp" ? "chevron.up" : "chevron.down",
-                      attributes: {
-                        disabled: resuming || busyRunId !== null || beforeRunId === undefined,
-                      },
-                    })),
                     ...(canCopy
                       ? [
                           {
@@ -515,6 +644,22 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       </Text>
                     </View>
                   </Pressable>
+                ) : null}
+                {canDragRow ? (
+                  <GestureDetector gesture={panGesture}>
+                    <View
+                      accessible
+                      accessibilityRole="adjustable"
+                      accessibilityLabel={gt`Reorder queued message`}
+                      className="shrink-0 items-center justify-center self-stretch pl-3 pr-1"
+                    >
+                      <SymbolView
+                        name="line.3.horizontal"
+                        size={16}
+                        tintColorClassName="accent-foreground-muted"
+                      />
+                    </View>
+                  </GestureDetector>
                 ) : null}
               </View>
             </QueueRowSwipeable>

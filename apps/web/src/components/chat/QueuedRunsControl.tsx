@@ -7,7 +7,6 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   SortableContext,
   sortableKeyboardCoordinates,
@@ -428,7 +427,6 @@ export function QueuedRunsControl({
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
-        modifiers={[restrictToVerticalAxis]}
         onDragStart={() => setIsDraggingAny(true)}
         onDragEnd={(event) => {
           setIsDraggingAny(false);
@@ -464,7 +462,7 @@ export function QueuedRunsControl({
               const sendNowControl =
                 canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
                   <SharedTooltipTrigger
-                    render={<span className="flex shrink-0" />}
+                    render={<span className="flex shrink-0 flex-col items-end" />}
                     label={
                       item.serverIndex === 0 && steerShortcutLabel
                         ? workflow?.canSendNow
@@ -495,18 +493,18 @@ export function QueuedRunsControl({
                     >
                       <ArrowUpIcon />
                       <T>Send now</T>
-                      {item.serverIndex === 0 && steerShortcutKeyParts ? (
-                        <span aria-hidden className="inline-flex pointer-coarse:hidden">
-                          <KbdGroup>
-                            {steerShortcutKeyParts.map((part, index) => (
-                              <Kbd key={index === steerShortcutKeyParts.length - 1 ? "key" : part}>
-                                {part === "Enter" ? "\u21b5" : part}
-                              </Kbd>
-                            ))}
-                          </KbdGroup>
-                        </span>
-                      ) : null}
                     </Button>
+                    {item.serverIndex === 0 && steerShortcutKeyParts ? (
+                      <span aria-hidden className="inline-flex pe-1.5 pointer-coarse:hidden">
+                        <KbdGroup>
+                          {steerShortcutKeyParts.map((part, index) => (
+                            <Kbd key={index === steerShortcutKeyParts.length - 1 ? "key" : part}>
+                              {part === "Enter" ? "\u21b5" : part}
+                            </Kbd>
+                          ))}
+                        </KbdGroup>
+                      </span>
+                    ) : null}
                   </SharedTooltipTrigger>
                 ) : null;
               const canEdit =

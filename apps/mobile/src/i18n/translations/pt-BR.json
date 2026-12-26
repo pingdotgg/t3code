@@ -7032,6 +7032,7 @@
   "4fb2612d7b539d95": "Não foi possível retomar a fila",
   "88fd7892a67d9bac": "Abre esta mensagem no editor de mensagens para edição",
   "b5e9dcc6e500bf20": ["Enviar agora, mensagem da fila ", ["number"]],
+  "831ea314000b73be": "Reordenar mensagem na fila",
   "2ef0a0cae25e2ffd": "Fila pausada",
   "62180f6d3648fd2f": "Nenhuma mensagem aguardando nesta fila.",
   "d506b798402041ab": "Enviar agora",
