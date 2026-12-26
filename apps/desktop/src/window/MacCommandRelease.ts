@@ -1,27 +1,8 @@
 // oxlint-disable effecttsgo/global-timers -- The sample timer is owned by the Electron window input lifecycle.
 
+import { loadMacKeyboard } from "./MacKeyHold.ts";
+
 const SAMPLE_INTERVAL_MS = 100;
-const COMBINED_SESSION_STATE = 0;
-const COMMAND_FLAG = 0x0010_0000n;
-
-let commandReader: Promise<() => boolean> | undefined;
-
-function loadCommandReader() {
-  return (commandReader ??= import("ffi-rs").then(({ DataType, load, open }) => {
-    const library = "t3-macos-modifier-state";
-    open({ library, path: "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics" });
-    return () => {
-      const flags = load({
-        library,
-        funcName: "CGEventSourceFlagsState",
-        retType: DataType.BigInt,
-        paramsType: [DataType.I32],
-        paramsValue: [COMBINED_SESSION_STATE],
-      }) as bigint;
-      return (flags & COMMAND_FLAG) !== 0n;
-    };
-  }));
-}
 
 export function makeMacCommandReleaseWatcher(
   onReset: () => void,
@@ -44,9 +25,9 @@ export function makeMacCommandReleaseWatcher(
     const scheduled = setTimeout(async () => {
       let held: boolean;
       try {
-        const isCommandDown = await loadCommandReader();
+        const keyboard = await loadMacKeyboard();
         if (pending !== scheduled) return;
-        held = isCommandDown();
+        held = keyboard.isCommandDown();
       } catch (cause) {
         if (pending !== scheduled) return;
         stop();
