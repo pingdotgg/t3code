@@ -353,6 +353,7 @@ import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
+import * as SpeechUploads from "./speech/SpeechUploads.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
@@ -3499,6 +3500,7 @@ const layerWsRpc = (
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
         const pullRequests = yield* PullRequestService.PullRequestService;
+        const speechUploads = yield* SpeechUploads.SpeechUploads;
         const issues = yield* IssueService.IssueService;
         const threadIssues = yield* ThreadIssueService.ThreadIssueService;
         const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
@@ -4630,6 +4632,7 @@ const layerWsRpc = (
               : pullRequests.subscribeRefreshes,
           [WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes]: () =>
             pullRequests.subscribeLinkedThreadRefreshes,
+          [WS_METHODS.voiceSubscribeUpload]: (input) => speechUploads.progress(input.uploadId),
           [WS_METHODS.pullRequestsReviewerCandidates]: (input) =>
             withPullRequestViewer(input, pullRequests.reviewerCandidates(input)),
           [WS_METHODS.pullRequestsRequestReviewers]: (input) =>
@@ -5319,6 +5322,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const speechUploads = yield* SpeechUploads.SpeechUploads;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5341,6 +5345,8 @@ export const layer = Layer.unwrap(
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+              // The upload itself arrives on another connection.
+              Layer.provide(Layer.succeed(SpeechUploads.SpeechUploads, speechUploads)),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
                 Layer.succeed(

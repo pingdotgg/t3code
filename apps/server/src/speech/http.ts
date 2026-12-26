@@ -12,7 +12,7 @@ import {
 import { TextGenerationError } from "@t3tools/contracts/git";
 import { SpeechSynthesisError, type SpeechSynthesisCatalog } from "@t3tools/contracts/readAloud";
 import { requiredScopesForServerSettingsPatch } from "@t3tools/contracts/settings";
-import type { EnvironmentSpeechModels } from "@t3tools/contracts/speech";
+import { SpeechUploadId, type EnvironmentSpeechModels } from "@t3tools/contracts/speech";
 import { hasM4aHeader } from "@t3tools/shared/m4a";
 import { decodeSpeechUpload } from "@t3tools/shared/speech";
 import * as ByteSize from "effect/ByteSize";
@@ -38,29 +38,42 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
+import * as SpeechUploads from "./SpeechUploads.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 import { rawAsset } from "../rawAsset.ts";
 
 const parseAudio = Option.liftThrowable(decodeSpeechUpload);
+const isSpeechUploadId = Schema.is(SpeechUploadId);
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 // The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM,
 // far past any dictation, rather than the default API limit.
 const MAX_TRANSCRIBE_BODY_BYTES = 1024 * 1024 * 1024;
 
-const bodyLimit = Layer.succeed(EnvironmentVoiceBodyLimit, (effect) =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    if (Number(request.headers["content-length"]) > MAX_TRANSCRIBE_BODY_BYTES)
-      return yield* failEnvironmentInvalidRequest("invalid_audio");
-    return yield* effect.pipe(
-      Effect.provideService(
-        HttpServerRequest.MaxBodySize,
-        ByteSize.bytes(MAX_TRANSCRIBE_BODY_BYTES),
-      ),
-    );
-  }),
+const bodyLimit = Layer.effect(
+  EnvironmentVoiceBodyLimit,
+  Effect.map(
+    SpeechUploads.SpeechUploads,
+    (uploads): EnvironmentVoiceBodyLimit["Service"] =>
+      (effect) =>
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          if (Number(request.headers["content-length"]) > MAX_TRANSCRIBE_BODY_BYTES)
+            return yield* failEnvironmentInvalidRequest("invalid_audio");
+          const limited = effect.pipe(
+            Effect.provideService(
+              HttpServerRequest.MaxBodySize,
+              ByteSize.bytes(MAX_TRANSCRIBE_BODY_BYTES),
+            ),
+          );
+          const uploadId = new URL(request.url, "http://localhost").searchParams.get("uploadId");
+          if (!isSpeechUploadId(uploadId)) return yield* limited;
+          return yield* uploads.track(uploadId, request, (counted) =>
+            Effect.provideService(limited, HttpServerRequest.HttpServerRequest, counted),
+          );
+        }),
+  ),
 );
 
 const mapSpeechError = <A, R>(effect: Effect.Effect<A, SpeechService.SpeechError, R>) =>

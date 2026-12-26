@@ -5,6 +5,8 @@ import * as Schema from "effect/Schema";
 /** Cancellation is cooperative: settle only after the underlying work has stopped. */
 export type VoiceTranscriptionOptions = {
   readonly signal: AbortSignal;
+  /** The share of the recording the environment has received, 0 to 1. */
+  readonly onUploadProgress?: ((share: number) => void) | undefined;
 };
 
 export type VoiceStreamingSession = {

@@ -55,7 +55,7 @@ export function createBrowserVoiceInputPlatform(input: {
     const streamingEnabled = input.getStreamingEnabled();
     const transcribeRecording = async (
       uri: string,
-      { signal: transcriptionSignal }: VoiceTranscriptionOptions,
+      { signal: transcriptionSignal, onUploadProgress }: VoiceTranscriptionOptions,
     ) => {
       try {
         const response = await fetch(uri, { signal: transcriptionSignal });
@@ -73,12 +73,14 @@ export function createBrowserVoiceInputPlatform(input: {
                 recordingOptions,
                 input.hasAudioConsent,
                 input.cloudModel,
+                onUploadProgress,
               )
             : transcribeEnvironmentPcm(
                 input.prepared,
                 pcm,
                 recordingOptions,
                 input.hasAudioConsent,
+                onUploadProgress,
               ),
           { signal: transcriptionSignal },
         );

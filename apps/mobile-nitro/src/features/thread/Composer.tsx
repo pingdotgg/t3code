@@ -74,6 +74,7 @@ import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import * as Atom from "effect/reactivity/Atom";
 import {
+  type ComponentProps,
   memo,
   type RefObject,
   useEffect,
@@ -87,7 +88,8 @@ import {
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View, type ViewRef } from "nitro-ui-renderer";
+import { Image, Text, View, type ViewRef } from "nitro-ui-renderer";
+import { ImageFactory } from "nitro-ui-renderer/hybrids";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -170,7 +172,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { rasterizeSvg, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
@@ -218,6 +220,7 @@ import { useBarLineBeside } from "../../ui/bottomInsets.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
+const RING_LENGTH = 2 * Math.PI * 8.5;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
 // apps/mobile's body role; the inset centres one line on the 44 pt buttons.
@@ -242,6 +245,35 @@ function triggerAt(
   return trigger !== null && !isInsideMarkdownCode(text, selection.end) ? trigger : null;
 }
 
+/** A spinner, or a ring that fills while the environment receives a dictation. */
+function BusyIndicator(props: {
+  readonly uploaded: number | undefined;
+  readonly size: number;
+  readonly color: string;
+}) {
+  const { uploaded, size, color } = props;
+  const layout = { width: size, height: size };
+  const [ring, setRing] = useState<ComponentProps<typeof Image>["image"]>();
+  // The image view clears itself while a loader runs, so each step is decoded before it is shown.
+  useEffect(() => {
+    if (uploaded === undefined) return;
+    const circle = `<circle cx="10" cy="10" r="8.5" fill="none" stroke="${color}" stroke-width="2.5"`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">${circle} stroke-opacity="0.25"/>${circle} stroke-dasharray="${uploaded * RING_LENGTH} ${RING_LENGTH}" transform="rotate(-90 10 10)"/></svg>`;
+    let current = true;
+    void rasterizeSvg(svg, size * 3)
+      .then((data) => ImageFactory.loadFromEncodedImageDataAsync(data))
+      .then((image) => current && setRing(image));
+    return () => {
+      current = false;
+    };
+  }, [uploaded, size, color]);
+  return uploaded !== undefined && ring ? (
+    <Image image={ring} layout={layout} />
+  ) : (
+    <ActivityIndicator layout={layout} />
+  );
+}
+
 function RoundButton(props: {
   readonly icon: string;
   readonly title: string;
@@ -251,6 +283,8 @@ function RoundButton(props: {
   readonly enabled?: boolean;
   /** A spinner in place of the icon; presses do nothing. */
   readonly busy?: boolean;
+  /** Share of the dictation received so far, shown in place of the spinner. */
+  readonly uploaded?: number | undefined;
   readonly tone?: "danger";
   /** A native menu over the button, opened by a long press. */
   readonly menu?: React.ReactNode;
@@ -295,7 +329,11 @@ function RoundButton(props: {
           }}
         >
           {busy ? (
-            <ActivityIndicator layout={{ width: sendIconSize, height: sendIconSize }} />
+            <BusyIndicator
+              uploaded={props.uploaded}
+              size={sendIconSize}
+              color={theme.primaryForeground}
+            />
           ) : (
             <Icon
               name={props.icon}
@@ -305,7 +343,7 @@ function RoundButton(props: {
           )}
         </View>
       ) : busy ? (
-        <ActivityIndicator layout={{ width: iconSize, height: iconSize }} />
+        <BusyIndicator uploaded={props.uploaded} size={iconSize} color={theme.foreground} />
       ) : (
         <Icon
           name={props.icon}
@@ -324,6 +362,7 @@ function SendButton(props: {
   readonly large?: boolean;
   readonly enabled: boolean;
   readonly busy?: boolean;
+  readonly uploaded?: number | undefined;
   readonly onSend: (followUp?: ActiveTurnComposerAction) => void;
 }) {
   const m = useMessages();
@@ -340,6 +379,7 @@ function SendButton(props: {
       large={props.large}
       enabled={props.enabled}
       busy={props.busy}
+      uploaded={props.uploaded}
       menu={
         props.enabled && props.busy !== true && presentation.alternate !== null ? (
           <MenuOverlay
@@ -1810,7 +1850,9 @@ export const Composer = memo(function Composer(props: {
           icon={phase === "recording" ? "stop.fill" : "mic"}
           title={
             dictationBusy
-              ? m(msg("Preparing voice input"))
+              ? dictation.state.uploaded === undefined
+                ? m(msg("Preparing voice input"))
+                : m(msg("Sending…"))
               : phase === "recording"
                 ? m(msg("Stop voice input"))
                 : m(msg("Start dictation"))
@@ -1820,6 +1862,7 @@ export const Composer = memo(function Composer(props: {
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}
           busy={dictationBusy}
+          uploaded={dictation.state.uploaded}
         />
       ) : null}
       {dictating ? (
@@ -1828,6 +1871,7 @@ export const Composer = memo(function Composer(props: {
           large={usesLargeControls}
           enabled={canSendDictation}
           busy={dictation.sendQueued}
+          uploaded={dictation.state.uploaded}
           onSend={sendDictation}
         />
       ) : showStop ? (

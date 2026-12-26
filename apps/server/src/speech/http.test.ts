@@ -1,5 +1,6 @@
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
-// oxlint-disable effecttsgo/global-fetch-in-effect -- real HTTP streaming boundary test.
+// oxlint-disable effecttsgo/global-fetch-in-effect, effecttsgo/node-builtin-import -- real HTTP streaming boundary test.
+import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -29,7 +30,9 @@ import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   type EnvironmentSpeechModel,
 } from "@t3tools/contracts/speech";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
@@ -49,6 +52,7 @@ import * as ServerConfig from "../config.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 import * as SpeechService from "./SpeechService.ts";
+import * as SpeechUploads from "./SpeechUploads.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
@@ -194,6 +198,7 @@ const makeVoiceRoutes = (options: {
   readonly streams?: Partial<SpeechSynthesisStreams.SpeechSynthesisStreams["Service"]>;
   readonly speech?: Partial<SpeechService.SpeechService["Service"]>;
   readonly speechLayer?: Layer.Layer<SpeechService.SpeechService>;
+  readonly uploads?: Layer.Layer<SpeechUploads.SpeechUploads>;
 }) => {
   const cloudLayer = makeCloudSpeech(options.cloud);
   return HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
@@ -209,6 +214,7 @@ const makeVoiceRoutes = (options: {
     Layer.provide(makeLocalSpeechSynthesis(options.local)),
     Layer.provide(makeSpeechSynthesisStreams(options.streams)),
     Layer.provide(options.speechLayer ?? makeSpeechService(options.speech)),
+    Layer.provide(options.uploads ?? SpeechUploads.layer),
     Layer.provide(options.auth),
     Layer.provide(baseDependencies),
   );
@@ -310,6 +316,63 @@ effectIt.effect.each([false, true])(
         expect(synthesisModels).not.toHaveBeenCalled();
       }
     }).pipe(Effect.scoped),
+);
+
+effectIt.live("reports how much of a named upload has arrived while it is still being sent", () =>
+  Effect.gen(function* () {
+    const transcribe = vi.fn(() => Effect.succeed("transcript"));
+    const uploads = yield* SpeechUploads.make;
+    const routes = makeVoiceRoutes({
+      auth: principal(AuthOrchestrationOperateScope),
+      speech: { transcribe },
+      uploads: Layer.succeed(SpeechUploads.SpeechUploads, uploads),
+    });
+    yield* Effect.gen(function* () {
+      yield* HttpRouter.serve(routes, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const address = (yield* HttpServer.HttpServer).address as NetAddress.InetAddress;
+      const audio = new Uint8Array(400_000).map((_, index) => index % 251);
+      const body = encodeSpeechPcmRequest({ s16le: audio }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      const halfArrived = yield* Deferred.make<void>();
+      const shares: number[] = [];
+      // Follows before the upload exists, as a client does.
+      const follow = yield* uploads.progress("upload-1").pipe(
+        Stream.runForEach((share) => {
+          shares.push(share);
+          return share === 0.5 ? Deferred.succeed(halfArrived, undefined) : Effect.void;
+        }),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const request = NodeHttp.request({
+        host: "127.0.0.1",
+        port: address.port,
+        path: "/api/voice/transcribe?uploadId=upload-1",
+        method: "POST",
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-length": body.byteLength,
+        },
+      });
+      const answered = yield* Effect.callback<number>((resume) => {
+        request.once("response", (response) => {
+          response.resume();
+          resume(Effect.succeed(response.statusCode ?? 0));
+        });
+      }).pipe(Effect.forkScoped({ startImmediately: true }));
+      const half = Math.ceil(body.byteLength / 2);
+      request.write(body.subarray(0, half));
+      yield* Deferred.await(halfArrived);
+      expect(transcribe).not.toHaveBeenCalled();
+      request.end(body.subarray(half));
+      const status = yield* Fiber.join(answered);
+      yield* Fiber.join(follow);
+      expect(status).toBe(200);
+      expect(shares.at(-1)).toBe(1);
+      expect(shares.length).toBeLessThanOrEqual(21);
+      expect(transcribe).toHaveBeenCalledWith(audio, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "pcm16");
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
+  }),
 );
 
 effectIt.live("transcribes chunked audio longer than five minutes", () =>

@@ -253,7 +253,7 @@ function makeEnvironmentTranscriber(
       ? async (path) => new Uint8Array(await getNativeVoice().readRecording(path))
       : undefined,
     decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
-    upload: async (pcm, signal) =>
+    upload: async (pcm, signal, onUploadProgress) =>
       (
         await runSpeech(
           provider
@@ -264,12 +264,14 @@ function makeEnvironmentTranscriber(
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
                 model,
+                onUploadProgress,
               )
             : transcribeEnvironmentPcm(
                 prepared,
                 pcm,
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
+                onUploadProgress,
               ),
           signal,
           canSend,

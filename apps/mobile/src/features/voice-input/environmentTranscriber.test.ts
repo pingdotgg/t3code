@@ -65,7 +65,7 @@ it("uploads an odd-length M4A intact and rechecks the grant after reading it", a
   const options = { signal: new AbortController().signal };
   const recording = await transcriber.prepare(options);
   await recording.transcribe("file:///voice.m4a", options);
-  expect(upload).toHaveBeenCalledWith({ m4a: bytes }, options.signal);
+  expect(upload).toHaveBeenCalledWith({ m4a: bytes }, options.signal, undefined);
   readM4a.mockImplementationOnce(async () => {
     granted = false;
     return bytes;

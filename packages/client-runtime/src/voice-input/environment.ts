@@ -8,6 +8,7 @@ import {
   SPEECH_SYNTHESIS_AUDIO_PATH,
   SpeechSynthesisError,
 } from "@t3tools/contracts/readAloud";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import {
   CloudSpeechError,
@@ -28,17 +29,22 @@ import {
 } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Random from "effect/Random";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import { translatableError } from "../errors/translatable.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   makeEnvironmentHttpApiGroupClient,
   makeEnvironmentHttpApiUrlBuilder,
 } from "../rpc/http.ts";
+import { subscribe } from "../rpc/client.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { VoiceTranscriptionError } from "./transcription.ts";
 
@@ -208,6 +214,39 @@ const uploadableAudio = (prepared: PreparedConnection, pcm: SpeechUpload) =>
     ? speechPcm16ToFloat32(pcm.s16le)
     : pcm;
 
+/**
+ * Runs an upload while following how much of it the environment has received. Its socket and
+ * the upload are separate connections, so losing the first only stops the progress.
+ */
+const withUploadProgress = Effect.fn("clientRuntime.voiceInput.withUploadProgress")(function* <
+  A,
+  E,
+  R,
+>(
+  prepared: PreparedConnection,
+  onProgress: ((share: number) => void) | undefined,
+  upload: (query: { readonly uploadId?: string }) => Effect.Effect<A, E, R>,
+) {
+  const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
+  if (
+    !onProgress ||
+    Option.isNone(registry) ||
+    prepared.descriptor?.capabilities.voiceUploadProgress !== true
+  )
+    return yield* upload({});
+  const uploadId = `${yield* Random.nextInt}${yield* Random.nextInt}`;
+  onProgress(0);
+  const follow = registry.value
+    .followStream(prepared.environmentId, subscribe(WS_METHODS.voiceSubscribeUpload, { uploadId }))
+    .pipe(
+      Stream.takeUntil((share) => share >= 1),
+      Stream.runForEach((share) => Effect.sync(() => onProgress(share))),
+      Effect.ignoreCause,
+      Effect.andThen(Effect.never),
+    );
+  return yield* Effect.raceFirst(upload({ uploadId }), follow);
+});
+
 export const transcribeCloudPcm = (
   prepared: PreparedConnection,
   provider: CloudSpeechProvider,
@@ -215,22 +254,25 @@ export const transcribeCloudPcm = (
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
   model?: CloudSpeechModelId,
-) => {
-  const query = model === undefined ? {} : { model };
-  return request({
-    group: "voice",
-    prepared,
-    method: "POST",
-    canSend,
-    timeoutMs: 130_000,
-    path: (urls) => urls.transcribeCloud({ params: { provider }, query }),
-    run: ({ client, headers }) =>
-      client.transcribeCloud({
-        headers,
-        params: { provider },
-        query,
-        payload: encodeSpeechPcmRequest(uploadableAudio(prepared, pcm), options),
-      }),
+  onUploadProgress?: (share: number) => void,
+) =>
+  withUploadProgress(prepared, onUploadProgress, (upload) => {
+    const query = model === undefined ? upload : { ...upload, model };
+    return request({
+      group: "voice",
+      prepared,
+      method: "POST",
+      canSend,
+      timeoutMs: 130_000,
+      path: (urls) => urls.transcribeCloud({ params: { provider }, query }),
+      run: ({ client, headers }) =>
+        client.transcribeCloud({
+          headers,
+          params: { provider },
+          query,
+          payload: encodeSpeechPcmRequest(uploadableAudio(prepared, pcm), options),
+        }),
+    });
   }).pipe(
     Effect.mapError((error) =>
       error._tag === "RemoteEnvironmentAuthFetchError" && isCloudSpeechError(error.cause)
@@ -241,7 +283,6 @@ export const transcribeCloudPcm = (
         : error,
     ),
   );
-};
 
 export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) => {
   let endpoint = prepared.httpBaseUrl;
@@ -336,20 +377,24 @@ export const transcribeEnvironmentPcm = (
   pcm: SpeechUpload,
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
+  onUploadProgress?: (share: number) => void,
 ) =>
-  request({
-    group: "voice",
-    prepared,
-    method: "POST",
-    path: (urls) => urls.transcribe(),
-    canSend,
-    timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
-    run: ({ client, headers }) =>
-      client.transcribe({
-        headers,
-        payload: encodeSpeechPcmRequest(uploadableAudio(prepared, pcm), options),
-      }),
-  });
+  withUploadProgress(prepared, onUploadProgress, (query) =>
+    request({
+      group: "voice",
+      prepared,
+      method: "POST",
+      path: (urls) => urls.transcribe({ query }),
+      canSend,
+      timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
+      run: ({ client, headers }) =>
+        client.transcribe({
+          headers,
+          query,
+          payload: encodeSpeechPcmRequest(uploadableAudio(prepared, pcm), options),
+        }),
+    }),
+  );
 
 /** Sends the transcript and draft context to a provider on `prepared`; a separate opt-in. */
 export const postProcessEnvironmentTranscript = (

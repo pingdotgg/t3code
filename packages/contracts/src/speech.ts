@@ -277,6 +277,10 @@ export const EnvironmentSpeechModelLinkRequest = Schema.Struct({
   path: NonBlankString.check(Schema.isMaxLength(4096)),
 });
 
+/** Names one audio upload, so its sender can follow how much of it has arrived. */
+export const SpeechUploadId = NonBlankString.check(Schema.isMaxLength(64));
+export const SpeechUploadSubscribeInput = Schema.Struct({ uploadId: SpeechUploadId });
+
 export const EnvironmentSpeechState = Schema.Literals(["missing-model", "ready", "transcribing"]);
 export type EnvironmentSpeechState = typeof EnvironmentSpeechState.Type;
 

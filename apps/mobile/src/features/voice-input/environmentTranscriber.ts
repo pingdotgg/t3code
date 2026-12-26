@@ -13,7 +13,11 @@ export function createEnvironmentTranscriber(input: {
   readonly prepare: (signal: AbortSignal) => Promise<string>;
   readonly readM4a?: ((path: string) => Promise<Uint8Array>) | undefined;
   readonly decode: (uri: string) => Promise<Uint8Array>;
-  readonly upload: (pcm: SpeechUpload, signal: AbortSignal) => Promise<string>;
+  readonly upload: (
+    pcm: SpeechUpload,
+    signal: AbortSignal,
+    onUploadProgress?: (share: number) => void,
+  ) => Promise<string>;
 }): VoiceTranscriber {
   function check(signal: AbortSignal) {
     throwIfVoiceTranscriptionAborted(signal);
@@ -42,7 +46,7 @@ export function createEnvironmentTranscriber(input: {
           check(signal);
           return null;
         },
-        async transcribe(uri, { signal }) {
+        async transcribe(uri, { signal, onUploadProgress }) {
           await ready;
           check(signal);
           const m4a = uri.endsWith(".m4a") ? input.readM4a : undefined;
@@ -54,7 +58,11 @@ export function createEnvironmentTranscriber(input: {
               ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
             });
           }
-          const text = await input.upload(m4a ? { m4a: decoded } : { s16le: decoded }, signal);
+          const text = await input.upload(
+            m4a ? { m4a: decoded } : { s16le: decoded },
+            signal,
+            onUploadProgress,
+          );
           check(signal);
           return text;
         },

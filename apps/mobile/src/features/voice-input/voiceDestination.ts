@@ -210,7 +210,7 @@ function environmentTranscriber(
     },
     readM4a: useM4a ? (uri) => new File(uri).bytes() : undefined,
     decode: decodeRecording,
-    upload: async (pcm, signal) =>
+    upload: async (pcm, signal, onUploadProgress) =>
       (
         await runSpeech(
           provider
@@ -221,12 +221,14 @@ function environmentTranscriber(
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
                 model,
+                onUploadProgress,
               )
             : transcribeEnvironmentPcm(
                 prepared,
                 pcm,
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
+                onUploadProgress,
               ),
           signal,
           canSend,

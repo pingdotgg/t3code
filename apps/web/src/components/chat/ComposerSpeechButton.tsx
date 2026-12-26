@@ -55,7 +55,10 @@ export function resolveSpeechPresentation(
         active: true,
       };
     case "transcribing":
-      return { status: resolve(msg("Transcribing…")), active: true };
+      return {
+        status: resolve(state.uploaded === undefined ? msg("Transcribing…") : msg("Sending…")),
+        active: true,
+      };
     case "post-processing":
       return { status: resolve(msg("Cleaning up…")), active: true };
   }
@@ -96,6 +99,24 @@ type SpeechControlsProps = {
   /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
   onPrewarm?: (() => void) | undefined;
 };
+
+/** Fills as the environment receives the recording; the spinner takes over while it transcribes. */
+function UploadRing(props: { readonly share: number }) {
+  return (
+    <svg aria-hidden viewBox="0 0 16 16" fill="none" className="size-4 -rotate-90 stroke-current">
+      <circle cx="8" cy="8" r="6.5" strokeWidth="2" className="opacity-20" />
+      <circle
+        cx="8"
+        cy="8"
+        r="6.5"
+        strokeWidth="2"
+        pathLength={1}
+        strokeDasharray={`${props.share} 1`}
+        className="transition-[stroke-dasharray] duration-200 motion-reduce:transition-none"
+      />
+    </svg>
+  );
+}
 
 /**
  * The one dictation control: a mic that becomes Stop while it records and a spinner while
@@ -162,7 +183,15 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         </>
       }
     >
-      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+      {idle ? (
+        <MicIcon />
+      ) : recording ? (
+        <StopGlyph />
+      ) : props.state.uploaded === undefined ? (
+        <Spinner aria-hidden size="sm" />
+      ) : (
+        <UploadRing share={props.state.uploaded} />
+      )}
     </SharedTooltipTrigger>
   );
 }

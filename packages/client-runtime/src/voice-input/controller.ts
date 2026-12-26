@@ -67,6 +67,8 @@ export type VoiceInputState = {
   readonly i18nMessage?: MarkedText;
   readonly errorAction: "retry" | "settings" | null;
   readonly errorCode?: VoiceInputErrorCode;
+  /** The share of the recording the environment has received, below 1. Absent once it has it all. */
+  readonly uploaded?: number;
 };
 
 export type VoiceInputFailure = ReturnType<typeof messageFromError> & {
@@ -700,6 +702,11 @@ export class VoiceInputController {
 
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
+      const onUploadProgress = (share: number) => {
+        if (!this.isCurrent(operationToken) || this.state.phase !== "transcribing") return;
+        const { uploaded: _, ...state } = this.state;
+        this.setState(share < 1 ? { ...state, uploaded: share } : state);
+      };
       let transcript: string;
       // A live start that resolved without text leaves the recorded file as the only source.
       let fromFile = false;
@@ -712,7 +719,7 @@ export class VoiceInputController {
           (await runTranscriptionOperation(() =>
             transcription.streaming
               ? transcription.streaming.finish({ signal })
-              : transcription.transcribe(recordingUri!, { signal }),
+              : transcription.transcribe(recordingUri!, { signal, onUploadProgress }),
           ));
       } catch (error) {
         if (this.isCurrent(operationToken)) {

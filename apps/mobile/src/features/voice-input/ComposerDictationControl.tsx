@@ -18,6 +18,8 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
+import Svg, { Circle } from "react-native-svg";
+import { useResolveClassNames } from "uniwind";
 
 import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -29,6 +31,8 @@ import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
+const RING_RADIUS = 8.5;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 const WAVEFORM_BAR_HEIGHT = 32;
 const WAVEFORM_MIN_BAR_HEIGHT = 2;
 const WAVEFORM_BAR_SPACING = 5;
@@ -159,12 +163,30 @@ export function ComposerDictationLevelPill(props: {
   );
 }
 
+/** Fills as the environment receives the recording; the spinner takes over while it transcribes. */
+function UploadRing(props: { readonly share: number }) {
+  const { color } = useResolveClassNames("text-icon-muted");
+  const ring = { cx: 10, cy: 10, r: RING_RADIUS, stroke: color, strokeWidth: 2.5, fill: "none" };
+  return (
+    <Svg width={20} height={20} viewBox="0 0 20 20">
+      <Circle {...ring} strokeOpacity={0.25} />
+      <Circle
+        {...ring}
+        strokeDasharray={[RING_LENGTH * props.share, RING_LENGTH]}
+        transform="rotate(-90 10 10)"
+      />
+    </Svg>
+  );
+}
+
 function VoiceActionButton(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
   readonly icon: AppSymbolName;
   readonly loading?: boolean;
+  /** Share of the recording received so far, shown in place of the spinner. */
+  readonly uploaded?: number | undefined;
   readonly onPress: () => void;
   readonly onCancel?: (() => void) | undefined;
 }) {
@@ -202,7 +224,9 @@ function VoiceActionButton(props: {
       }}
       style={{ opacity: props.disabled && !props.loading ? 0.4 : 1 }}
     >
-      {props.loading ? (
+      {props.uploaded !== undefined ? (
+        <UploadRing share={props.uploaded} />
+      ) : props.loading ? (
         <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
       ) : (
         <SymbolView
@@ -327,6 +351,7 @@ export function ComposerDictationButton(props: {
       disabled={busy || (!recording && props.disabled)}
       icon={recording ? "stop.fill" : "mic"}
       loading={busy}
+      uploaded={props.state.uploaded}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={
         recording

@@ -12,6 +12,7 @@ import {
   AgentToolsListError,
   AgentToolsListInput,
 } from "./agentTools.ts";
+import { SpeechUploadSubscribeInput } from "./speech.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -774,6 +775,7 @@ export const WS_METHODS = {
   pullRequestsSubscribeRefreshes: "pullRequests.subscribeRefreshes",
   pullRequestsSubscribeLinkedThreadRefreshes: "pullRequests.subscribeLinkedThreadRefreshes",
   pullRequestsReviewerCandidates: "pullRequests.reviewerCandidates",
+  voiceSubscribeUpload: "voice.subscribeUpload",
   pullRequestsRequestReviewers: "pullRequests.requestReviewers",
   pullRequestsLabelCandidates: "pullRequests.labelCandidates",
   pullRequestsSetLabels: "pullRequests.setLabels",
@@ -1611,6 +1613,14 @@ const WsPullRequestsSubscribeLinkedThreadRefreshesRpc = Rpc.make(
     stream: true,
   },
 );
+
+/** The share of a voice upload that has arrived, 0 to 1; ends at 1, when transcription starts. */
+const WsVoiceSubscribeUploadRpc = Rpc.make(WS_METHODS.voiceSubscribeUpload, {
+  payload: SpeechUploadSubscribeInput,
+  success: Schema.Finite,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
 
 // Fetch reviewer candidates only when the menu opens to avoid unused host requests.
 const WsPullRequestsReviewerCandidatesRpc = Rpc.make(WS_METHODS.pullRequestsReviewerCandidates, {
@@ -2956,6 +2966,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsSubscribeRefreshesRpc,
   WsPullRequestsSubscribeLinkedThreadRefreshesRpc,
   WsPullRequestsReviewerCandidatesRpc,
+  WsVoiceSubscribeUploadRpc,
   WsPullRequestsRequestReviewersRpc,
   WsPullRequestsLabelCandidatesRpc,
   WsPullRequestsSetLabelsRpc,
