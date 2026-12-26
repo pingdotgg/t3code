@@ -128,4 +128,18 @@ describe("threadsThatWentIdle", () => {
     expect(ids(stillPaused)).toEqual([]);
     expect(ids(threadsThatWentIdle(stillPaused.seen, [thread("a", "idle")], now))).toEqual(["a"]);
   });
+
+  it("saves a thread that passed the per-update cap on a later update", () => {
+    const rows = Array.from({ length: 10 }, (_, index) => thread(`t${index}`, "working"));
+    const seeded = threadsThatWentIdle(new Map(), rows, now);
+    const finished = rows.map((row) => thread(row.id, "idle"));
+    // The first update reports the cap; the rest stay pending.
+    const first = threadsThatWentIdle(seeded.seen, finished, now);
+    expect(ids(first)).toHaveLength(8);
+    // A later update with no changes still offers the threads past the cap.
+    const second = threadsThatWentIdle(first.seen, finished, now);
+    expect(ids(second)).toHaveLength(2);
+    // And once every page is saved, nothing is offered again.
+    expect(ids(threadsThatWentIdle(second.seen, finished, now))).toEqual([]);
+  });
 });

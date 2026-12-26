@@ -20,6 +20,8 @@ interface SeenThread {
   readonly working: boolean;
   readonly runId: string | null;
   readonly finished: boolean;
+  /** The thread's page has been saved, or it never needed one saved. */
+  readonly saved: boolean;
 }
 
 /**
@@ -37,7 +39,7 @@ export function threadsThatWentIdle(
 } {
   const next = new Map(seen);
   const listed = new Set(Array.from(seen.values(), (thread) => thread.environmentId));
-  const idle: ListedThread[] = [];
+  const idle: Array<{ readonly thread: ListedThread; readonly state: SeenThread }> = [];
   for (const thread of threads) {
     const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
     // A guest request leaves the run going, so its finish must still save the page.
@@ -45,24 +47,53 @@ export function threadsThatWentIdle(
     const runId = thread.latestRun?.runId ?? null;
     const finished = (thread.latestRun?.completedAt ?? null) !== null;
     const previous = seen.get(key);
-    next.set(key, { environmentId: thread.environmentId, working, runId, finished });
-    if (working) continue;
+    const state = {
+      environmentId: thread.environmentId,
+      working,
+      runId,
+      finished,
+      saved: working,
+    };
+    if (working) {
+      next.set(key, state);
+      continue;
+    }
+    if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) {
+      next.set(key, { ...state, saved: true });
+      continue;
+    }
     // A run can start, or resume from a pause, and finish between two updates.
-    const unchanged =
+    const changed =
       previous === undefined
-        ? !finished || !listed.has(thread.environmentId)
-        : !previous.working && previous.runId === runId && previous.finished === finished;
-    if (unchanged) continue;
-    if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
-    idle.push(thread);
+        ? finished && listed.has(thread.environmentId)
+        : previous.working || previous.runId !== runId || previous.finished !== finished;
+    if (!changed && (previous === undefined || previous.saved)) {
+      next.set(key, { ...state, saved: true });
+      continue;
+    }
+    idle.push({ thread, state });
   }
   const finishedAt = (thread: ListedThread) => thread.latestRun?.completedAt ?? "";
+  const saving = new Set(
+    idle
+      .sort((left, right) => finishedAt(right.thread).localeCompare(finishedAt(left.thread)))
+      .slice(0, MAX_IDLE_PAGES_PER_UPDATE),
+  );
+  for (const entry of idle) {
+    const { thread, state } = entry;
+    // Only threads whose page is saved count as seen: one past the per-update cap
+    // keeps its previous state, so the next update still offers it.
+    next.set(threadKey({ environmentId: thread.environmentId, threadId: thread.id }), {
+      ...state,
+      saved: saving.has(entry),
+    });
+  }
   return {
     seen: next,
-    idle: idle
-      .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
-      .slice(0, MAX_IDLE_PAGES_PER_UPDATE)
-      .map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id })),
+    idle: Array.from(saving, (entry) => ({
+      environmentId: entry.thread.environmentId,
+      threadId: entry.thread.id,
+    })),
   };
 }
 
