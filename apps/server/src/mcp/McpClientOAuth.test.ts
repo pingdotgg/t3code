@@ -37,6 +37,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** The resource's `scopes_supported`. */
+    readonly scopes?: ReadonlyArray<string>;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -47,6 +49,7 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
+          readonly registrations: Array<Record<string, unknown>>;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
           /** A refresh with a set answer says it arrived, and sends it once released. */
@@ -56,6 +59,7 @@ const oauthServer = (
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
+          const registrations: Array<Record<string, unknown>> = [];
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
@@ -71,6 +75,7 @@ const oauthServer = (
               const resourceDocument = {
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
+                ...(options.scopes === undefined ? {} : { scopes_supported: options.scopes }),
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
@@ -101,7 +106,10 @@ const oauthServer = (
                     : {}),
                 });
               }
-              if (path === "/register") return json(201, { client_id: "registered" });
+              if (path === "/register") {
+                registrations.push(JSON.parse(body) as Record<string, unknown>);
+                return json(201, { client_id: "registered" });
+              }
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
@@ -132,6 +140,7 @@ const oauthServer = (
             url: "",
             grants,
             tokenRequests,
+            registrations,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
             held: undefined as
               | { readonly arrived: () => void; readonly release: Promise<void> }
@@ -556,5 +565,33 @@ it.effect("authenticates a confidential client with Basic when the server lists 
     assert.deepStrictEqual(mock.tokenRequests, [
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("registers a client for the scopes its sign-in asks for", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ scopes: ["urn:ietf:params:jmap:core", "offline_access"] });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "scoped",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const { authorizationUrl } = yield* oauth.start(server);
+    assert.strictEqual(
+      new URL(authorizationUrl).searchParams.get("scope"),
+      "urn:ietf:params:jmap:core offline_access",
+    );
+    assert.strictEqual(mock.registrations[0]?.scope, "urn:ietf:params:jmap:core offline_access");
+
+    // Without advertised scopes, neither registration nor authorization names any.
+    const plain = yield* oauthServer();
+    const unscoped: ResolvedMcpServer = {
+      name: "plain",
+      transport: { type: "http", url: plain.url, headers: [] },
+    };
+    assert.isNull(
+      new URL((yield* oauth.start(unscoped)).authorizationUrl).searchParams.get("scope"),
+    );
+    assert.notProperty(plain.registrations[0], "scope");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
