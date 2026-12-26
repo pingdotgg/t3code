@@ -405,6 +405,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const unansweredProbe = yield* Ref.make<
     | {
         readonly startedAt: number;
+        readonly routeId: string;
         readonly replaceOffline: boolean;
       }
     | undefined
@@ -1374,8 +1375,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (probeTimeout === undefined) {
         continue;
       }
-      const startedAt = yield* Clock.currentTimeMillis;
-      yield* Ref.set(unansweredProbe, { startedAt, replaceOffline: false });
+      const pendingProbe = {
+        startedAt: yield* Clock.currentTimeMillis,
+        routeId: connectionRouteId(lease.prepared.target),
+        replaceOffline: false,
+      };
+      yield* Ref.set(unansweredProbe, pendingProbe);
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
       let probe = yield* Effect.forkScoped(lease.session.probe);
@@ -1486,7 +1491,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // A reachable host or a long suspension warrants replacing the socket
           // even if the network reports offline. Repeated losses still back off.
           if (probeEvent._tag === "SocketSilent" || longResume) {
-            yield* Ref.set(unansweredProbe, { startedAt, replaceOffline: true });
+            yield* Ref.set(unansweredProbe, { ...pendingProbe, replaceOffline: true });
           }
           return yield* new ConnectionTransientError({
             reason: "timeout",
@@ -1802,6 +1807,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const run = Effect.fnUntraced(function* () {
     let failureCount = 0;
+    const lostProbeRoutes = new Set<string>();
     // Approval waits count as attempts but not toward backoff, so a later outage starts low.
     let backoffFailures = 0;
     let retryAfterWake = false;
@@ -1809,6 +1815,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
+      lostProbeRoutes.clear();
       failureCount = 0;
       backoffFailures = 0;
       retryAfterWake = false;
@@ -1925,7 +1932,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (!awaitingApproval) backoffFailures += 1;
       if (failedProbe !== undefined) {
         replacing = failedProbe.replaceOffline;
-        if (firstLoss) {
+        // Give each newly lost route one immediate failover. Returning to a route
+        // that already stalled must still back off until a session stabilizes.
+        const newRoute = lostProbeRoutes.size > 0 && !lostProbeRoutes.has(failedProbe.routeId);
+        lostProbeRoutes.add(failedProbe.routeId);
+        if (firstLoss || newRoute) {
           pendingRetry = Option.none();
           yield* setState(
             connectingState(yield* Ref.get(intent), generation, failureCount + 1, latestFailure),
