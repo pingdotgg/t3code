@@ -2363,7 +2363,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       },
     ];
 
-    const capabilitiesWith = (search?: string, providers = catalog) =>
+    const capabilitiesWith = (
+      search?: string,
+      providers = catalog,
+      settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+    ) =>
       Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         return yield* service.capabilities(scope, search === undefined ? {} : { search });
@@ -2378,6 +2382,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               providerModelPreferences: {
                 [opencodeInstanceId]: { hiddenModels: ["oc/m02"], modelOrder: ["oc/m12"] },
               },
+              ...settings,
             },
             providers,
             adapterInstanceIds: [codexInstanceId, opencodeInstanceId],
@@ -2500,6 +2505,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           { id: "my-alpha" },
         ]);
       }),
+    );
+    it.effect.each([{ source: "global" }, { source: "project" }])(
+      "returns the user's $source default model and lists it past the short list",
+      ({ source }) =>
+        Effect.gen(function* () {
+          const selection = { instanceId: opencodeInstanceId, model: "oc/m11" };
+          const capabilities = yield* capabilitiesWith(undefined, catalog, {
+            providerInstances: { [opencodeInstanceId]: { driver: "opencode", enabled: true } },
+            ...(source === "global"
+              ? { defaultModelSelection: selection }
+              : {
+                  defaultModelSelection: { instanceId: codexInstanceId, model: "gpt-6" },
+                  projectSettingsOverrides: { [projectId]: { defaultModelSelection: selection } },
+                }),
+          });
+          assert.equal(capabilities.defaultProviderInstanceId, opencodeInstanceId);
+          assert.equal(capabilities.defaultModel, "oc/m11");
+          assert.include(listing(capabilities)[1]?.models ?? [], "oc/m11");
+        }),
     );
   });
 

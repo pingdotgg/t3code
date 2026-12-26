@@ -3479,6 +3479,21 @@ const make = Effect.gen(function* () {
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
+      // A failed read could hide the project's own default, so report none rather than the global one.
+      const defaultSelection =
+        parent === undefined
+          ? null
+          : yield* projects.getById(parent.thread.projectId).pipe(
+              Effect.map(
+                (project) =>
+                  resolveProjectSettings(
+                    settings,
+                    parent.thread.projectId,
+                    Option.getOrNull(project),
+                  ).settings.defaultModelSelection,
+              ),
+              Effect.orElseSucceed(() => null),
+            );
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3491,6 +3506,12 @@ const make = Effect.gen(function* () {
               ?.models.find((model) => model.slug === inherited?.model)?.capabilities
               ?.optionDescriptors,
           ) ?? [],
+        ...(defaultSelection === null
+          ? {}
+          : {
+              defaultProviderInstanceId: defaultSelection.instanceId,
+              defaultModel: defaultSelection.model,
+            }),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         providers: providers.map((provider) => {
@@ -3512,6 +3533,8 @@ const make = Effect.gen(function* () {
             isPinned: (model) =>
               model.isCustom ||
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
+              (defaultSelection?.instanceId === provider.instanceId &&
+                defaultSelection.model === model.slug) ||
               isFavorite(model),
           });
           return {
