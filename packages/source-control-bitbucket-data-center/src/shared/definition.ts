@@ -88,12 +88,19 @@ function changeRequestHost(identity: ChangeRequestHostIdentity): string {
 }
 
 /**
- * One key for the browser, HTTP and SSH spellings. The browser's path is Bitbucket's own on any
- * host, but `/scm/` could be a group elsewhere, so it counts only on a host named after Bitbucket.
+ * One key for the browser, HTTP and SSH spellings. Unless the host is known or named after
+ * Bitbucket, only a path that starts with `/projects/` or `/users/` counts: GitLab reserves both as
+ * top-level names, but allows them, and `scm`, as groups further down.
  */
-function canonicalRepositoryKey(key: string): string | null {
+function canonicalRepositoryKey(key: string, known = false): string | null {
   const [, host = "", path = ""] = KEY.exec(key) ?? [];
-  const repository = parseWebPath(path) ?? (namesBitbucket(host) ? parseHttpClonePath(path) : null);
+  const page = parseWebPath(path);
+  const repository =
+    known || namesBitbucket(host)
+      ? (page ?? parseHttpClonePath(path))
+      : page?.mount === ""
+        ? page
+        : null;
   return repository === null ? null : `${host}/${canonicalRepositoryName(repository)}`;
 }
 
