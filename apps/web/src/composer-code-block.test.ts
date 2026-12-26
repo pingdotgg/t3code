@@ -161,6 +161,21 @@ describe("convertCodeFenceOnEnter", () => {
     return editor;
   }
 
+  function hardBreakEditor(text: string) {
+    const content = text
+      .split("\n")
+      .flatMap((line, index) => [
+        ...(index > 0 ? [{ type: "hardBreak" }] : []),
+        { type: "text", text: line },
+      ]);
+    const editor = new Editor({
+      extensions,
+      content: { type: "doc", content: [{ type: "paragraph", content }] },
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    return editor;
+  }
+
   function convert(editor: Editor) {
     return convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr));
   }
@@ -182,6 +197,7 @@ describe("convertCodeFenceOnEnter", () => {
     ["text ``` ", "text", "```", ""],
     ["check this ~~~py ", "check this", "~~~", "py"],
     ["use ```foo``` ```ts", "use ```foo```", "```", "ts"],
+    ['use <span title="```"> ```ts', 'use <span title="```">', "```", "ts"],
   ])(
     "splits trailing fence in %j into preceding paragraph %j and %s(%s) code block",
     (text, prefix, fence, language) => {
@@ -245,8 +261,45 @@ describe("convertCodeFenceOnEnter", () => {
     );
   });
 
+  it("ignores fence runs in earlier code-marked text", () => {
+    const editor = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "~~~", marks: [{ type: "code" }] },
+              { type: "text", text: " ~~~py" },
+            ],
+          },
+        ],
+      },
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    expect(convert(editor)).toBe(true);
+    expect(editor.state.doc.lastChild!.attrs).toMatchObject({ fence: "~~~", language: "py" });
+  });
+
+  it.each([
+    ["```js\nx\n````\n```ts", "```", "ts"],
+    ["hello~~~\ncheck this ~~~py", "~~~", "py"],
+  ])("opens the trailing fence in %j after earlier lines", (text, fence, language) => {
+    for (const editor of [paragraphEditor(text), hardBreakEditor(text)]) {
+      expect(convert(editor)).toBe(true);
+      expect(editor.state.doc.lastChild!.attrs).toMatchObject({ fence, language });
+    }
+  });
+
+  it("leaves a longer closing fence after hard breaks untouched", () => {
+    const editor = hardBreakEditor("```js\nx\n````");
+    expect(convert(editor)).toBe(false);
+  });
+
   it.each([
     "use ```foo``` ",
+    "````md\nsee ```ts",
     "use ```foo ```",
     "fix this: ```ts\nconst x = 1\nfoo()```",
     "use ```ts for typescript",

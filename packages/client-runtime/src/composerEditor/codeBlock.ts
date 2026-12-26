@@ -8,6 +8,7 @@ import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
+import { HTML_OPEN_TAG } from "./richText.ts";
 import { isClosingFence, parseOpeningFence, serializeSelection } from "./richTextDoc.ts";
 
 const CODE_BLOCK_INDENT = "  ";
@@ -188,9 +189,19 @@ export function indentCodeBlock(
 const TRAILING_FENCE = /((?<!`)`{3,}|(?<![^\s\uFFFC])~{3,})([^\s`~]*)[ \t]*$/;
 // Enter also sends, so only this much of the paragraph's end is checked before every send.
 const TRAILING_FENCE_WINDOW = 100;
-// Escaped delimiters, inline code closed on its line, and fence runs closed on any later line.
-const ESCAPED_OR_CLOSED =
-  /\\(?:`+|~+|.)|(?<![`~])(?:(`{1,2})(?!`).*?(?<!`)\1(?!`)|(([`~])\3{2,})(?!\3)[^]*?(?<!\3)\2(?!\3))/g;
+// Escaped delimiters, HTML tags, inline code closed on its line, and fence runs closed on any later
+// line by a run at least as long. A tilde run inside a word, as in `hello~~~`, opens nothing.
+const ESCAPED_OR_CLOSED = new RegExp(
+  [
+    /\\(?:`+|~+|.)/.source,
+    HTML_OPEN_TAG.source,
+    /(?<![`~])(?<code>`{1,2})(?!`).*?(?<!`)\k<code>(?!`)/.source,
+    /(?<![`~])(?<ticks>`{3,})(?!`)[^]*?(?<!`)\k<ticks>`*/.source,
+    /(?<![^\s\uFFFC])(?<tildes>~{3,})(?!~)[^]*?(?<!~)\k<tildes>~*/.source,
+  ].join("|"),
+  "g",
+);
+const UNCLOSED_FENCE = { "`": /`{3}/, "~": /(?<![^\s\uFFFC])~{3}/ };
 
 function parseTrailingOpeningFence(doc: ProseMirrorNode, $end: ResolvedPos) {
   const last = $end.parent.lastChild;
@@ -198,10 +209,17 @@ function parseTrailingOpeningFence(doc: ProseMirrorNode, $end: ResolvedPos) {
   if (!TRAILING_FENCE.test(last.text!.slice(-TRAILING_FENCE_WINDOW))) return null;
 
   // One character per position, so offsets within a line's text are offsets in its node.
-  const lineText = (node: ProseMirrorNode) =>
-    node.textBetween(0, node.content.size, null, (leaf) =>
-      leaf.type.name === "hardBreak" ? "\n" : "\uFFFC",
-    );
+  // Delimiters in code-marked text are content, so they are masked.
+  const lineText = (node: ProseMirrorNode) => {
+    let line = "";
+    node.forEach((child) => {
+      if (!child.isText) line += child.type.name === "hardBreak" ? "\n" : "\uFFFC";
+      else if (child.marks.some((mark) => mark.type.name === "code")) {
+        line += "x".repeat(child.nodeSize);
+      } else line += child.text!;
+    });
+    return line;
+  };
   // Each composer line is its own block, so the fence may close one opened in an earlier block.
   const earlier: string[] = [];
   doc.nodesBetween(0, $end.before(), (node) => {
@@ -211,7 +229,9 @@ function parseTrailingOpeningFence(doc: ProseMirrorNode, $end: ResolvedPos) {
   const text = lineText($end.parent);
   const open = (before + text).replace(ESCAPED_OR_CLOSED, (closed) => "x".repeat(closed.length));
   const match = TRAILING_FENCE.exec(open);
-  if (!match || open.slice(0, match.index).includes(match[1]!.slice(0, 3))) return null;
+  if (!match) return null;
+  const delimiter = match[1]!.startsWith("`") ? "`" : "~";
+  if (UNCLOSED_FENCE[delimiter].test(open.slice(0, match.index))) return null;
   return {
     fence: match[1]!,
     language: match[2]!,
