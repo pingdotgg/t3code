@@ -72,40 +72,73 @@ const decodeFailure = Schema.decodeUnknownOption(
   ),
 );
 
-const NOTHING_SENT =
-  "The call did not run there. Retry once in a moment; if it fails again, tell the user instead of retrying.";
-const OUTCOME_UNKNOWN =
-  "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
+/** What is known about a lost transport. `unreachable` names the peer and the addresses that stayed silent. */
+const TransportLoss = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("unreachable"),
+    label: Schema.String,
+    urls: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({ kind: Schema.Literal("sessionNotStarted") }),
+  Schema.Struct({ kind: Schema.Literal("replyLost") }),
+  Schema.Struct({
+    kind: Schema.Literal("gateway"),
+    status: Schema.Number,
+    toolRequestSent: Schema.Boolean,
+  }),
+]);
+type TransportLoss = typeof TransportLoss.Type;
+
+const NOT_RUN = "The call did not run there.";
+const MAY_HAVE_RUN = "The call may still have run there.";
+
+/** What happened and whether the call can have run there, in words a user reads too. */
+const diagnose = (loss: TransportLoss) => {
+  switch (loss.kind) {
+    case "unreachable":
+      return `${PeerLinks.didNotAnswer(loss)} It may be offline or asleep, or its address may have changed, and the call did not run there.`;
+    case "sessionNotStarted":
+      return `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOT_RUN}`;
+    case "replyLost":
+      return `The connection to the linked environment dropped before its reply arrived. ${MAY_HAVE_RUN}`;
+    case "gateway":
+      return `The linked environment's address answered HTTP ${loss.status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${loss.toolRequestSent ? MAY_HAVE_RUN : NOT_RUN}`;
+  }
+};
+
+/** What the agent that asked should do next. A user is never shown this. */
+const advise = (loss: TransportLoss) => {
+  if (loss.kind === "unreachable") {
+    return "Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.";
+  }
+  return loss.kind === "replyLost" || (loss.kind === "gateway" && loss.toolRequestSent)
+    ? "Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown."
+    : "Retry once in a moment; if it fails again, tell the user instead of retrying.";
+};
 
 /**
- * A lost transport, as the agent that asked hears it: what kind of failure it
- * was, whether the call can have run there, and whether to retry. All stay
- * `orchestration_error`, which `RemoteDelegation` already follows again.
+ * A lost transport. Its `message` is for the agent that asked: what kind of failure it was,
+ * whether the call can have run there, and whether to retry. `diagnosis` is the same without
+ * the retry advice, for a user. All stay `orchestration_error`, which `RemoteDelegation`
+ * already follows again.
  */
-export const transportFailure = {
-  /** No address answered as this peer, so the token never left. */
-  unreachable: (didNotAnswer: string) =>
-    new OrchestratorMcpFailure({
+export class PeerTransportFailure extends OrchestratorMcpFailure.extend<PeerTransportFailure>(
+  "PeerTransportFailure",
+)({ loss: TransportLoss, cause: Schema.optionalKey(Schema.Defect()) }) {
+  /** `cause` is the link error behind an unreachable peer; the other losses name no error. */
+  static from(loss: TransportLoss, cause?: PeerLinkError) {
+    return new PeerTransportFailure({
       code: "orchestration_error",
-      message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
-    }),
-  /** The peer answered the reachability check, then no session started. */
-  sessionNotStarted: new OrchestratorMcpFailure({
-    code: "orchestration_error",
-    message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
-  }),
-  /** The tool request left and no reply came back. */
-  replyLost: new OrchestratorMcpFailure({
-    code: "orchestration_error",
-    message: `The connection to the linked environment dropped before its reply arrived. ${OUTCOME_UNKNOWN}`,
-  }),
-  /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
-  gateway: (status: number, toolRequestSent: boolean) =>
-    new OrchestratorMcpFailure({
-      code: "orchestration_error",
-      message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
-    }),
-};
+      message: `${diagnose(loss)} ${advise(loss)}`,
+      loss,
+      ...(cause === undefined ? {} : { cause }),
+    });
+  }
+  get diagnosis() {
+    return diagnose(this.loss);
+  }
+}
+export const isPeerTransportFailure = Schema.is(PeerTransportFailure);
 
 /** The handshake's own transport failure, kept apart from one after the tool request left. */
 class PeerSessionNotStarted extends Schema.TaggedError<PeerSessionNotStarted>()(
@@ -121,8 +154,12 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
 
 /** A peer link problem, as the agent that asked hears it. */
 const fromLinkError = (error: PeerLinkError) =>
-  error.reason === "unreachable"
-    ? transportFailure.unreachable(error.message)
+  PeerLinks.isLinkedPeerSilent(error)
+    ? // No address answered as this peer, so the token never left.
+      PeerTransportFailure.from(
+        { kind: "unreachable", label: error.label, urls: error.urls },
+        error,
+      )
     : new OrchestratorMcpFailure({
         code:
           error.reason === "unknown_link"
@@ -393,11 +430,14 @@ const make = Effect.gen(function* () {
         Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),
         Effect.catchTags({
           PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
-          PeerSessionNotStarted: () => Effect.fail(transportFailure.sessionNotStarted),
-          PeerGatewayError: (error) =>
-            Effect.fail(transportFailure.gateway(error.status, error.toolRequestSent)),
+          // The peer answered the reachability check, then no session started.
+          PeerSessionNotStarted: () =>
+            Effect.fail(PeerTransportFailure.from({ kind: "sessionNotStarted" })),
+          // A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524.
+          PeerGatewayError: ({ status, toolRequestSent }) =>
+            Effect.fail(PeerTransportFailure.from({ kind: "gateway", status, toolRequestSent })),
           // Past the handshake, so the tool request left before the transport dropped.
-          HttpClientError: () => Effect.fail(transportFailure.replyLost),
+          HttpClientError: () => Effect.fail(PeerTransportFailure.from({ kind: "replyLost" })),
         }),
         Effect.flatMap(Effect.fromResult),
       ),
