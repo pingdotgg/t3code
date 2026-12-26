@@ -4405,6 +4405,39 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("gives a disconnect after native capacity waits a fresh retry budget", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-native-capacity-retry",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (let attempt = 1; attempt <= 4; attempt++) {
+                const capacity = attempt < 4;
+                yield* controller.emitError({
+                  threadId,
+                  turnId,
+                  willRetry: true,
+                  message: `Reconnecting... ${attempt}/5`,
+                  additionalDetails: capacity
+                    ? capacityError.message
+                    : "The response stream disconnected.",
+                  codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+                });
+                yield* Effect.sleep(capacity ? "6 minutes" : "1 minute");
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Continue.");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* TestClock.adjust("19 minutes");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isFalse(controller.requests().some((r) => r.method === "turn/interrupt"));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resolves retryable app-server errors on resumed provider activity", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
