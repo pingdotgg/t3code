@@ -9,6 +9,7 @@ import {
   displayLimitWindows,
   type LimitAccount,
   type LimitPool,
+  type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -77,9 +78,14 @@ export function usageLimitRows(pool: LimitPool, { showZeroSpendCap = false } = {
       for (const { account } of members) shared.add(account);
     }
   }
+  const needsAlignment = (row: LimitPoolWindow) =>
+    row.members.some(({ account }) => shared.has(account));
+  // A $0 cap has no percentage, but its cell still takes a column in the aligned grid.
+  const alignCaps =
+    showZeroSpendCap && windows.some((row) => row.kind === "monthly" && needsAlignment(row));
   return windows.map((row) => {
-    // A gap only helps when the account has a column to line up with in another row.
-    const align = row.members.some(({ account }) => shared.has(account));
+    const align = needsAlignment(row);
+    const keepCaps = align ? alignCaps : showZeroSpendCap && row.kind === "monthly";
     return {
       ...row,
       multipleAccounts: pool.accounts.length > 1,
@@ -87,7 +93,7 @@ export function usageLimitRows(pool: LimitPool, { showZeroSpendCap = false } = {
         ({ account, window }) =>
           window !== null ||
           (align && shared.has(account)) ||
-          (showZeroSpendCap && row.kind === "monthly" && account.limits.zeroSpendCap),
+          (keepCaps && account.limits.zeroSpendCap),
       ),
     };
   });
