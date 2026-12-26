@@ -12,6 +12,7 @@ import type {
 } from "@pierre/diffs";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Hash from "effect/Hash";
 import * as FiberSet from "effect/FiberSet";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -163,7 +164,11 @@ function buildFileDiffMetadata(
   const normalized = normalizePatch(input.fileName, input.diffStr);
   if (normalized.trim().length > 0) {
     try {
-      const patches = parsePatchFiles(normalized);
+      // apps/web's patch cache key: a file drawn again names the same diff, so a selection kept
+      // while it was scrolled away still matches its rows.
+      const patches = parsePatchFiles(normalized, {
+        cacheKeyPrefix: `review:${normalized.length}:${Hash.string(normalized)}`,
+      });
       const first = patches[0]?.files[0];
       if (first) return first;
     } catch {
@@ -694,8 +699,13 @@ function holdDiffTextSelection(viewer: HTMLElement) {
     release: () => {
       entry.files -= 1;
       if (entry.files > 0) return;
-      entry.stop();
-      viewerSelections.delete(viewer);
+      // A jump, as End, unmounts every drawn file before the next ones mount: the selection is
+      // the list's, as apps/web's code view's, so it ends once the list has left the page.
+      setTimeout(() => {
+        if (entry.files > 0 || viewer.isConnected) return;
+        entry.stop();
+        viewerSelections.delete(viewer);
+      });
     },
   };
 }

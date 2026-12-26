@@ -103,6 +103,8 @@ import type { PullRequestLoaded } from "./pullRequestWrites.ts";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
 import type { PullRequestRefArgs } from "./pullRequestRef.ts";
+import type { CodeTopLine } from "./codeViewTop.ts";
+import { reviewThreadLine } from "./pullRequestReveal.ts";
 import { PullRequestMarkdownTextarea } from "./PullRequestMarkdownTextarea.ts";
 
 const VERDICT_LABEL: Record<PullRequestReviewVerdict, Marked> = {
@@ -155,7 +157,13 @@ export function Markdown<Msg>(
  */
 function FileLocation<Out>(
   h: Html.H<Out>,
-  input: { readonly path: string; readonly label: string; readonly opens: boolean },
+  input: {
+    readonly path: string;
+    readonly label: string;
+    readonly opens: boolean;
+    /** A review thread's line, which the file opens at. */
+    readonly line?: CodeTopLine | undefined;
+  },
   className: string,
   m: M,
   wrap: (message: PullRequestDetailPanelMessage) => Out,
@@ -163,7 +171,12 @@ function FileLocation<Out>(
   return input.opens
     ? InlineButton(h, {
         tone: "muted",
-        onPress: wrap(Msg.PressedOpenFileInCode({ path: input.path })),
+        onPress: wrap(
+          Msg.PressedOpenFileInCode({
+            path: input.path,
+            ...(input.line === undefined ? {} : { line: input.line }),
+          }),
+        ),
       })
         .class(`min-w-0 shrink ${className}`)
         .attr("aria-label", m(msg`Open ${{ path: input.label }} in Code`))
@@ -508,6 +521,7 @@ function FinishedCard(
                 path,
                 label: line === null ? path : `${path}:${line}`,
                 opens: detail.capabilities.diff,
+                line: item.kind === "thread" ? reviewThreadLine(item.thread) : undefined,
               },
               MUTED,
               m,
@@ -599,6 +613,14 @@ export function ThreadCard<Out>(
                 path: thread.path,
                 label: `${thread.path}${thread.line === null ? "" : `:${thread.line}`}`,
                 opens: opensFile,
+                // Only a review thread, not an overview one, sits on a side of the diff.
+                line:
+                  "side" in thread
+                    ? reviewThreadLine({
+                        ...thread,
+                        side: thread.side === "left" ? "left" : "right",
+                      })
+                    : undefined,
               },
               "",
               m,

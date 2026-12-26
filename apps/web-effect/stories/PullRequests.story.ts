@@ -21,7 +21,11 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { CLEAN_MAIN_CHECKOUT, project, pullRequest, thread } from "../testkit/FakeServer.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
-import { actor, initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
+import {
+  actor,
+  initialMemoryPullRequests,
+  memoryReviewGuide,
+} from "../testkit/fixtures/SourceControl.ts";
 import {
   makePlayApp,
   type PlayHost,
@@ -883,4 +887,51 @@ it.effect("a conversation's file location opens that file in the Code tab, as ap
     yield* play.click(HtmlLocator.role("button", { name: `Open ${path}:2 in Code` }));
     yield* play.expect(current).toExist();
   }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+it.effect("the guide's Open in Code reveals the file it names, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const path = "apps/web-effect/src/main.ts";
+    yield* play.click(row(142));
+    yield* play.click(HtmlLocator.role("button", { name: "Code" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Show file tree" }));
+    const current = Locator.and(
+      Locator.attr("role", "treeitem"),
+      Locator.attr("title", path),
+      Locator.attr("aria-current", "true"),
+    );
+    yield* play.expect(current).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Open in Code" }));
+    yield* play.expect(current).toExist();
+  }).pipe(
+    Effect.provide(
+      pullRequestsApp({
+        answers: {
+          // An excerpt past the loaded diff, which the guide can only send to the Code tab.
+          [WS_METHODS.pullRequestsReviewGuide]: () => {
+            const guide = memoryReviewGuide("deadbeef142", "2026-01-01T00:00:00.000Z");
+            const [stop] = guide.stops;
+            return Effect.succeed({
+              guide: {
+                ...guide,
+                stops: stop
+                  ? [
+                      {
+                        ...stop,
+                        excerpts: stop.excerpts.map((e) => ({ ...e, start: 40, end: 41 })),
+                      },
+                    ]
+                  : [],
+              },
+              run: null,
+              currentHeadSha: "deadbeef142",
+            });
+          },
+        },
+      }),
+    ),
+  ),
 );

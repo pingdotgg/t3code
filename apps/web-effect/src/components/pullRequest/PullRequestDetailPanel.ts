@@ -850,13 +850,18 @@ export const PullRequestDetailPanel = Html.component({
           ? $.evolve({ codeFileReveal: { ...$.model.codeFileReveal, shown: true } })
           : $,
       // apps/web's openFileInCode: all commits, with the file shown once its page loads.
-      PressedOpenFileInCode: ($, { path }) => {
+      PressedOpenFileInCode: ($, { path, line }) => {
         const step = $.evolve({
           tab: "code",
           codeCommit: null,
           activityWanted: true,
           revealLink: (link) => (link === null ? null : { ...link, shown: true }),
-          codeFileReveal: (reveal) => ({ seq: (reveal?.seq ?? 0) + 1, path, shown: false }),
+          codeFileReveal: (reveal) => ({
+            seq: (reveal?.seq ?? 0) + 1,
+            path,
+            ...(line === undefined ? {} : { line }),
+            shown: false,
+          }),
         });
         return $.model.tab === "code" ? step : step.emit(Events.ChangedTab({ tab: "code" }));
       },
@@ -1707,7 +1712,12 @@ export const PullRequestDetailPanel = Html.component({
                 commits: activity?.commits ?? [],
                 initialCommit: model.codeCommit,
                 ...(codeReveal === null ? {} : { revealUrl: codeReveal.url }),
-                ...(fileReveal === null || fileReveal.shown ? {} : { revealPath: fileReveal.path }),
+                ...(fileReveal === null || fileReveal.shown
+                  ? {}
+                  : {
+                      revealPath: fileReveal.path,
+                      ...(fileReveal.line === undefined ? {} : { revealLine: fileReveal.line }),
+                    }),
                 changedFiles: detail.changedFiles,
                 reviewThreads: activity?.reviewThreads ?? [],
                 pendingComments: model.pendingComments,
@@ -1818,7 +1828,7 @@ export const PullRequestDetailPanel = Html.component({
                                     })
                                   : event._tag === "RequestedFinishReview"
                                     ? Msg.RequestedFinishReviewFromGuide()
-                                    : Msg.SelectedTab({ tab: "code" }),
+                                    : Msg.PressedOpenFileInCode({ path: event.path }),
                         })
                       : tab === "artifacts" && artifactsUrl !== null
                         ? PullRequestArtifactsTab(h, {

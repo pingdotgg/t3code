@@ -61,7 +61,8 @@ it.live(
       const scroller = document.querySelector<HTMLElement>("[data-diff-scroll]")!;
       yield* Effect.promise(() =>
         poll(() => {
-          scroller.scrollTop += 2000;
+          // In one jump, as End: every drawn file unmounts before the next ones mount.
+          scroller.scrollTop = scroller.scrollHeight;
           return document.querySelector('[aria-label="src/f0.ts"]');
         }).toBeNull(),
       );
@@ -110,6 +111,13 @@ const openThread = (title: string) =>
     await userEvent.click(sidebarRow()!);
   });
 
+// Wrapped lines: the files draw taller than their line counts estimate, so only line 37's own
+// row, not the saved offset, finds it once they draw.
+const wrapped = (path: string) => ({
+  path,
+  hunks: `@@ -0,0 +1,${LINES} @@\n${lines.map((line) => `+${line} // ${"wraps ".repeat(30)}\n`).join("")}`,
+});
+
 it.live("the Diff comes back to the line it left in its scope, as apps/web (#65788)", () =>
   Effect.gen(function* () {
     const container = yield* Effect.acquireRelease(
@@ -122,7 +130,17 @@ it.live("the Diff comes back to the line it left in its scope, as apps/web (#657
     yield* Effect.promise(() =>
       poll(() => {
         const offset = belowHeader("src/f1.ts", 36);
-        if (list() !== null) list()!.scrollTop += offset ?? 300;
+        const file = document.querySelector('[aria-label="src/f1.ts"]');
+        const scroller = list();
+        // A file draws its lines only once it nears the viewport, a frame or more later;
+        // scrolling on past it before then would leave it undrawn.
+        if (scroller !== null) {
+          scroller.scrollTop +=
+            offset ??
+            (file === null
+              ? 300
+              : file.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+        }
         return offset;
       }).toBe(0),
     );
@@ -153,11 +171,11 @@ it.live("the Diff comes back to the line it left in its scope, as apps/web (#657
               thread({ id: "thread-2", projectId: "proj-1", title: "Port the sidebar" }),
             ],
           },
-          review: { branch: { files: files.slice(0, 3) } },
+          review: { branch: { files: ["src/f0.ts", "src/f1.ts", "src/f2.ts"].map(wrapped) } },
         },
         storage: {
           local: {
-            "t3code:client-settings:v1": `{"diffFilesCollapsed":false}`,
+            "t3code:client-settings:v1": `{"diffFilesCollapsed":false,"wordWrap":true}`,
             ...savedRightPanels({
               "local:thread-1": {
                 surfaces: [{ id: "diff", kind: "diff" }],

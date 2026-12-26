@@ -15,6 +15,7 @@ import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { shouldTypeToFocusComposer } from "../composer/promptEditor/typeToFocus.ts";
+import { CodeTopLine } from "./codeViewTop.ts";
 import { codePlaceKey, PullRequestCodeTab, savedCodePlace } from "./PullRequestCodeTab.ts";
 
 const LINES = 80;
@@ -64,9 +65,15 @@ const REFERENCE = {
   number: 50688,
 };
 
+const HostProps = Schema.Struct({
+  revealUrl: Schema.optional(Schema.String),
+  revealPath: Schema.optional(Schema.String),
+  revealLine: Schema.optional(CodeTopLine),
+});
+
 const Host = Html.component({
   name: "PullRequestCodeTabHost",
-  props: Schema.Struct({ revealUrl: Schema.optional(Schema.String) }),
+  props: HostProps,
   model: Schema.Null,
   message: Schema.Never,
 })
@@ -91,7 +98,7 @@ const Host = Html.component({
                     canInlineComment: false,
                     canRangeComment: false,
                     canMarkViewed: false,
-                    ...(h.props.revealUrl === undefined ? {} : { revealUrl: h.props.revealUrl }),
+                    ...h.props,
                   },
                 }),
               ),
@@ -101,7 +108,7 @@ const Host = Html.component({
   })
   .pipe(Component.provide(pagedDiff), Component.provide(ImageLightbox.layer));
 
-const mountTabWith = (props: { readonly revealUrl?: string }) =>
+const mountTabWith = (props: typeof HostProps.Type) =>
   Effect.gen(function* () {
     const container = yield* Effect.acquireRelease(
       Effect.sync(() => document.body.appendChild(document.createElement("div"))),
@@ -115,18 +122,19 @@ const mountTab = mountTabWith({});
 const scrollerOf = (container: Element) =>
   container.querySelector<HTMLElement>("[data-diff-scroll]");
 
-/** The added line's row in `path`'s drawn diff. */
-const row = (container: Element, path: string, line: number) => {
+/** `path`'s item in the file list, while the list draws it. */
+const fileItem = (container: Element, path: string) => {
   for (const item of container.querySelectorAll<HTMLElement>("[data-key]")) {
-    if (item.dataset.key !== path) continue;
-    return (
-      item
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelector(`[data-code] [data-line="${line}"]`) ?? null
-    );
+    if (item.dataset.key === path) return item;
   }
   return null;
 };
+
+/** The added line's row in `path`'s drawn diff. */
+const row = (container: Element, path: string, line: number) =>
+  fileItem(container, path)
+    ?.querySelector("diffs-container")
+    ?.shadowRoot?.querySelector(`[data-code] [data-line="${line}"]`) ?? null;
 
 /** How far `path`'s line sits below the sticky file header; null while it is not drawn. */
 const belowHeader = (container: Element, path: string, line: number) => {
@@ -159,9 +167,15 @@ it.live(
           yield* Effect.promise(async () => {
             await poll(() => {
               const offset = belowHeader(container, "src/f4.ts", 37);
+              const file = fileItem(container, "src/f4.ts");
               if (scroller !== null) {
-                if (offset === null) scroller.scrollTop += 300;
-                else scroller.scrollTop += offset;
+                // A file draws its lines only once it nears the viewport, a frame or more later;
+                // scrolling on past it before then would leave it undrawn.
+                if (offset !== null) scroller.scrollTop += offset;
+                else if (file !== null) {
+                  scroller.scrollTop +=
+                    file.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+                } else scroller.scrollTop += 300;
               }
               return offset;
             }).toBe(0);
@@ -189,6 +203,43 @@ it.live(
         }),
       ),
     ),
+);
+
+/** `path`'s line, as apps/web's reveal leaves it: right under the file's sticky header. */
+const revealsLine = (props: typeof HostProps.Type) =>
+  Effect.gen(function* () {
+    const container = yield* mountTabWith(props);
+    yield* Effect.promise(() => poll(() => belowHeader(container, "src/f4.ts", 37)).toBe(0));
+    // It stays there rather than being pulled back to the file's top.
+    for (let frame = 0; frame < 10; frame++) {
+      yield* Effect.promise(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    }
+    expect(belowHeader(container, "src/f4.ts", 37)).toBe(0);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      sourceControlBrowserApp({
+        storage: { local: { "t3code:client-settings:v1": `{"diffFilesCollapsed":false}` } },
+      }),
+    ),
+  );
+
+it.live("a diff link opens its file at the linked line, on a later diff page, as apps/web", () =>
+  Effect.gen(function* () {
+    const digest = yield* Effect.promise(() =>
+      crypto.subtle.digest("SHA-256", new TextEncoder().encode("src/f4.ts")),
+    );
+    const hex = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    yield* revealsLine({
+      revealUrl: `https://github.com/pingdotgg/t3code/pull/50688/files#diff-${hex}R37`,
+    });
+  }),
+);
+
+it.live("a review thread's location opens its file at the thread's line, as apps/web", () =>
+  revealsLine({ revealPath: "src/f4.ts", revealLine: { lineNumber: 37, side: "additions" } }),
 );
 
 it.live("Space scrolls the Code tab instead of typing into chat, as apps/web (#51641)", () =>
@@ -275,7 +326,8 @@ it.live.each([
         const scroller = scrollerOf(container)!;
         yield* Effect.promise(() =>
           poll(() => {
-            scroller.scrollTop += 2000;
+            // In one jump, as End: every drawn file unmounts before the next ones mount.
+            scroller.scrollTop = scroller.scrollHeight;
             return container.querySelector('[data-key="src/f0.ts"]');
           }).toBeNull(),
         );

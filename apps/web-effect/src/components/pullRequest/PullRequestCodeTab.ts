@@ -88,10 +88,10 @@ import {
   PullRequestDetailPanelMessage,
   PullRequestDetailPanelModel,
 } from "./pullRequestDetailSchema.ts";
-import { CodeTop, sameCodeTop, TrackCodeTop } from "./codeViewTop.ts";
+import { CodeTop, CodeTopLine, sameCodeTop, TrackCodeTop } from "./codeViewTop.ts";
 import { AddToChatButton, ThreadCard } from "./PullRequestConversation.ts";
 import { visibleBody } from "./pullRequestRemark.ts";
-import { revealedDiffPath } from "./pullRequestReveal.ts";
+import { revealedDiffLine, revealedDiffPath } from "./pullRequestReveal.ts";
 import { ReviewThreadId } from "./pullRequestWrites.ts";
 import {
   findReviewPosition,
@@ -137,6 +137,8 @@ export const PullRequestCodeTabProps = Schema.Struct({
   revealUrl: Schema.optional(Schema.String),
   /** A changed file asked for by its path, as a remark's location opens it. */
   revealPath: Schema.optional(Schema.String),
+  /** The line `revealPath` is opened at, as a review thread's location names it. */
+  revealLine: Schema.optional(CodeTopLine),
   /** The host's file count for the whole pull request, when it reports one. */
   changedFiles: Schema.optional(Schema.Number),
   reviewThreads: Schema.Array(PullRequestReviewThread),
@@ -831,15 +833,22 @@ export const PullRequestCodeTab = Html.component({
             .evolve({ revealPending: false })
             .emit(PullRequestCodeTabEvents.SettledReveal())
             .run(...reloads);
-          return path === null
-            ? settled
-            : settled.evolve({
-                activePath: path,
-                scrollRequest: (count) => count + 1,
-                restoreTop: null,
-                seekPath: null,
-                folds: (folds) => ({ ...folds, [path]: "expanded" as const }),
-              });
+          if (path === null) return settled;
+          const line =
+            revealPath === undefined
+              ? revealedDiffLine(
+                  $.props.revealUrl,
+                  files.find((file) => file.path === path)?.patch ?? "",
+                )
+              : ($.props.revealLine ?? null);
+          return settled.evolve({
+            activePath: path,
+            scrollRequest: (count) => count + 1,
+            // TrackCodeTop puts a revealed line right under the file's sticky header.
+            restoreTop: line === null ? null : { path, offset: 0, line },
+            seekPath: null,
+            folds: (folds) => ({ ...folds, [path]: "expanded" as const }),
+          });
         }
         return seeking
           ? step.run(loadDiff($.props, commit, nextCursor), ...reloads)
@@ -2319,6 +2328,9 @@ export const PullRequestCodeTab = Html.component({
                     )
                 : null,
             );
+      const scrollKey =
+        model.restoreTop?.path ??
+        (model.activePath !== null && model.scrollRequest > 0 ? model.activePath : null);
       return withToolbar(
         h.div.class("flex min-h-0 flex-1 overflow-hidden").children(
           h.div
@@ -2342,22 +2354,17 @@ export const PullRequestCodeTab = Html.component({
                   itemSize: 32,
                   initialCount: 12,
                   overscan: 4,
-                  ...(model.activePath !== null && model.scrollRequest > 0
-                    ? {
+                  // A revealed line's file is the picked one, so its request stays the same
+                  // once TrackCodeTop has placed the line.
+                  ...(scrollKey === null
+                    ? {}
+                    : {
                         scrollTo: {
-                          target: VirtualList.ScrollTarget.Key({ key: model.activePath }),
+                          target: VirtualList.ScrollTarget.Key({ key: scrollKey }),
+                          align: "start" as const,
                           id: model.scrollRequest,
                         },
-                      }
-                    : model.restoreTop !== null
-                      ? {
-                          scrollTo: {
-                            target: VirtualList.ScrollTarget.Key({ key: model.restoreTop.path }),
-                            align: "start" as const,
-                            id: 0,
-                          },
-                        }
-                      : {}),
+                      }),
                 },
                 view: (virtualList) =>
                   VirtualList.Viewport(h, virtualList)
