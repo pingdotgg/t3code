@@ -360,15 +360,14 @@ export const make = Effect.gen(function* () {
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const slots = yield* Semaphore.make(CONCURRENCY);
 
+  const ownCredential = (held: GitHubCredentials.GitHubCredential): ChosenCredential => ({
+    token: held.token,
+    fingerprint: held.fingerprint,
+    ...originOf(held),
+    fromApp: false,
+  });
   const personalCredential = (host: string, repository: string | null) =>
-    credentials.get(host, repository).pipe(
-      Effect.map((held): ChosenCredential => ({
-        token: held.token,
-        fingerprint: held.fingerprint,
-        ...originOf(held),
-        fromApp: false,
-      })),
-    );
+    credentials.get(host, repository).pipe(Effect.map(ownCredential));
 
   const appCredential: GitHubRequestPolicy["Service"]["appCredential"] = Effect.fn(
     "GitHubRest.appCredential",
@@ -415,19 +414,22 @@ export const make = Effect.gen(function* () {
       };
     }
     // An owner or repository rule names who acts, so the login it picked outranks the app.
-    const ruled =
-      repository !== null &&
-      !personal &&
-      (yield* Effect.option(credentials.get(host, repository))).pipe(
-        Option.exists((own) => own.ruled === true),
-      );
-    if (personal || ruled) return yield* personalCredential(host, repository);
+    const own =
+      repository !== null && !personal
+        ? yield* Effect.option(credentials.get(host, repository))
+        : Option.none();
+    const chosenPersonal = Option.isSome(own)
+      ? Effect.succeed(ownCredential(own.value))
+      : personalCredential(host, repository);
+    if (personal || Option.exists(own, (held) => held.ruled === true)) {
+      return yield* chosenPersonal;
+    }
     const app = yield* Effect.result(appCredential(host));
     // An app session that cannot refresh right now steps aside for the user's own credential.
     if (Result.isFailure(app)) {
-      return yield* personalCredential(host, repository).pipe(Effect.mapError(() => app.failure));
+      return yield* chosenPersonal.pipe(Effect.mapError(() => app.failure));
     }
-    if (Option.isNone(app.success)) return yield* personalCredential(host, repository);
+    if (Option.isNone(app.success)) return yield* chosenPersonal;
     return { ...app.success.value, fromApp: true } satisfies ChosenCredential;
   });
 
