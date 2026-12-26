@@ -345,6 +345,8 @@ function withPreferredPath(
 
 // npm bin directories handed to a terminal PATH in this process; that version is kept until the next start.
 const terminalNpmBinDirectories = new Set<string>();
+// Keeps a terminal from looking up a command between a repair's last use check and the end of its swap.
+const npmSwapTurn = Semaphore.makeUnsafe(1);
 
 export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManagedBinaryDirectories")(
   function* (input: {
@@ -387,14 +389,19 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
             ...(receipt.value.distribution === "npx" && input.platform === "win32" ? [] : ["bin"]),
           ) &&
         path.dirname(receipt.value.executablePath) === receipt.value.binDirectory &&
-        (yield* fileSystem
-          .exists(receipt.value.executablePath)
-          .pipe(Effect.orElseSucceed(() => false)))
+        (yield* fileSystem.exists(receipt.value.executablePath).pipe(
+          Effect.orElseSucceed(() => false),
+          Effect.tap((exists) =>
+            Effect.sync(() => {
+              if (exists && receipt.value.distribution === "npx") {
+                terminalNpmBinDirectories.add(receipt.value.binDirectory);
+              }
+            }),
+          ),
+          npmSwapTurn.withPermits(1),
+        ))
       ) {
         directories.push(receipt.value.binDirectory);
-        if (receipt.value.distribution === "npx") {
-          terminalNpmBinDirectories.add(receipt.value.binDirectory);
-        }
       }
     }
 
@@ -1706,8 +1713,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           detail: `ACP Registry reinstalled ${packageSpec}, but could not resolve its global command.`,
         });
       }
-      yield* requireUnused;
-      yield* fileSystem
+      const swap = fileSystem
         .rename(packageRoot, previousRoot)
         .pipe(
           Effect.andThen(
@@ -1721,6 +1727,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           ),
           Effect.uninterruptible,
         );
+      yield* requireUnused.pipe(Effect.andThen(swap), npmSwapTurn.withPermits(1));
       npmRepairCounts.set(packageRoot, previousRepairs + 1);
     },
     Effect.scoped,

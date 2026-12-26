@@ -9,6 +9,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -97,7 +98,7 @@ esac
 const npmRepairCases: ReadonlyArray<{
   readonly name: string;
   readonly error: string;
-  readonly inUse: boolean | "terminal" | "during repair";
+  readonly inUse: boolean | "terminal" | "during repair" | "terminal during swap";
   readonly firstRepairExit?: 0 | 1 | "no-command";
   /** One entry per consecutive probe. */
   readonly outcomes: ReadonlyArray<string>;
@@ -153,6 +154,13 @@ const npmRepairCases: ReadonlyArray<{
     error: "",
     inUse: "during repair",
     outcomes: ["probe_failed"],
+    repairs: 1,
+  },
+  {
+    name: "keeps an npm agent's command in a terminal opened during its repair swap",
+    error: "",
+    inUse: "terminal during swap",
+    outcomes: ["ready"],
     repairs: 1,
   },
   {
@@ -516,14 +524,42 @@ describe("ACP Registry probe", () => {
         const npmLogPath = NodePath.join(directory, "npm.log");
         yield* fs.writeFileString(NodePath.join(directory, "npm"), fakeNpm);
         yield* fs.chmod(NodePath.join(directory, "npm"), 0o755);
+        const toolsDir = NodePath.join(directory, "tools");
+        const npmRoot = NodePath.join(toolsDir, "example-agent", "1.2.3", "npm");
+        const openTerminal = AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+          cacheDir: directory,
+          toolsDir,
+          platform: yield* HostProcess.Platform,
+          architecture: yield* HostProcess.Architecture,
+        });
+        const scope = yield* Effect.scope;
+        let swapTerminal: Fiber.Fiber<ReadonlyArray<string>> | undefined;
         const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
           cacheDir: directory,
-          toolsDir: NodePath.join(directory, "tools"),
+          toolsDir,
           isToolsDirShared: fs.readFileString(npmLogPath).pipe(
             Effect.map((log) => inUse === "during repair" && log.includes("--include=optional")),
             Effect.orElseSucceed(() => false),
           ),
         }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from, to) =>
+              fs.rename(from, to).pipe(
+                Effect.tap(
+                  Effect.fnUntraced(function* () {
+                    if (inUse !== "terminal during swap" || from !== npmRoot) return;
+                    swapTerminal = yield* openTerminal.pipe(
+                      Effect.provideService(FileSystem.FileSystem, fs),
+                      Effect.provide(NodeServices.layer),
+                      Effect.forkIn(scope),
+                    );
+                    // Unless it waits for the swap, the terminal finishes here without the command.
+                    yield* Fiber.join(swapTerminal).pipe(Effect.timeoutOption("250 millis"));
+                  }),
+                ),
+              ),
+          }),
           Effect.provideService(
             HttpClient.HttpClient,
             HttpClient.make((request) =>
@@ -544,15 +580,7 @@ describe("ACP Registry probe", () => {
         };
         if (inUse === "terminal") {
           yield* Effect.scoped(catalog.resolve(settings, directory, environment));
-          const directories = yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
-            cacheDir: directory,
-            toolsDir: NodePath.join(directory, "tools"),
-            platform: yield* HostProcess.Platform,
-            architecture: yield* HostProcess.Architecture,
-          });
-          expect(directories).toContain(
-            NodePath.join(directory, "tools", "example-agent", "1.2.3", "npm", "bin"),
-          );
+          expect(yield* openTerminal).toContain(NodePath.join(npmRoot, "bin"));
         } else if (inUse === true) yield* catalog.resolve(settings, directory, environment);
         const probe = probeAcpRegistryConfiguration({
           instanceId,
@@ -568,6 +596,9 @@ describe("ACP Registry probe", () => {
         );
 
         expect(yield* Effect.forEach(outcomes, () => probe)).toEqual(outcomes);
+        if (inUse === "terminal during swap") {
+          expect(yield* Fiber.join(swapTerminal!)).toContain(NodePath.join(npmRoot, "bin"));
+        }
         const installs = (yield* fs.readFileString(npmLogPath)).trim().split("\n");
         expect(installs).toHaveLength(1 + repairs);
         expect(installs.filter((args) => args.includes("--include=optional"))).toHaveLength(
