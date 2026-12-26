@@ -130,7 +130,17 @@ it.live("the Diff comes back to the line it left in its scope, as apps/web (#657
     yield* Effect.promise(() =>
       poll(() => {
         const offset = belowHeader("src/f1.ts", 36);
-        if (list() !== null) list()!.scrollTop += offset ?? 300;
+        const file = document.querySelector('[aria-label="src/f1.ts"]');
+        const scroller = list();
+        // A file draws its lines only once it nears the viewport, a frame or more later;
+        // scrolling on past it before then would leave it undrawn.
+        if (scroller !== null) {
+          scroller.scrollTop +=
+            offset ??
+            (file === null
+              ? 300
+              : file.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+        }
         return offset;
       }).toBe(0),
     );

@@ -122,18 +122,19 @@ const mountTab = mountTabWith({});
 const scrollerOf = (container: Element) =>
   container.querySelector<HTMLElement>("[data-diff-scroll]");
 
-/** The added line's row in `path`'s drawn diff. */
-const row = (container: Element, path: string, line: number) => {
+/** `path`'s item in the file list, while the list draws it. */
+const fileItem = (container: Element, path: string) => {
   for (const item of container.querySelectorAll<HTMLElement>("[data-key]")) {
-    if (item.dataset.key !== path) continue;
-    return (
-      item
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelector(`[data-code] [data-line="${line}"]`) ?? null
-    );
+    if (item.dataset.key === path) return item;
   }
   return null;
 };
+
+/** The added line's row in `path`'s drawn diff. */
+const row = (container: Element, path: string, line: number) =>
+  fileItem(container, path)
+    ?.querySelector("diffs-container")
+    ?.shadowRoot?.querySelector(`[data-code] [data-line="${line}"]`) ?? null;
 
 /** How far `path`'s line sits below the sticky file header; null while it is not drawn. */
 const belowHeader = (container: Element, path: string, line: number) => {
@@ -166,9 +167,15 @@ it.live(
           yield* Effect.promise(async () => {
             await poll(() => {
               const offset = belowHeader(container, "src/f4.ts", 37);
+              const file = fileItem(container, "src/f4.ts");
               if (scroller !== null) {
-                if (offset === null) scroller.scrollTop += 300;
-                else scroller.scrollTop += offset;
+                // A file draws its lines only once it nears the viewport, a frame or more later;
+                // scrolling on past it before then would leave it undrawn.
+                if (offset !== null) scroller.scrollTop += offset;
+                else if (file !== null) {
+                  scroller.scrollTop +=
+                    file.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+                } else scroller.scrollTop += 300;
               }
               return offset;
             }).toBe(0);
