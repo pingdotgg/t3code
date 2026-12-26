@@ -158,7 +158,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
-  // An interval elapsed with no client in the foreground, and nothing has been checked since.
+  // An interval elapsed with no client in the foreground, and no check has covered its work since.
   const overdueRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const firstCheck = yield* Deferred.make<void>();
@@ -526,7 +526,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       yield* checkUsageLimits,
     );
     if (probed === undefined) return;
-    if (intervalUsageRead(before)) yield* Ref.set(overdueRef, false);
+    // A full check may have changed what the interval owes while this read was in flight.
+    const { snapshot: current } = yield* Ref.get(snapshotStateRef);
+    if (intervalUsageRead(current)) yield* Ref.set(overdueRef, false);
     const next = yield* Ref.modify(snapshotStateRef, (state) => {
       if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
         return [null, state] as const;
