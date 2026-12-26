@@ -94,6 +94,7 @@ import {
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
+import { MessageAudio } from "./MessageAudio.tsx";
 import {
   type MessageLinkMenuItemId,
   type MessageLinkTarget,
@@ -1276,6 +1277,17 @@ function MessageImage(props: {
   );
 
   if (resolved.kind === "file-link") {
+    if (resolved.audio) {
+      return (
+        <MessageAudio
+          key={resolved.href}
+          environmentId={threadRef.environmentId}
+          source={resolved.audio.source}
+          name={resolved.audio.name}
+          onOpen={() => onLinkPress(resolved.href)}
+        />
+      );
+    }
     return (
       <Pressable onPress={() => onLinkPress(resolved.href)}>
         <Text fontSize={15} lineHeight={22} color={theme.variables["--color-md-link"]}>
