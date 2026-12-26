@@ -336,6 +336,7 @@ import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as HostStorage from "./resourceTelemetry/HostStorage.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
@@ -3585,6 +3586,7 @@ const layerWsRpc = (
         );
         const processDiagnostics = yield* ProcessDiagnostics.ProcessDiagnostics;
         const triage = yield* TriageService.TriageService;
+        const hostStorage = yield* HostStorage.HostStorage;
         const hostResources = yield* HostResources.HostResources;
         const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
         const relayClient = yield* RelayClient.RelayClient;
@@ -4483,7 +4485,10 @@ const layerWsRpc = (
               maxFiles: config.traceMaxFiles,
             }),
           [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
-          [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
+          [WS_METHODS.serverAnalyzeStorage]: (input) => hostStorage.analyze(input),
+          [WS_METHODS.serverManageStorage]: (input) => hostStorage.manage(input),
+          [WS_METHODS.serverGetHostResources]: (input) =>
+            input.includeGpu ? hostResources.readWithGpu : hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),

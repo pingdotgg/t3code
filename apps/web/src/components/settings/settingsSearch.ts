@@ -23,6 +23,7 @@ export type SettingsPath =
   | "/settings/projects"
   | "/settings/general"
   | "/settings/diagnostics"
+  | "/settings/system"
   | "/settings/voice"
   | "/settings/appearance"
   | "/settings/chat"
@@ -105,6 +106,7 @@ export interface SettingsSearchAvailability {
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
   "/settings/diagnostics": msg("Diagnostics"),
+  "/settings/system": msg({ context: "settings page for host resource usage" })`System`,
   "/settings/projects": msg("Projects"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
@@ -182,7 +184,13 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("More"),
     headingHidden: true,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],
+    paths: [
+      "/settings/system",
+      "/settings/maintenance",
+      "/settings/labs",
+      "/settings/about",
+      "/settings/archived",
+    ],
   },
 ];
 
@@ -1232,6 +1240,18 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Legal"), msg("telemetry analytics usage data tracking legal opt out")],
   },
   {
+    id: "system-overview",
+    title: msg("System overview"),
+    to: "/settings/system",
+    searchTerms: [msg("monitor machine load CPU GPU processor graphics RAM memory uptime disks")],
+  },
+  {
+    id: "system-storage",
+    title: msg("Storage analyzer"),
+    to: "/settings/system",
+    searchTerms: [msg("disk usage drives volume scan space folders files")],
+  },
+  {
     id: "telemetry-export",
     title: msg("OpenTelemetry export"),
     to: "/settings/diagnostics",
@@ -1833,6 +1853,7 @@ const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id,
 
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/diagnostics": "environment",
+  "/settings/system": null,
   "/settings/projects": "project",
   "/settings/general": null,
   "/settings/voice": null,

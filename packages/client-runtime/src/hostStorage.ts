@@ -101,3 +101,18 @@ export function summarizeHostStorage(
 
   return null;
 }
+
+export function summarizeHostResources(snapshot: HostResourcesSnapshot) {
+  const totalBytes = snapshot.totalMemoryBytes;
+  const usedBytes = Math.max(0, totalBytes - snapshot.availableMemoryBytes);
+  return {
+    cpuPercent: snapshot.cpuUtilization === null ? null : percentOf(snapshot.cpuUtilization),
+    memory: { usedBytes, totalBytes, usedPercent: percentUsed(usedBytes, totalBytes) },
+    gpus: (snapshot.gpus ?? []).map((gpu, index) => ({
+      ...gpu,
+      key: `${gpu.name}:${index}`,
+      usedPercent: gpu.utilization === null ? null : percentOf(gpu.utilization),
+    })),
+    storage: summarizeHostStorage(snapshot),
+  };
+}

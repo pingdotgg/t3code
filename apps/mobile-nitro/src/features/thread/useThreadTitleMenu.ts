@@ -8,7 +8,9 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
@@ -21,14 +23,18 @@ export function useThreadTitleMenu(
   thread: EnvironmentThreadShell | null,
 ) {
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const listNow = useThreadListNow(thread ? [thread] : []);
   const gateNow = useNowAfter(threadTitleDeadline(thread));
   const now = new Date(Math.max(Date.parse(listNow), gateNow)).toISOString();
-  if (!thread || denied || !config) return undefined;
+  if (!thread) return undefined;
+  const details = { id: "details", title: m(msg("Thread details")), group: "thread", on: false };
+  const openDetails = () =>
+    navigation.push("ThreadDetails", { environmentId, threadId: thread.id });
   const menu = threadTitleActions(thread, now);
-  if (!menu) return undefined;
+  if (!menu || denied || !config) return { items: [details], onSelect: openDetails };
   const pin = {
     id: menu.pin,
     title:
@@ -48,8 +54,9 @@ export function useThreadTitleMenu(
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
   const items = menu.snooze ? [pin, snooze, primary] : [pin, primary];
   return {
-    items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
+    items: [details, ...items.map(({ id, title }) => ({ id, title, group: "thread", on: false }))],
     onSelect: async (id: string) => {
+      if (id === details.id) return openDetails();
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id !== snooze.id || !menu.snooze) return;

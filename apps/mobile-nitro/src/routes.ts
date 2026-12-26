@@ -240,6 +240,8 @@ export type DetailRoutes = AddProjectRoutes & {
   );
   /** apps/mobile's git overview sheet for the thread's checkout. */
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadDetails: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  SystemMonitor: { readonly environmentId?: EnvironmentId };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   GitBranches: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ManageWorktrees: {
@@ -331,6 +333,7 @@ export type DetailRoutes = AddProjectRoutes & {
 export type ServerSettingsPage = "threads" | "source-control" | "worktrees" | "maintenance";
 
 export type SettingsRoutes = {
+  SystemMonitor: DetailRoutes["SystemMonitor"];
   ManageWorktrees: DetailRoutes["ManageWorktrees"];
   Settings: undefined;
   Environments: undefined;

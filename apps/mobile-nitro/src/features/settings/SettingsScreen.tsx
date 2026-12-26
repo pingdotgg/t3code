@@ -84,6 +84,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environment":
     case "AddEnvironment":
       return "environments";
+    case "SystemMonitor":
+      return "system";
     case "Access":
     case "AccessPermissions":
     case "AccessClient":
@@ -242,6 +244,22 @@ function settingsSections(input: {
             "tailscale",
           ],
           open: openPage("Environments"),
+        },
+        {
+          id: "system",
+          icon: "chart.bar.xaxis",
+          title: m(msg("System")),
+          terms: [
+            msg("System monitor"),
+            msg("Storage"),
+            msg("Memory"),
+            msg("Disk"),
+            msg("Analyze storage"),
+            "CPU",
+            "GPU",
+            "RAM",
+          ],
+          open: openPage("SystemMonitor", {}),
         },
         {
           id: "access",

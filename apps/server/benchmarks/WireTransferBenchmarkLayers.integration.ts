@@ -93,6 +93,7 @@ import * as PullRequestProviderRegistry from "../src/pullRequest/PullRequestProv
 import * as PullRequestReadCache from "../src/pullRequest/PullRequestReadCache.ts";
 import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
 import * as DesktopTelemetryReceiver from "../src/resourceTelemetry/DesktopTelemetryReceiver.ts";
+import * as HostStorage from "../src/resourceTelemetry/HostStorage.ts";
 import * as HostResources from "../src/resourceTelemetry/HostResources.ts";
 import * as NativeTelemetryClient from "../src/resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttribution.ts";
@@ -327,6 +328,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     Layer.succeed(
       HostResources.HostResources,
       HostResources.HostResources.of({
+        readWithGpu: Effect.die("Unexpected GPU probe"),
         read: Effect.succeed({
           sampledAt: 0,
           cpuUtilization: null,
@@ -625,6 +627,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
 
   const stageProjectDerived = Layer.mergeAll(
     WorktreeManagement.layer,
+    HostStorage.layer,
     ProjectCloneTracker.layer,
     ProjectSetupScriptRunner.layer,
     TextGeneration.layer,

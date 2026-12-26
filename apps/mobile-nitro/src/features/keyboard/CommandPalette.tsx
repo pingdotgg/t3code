@@ -467,6 +467,13 @@ function OpenCommandPaletteContent() {
           }),
       },
       {
+        key: "systemMonitor",
+        kind: "action",
+        title: m(msg("System monitor")),
+        searchTerms: ["cpu", "gpu", "memory", "disk", "storage", "host"],
+        run: () => openTabDetail("SettingsTab", "SystemMonitor", {}),
+      },
+      {
         key: "scheduledTasks",
         kind: "action",
         title: m(msg("Scheduled tasks")),
@@ -595,6 +602,13 @@ function OpenCommandPaletteContent() {
           run: () => runCommand(command),
         })),
       );
+      actions.push({
+        key: "threadDetails",
+        kind: "action",
+        title: m(msg("Thread details")),
+        searchTerms: ["system", "load", "computer", "host"],
+        run: () => openTabDetail("Chats", "ThreadDetails", activeThreadRef),
+      });
       if (shareWithGuestAllowed) {
         actions.push({
           key: "shareWithGuest",

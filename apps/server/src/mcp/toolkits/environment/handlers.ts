@@ -8,12 +8,14 @@ import type {
 import type { ProjectId, SecretRef } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { HostStorageError } from "@t3tools/contracts/resourceTelemetry";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as HostStorage from "../../../resourceTelemetry/HostStorage.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -21,7 +23,8 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { readCaller, unavailable } from "../../threadAccess.ts";
+import { callerLinkOrigin } from "../../linkOrigin.ts";
+import { type Caller, readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
 function cutInstructions(text: string, limit: number) {
@@ -271,11 +274,12 @@ const requireProject = Effect.fn("EnvironmentToolkit.requireProject")(function* 
 const GB = 1e9;
 const gigabytes = (bytes: number) => Math.round((bytes / GB) * 10) / 10;
 
-const machine = Effect.gen(function* () {
+const machine = Effect.fnUntraced(function* (includeGpu: boolean) {
   const hostResources = yield* HostResources.HostResources;
-  const [snapshot, pressure] = yield* Effect.all([hostResources.read, hostResources.readPressure], {
-    concurrency: "unbounded",
-  });
+  const [snapshot, pressure] = yield* Effect.all(
+    [includeGpu ? hostResources.readWithGpu : hostResources.read, hostResources.readPressure],
+    { concurrency: "unbounded" },
+  );
   return {
     pressure: {
       memory: pressure.memory,
@@ -284,6 +288,9 @@ const machine = Effect.gen(function* () {
       disk: pressure.disk,
     },
     cpuCount: snapshot.cpuCount,
+    ...(snapshot.cpuModel === undefined ? {} : { cpuModel: snapshot.cpuModel }),
+    ...(snapshot.uptimeSeconds === undefined ? {} : { uptimeSeconds: snapshot.uptimeSeconds }),
+    ...(snapshot.gpus === undefined ? {} : { gpus: snapshot.gpus }),
     cpuUsedPercent:
       snapshot.cpuUtilization === null ? null : Math.round(snapshot.cpuUtilization * 100),
     memoryAvailableGb: gigabytes(snapshot.availableMemoryBytes),
@@ -294,6 +301,52 @@ const machine = Effect.gen(function* () {
         : gigabytes(snapshot.diskFreeBytes),
   };
 });
+
+// Outside MCP grants don't carry host filesystem and terminal permissions. A full-access
+// link and a local thread started by one must both be refused, even for directory names.
+const storageAccess = Effect.fnUntraced(function* (caller: Caller) {
+  const { scope } = caller;
+  const settings = yield* Settings.ServerSettingsService;
+  const environment = yield* Environment.ServerEnvironment;
+  if (
+    scope.thread === undefined ||
+    scope.client !== undefined ||
+    callerLinkOrigin(caller) !== undefined ||
+    (scope.runtimeModeCeiling ?? "full-access") !== "full-access" ||
+    (settings.managedPolicy?.limits?.maxRuntimeMode ?? "full-access") !== "full-access" ||
+    (yield* environment.getEnvironmentId) !== scope.environmentId
+  ) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "Host storage requires a local full-access thread on this environment.",
+    });
+  }
+  return caller.caller?.activeRunId;
+});
+
+// A scan or an edit can wait behind a long disk operation. Another run of the
+// same provider in the same thread must not inherit the first run's request.
+const authorizeStorage = Effect.fnUntraced(function* <R>(
+  check: Effect.Effect<Caller, OrchestratorMcpFailure, R>,
+) {
+  const authorize = check.pipe(Effect.flatMap(storageAccess));
+  const runId = yield* authorize;
+  return authorize.pipe(
+    Effect.filterOrFail(
+      (current) => current === runId,
+      () =>
+        new OrchestratorMcpFailure({
+          code: "parent_not_active",
+          message: "The calling run ended.",
+        }),
+    ),
+    Effect.asVoid,
+    Effect.provide(yield* Effect.context<Effect.Services<typeof authorize>>()),
+  );
+});
+
+const storageFailure = (error: HostStorageError) =>
+  new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
 
 const access = Effect.gen(function* () {
   const context = yield* readCaller();
@@ -307,7 +360,7 @@ const access = Effect.gen(function* () {
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
-  t3_environment_read: McpToolAccess.reads(() =>
+  t3_environment_read: McpToolAccess.reads(({ includeGpu }) =>
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
@@ -317,8 +370,50 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
         preferences: preferences(current),
-        machine: yield* machine,
+        machine: yield* machine(includeGpu === true),
       };
+    }),
+  ),
+  t3_storage_analyze: McpToolAccess.writesEnvironment(({ mount, path }, check) =>
+    Effect.gen(function* () {
+      const recheck = yield* authorizeStorage(check);
+      if (mount === undefined) {
+        if (path !== undefined) return yield* invalid("Give the mount for this folder.");
+        const resources = yield* HostResources.HostResources;
+        const disks = (yield* resources.read).disks ?? [];
+        yield* recheck;
+        return { disks };
+      }
+      const storage = yield* HostStorage.HostStorage;
+      const analysis = yield* storage
+        .analyze({ mount, ...(path === undefined ? {} : { path }) })
+        .pipe(Effect.mapError(storageFailure));
+      yield* recheck;
+      return { analysis };
+    }),
+  ),
+  t3_storage_manage: McpToolAccess.writesEnvironment(({ confirm, ...input }, check) =>
+    Effect.gen(function* () {
+      const recheck = yield* authorizeStorage(check);
+      if (confirm !== true) {
+        return yield* invalid("Confirm this item, action and destination with the user first.");
+      }
+      if ((input.action === "trash") !== (input.destination === undefined)) {
+        return yield* invalid("Give a destination only for rename or move.");
+      }
+      const storage = yield* HostStorage.HostStorage;
+      const denied = new HostStorageError({ message: "Host storage access is no longer allowed." });
+      const beforeChange = recheck.pipe(Effect.mapError(() => denied));
+      yield* storage
+        .manage(input, beforeChange)
+        .pipe(
+          Effect.mapError((error) =>
+            error === denied
+              ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
+              : storageFailure(error),
+          ),
+        );
+      return { path: input.path, action: input.action };
     }),
   ),
   t3_environment_preferences_update: McpToolAccess.writesEnvironment((patch, check) =>

@@ -1587,6 +1587,16 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "storage-analyze": {
+      label = done ? resolve(msg("Checked disk usage")) : resolve(msg("Tried to check disk usage"));
+      break;
+    }
+    case "storage-manage": {
+      label = done
+        ? resolve(msg("Changed files on the host"))
+        : resolve(msg("Tried to change files on the host"));
+      break;
+    }
     case "environment-read": {
       const count = selected.length;
       label = done

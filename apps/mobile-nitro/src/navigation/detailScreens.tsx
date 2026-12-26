@@ -39,6 +39,10 @@ import { TerminalOutputScreen } from "../features/terminal/TerminalOutputScreen.
 import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.tsx";
 import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
 import { WorktreeManagerScreen } from "../features/thread/git/WorktreeManagerScreen.tsx";
+import {
+  SystemMonitorScreen,
+  ThreadDetailsScreen,
+} from "../features/settings/SystemMonitorScreen.tsx";
 import { GitCommitScreen } from "../features/thread/git/GitCommitScreen.tsx";
 import { GitConfirmScreen } from "../features/thread/git/GitConfirmScreen.tsx";
 import { GitOverviewScreen } from "../features/thread/git/GitOverviewScreen.tsx";
@@ -272,6 +276,16 @@ export function detailScreens(m: MessageResolver) {
         name="ManageWorktrees"
         component={WorktreeManagerScreen}
         options={{ title: m(msg("Manage worktrees")) }}
+      />
+      <DetailStack.Screen
+        name="SystemMonitor"
+        component={SystemMonitorScreen}
+        options={{ title: m(msg("System")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadDetails"
+        component={ThreadDetailsScreen}
+        options={{ title: m(msg("Thread details")) }}
       />
       <DetailStack.Screen
         name="GitConfirm"

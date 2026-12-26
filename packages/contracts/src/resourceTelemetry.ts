@@ -134,8 +134,58 @@ export const HostDiskSnapshot = Schema.Struct({
 });
 export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
 
+export const HostStorageAnalyzeInput = Schema.Struct({
+  mount: NonBlankString,
+  path: Schema.optionalKey(NonBlankString),
+});
+export type HostStorageAnalyzeInput = typeof HostStorageAnalyzeInput.Type;
+
+export const HostStorageEntry = Schema.Struct({
+  name: NonBlankString,
+  path: NonBlankString,
+  bytes: NonNegativeInt,
+  directory: Schema.Boolean,
+  /** Absent on protected entries. Rechecked against the current file before a change. */
+  revision: Schema.NullOr(NonBlankString),
+});
+export type HostStorageEntry = typeof HostStorageEntry.Type;
+
+export const HostStorageAnalysis = Schema.Struct({
+  mount: NonBlankString,
+  path: NonBlankString,
+  parent: Schema.NullOr(NonBlankString),
+  totalBytes: NonNegativeInt,
+  entries: Schema.Array(HostStorageEntry),
+  partial: Schema.Boolean,
+});
+export type HostStorageAnalysis = typeof HostStorageAnalysis.Type;
+
+export const HostStorageManageInput = Schema.Struct({
+  mount: NonBlankString,
+  path: NonBlankString,
+  revision: NonBlankString,
+  action: Schema.Literals(["rename", "move", "trash"]),
+  destination: Schema.optionalKey(NonBlankString),
+});
+export type HostStorageManageInput = typeof HostStorageManageInput.Type;
+
+export class HostStorageError extends Schema.TaggedError<HostStorageError>()("HostStorageError", {
+  message: Schema.String,
+}) {}
+
+export const HostGpuSnapshot = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  utilization: Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+  usedMemoryBytes: Schema.NullOr(NonNegativeInt),
+  totalMemoryBytes: Schema.NullOr(NonNegativeInt),
+});
+export type HostGpuSnapshot = typeof HostGpuSnapshot.Type;
+
 export const HostResourcesSnapshot = Schema.Struct({
   sampledAt: NonNegativeInt,
+  uptimeSeconds: Schema.optionalKey(NonNegativeInt),
+  cpuModel: Schema.optionalKey(TrimmedNonEmptyString),
+  gpus: Schema.optionalKey(Schema.Array(HostGpuSnapshot)),
   cpuUtilization: Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   cpuCount: NonNegativeInt,
   availableMemoryBytes: NonNegativeInt,

@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CALM_HOST_PRESSURE } from "@t3tools/contracts/resourceTelemetry";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
@@ -21,7 +22,9 @@ import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as HostStorage from "../../../resourceTelemetry/HostStorage.ts";
 import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -164,6 +167,146 @@ const layerEnvironment = (
     ),
   );
 };
+
+it.effect("environment load skips hardware probes until requested", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const snapshot = {
+      sampledAt: 10,
+      cpuCount: 4,
+      cpuUtilization: 0.25,
+      availableMemoryBytes: 4e9,
+      totalMemoryBytes: 8e9,
+    };
+    const hardware = {
+      cpuModel: "Test CPU",
+      uptimeSeconds: 100,
+      gpus: [{ name: "GPU", utilization: null, usedMemoryBytes: null, totalMemoryBytes: null }],
+    };
+    let probes = 0;
+    const read = (input: { includeGpu?: boolean }) =>
+      toolkit.handle("t3_environment_read", input).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(HostResources.HostResources, {
+          read: Effect.succeed(snapshot),
+          readWithGpu: Effect.sync(() => {
+            probes++;
+            return { ...snapshot, ...hardware };
+          }),
+          readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+          pressure: Stream.empty,
+        }),
+      );
+    expect(yield* read({})).toMatchObject({ machine: { cpuUsedPercent: 25 } });
+    expect(probes).toBe(0);
+    expect(yield* read({ includeGpu: true })).toMatchObject({ machine: hardware });
+    expect(probes).toBe(1);
+  }).pipe(Effect.provide(layerEnvironment())),
+);
+
+it.effect("only a local full-access thread can scan or change storage, even after a wait", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const local = yield* McpInvocationContext.McpInvocationContext;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const item = { path: "/data/file", mount: "/data", action: "trash" as const, revision: "rev" };
+    let scanned = 0;
+    let changed = 0;
+    let linked = false;
+    let revoke = false;
+    let fullAccess = true;
+    let nextRun = false;
+    let activeRunId = runId;
+    const storage = HostStorage.HostStorage.of({
+      analyze: ({ mount }) =>
+        Effect.sync(() => {
+          scanned++;
+          if (nextRun) activeRunId = RunId.make("run:next");
+          return { mount, path: mount, parent: null, totalBytes: 0, entries: [], partial: false };
+        }),
+      manage: (request, beforeChange) =>
+        Effect.gen(function* () {
+          expect(request).toEqual(item);
+          if (nextRun) activeRunId = RunId.make("run:another");
+          if (revoke) fullAccess = false;
+          yield* beforeChange ?? Effect.die("Missing live authorization check");
+          changed++;
+        }),
+    });
+    const services = Layer.merge(
+      Layer.succeed(HostStorage.HostStorage, storage),
+      Layer.succeed(ThreadManagement.ThreadManagementService, {
+        ...threads,
+        getThreadShell: (id) =>
+          Effect.sync(() => ({
+            ...liveThreadShell(id, {
+              runtimeMode: fullAccess ? "full-access" : "approval-required",
+              activeRunId,
+            }),
+            ...(linked
+              ? {
+                  linkOrigin: {
+                    sessionId: "linked",
+                    label: "peer",
+                    access: "full-access" as const,
+                  },
+                }
+              : {}),
+          })),
+      }),
+    );
+    const scan = (scope = local) =>
+      toolkit.handle("t3_storage_analyze", { mount: item.mount }).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provide(services),
+      );
+    const manage = (scope = local, confirm = true) =>
+      toolkit.handle("t3_storage_manage", { ...item, confirm }).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provide(services),
+      );
+    const client = (access: "read-only" | "full-access") => ({
+      ...local,
+      thread: undefined,
+      client: { sessionId: "outside", label: "client", access },
+    });
+    const denied = { code: "capability_denied" };
+    for (const scope of [
+      client("read-only"),
+      client("full-access"),
+      { ...local, runtimeModeCeiling: "auto" as const },
+    ]) {
+      expect(yield* scan(scope)).toMatchObject(denied);
+      expect(yield* manage(scope)).toMatchObject(denied);
+    }
+    linked = true;
+    expect(yield* scan()).toMatchObject(denied);
+    expect(yield* manage()).toMatchObject(denied);
+    expect(scanned).toBe(0);
+    linked = false;
+    expect(yield* scan()).toMatchObject({ analysis: { mount: "/data" } });
+    expect(yield* manage(local, false)).toMatchObject({ code: "invalid_request" });
+    expect(changed).toBe(0);
+    expect(yield* manage()).toEqual({ path: item.path, action: item.action });
+    nextRun = true;
+    expect(yield* scan()).toMatchObject({ code: "parent_not_active" });
+    expect(yield* manage()).toMatchObject(denied);
+    nextRun = false;
+    revoke = true;
+    expect(yield* manage()).toMatchObject(denied);
+    expect(yield* scan()).toMatchObject(denied);
+    expect(changed).toBe(1);
+    expect(scanned).toBe(2);
+  }).pipe(Effect.provide(layerEnvironment())),
+);
 
 it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");

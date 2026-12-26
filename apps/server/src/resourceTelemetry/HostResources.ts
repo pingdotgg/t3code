@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type HostDiskSnapshot,
+  type HostGpuSnapshot,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureLevel,
@@ -42,6 +43,7 @@ export class HostResources extends Context.Service<
   HostResources,
   {
     readonly read: Effect.Effect<HostResourcesSnapshot>;
+    readonly readWithGpu: Effect.Effect<HostResourcesSnapshot>;
     /** Changes only; samples while someone listens. */
     readonly pressure: Stream.Stream<HostPressure>;
     /** The latest pressure, sampling once when nobody listens. */
@@ -65,12 +67,27 @@ interface HostStatfsSample {
   readonly bavail: number;
 }
 
+type GpuReading = Pick<
+  Awaited<ReturnType<typeof import("systeminformation").gpu>>[number],
+  | "name"
+  | "model"
+  | "vendor"
+  | "utilizationGpu"
+  | "memoryUsed"
+  | "memoryTotal"
+  | "vram"
+  | "vramDynamic"
+>;
+
 export const HostSystemProbes = Context.Reference<{
   readonly statfs: (path: string) => Promise<HostStatfsSample>;
   readonly realpath: (path: string) => Promise<string>;
   readonly cpus: () => ReadonlyArray<HostCpuSample>;
   readonly totalmem: () => number;
   readonly freemem: () => number;
+  readonly cpu: () => Promise<{ readonly manufacturer: string; readonly brand: string }>;
+  readonly gpu: () => Promise<ReadonlyArray<GpuReading>>;
+  readonly time: () => Promise<{ readonly uptime: number } | null>;
   readonly loadavg: () => ReadonlyArray<number>;
   readonly availableParallelism: () => number;
 }>("t3/resourceTelemetry/HostResources/HostSystemProbes", {
@@ -80,10 +97,60 @@ export const HostSystemProbes = Context.Reference<{
     cpus: () => NodeOS.cpus(),
     totalmem: () => NodeOS.totalmem(),
     freemem: () => NodeOS.freemem(),
+    cpu: async () => (await import("systeminformation")).cpu(),
+    gpu: async () => (await import("systeminformation")).gpu(),
+    time: async () => (await import("systeminformation")).time(),
     loadavg: () => NodeOS.loadavg(),
     availableParallelism: () => NodeOS.availableParallelism(),
   }),
 });
+
+// The library's probes have no cancellation API. A timeout releases the caller
+// but the next sample must not start another copy while that probe is still running.
+function boundedHardwareProbe<T>(probe: () => Promise<T>) {
+  let pending = false;
+  return Effect.promise(async () => {
+    if (pending) return undefined;
+    pending = true;
+    try {
+      return await probe();
+    } catch {
+      return undefined;
+    } finally {
+      pending = false;
+    }
+  }).pipe(
+    Effect.timeout("2 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
+}
+
+function hardwareName(vendor: string, model: string) {
+  const make = vendor.trim();
+  const name = model.trim();
+  const prefix = name.toLowerCase().startsWith(make.toLowerCase()) ? "" : make;
+  return `${prefix} ${name}`.trim().slice(0, 128).trimEnd();
+}
+
+function gpuSnapshot(gpu: GpuReading, index: number): HostGpuSnapshot {
+  const bytes = (mib: number | null | undefined) => {
+    if (mib == null || mib < 0) return null;
+    const value = Math.round(mib * 1024 ** 2);
+    return Number.isSafeInteger(value) ? value : null;
+  };
+  const utilization = gpu.utilizationGpu;
+  const total = bytes(gpu.memoryTotal) || (gpu.vramDynamic ? null : bytes(gpu.vram)) || null;
+  const used = bytes(gpu.memoryUsed);
+  return {
+    name: hardwareName(gpu.vendor, gpu.name?.trim() || gpu.model) || `GPU ${index + 1}`,
+    utilization:
+      typeof utilization === "number" && utilization >= 0 && utilization <= 100
+        ? utilization / 100
+        : null,
+    usedMemoryBytes: used !== null && total !== null && used > total ? null : used,
+    totalMemoryBytes: total,
+  };
+}
 
 // Linux CPU list syntax, as in Cpus_allowed_list: "0-3,8,10-11".
 function parseCpuList(list: string): ReadonlySet<number> | null {
@@ -1415,7 +1482,35 @@ const make = Effect.fn("makeHostResources")(function* () {
   const readPressure = Stream.runHead(pressure).pipe(
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );
-  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
+  const read = Cache.get(cache, "host");
+  const cpuModel = yield* boundedHardwareProbe(probes.cpu).pipe(
+    Effect.map((cpu) => cpu && hardwareName(cpu.manufacturer, cpu.brand)),
+    Effect.cachedWithTTL((exit) =>
+      Exit.isSuccess(exit) && exit.value ? Duration.infinity : Duration.minutes(1),
+    ),
+  );
+  const hardware = yield* Effect.all(
+    {
+      cpuModel,
+      gpus: boundedHardwareProbe(probes.gpu),
+      time: boundedHardwareProbe(probes.time),
+    },
+    { concurrency: 3 },
+  ).pipe(
+    Effect.map(({ cpuModel, gpus, time }) => {
+      const uptimeSeconds = Math.floor(time?.uptime ?? -1);
+      return {
+        ...(cpuModel ? { cpuModel } : {}),
+        ...(Number.isSafeInteger(uptimeSeconds) && uptimeSeconds >= 0 ? { uptimeSeconds } : {}),
+        gpus: (gpus ?? []).slice(0, 16).map(gpuSnapshot),
+      };
+    }),
+    Effect.cachedWithTTL("5 seconds"),
+  );
+  const readWithGpu = Effect.all([read, hardware], { concurrency: 2 }).pipe(
+    Effect.map(([snapshot, details]) => ({ ...snapshot, ...details })),
+  );
+  return HostResources.of({ read, readWithGpu, pressure, readPressure });
 });
 
 export const layer = Layer.effect(HostResources, make());

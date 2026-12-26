@@ -1,5 +1,5 @@
 import { useGT, useMessages } from "gt-react-native";
-import { useNavigationState, useRoute } from "@react-navigation/native";
+import { useNavigation, useNavigationState, useRoute } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
@@ -59,6 +59,7 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const goBack = useWorkspaceBackNavigation();
   const route = useRoute();
   const fromAgents = useNavigationState((state) => {
@@ -82,6 +83,15 @@ export function ThreadHeader(props: {
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
+  const details = props.thread;
+  if (details && !props.draft) {
+    titleMenu.push({
+      id: "details",
+      title: gt`Thread details`,
+      icon: "info.circle",
+      onPress: () => navigation.navigate("ThreadDetails", { environmentId, threadId: details.id }),
+    });
+  }
   if (thread && menu && serverConfig) {
     const pin = menu.pin;
     titleMenu.push({

@@ -441,6 +441,10 @@ import {
   ServerUpsertKeybindingResult,
 } from "./server.ts";
 import {
+  HostStorageAnalysis,
+  HostStorageAnalyzeInput,
+  HostStorageManageInput,
+  HostStorageError,
   HostResourcesSnapshot,
   ResourceTelemetryHistory,
   ResourceTelemetryHistoryInput,
@@ -702,6 +706,8 @@ export const WS_METHODS = {
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
+  serverAnalyzeStorage: "server.analyzeStorage",
+  serverManageStorage: "server.manageStorage",
   serverGetHostResources: "server.getHostResources",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
@@ -1312,8 +1318,19 @@ const WsServerGetProcessDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetProcessDia
   error: EnvironmentAuthorizationError,
 });
 
+const WsServerAnalyzeStorageRpc = Rpc.make(WS_METHODS.serverAnalyzeStorage, {
+  payload: HostStorageAnalyzeInput,
+  success: HostStorageAnalysis,
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerManageStorageRpc = Rpc.make(WS_METHODS.serverManageStorage, {
+  payload: HostStorageManageInput,
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
 const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({ includeGpu: Schema.optionalKey(Schema.Boolean) }),
   success: HostResourcesSnapshot,
   error: EnvironmentAuthorizationError,
 });
@@ -2901,6 +2918,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerLogoutAcpRegistryRpc,
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
+  WsServerAnalyzeStorageRpc,
+  WsServerManageStorageRpc,
   WsServerGetHostResourcesRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,

@@ -52,6 +52,8 @@ export type T3McpToolSummaryAction =
   | "project-delete"
   | "project-clone"
   | "environment-read"
+  | "storage-analyze"
+  | "storage-manage"
   | "environment-links"
   | "environment-link"
   | "environment-unlink"
@@ -436,6 +438,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
   ),
+  t3_storage_analyze: tool(["Check", "Checking", "Checked", "disk usage"], "storage-analyze"),
+  t3_storage_manage: tool(["Change", "Changing", "Changed", "files on the host"], "storage-manage"),
   t3_thread_handoff: tool(
     ["Ask", "Asking", "Asked", "to move this thread to another environment"],
     "thread-update",

@@ -1,0 +1,8 @@
+diff --git a/lib/parsers.js b/lib/parsers.js
+--- a/lib/parsers.js
++++ b/lib/parsers.js
+@@ -48 +48,3 @@
+-			let value = require(`./parsers/${name}`);
++			let value = name === 'processMountinfo'
++				? require('./parsers/processMountinfo')
++				: require(`./parsers/${name}`);

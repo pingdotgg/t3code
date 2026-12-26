@@ -1,41 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   type HostStorageSummary,
-  percentOf,
-  summarizeHostStorage,
+  summarizeHostResources,
 } from "@t3tools/client-runtime/host-storage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  HostPressureLevel,
-  HostResourcesSnapshot,
-} from "@t3tools/contracts/resourceTelemetry";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Atom from "effect/reactivity/Atom";
+import type { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
 import { useGT, plural, part } from "gt-react";
-import { use, useState, useSyncExternalStore } from "react";
+import { use, useState } from "react";
 
+import { useLiveHostResources } from "../../hooks/useLiveHostResources";
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
-import { serverEnvironment } from "../../state/server";
 import { HiddenThreadContext } from "./backgroundThread";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
-
-const IDLE_HOST_RESOURCES_ATOM = Atom.make(
-  AsyncResult.initial<HostResourcesSnapshot, never>(),
-).pipe(Atom.withLabel("thread-details:machine-load:idle"));
-
-function subscribeDocumentVisibility(onStoreChange: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-}
-
-function readDocumentVisible(): boolean {
-  return typeof document === "undefined" || document.visibilityState !== "hidden";
-}
-
-const readServerDocumentVisible = () => true;
 
 const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
   level === "severe" ? "error" : level === "elevated" ? "warning" : null;
@@ -149,7 +127,7 @@ function DiskTooltip({
   );
 }
 
-/** CPU, memory and disk on the machine the thread runs on, colored by whether work there stalls. */
+/** Resource use on the machine the thread runs on, colored by whether work there stalls. */
 export function ThreadDetailsMachineLoad({
   environmentId,
 }: {
@@ -157,17 +135,7 @@ export function ThreadDetailsMachineLoad({
 }) {
   const gt = useGT();
   const hiddenThread = use(HiddenThreadContext);
-  const documentVisible = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    readDocumentVisible,
-    readServerDocumentVisible,
-  );
-  const pollingActive = !hiddenThread && documentVisible;
-  const result = useAtomValue(
-    pollingActive
-      ? serverEnvironment.liveHostResources({ environmentId, input: {} })
-      : IDLE_HOST_RESOURCES_ATOM,
-  );
+  const { data: sample } = useLiveHostResources(environmentId, !hiddenThread);
   const pressure = useAtomValue(environmentHostPressureAtom, (pressures) =>
     pressures.get(environmentId),
   );
@@ -177,13 +145,11 @@ export function ThreadDetailsMachineLoad({
   );
   // A reconnecting query keeps its last sample, also briefly after it reconnects. Live gauges
   // stay hidden until a sample newer than the one held when the connection dropped arrives.
-  const sample = result._tag === "Success" ? result.value : null;
   const [staleSample, setStaleSample] = useState<typeof sample>(null);
   if (!connected && sample !== null && sample !== staleSample) setStaleSample(sample);
   if (!connected || sample === null || sample === staleSample) return null;
   const snapshot = sample;
-  const usedMemory = snapshot.totalMemoryBytes - snapshot.availableMemoryBytes;
-  const storage = summarizeHostStorage(snapshot);
+  const { cpuPercent, memory, gpus, storage } = summarizeHostResources(snapshot);
   const cpuTone = toneOf(pressure?.cpu);
   const ioTone = toneOf(pressure?.io);
   const ioDetail = gt`Some tasks are waiting for disk reads or writes.`;
@@ -197,16 +163,13 @@ export function ThreadDetailsMachineLoad({
       <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 text-xs">
         <UsageRow
           label={gt({ context: "machine load row label" })`CPU`}
-          fill={snapshot.cpuUtilization === null ? null : percentOf(snapshot.cpuUtilization)}
+          fill={cpuPercent}
           tone={cpuTone}
           muted
-          value={
-            snapshot.cpuUtilization === null
-              ? gt`Unavailable`
-              : `${percentOf(snapshot.cpuUtilization)}%`
-          }
+          value={cpuPercent === null ? gt`Unavailable` : `${cpuPercent}%`}
           tooltip={
             <span className="text-foreground">
+              {snapshot.cpuModel && <span className="block">{snapshot.cpuModel}</span>}
               {cpuTone === null
                 ? gt`${plural(
                     { count: snapshot.cpuCount },
@@ -221,12 +184,10 @@ export function ThreadDetailsMachineLoad({
         />
         <UsageRow
           label={gt({ context: "machine load row label" })`Memory`}
-          fill={
-            snapshot.totalMemoryBytes > 0 ? percentOf(usedMemory / snapshot.totalMemoryBytes) : null
-          }
+          fill={memory.totalBytes > 0 ? memory.usedPercent : null}
           tone={toneOf(pressure?.memory)}
           muted
-          value={`${formatBytes(usedMemory)} / ${formatBytes(snapshot.totalMemoryBytes)}`}
+          value={`${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`}
           tooltip={
             <span className="text-foreground">
               {pressure?.memory === undefined || pressure.memory === "none"
@@ -235,6 +196,30 @@ export function ThreadDetailsMachineLoad({
             </span>
           }
         />
+        {gpus.map((gpu, index) => {
+          const utilization = gpu.usedPercent;
+          const memory =
+            gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null
+              ? `${formatBytes(gpu.usedMemoryBytes)} / ${formatBytes(gpu.totalMemoryBytes)}`
+              : null;
+          return (
+            <UsageRow
+              key={gpu.key}
+              label={gpus.length === 1 ? gt`GPU` : gt`GPU ${{ number: index + 1 }}`}
+              fill={utilization}
+              tone={null}
+              muted
+              value={utilization === null ? (memory ?? gt`Unavailable`) : `${utilization}%`}
+              description={[gpu.name, ...(memory ? [memory] : [])]}
+              tooltip={
+                <>
+                  <span className="text-foreground">{gpu.name}</span>
+                  {memory && <span>{gt`GPU memory: ${{ memory }}`}</span>}
+                </>
+              }
+            />
+          );
+        })}
         {storage !== null ? (
           <UsageRow
             label={gt({ context: "machine load row label" })`Disk`}

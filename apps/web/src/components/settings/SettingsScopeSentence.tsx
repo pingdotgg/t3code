@@ -96,6 +96,18 @@ export function SettingsScopeSentence() {
     environments,
     onChange: scope.selectScope,
   };
+  if (pathname === "/settings/system") {
+    return (
+      <p className="flex flex-wrap items-center gap-1.5 px-3 text-sm text-muted-foreground sm:px-4">
+        <T context="system monitor, followed by the environment selector">
+          Monitoring{" "}
+          <Var>
+            <EnvironmentScopeMenu {...props} value={{ machine: scope.search.machine }} />
+          </Var>
+        </T>
+      </p>
+    );
+  }
   const group = scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
   const hasCheckouts = group ? settingsScopeCheckoutChoices(group, scope.search).length > 0 : false;
   const project = <ProjectScopeMenu {...props} />;

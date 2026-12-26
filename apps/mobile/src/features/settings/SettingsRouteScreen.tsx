@@ -134,6 +134,12 @@ function ConfiguredSettingsRouteScreen() {
           onPress: openAccount,
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        {
+          id: "SettingsSystem",
+          icon: "chart.bar.xaxis",
+          label: gt`System`,
+          target: "SettingsSystem",
+        },
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
         {
           id: "SettingsNotifications",
@@ -153,6 +159,12 @@ function LocalSettingsRouteScreen() {
     <SettingsList
       connections={[
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        {
+          id: "SettingsSystem",
+          icon: "chart.bar.xaxis",
+          label: gt`System`,
+          target: "SettingsSystem",
+        },
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
       ]}
     />

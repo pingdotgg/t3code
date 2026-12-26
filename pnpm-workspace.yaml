@@ -19,6 +19,8 @@ allowBuilds:
   electron: false
   electron-winstaller: false
   esbuild: true
+  # The Windows postinstall downloads Sysinternals DU. Use the built-in directory walk there.
+  fast-folder-size: false
   # Ships prebuilds; its host-architecture probe triggers source builds during cross-packaging.
   koffi: false
   node-pty: true
@@ -269,6 +271,8 @@ packageExtensions:
       expo-image: "*"
 
 patchedDependencies:
+  # Trash loads this parser by name on Linux. The CLI bundle needs a literal import.
+  "@stroncium/procfs@1.2.1": patches/@stroncium__procfs@1.2.1.patch
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would
   # give the React Native program Node's globals.
   "@exodus/bytes@1.15.1": patches/@exodus__bytes@1.15.1.patch

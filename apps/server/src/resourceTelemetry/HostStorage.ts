@@ -1,0 +1,201 @@
+import {
+  HostStorageError,
+  type HostStorageAnalysis,
+  type HostStorageAnalyzeInput,
+  type HostStorageManageInput,
+} from "@t3tools/contracts/resourceTelemetry";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isNetworkPath } from "@t3tools/shared/path";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Config from "../config.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as HostResources from "./HostResources.ts";
+import { analyzeDirectory, planStorageChange, type Volume } from "./storageFiles.ts";
+
+export class HostStorage extends Context.Service<
+  HostStorage,
+  {
+    readonly analyze: (
+      input: HostStorageAnalyzeInput,
+    ) => Effect.Effect<HostStorageAnalysis, HostStorageError>;
+    readonly manage: (
+      input: HostStorageManageInput,
+      beforeChange?: Effect.Effect<void, HostStorageError>,
+    ) => Effect.Effect<void, HostStorageError>;
+  }
+>()("t3/resourceTelemetry/HostStorage") {}
+
+const isHostStorageError = Schema.is(HostStorageError);
+const failed = (message: string) => (error: unknown) =>
+  isHostStorageError(error) ? error : new HostStorageError({ message });
+
+// The volume list hides virtual filesystems and folds Btrfs subvolumes into one disk.
+// A recursive scan still needs to stop before procfs, network mounts and other drives.
+function mountBoundaries(text: string, selected: string) {
+  const entries = text.split("\n").flatMap((line) => {
+    const fields = line.split(" ");
+    const separator = fields.indexOf("-", 6);
+    if (separator < 0 || !fields[4]) return [];
+    const mount = fields[4].replace(/\\([0-7]{3})/g, (_, oct: string) =>
+      String.fromCharCode(Number.parseInt(oct, 8)),
+    );
+    return [{ mount, type: fields[separator + 1], source: fields[separator + 2] }];
+  });
+  const root = entries.findLast((entry) => entry.mount === selected);
+  return entries
+    .filter(
+      (entry) =>
+        entry.type !== "btrfs" || root?.type !== entry.type || root.source !== entry.source,
+    )
+    .map((entry) => entry.mount);
+}
+
+const make = Effect.gen(function* () {
+  const host = yield* HostResources.HostResources;
+  const config = yield* Config.ServerConfig;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const home = yield* HostProcess.HomeDirectory;
+  const platform = yield* HostProcess.Platform;
+  const environment = yield* HostProcess.Environment;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const scans = yield* Semaphore.make(1);
+  const edits = yield* Semaphore.make(1);
+
+  const volume = Effect.fnUntraced(function* (mount: string) {
+    const disks = (yield* host.read).disks ?? [];
+    if (isNetworkPath(mount) || !disks.some((disk) => disk.mount === mount)) {
+      return yield* new HostStorageError({ message: "This disk is no longer available." });
+    }
+    const [shells, bindings, mounts] = yield* Effect.all(
+      [
+        projects.listShells(),
+        threads.getThreadWorktreePaths({ includeArchived: true }),
+        platform === "linux"
+          ? fs
+              .readFileString("/proc/self/mountinfo")
+              .pipe(Effect.map((text) => mountBoundaries(text, mount)))
+          : Effect.succeed(disks.map((disk) => disk.mount)),
+      ],
+      { concurrency: 3 },
+    ).pipe(Effect.mapError(failed("Could not verify the protected folders on this disk.")));
+    const real = (target: string) =>
+      isNetworkPath(target)
+        ? Effect.succeed(target)
+        : fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    const roots = new Set([
+      ...shells.flatMap((project) => [
+        project.workspaceRoot,
+        ...(project.trackedFolders ?? []).map((folder) => folder.path),
+      ]),
+      ...bindings.map((binding) => binding.worktreePath),
+      config.baseDir,
+      home,
+      path.resolve("."),
+    ]);
+    const protectedRoots = yield* Effect.forEach(roots, real, { concurrency: 4 });
+    const privatePaths = yield* Effect.forEach(
+      [config.baseDir, config.stateDir, config.secretsDir, path.join(home, ".t3")],
+      real,
+    );
+    return {
+      mount,
+      platform,
+      home: yield* real(home),
+      privatePaths,
+      protectedRoots,
+      mounts,
+    } satisfies Volume;
+  });
+
+  const analyze: HostStorage["Service"]["analyze"] = Effect.fn("HostStorage.analyze")(function* (
+    input,
+  ) {
+    const selected = yield* volume(input.mount);
+    return yield* Effect.tryPromise({
+      try: (signal) => analyzeDirectory(selected, input.path ?? input.mount, signal),
+      catch: failed("Could not scan the selected folder. Check access and try again."),
+    });
+  }, scans.withPermits(1));
+
+  // A standalone CLI embeds JavaScript only. Use OS trash APIs on platforms where
+  // the trash package would need a separate native helper beside its module.
+  const recycle = (file: string, directory: boolean) => {
+    if (platform !== "darwin" && platform !== "win32") {
+      return Effect.tryPromise({
+        try: async () => (await import("trash")).default(file, { glob: false }),
+        catch: failed("Could not move the item to Trash on this host."),
+      });
+    }
+    const command =
+      platform === "darwin"
+        ? {
+            command: "/usr/bin/osascript",
+            args: [
+              "-l",
+              "JavaScript",
+              "-e",
+              "ObjC.import('Foundation'); function run(argv) { if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(argv[0]), null, null)) throw Error('Trash unavailable'); }",
+              file,
+            ],
+          }
+        : {
+            command: windowsPowerShellPath(environment),
+            args: [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              `$ErrorActionPreference='Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::${directory ? "DeleteDirectory" : "DeleteFile"}($env:T3_STORAGE_ITEM,'OnlyErrorDialogs','SendToRecycleBin','ThrowException')`,
+            ],
+            env: { ...environment, T3_STORAGE_ITEM: file },
+          };
+    return runner.run({ ...command, timeout: "30 seconds" }).pipe(
+      Effect.mapError(failed("Could not open the host's Trash.")),
+      Effect.flatMap((result) =>
+        result.code === 0
+          ? Effect.void
+          : Effect.fail(
+              new HostStorageError({ message: "Could not move the item to Trash on this host." }),
+            ),
+      ),
+    );
+  };
+
+  const manage: HostStorage["Service"]["manage"] = Effect.fn("HostStorage.manage")(
+    function* (input, beforeChange) {
+      const selected = yield* volume(input.mount);
+      if (beforeChange) yield* beforeChange;
+      const plan = yield* Effect.tryPromise({
+        try: () => planStorageChange(selected, input),
+        catch: failed("Could not change the item. Check access and scan the folder again."),
+      });
+      if (plan.target === null) {
+        yield* recycle(plan.file, plan.directory);
+      } else {
+        yield* fs
+          .rename(plan.file, plan.target)
+          .pipe(
+            Effect.mapError(
+              failed("Could not move the item. Check the destination and its permissions."),
+            ),
+          );
+      }
+    },
+    Effect.uninterruptible,
+    edits.withPermits(1),
+  );
+  return HostStorage.of({ analyze, manage });
+});
+
+export const layer = Layer.effect(HostStorage, make);

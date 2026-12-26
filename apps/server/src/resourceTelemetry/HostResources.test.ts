@@ -26,6 +26,7 @@ interface DiskFixture {
 }
 
 interface HostProbeOptions {
+  readonly hardware?: Pick<typeof HostResources.HostSystemProbes.Service, "cpu" | "gpu" | "time">;
   readonly busy?: number;
   readonly disk?: DiskFixture;
   readonly worktreesDisk?: DiskFixture | null;
@@ -62,6 +63,9 @@ function makeHostProbes(options: HostProbeOptions = {}) {
   let statfsCalls = 0;
 
   const layer = Layer.succeed(HostResources.HostSystemProbes, {
+    cpu: options.hardware?.cpu ?? (() => Promise.resolve({ manufacturer: "", brand: "" })),
+    gpu: options.hardware?.gpu ?? (() => Promise.resolve([])),
+    time: options.hardware?.time ?? (() => Promise.resolve(null)),
     realpath: (path) => {
       realpathCalls++;
       if (hangRealPath) return new Promise(() => {});
@@ -178,6 +182,102 @@ const read = Effect.gen(function* () {
 });
 
 describe("HostResources.layer", () => {
+  it.effect("shares opt-in GPU readings without adding probes to ordinary host samples", () => {
+    const calls = { cpu: 0, gpu: 0, time: 0 };
+    const probes = makeHostProbes({
+      hardware: {
+        cpu: () => {
+          calls.cpu++;
+          return Promise.resolve({ manufacturer: "Acme", brand: "Acme One" });
+        },
+        time: () => {
+          calls.time++;
+          return Promise.resolve({ uptime: 123.75 });
+        },
+        gpu: () => {
+          calls.gpu++;
+          return Promise.resolve([
+            {
+              vendor: "Acme",
+              model: "Pro",
+              utilizationGpu: 31,
+              memoryTotal: 8192,
+              memoryUsed: 3072,
+              vram: null,
+              vramDynamic: false,
+            },
+            {
+              vendor: "Acme",
+              model: "Integrated",
+              utilizationGpu: -1,
+              memoryUsed: -1,
+              vram: 4096,
+              vramDynamic: true,
+            },
+          ]);
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const host = yield* HostResources.HostResources;
+      expect((yield* read).gpus).toBeUndefined();
+      expect(calls).toEqual({ cpu: 0, gpu: 0, time: 0 });
+      const [first, concurrent] = yield* Effect.all([host.readWithGpu, host.readWithGpu], {
+        concurrency: 2,
+      });
+      expect(first).toMatchObject({
+        cpuModel: "Acme One",
+        uptimeSeconds: 123,
+        gpus: [
+          {
+            name: "Acme Pro",
+            utilization: 0.31,
+            usedMemoryBytes: 3 * GiB,
+            totalMemoryBytes: 8 * GiB,
+          },
+          {
+            name: "Acme Integrated",
+            utilization: null,
+            usedMemoryBytes: null,
+            totalMemoryBytes: null,
+          },
+        ],
+      });
+      expect(concurrent).toEqual(first);
+      expect((yield* host.read).gpus).toBeUndefined();
+      expect(calls).toEqual({ cpu: 1, gpu: 1, time: 1 });
+      yield* TestClock.adjust("6 seconds");
+      yield* host.readWithGpu;
+      expect(calls).toEqual({ cpu: 1, gpu: 2, time: 2 });
+    }).pipe(Effect.provide(linuxHost(unlimitedCgroup, probes)));
+  });
+
+  it.effect("bounds hanging probes and caches unavailable hardware without hiding the host", () => {
+    let requests = 0;
+    const probes = makeHostProbes({
+      hardware: {
+        cpu: () => Promise.reject(new Error("unsupported")),
+        gpu: () => {
+          requests++;
+          return new Promise(() => {});
+        },
+        time: () => Promise.resolve({ uptime: 100 }),
+      },
+    });
+    return Effect.gen(function* () {
+      const host = yield* HostResources.HostResources;
+      const pending = yield* Effect.forkChild(host.readWithGpu);
+      yield* TestClock.adjust("2 seconds");
+      const snapshot = yield* Fiber.join(pending);
+      expect(snapshot).toMatchObject({ uptimeSeconds: 100, cpuCount: 8, gpus: [] });
+      expect(snapshot.cpuModel).toBeUndefined();
+      expect(yield* host.readWithGpu).toEqual(snapshot);
+      yield* TestClock.adjust("6 seconds");
+      expect((yield* host.readWithGpu).gpus).toEqual([]);
+      expect(requests).toBe(1);
+    }).pipe(Effect.provide(linuxHost(unlimitedCgroup, probes)));
+  });
+
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>
     Effect.gen(function* () {
       const snapshot = yield* read;

@@ -401,6 +401,13 @@ export function CommandPalette(props: {
           }),
       },
       {
+        key: "systemMonitor",
+        kind: "action",
+        title: gt`System monitor`,
+        searchTerms: ["cpu", "gpu", "memory", "disk", "storage", "host"],
+        run: () => openSettings(navigation, "SettingsSystem"),
+      },
+      {
         key: "scheduledTasks",
         kind: "action",
         title: gt`Scheduled tasks`,
@@ -510,6 +517,13 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+      actions.push({
+        key: "threadDetails",
+        kind: "action",
+        title: gt`Thread details`,
+        searchTerms: ["system", "load", "computer", "host"],
+        run: () => navigation.navigate("ThreadDetails", activeThreadRef),
+      });
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",

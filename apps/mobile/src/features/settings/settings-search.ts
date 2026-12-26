@@ -26,6 +26,16 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`link machine`,
     "tailscale",
   ],
+  SettingsSystem: [
+    msg("System monitor"),
+    msg("Storage"),
+    msg("Memory"),
+    msg("Disk"),
+    msg("Analyze storage"),
+    "CPU",
+    "GPU",
+    "RAM",
+  ],
   SettingsAccess: [
     msg({ context: "settings search keyword" })`pair`,
     msg({ context: "settings search keyword" })`pairing link`,

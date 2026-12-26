@@ -35,6 +35,8 @@ The first time an outside agent connects, approve its sign-in page (via your T3 
 
 ## Available tools and limits
 
+Use `t3_environment_read` with `includeGpu: true` to inspect a connected machine's hardware. The storage tools are available only inside a local Full access thread. There, `t3_storage_analyze` lists disks or scans a folder. Use `t3_storage_manage` only after the user confirms the item, action and any destination.
+
 Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `request_secret`, `html_render`, `preview_*`, `device_*`, `t3_worktree_handoff`) only work for agents running **inside** T3 Code.
 
 - Use `t3_thread_launch` + `t3_thread_wait` / `t3_thread_read` to run and follow work.

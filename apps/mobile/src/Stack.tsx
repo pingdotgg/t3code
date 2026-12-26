@@ -131,6 +131,10 @@ import {
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
+import {
+  SettingsSystemRouteScreen,
+  ThreadDetailsSheet,
+} from "./features/settings/SettingsSystemRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
@@ -198,6 +202,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
+  SettingsSystem: msg("System"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsAccess: msg("Sharing & access"),
   SettingsAccessClient: msg("Client"),
@@ -293,6 +298,11 @@ const SETTINGS_SCREENS = {
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
     linking: "settings/environments",
+    options: settingsPage(),
+  }),
+  SettingsSystem: createNativeStackScreen({
+    screen: SettingsSystemRouteScreen,
+    linking: "settings/system",
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({
@@ -970,6 +980,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ManageWorktrees: createNativeStackScreen({
       screen: WorktreeManagerSheet,
       options: sheetRoute({ detent: 0.9, android: "fullScreen" }),
+    }),
+    ThreadDetails: createNativeStackScreen({
+      screen: ThreadDetailsSheet,
+      options: sheetRoute({ detent: 0.8, androidFit: true }),
     }),
     GitConfirm: createNativeStackScreen({
       screen: GitConfirmSheet,
