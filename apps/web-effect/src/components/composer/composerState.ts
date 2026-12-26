@@ -67,6 +67,8 @@ import {
 export const RestoredFile = Schema.Struct({
   file: Schema.instanceOf(File),
   replaces: Schema.Array(Schema.String),
+  /** The preview annotation whose screenshot this is, by its context id. */
+  annotation: Schema.optional(Schema.String),
 });
 export type RestoredFile = typeof RestoredFile.Type;
 

@@ -1288,9 +1288,18 @@ const restoreAttachment = Effect.fn("ThreadView.restoreAttachment")(function* (
       ),
     ]),
   ];
+  // apps/web's rewind: a screenshot goes back hidden, with the annotation it belongs to.
+  const annotation = (context?.records ?? []).find(
+    (record) =>
+      record.kind === "preview-annotation" &&
+      "screenshotContextId" in record &&
+      typeof record.screenshotContextId === "string" &&
+      replaces.includes(record.screenshotContextId),
+  );
   return {
     file: new File([bytes], attachment.name, { type: attachment.mimeType }),
     replaces,
+    ...(annotation === undefined ? {} : { annotation: annotation.contextId }),
   };
 });
 
@@ -1331,7 +1340,9 @@ class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
           );
           const context = (source?.context?.records ?? []).filter(
             (record): record is CitedContextRecord =>
-              (record.kind === "terminal" || record.kind === "review-comment") &&
+              (record.kind === "terminal" ||
+                record.kind === "review-comment" ||
+                record.kind === "preview-annotation") &&
               isCitedContextRecord(record),
           );
           // apps/web: the reply the text still points at shows above the composer, not as a chip.

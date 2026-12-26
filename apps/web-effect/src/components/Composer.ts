@@ -5855,6 +5855,8 @@ interface IntakeOptions {
   readonly pastedText?: boolean;
   /** The preview annotation whose screenshot this is. */
   readonly annotation?: string;
+  /** For each file, the preview annotation whose screenshot it is, as a rewound message's. */
+  readonly annotations?: ReadonlyArray<string | undefined>;
   /** The prompt the files join, when the same update rewrites it first. */
   readonly draft?: string;
   /** Where their chips go in `draft`. */
@@ -6108,7 +6110,7 @@ const intake = (
       // Its chip is in the text from the start, so landing takes that chip over.
       inlineChip: false,
       pastedText: options.pastedText === true,
-      annotation: options.annotation ?? null,
+      annotation: options.annotations?.[index] ?? options.annotation ?? null,
       replaces: ownChip ? [pendingChipId({ type, id })] : [...replaces],
       dataUrl: type === "image" ? (options.dataUrls?.[index] ?? null) : null,
       notSaved: false,
@@ -9565,6 +9567,7 @@ export const ComposerNoDeps = ComposerDef.make({
         {
           draft: next,
           replaces: restore.map((entry) => entry.replaces),
+          annotations: restore.map((entry) => entry.annotation),
         },
       );
       return withContext.evolve(fields).run(...uploads);

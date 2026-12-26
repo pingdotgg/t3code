@@ -229,6 +229,131 @@ it.effect("Edit from here keeps the response the message replied to, as apps/web
   ),
 );
 
+const rewoundShot = {
+  type: "image" as const,
+  id: ChatAttachmentId.make("rewound-shot"),
+  name: "preview-annotation-button.png",
+  mimeType: "image/png",
+  sizeBytes: 8,
+};
+const rewoundNote: ComposerContextRecord = {
+  version: 1,
+  contextId: ComposerContextId.make("preview-annotation_button"),
+  label: "Button",
+  kind: "preview-annotation",
+  annotationId: "button",
+  pageUrl: "http://localhost:3000/",
+  pageTitle: "Home",
+  comment: "Make this button blue",
+  targetSummary: "",
+  styleChanges: [],
+  screenshotContextId: ComposerContextId.make("image-rewound-shot"),
+};
+
+it.effect(
+  "Edit from here brings back a preview annotation with its screenshot, as apps/web (#65054)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Edit from here" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Revert files too" }));
+      yield* play.expect(HtmlLocator.label("Message", { exact: false })).toExist();
+      assert.include(yield* editorValue, formatComposerContextReference(rewoundNote));
+      // The screenshot goes back hidden, with its annotation, so it has no tile of its own.
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Remove preview-annotation-button.png" }))
+        .toBeAbsent();
+
+      // The queued turn behind it still runs, so the edit goes as a steer.
+      yield* play.click(HtmlLocator.role("button", { name: "Steer message" }));
+      const resent = server.commands.messages().at(-1);
+      const records = resent?.context?.records ?? [];
+      const note = records.find((record) => record.kind === "preview-annotation");
+      const shot = records.find(
+        (record) =>
+          note !== undefined &&
+          "screenshotContextId" in note &&
+          record.contextId === note.screenshotContextId,
+      );
+      assert.strictEqual(note?.label, "Button");
+      assert.isDefined(shot);
+      assert.deepStrictEqual(
+        resent?.attachments?.map((attachment) => attachment.name),
+        ["preview-annotation-button.png"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          makePlayApp({
+            url: `/local/${THREAD}`,
+            primary: {
+              shell: {
+                threads: [
+                  thread({
+                    id: THREAD,
+                    projectId: "proj-1",
+                    title: "Timeline thread",
+                    worktreePath: "/repo/.t3/worktrees/clamp",
+                  }),
+                ],
+              },
+              threads: {
+                timelines: {
+                  [THREAD]: {
+                    projection: {
+                      ...clampTurn,
+                      messages: clampTurn.messages.map((message) =>
+                        message.id === "msg-user"
+                          ? {
+                              ...message,
+                              text: `${message.text} ${formatComposerContextReference(rewoundNote)}`,
+                              attachments: [rewoundShot],
+                              context: {
+                                version: 1 as const,
+                                records: [
+                                  {
+                                    version: 1,
+                                    contextId: ComposerContextId.make("image-rewound-shot"),
+                                    label: rewoundShot.name,
+                                    kind: "image",
+                                    attachmentId: rewoundShot.id,
+                                    name: rewoundShot.name,
+                                    mimeType: rewoundShot.mimeType,
+                                    sizeBytes: rewoundShot.sizeBytes,
+                                  },
+                                  rewoundNote,
+                                ],
+                              },
+                            }
+                          : message,
+                      ),
+                      visibleTurnItems: clampTurn.visibleTurnItems.map((row) =>
+                        row.sourceItemId === "user-1" && row.item.type === "user_message"
+                          ? {
+                              ...row,
+                              item: {
+                                ...row.item,
+                                text: `${row.item.text} ${formatComposerContextReference(rewoundNote)}`,
+                                attachments: [rewoundShot],
+                              },
+                            }
+                          : row,
+                      ),
+                    },
+                  },
+                },
+              },
+              attachments: { held: { "rewound-shot": PNG_BYTES } },
+            },
+          }),
+          ImageLightbox.layer,
+        ),
+      ),
+    ),
+);
+
 const queuedShot = {
   type: "image" as const,
   id: ChatAttachmentId.make("queued-shot"),
