@@ -1991,6 +1991,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("marks the prompt dropped when a turn ends because OpenCode is still stopping", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...req(
+          "session.prompt",
+          { sessionID: SESSION, text: "<any>" },
+          { status: 502, body: { _tag: "UnknownError", message: "bad gateway" } },
+        ),
+        ...activeSeq({ [SESSION]: { type: "running" } }),
+        ...interruptSeq(),
+      ]);
+      yield* thread.startTurn("hi").pipe(Effect.ignore);
+      yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 1);
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.failure?.message, OPENCODE_2_STILL_STOPPING);
+      assert.isTrue(terminal.promptDropped);
+    }),
+  );
+
   it.effect("moves session on worktree change and forgets thread when deleted outside T3", () =>
     Effect.gen(function* () {
       const target = "/work/opencode2-feature";
@@ -4637,6 +4656,108 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         assert.equal(harness.session.getModelContextWindow?.(bigPickle, WORK), 160_000);
       }),
+  );
+
+  it.effect("publishes a text block only once it holds more than whitespace", () =>
+    Effect.gen(function* () {
+      const text = (type: string, msg: string, extra: Record<string, unknown> = {}) =>
+        ev(`session.text.${type}`, {
+          sessionID: SESSION,
+          assistantMessageID: msg,
+          ordinal: 0,
+          ...extra,
+        });
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        // Some models send a "\n\n" text block between reasoning and each tool call.
+        text("started", "msg_assistant_blank"),
+        text("delta", "msg_assistant_blank", { delta: "\n\n" }),
+        textEnded("msg_assistant_blank", "\n\n"),
+        // Left open, so turn settlement would publish it if unguarded.
+        text("started", "msg_assistant_open"),
+        text("delta", "msg_assistant_open", { delta: "\n" }),
+        text("started", ASSISTANT),
+        text("delta", ASSISTANT, { delta: "\n\n" }),
+        text("delta", ASSISTANT, { delta: "Hello" }),
+        textEnded(ASSISTANT, "\n\nHello"),
+        // A block that is already published still completes if its final update turns blank.
+        text("started", "msg_assistant_shown"),
+        text("delta", "msg_assistant_shown", { delta: "Draft" }),
+        textEnded("msg_assistant_shown", " "),
+        // A whitespace block after a real answer must not clobber closingText before a report.
+        textEnded("msg_assistant_closing", "Real answer"),
+        textEnded("msg_assistant_trailing_blank", "\n\n"),
+        ev("session.inbox.enqueued", {
+          inboxID: "msg_shell_report",
+          sessionID: SESSION,
+          item: {
+            type: "synthetic",
+            payload: {
+              text: '<shell id="sh_dev" state="completed">done</shell>',
+              description: "Dev server",
+              metadata: { source: "shell", shellID: "sh_dev", state: "completed" },
+            },
+            delivery: "steer",
+          },
+        }),
+        delivered("msg_shell_report"),
+        execOk(),
+      ]);
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const items = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem: i }) =>
+          i.type === "assistant_message" ? [[i.nativeItemRef?.nativeId, i.text, i.status]] : [],
+        );
+      assert.deepEqual(items, [
+        [`${ASSISTANT}:text:0`, "\n\nHello", "running"],
+        [`${ASSISTANT}:text:0`, "\n\nHello", "completed"],
+        ["msg_assistant_shown:text:0", "Draft", "running"],
+        ["msg_assistant_shown:text:0", " ", "completed"],
+        ["msg_assistant_closing:text:0", "Real answer", "completed"],
+        ["msg_assistant_closing:text:0", "Real answer", "completed"],
+      ]);
+      const closing = harness
+        .turnItems()
+        .find((i) => i.type === "assistant_message" && i.text === "Real answer");
+      assert.equal(closing?.type === "assistant_message" ? closing.phase : null, "final_answer");
+      const messages = harness
+        .eventsOf("message.updated")
+        .flatMap((e) => (e.message.role === "assistant" ? [e.message.text] : []));
+      assert.notInclude(messages, "\n\n");
+      assert.notInclude(messages, "\n");
+    }),
+  );
+
+  it.effect("matches a whitespace-only subagent report after an earlier lost report", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        textEnded("msg_child_1", "FIRST_OK", CHILD),
+        execOk(CHILD),
+        ...callAgain(),
+        execStart(CHILD),
+        textEnded("msg_child_draft", "Earlier text", CHILD),
+        textEnded("msg_child_2", "\n\n", CHILD),
+        subagentReport("msg_nested", "Done", { sid: CHILD, child: DEEP }),
+        ev("session.inbox.delivered", { sessionID: CHILD, inboxID: "msg_nested" }),
+        execOk(CHILD),
+        execOk(),
+        subagentReport("msg_report_2", "\n\n"),
+      ]);
+      yield* thread.startTurn("hi");
+      const first = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Sleep" && e.subagent.status === "completed",
+      );
+      assert.equal(first.subagent.result, "FIRST_OK");
+      const second = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Again" && e.subagent.status === "completed",
+      );
+      assert.equal(second.subagent.result, "\n\n");
+    }),
   );
 
   it.effect.each(["recovers", "fails"] as const)(
