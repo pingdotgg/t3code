@@ -11,20 +11,24 @@ import { childThreadApprovalsAtom } from "../../state/threads.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 
+const MAX_HEIGHT = 280;
+
 function ChildApproval(props: { readonly entry: ChildThreadApproval }) {
   const theme = useTheme();
   const m = useMessages();
   const { entry } = props;
   const canOperate = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   return (
-    <View layout={{ gap: 6 }}>
-      <Text fontSize={13} fontWeight="bold" color={theme.foreground} layout={{ paddingLeft: 4 }}>
-        {m(msg`Approval from ${{ title: entry.title }}`)}
-      </Text>
+    <View layout={{ maxHeight: MAX_HEIGHT }}>
       <PendingApprovalCard
         threadRef={entry.thread}
         approval={entry.approval}
         canOperate={canOperate}
+        heading={
+          <Text fontSize={13} fontWeight="bold" color={theme.foreground}>
+            {m(msg`Approval from ${{ title: entry.title }}`)}
+          </Text>
+        }
       />
     </View>
   );
@@ -39,13 +43,13 @@ export function ChildThreadApprovals(props: { readonly threadRef: ScopedThreadRe
   if (approvals.length === 0) return null;
   if (approvals.length === 1) {
     const only = approvals[0]!;
-    return <ChildApproval entry={only} />;
+    return <ChildApproval key={only.approval.requestId} entry={only} />;
   }
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="never"
       isNestedScrollingEnabled
-      layout={{ maxHeight: 280 }}
+      layout={{ flex: undefined, maxHeight: MAX_HEIGHT }}
     >
       <ScrollViewContent layout={{ gap: 10 }}>
         {approvals.map((entry) => (

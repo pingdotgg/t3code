@@ -2482,6 +2482,7 @@
   "92c2bd8b839ab9ac": "Avböj",
   "641b628eee739c41": "Godkännande behövs",
   "f1a84eb2e1519fa6": [["count", "plural", { "one": ["… ", ["hidden"], " tecken i mitten visas inte."], "other": ["… ", ["hidden"], " tecken i mitten visas inte."] }], " Texten slutar med:"],
+  "a8175464e9a87042": "Fler godkännandealternativ",
   "1da0581ed9634ac7": "Den här anslutningen kan inte svara på godkännanden.",
   "a42873ec14e92426": [["count", "plural", { "one": [["count"], " fråga"], "other": [["count"], " frågor"] }]],
   "65ad422d24f5314e": "Välj alla som stämmer",

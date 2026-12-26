@@ -2482,6 +2482,7 @@
   "92c2bd8b839ab9ac": "Recusar",
   "641b628eee739c41": "Aprovação necessária",
   "f1a84eb2e1519fa6": [["count", "plural", { "one": ["… ", ["hidden"], " caractere do meio não é exibido."], "other": ["… ", ["hidden"], " caracteres do meio não são exibidos."] }], " O texto termina com:"],
+  "a8175464e9a87042": "Mais opções de aprovação",
   "1da0581ed9634ac7": "Esta conexão não pode responder a aprovações.",
   "a42873ec14e92426": [["count", "plural", { "one": [["count"], " pergunta"], "other": [["count"], " perguntas"] }]],
   "65ad422d24f5314e": "Selecione todas as opções aplicáveis",

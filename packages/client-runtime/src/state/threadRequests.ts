@@ -293,6 +293,10 @@ export const PUSH_HOOKS_APPROVAL_LABEL = msg("Push hooks approval");
 export const PROJECT_APPROVAL_LABEL = msg("Always allow in this project");
 export const PUSH_HOOKS_APPROVAL_QUESTION = msg("Run this repository's push hooks?");
 
+/** Decline and accept are buttons, in provider order; every other answer goes in a menu. */
+export const isPrimaryApprovalOption = ({ decision }: ProviderApprovalOption) =>
+  decision === "decline" || decision === "accept";
+
 export interface ApprovalDetailRow {
   readonly label: string;
   /** Plain text ahead of the code: a configured hook's name. */

@@ -2482,6 +2482,7 @@
   "92c2bd8b839ab9ac": "Decline",
   "641b628eee739c41": "Approval needed",
   "f1a84eb2e1519fa6": [["count", "plural", { "one": ["… ", ["hidden"], " character in the middle is not shown."], "other": ["… ", ["hidden"], " characters in the middle are not shown."] }], " The text ends with:"],
+  "a8175464e9a87042": "More approval options",
   "1da0581ed9634ac7": "This connection cannot respond to approvals.",
   "a42873ec14e92426": [["count", "plural", { "one": [["count"], " question"], "other": [["count"], " questions"] }]],
   "65ad422d24f5314e": "Select all that apply",

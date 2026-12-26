@@ -4,7 +4,10 @@ import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
 } from "@t3tools/contracts/providerPolicy";
-import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  isPrimaryApprovalOption,
+  PROJECT_APPROVAL_LABEL,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
@@ -60,14 +63,10 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   const options: ReadonlyArray<ProviderApprovalOption> =
     providerOptions ??
     DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
-  const primaryOptions = options.filter(
-    (option) => option.decision === "decline" || option.decision === "accept",
-  );
+  const primaryOptions = options.filter(isPrimaryApprovalOption);
   const moreOptions = options.filter(
     (option) =>
-      option.decision !== "decline" &&
-      option.decision !== "accept" &&
-      (option.scope !== "project" || canRememberApproval),
+      !isPrimaryApprovalOption(option) && (option.scope !== "project" || canRememberApproval),
   );
 
   return (

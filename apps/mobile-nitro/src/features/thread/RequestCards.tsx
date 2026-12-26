@@ -4,6 +4,7 @@ import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  isPrimaryApprovalOption,
   PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
@@ -41,6 +42,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { EllipsisMenu } from "../settings/EllipsisMenu.tsx";
 import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -50,11 +52,11 @@ const NO_LONGER_AVAILABLE = msg(
   "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
 );
 
-export function Card(props: { readonly children: React.ReactNode }) {
+export function Card(props: { readonly children: React.ReactNode; readonly shrinks?: boolean }) {
   const theme = useTheme();
   return (
     <View
-      layout={{ gap: 10, padding: 16, borderWidth: 1 }}
+      layout={{ gap: 10, padding: 16, borderWidth: 1, flexShrink: props.shrinks ? 1 : 0 }}
       style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
     >
       {props.children}
@@ -184,6 +186,8 @@ export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly approval: ThreadPendingApproval;
   readonly canOperate: boolean;
+  /** For a height-capped parent: leads the text, which scrolls above one row of answers. */
+  readonly heading?: React.ReactNode;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -194,6 +198,7 @@ export function PendingApprovalCard(props: {
     AuthSettingsWriteScope,
   );
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
+  const heightCapped = props.heading !== undefined;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
     { decision: "accept", label: m(msg("Allow once")) },
@@ -205,16 +210,28 @@ export function PendingApprovalCard(props: {
   ];
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = approval.responseCapability === "live";
+  const offered = options.filter((option) => option.scope !== "project" || canRememberApproval);
+  const more = offered.filter((option) => !isPrimaryApprovalOption(option));
   const { pushHooks } = approval;
   const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
   const detailText = (parts: ReadonlyArray<{ readonly text: string }>) =>
     parts.map((part) => part.text).join("");
-  return (
-    <Card>
+  // Cut text keeps its own short boxes, so the notice between them isn't thousands of lines down.
+  const DetailText = heightCapped && !detail?.hiddenLength ? ApprovalText : ApprovalTextScroll;
+  const warningText = warning ? (
+    <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
+      {warning}
+    </Text>
+  ) : null;
+  const body = (
+    <>
+      {props.heading}
       <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>
       <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
         {pushHooks ? m(PUSH_HOOKS_APPROVAL_QUESTION) : (approval.appName ?? approval.requestKind)}
       </Text>
+      {/* Its answer is in the menu, so a long command must not push the warning out of view. */}
+      {heightCapped ? warningText : null}
       {pushHooks ? (
         <View layout={{ gap: 6 }}>
           {pushHooksApprovalRows(pushHooks, m).map((row) => (
@@ -230,7 +247,7 @@ export function PendingApprovalCard(props: {
         </View>
       ) : detail ? (
         <>
-          <ApprovalTextScroll text={detailText(detail.parts)} />
+          <DetailText text={detailText(detail.parts)} />
           {detail.hiddenLength > 0 ? (
             <>
               <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
@@ -238,7 +255,7 @@ export function PendingApprovalCard(props: {
                   msg`${plural({ count: detail.hiddenLength }, { one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.` })} The text ends with:`,
                 )}
               </Text>
-              <ApprovalTextScroll text={detailText(detail.tail)} />
+              <DetailText text={detailText(detail.tail)} />
             </>
           ) : null}
         </>
@@ -265,15 +282,56 @@ export function PendingApprovalCard(props: {
           {m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
-      {warning ? (
-        <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
-          {warning}
-        </Text>
-      ) : null}
-      <View layout={{ gap: 8 }}>
-        {options
-          .filter((option) => option.scope !== "project" || canRememberApproval)
-          .map((option) => (
+      {heightCapped ? null : warningText}
+    </>
+  );
+  return (
+    <Card shrinks={heightCapped}>
+      {heightCapped ? (
+        <ScrollView
+          contentInsetAdjustmentBehavior="never"
+          isNestedScrollingEnabled
+          layout={{ flex: undefined, flexShrink: 1 }}
+        >
+          <ScrollViewContent layout={{ gap: 10 }}>{body}</ScrollViewContent>
+        </ScrollView>
+      ) : (
+        body
+      )}
+      {heightCapped ? (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {offered.filter(isPrimaryApprovalOption).map((option) => (
+            <View key={option.decision} layout={{ flex: 1 }}>
+              <Button
+                label={option.label}
+                tone={option.decision === "accept" ? "primary" : "danger"}
+                disabled={!canRespond || responding || !props.canOperate}
+                onPress={() =>
+                  void respondToApproval(props.threadRef, approval.requestId, option.decision)
+                }
+                fullWidth
+              />
+            </View>
+          ))}
+          {more.length > 0 ? (
+            <EllipsisMenu
+              accessibilityTitle={m(msg("More approval options"))}
+              items={more.map((option) => ({
+                id: option.decision,
+                title: option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label,
+              }))}
+              onSelect={(id) => {
+                const option = more.find(({ decision }) => decision === id);
+                if (option)
+                  void respondToApproval(props.threadRef, approval.requestId, option.decision);
+              }}
+              disabled={!canRespond || responding || !props.canOperate}
+            />
+          ) : null}
+        </View>
+      ) : (
+        <View layout={{ gap: 8 }}>
+          {offered.map((option) => (
             <Button
               key={option.decision}
               label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
@@ -291,7 +349,8 @@ export function PendingApprovalCard(props: {
               fullWidth
             />
           ))}
-      </View>
+        </View>
+      )}
       {props.canOperate ? null : (
         <Text fontSize={12} color={theme.muted}>
           {m(msg("This connection cannot respond to approvals."))}
@@ -301,8 +360,16 @@ export function PendingApprovalCard(props: {
   );
 }
 
-function ApprovalTextScroll(props: { readonly text: string }) {
+function ApprovalText(props: { readonly text: string }) {
   const theme = useTheme();
+  return (
+    <Text fontSize={14} lineHeight={20} color={theme.secondary}>
+      {props.text}
+    </Text>
+  );
+}
+
+function ApprovalTextScroll(props: { readonly text: string }) {
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="never"
@@ -310,9 +377,7 @@ function ApprovalTextScroll(props: { readonly text: string }) {
       layout={{ flex: undefined, maxHeight: 160 }}
     >
       <ScrollViewContent>
-        <Text fontSize={14} lineHeight={20} color={theme.secondary}>
-          {props.text}
-        </Text>
+        <ApprovalText text={props.text} />
       </ScrollViewContent>
     </ScrollView>
   );

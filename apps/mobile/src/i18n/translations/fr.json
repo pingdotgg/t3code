@@ -2482,6 +2482,7 @@
   "92c2bd8b839ab9ac": "Refuser",
   "641b628eee739c41": "Approbation requise",
   "f1a84eb2e1519fa6": [["count", "plural", { "one": ["… ", ["hidden"], " caractère au milieu n’est pas affiché."], "other": ["… ", ["hidden"], " caractères au milieu ne sont pas affichés."] }], " Le texte se termine par :"],
+  "a8175464e9a87042": "Plus d’options d’approbation",
   "1da0581ed9634ac7": "Cette connexion ne peut pas répondre aux approbations.",
   "a42873ec14e92426": [["count", "plural", { "one": [["count"], " question"], "other": [["count"], " questions"] }]],
   "65ad422d24f5314e": "Sélectionnez toutes les réponses qui s’appliquent",

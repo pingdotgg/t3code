@@ -2485,6 +2485,7 @@
     ["count", "plural", { "few": ["… ", ["hidden"], " znaki w środku nie są wyświetlane."], "many": ["… ", ["hidden"], " znaków w środku nie jest wyświetlanych."], "one": ["… ", ["hidden"], " znak w środku nie jest wyświetlany."], "other": ["… ", ["hidden"], " znaków w środku nie jest wyświetlanych."] }],
     " Tekst kończy się na:"
   ],
+  "a8175464e9a87042": "Więcej opcji zatwierdzenia",
   "1da0581ed9634ac7": "To połączenie nie może odpowiadać na zatwierdzenia.",
   "a42873ec14e92426": [["count", "plural", { "one": [["count"], " pytanie"], "few": [["count"], " pytania"], "many": [["count"], " pytań"], "other": [["count"], " pytań"] }]],
   "65ad422d24f5314e": "Zaznacz wszystkie pasujące odpowiedzi",
