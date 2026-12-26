@@ -6,11 +6,10 @@ import { type HomeProjectScope } from "../home/homeThreadList";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
-  isSameRepository,
   newTaskDestination,
   newTaskListEnvironmentId,
   resolveDraftProjectSelection,
-  resolveEnvironmentProjectMatch,
+  resolveEnvironmentSwitchTarget,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 
@@ -21,6 +20,7 @@ function makeProject(
     readonly title?: string;
     readonly workspaceRoot?: string;
     readonly repositoryKey?: string;
+    readonly archivedAt?: string | null;
   } = {},
 ): EnvironmentProject {
   return {
@@ -40,6 +40,7 @@ function makeProject(
       : null,
     defaultModelSelection: null,
     scripts: [],
+    ...(options.archivedAt !== undefined ? { archivedAt: options.archivedAt } : {}),
     createdAt: "2026-07-01T00:00:00.000Z",
     updatedAt: "2026-07-01T00:00:00.000Z",
   };
@@ -106,15 +107,46 @@ describe("newTaskListEnvironmentId", () => {
   });
 });
 
-describe("resolveEnvironmentProjectMatch", () => {
-  it("follows the same repository onto the target machine", () => {
+describe("resolveEnvironmentSwitchTarget", () => {
+  it("matches the same repository and otherwise falls back to the latest active non-scratch project", () => {
+    const server = EnvironmentId.make("server");
     const selected = makeProject("t3code", "mac", { repositoryKey: "github.com/t3tools/t3code" });
-    const target = [
-      makeProject("other", "server", { repositoryKey: "github.com/t3tools/other" }),
-      makeProject("t3code-clone", "server", { repositoryKey: "github.com/t3tools/t3code" }),
-    ];
-    expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
-    expect(isSameRepository(target[1]!, selected)).toBe(true);
+    const other = makeProject("other", "server", { repositoryKey: "github.com/t3tools/other" });
+    const clone = makeProject("t3code-clone", "server", {
+      repositoryKey: "github.com/t3tools/t3code",
+    });
+    expect(
+      resolveEnvironmentSwitchTarget({
+        projects: [other, clone],
+        environmentId: server,
+        selectedProject: selected,
+        scratchWorkspaceRoot: null,
+        threads: [],
+      }),
+    ).toEqual({ kind: "match", project: clone, sameRepository: true });
+
+    const archived = makeProject("old", "server", {
+      repositoryKey: "github.com/t3tools/t3code",
+      archivedAt: "2026-07-02T00:00:00.000Z",
+    });
+    const scratch = makeProject("scratch", "server", { workspaceRoot: "/scratch" });
+    const active = makeProject("worker", "server", { repositoryKey: "github.com/acme/worker" });
+    expect(
+      resolveEnvironmentSwitchTarget({
+        projects: [archived, scratch, other, active],
+        environmentId: server,
+        selectedProject: selected,
+        scratchWorkspaceRoot: "/scratch",
+        threads: [
+          {
+            environmentId: server,
+            projectId: active.id,
+            archivedAt: null,
+            updatedAt: "2026-07-03T00:00:00.000Z",
+          },
+        ],
+      }),
+    ).toEqual({ kind: "fallback", project: active });
   });
 });
 

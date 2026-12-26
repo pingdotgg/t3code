@@ -1,11 +1,13 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import {
   isPickableProjectMember,
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
@@ -109,11 +111,11 @@ export function resolveNewTaskScratchOption(input: {
 }
 
 /** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */
-export function workspaceFolderName(workspaceRoot: string): string | null {
+function workspaceFolderName(workspaceRoot: string): string | null {
   return /^(?:[a-zA-Z]:)?[/\\]*$/.test(workspaceRoot) ? null : fileBasename(workspaceRoot);
 }
 
-export function resolveEnvironmentProjectMatch(
+function findEnvironmentProjectMatch(
   projectsOnTarget: ReadonlyArray<EnvironmentProject>,
   selectedProject: EnvironmentProject | null,
 ): EnvironmentProject | null {
@@ -151,13 +153,12 @@ export function resolveEnvironmentProjectMatch(
           (project) => !isKnownMismatch(project) && project.title === selectedProject.title,
         )
       : undefined) ??
-    projectsOnTarget[0] ??
     null
   );
 }
 
 /** Both projects have a known repository identity, and it is the same one. */
-export function isSameRepository(
+function isSameRepository(
   left: EnvironmentProject | null,
   right: EnvironmentProject | null,
 ): boolean {
@@ -167,6 +168,96 @@ export function isSameRepository(
     repositoryGroupingKeyOf(left.repositoryIdentity) ===
       repositoryGroupingKeyOf(right.repositoryIdentity)
   );
+}
+
+export function resolveNewTaskEnvironments(input: {
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly environmentLabel: string;
+    readonly isEnabled: boolean;
+    readonly isPinned: boolean;
+    readonly connectionState: EnvironmentConnectionPhase;
+  }>;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
+  readonly selectedEnvironmentId: string | null;
+  readonly requireScratch: boolean;
+}) {
+  const pickableEnvironments = new Set<EnvironmentId>();
+  for (const project of input.projects) {
+    if (isPickableProjectMember(project)) pickableEnvironments.add(project.environmentId);
+  }
+  const candidates = input.environments.filter(
+    (environment) =>
+      environment.isEnabled || environment.environmentId === input.selectedEnvironmentId,
+  );
+  return orderPinnedEnvironmentsFirst(
+    candidates.map((environment) => {
+      const hasReadyScratch =
+        availableScratchWorkspaceRoot(
+          environment.connectionState,
+          input.serverConfigs.get(environment.environmentId),
+        ) !== null;
+      return {
+        environmentId: environment.environmentId,
+        environmentLabel: environment.environmentLabel,
+        isPinned: environment.isPinned,
+        canSwitch: input.requireScratch
+          ? hasReadyScratch
+          : hasReadyScratch || pickableEnvironments.has(environment.environmentId),
+      };
+    }),
+    (environment) => environment.isPinned,
+  );
+}
+
+export type EnvironmentSwitchTarget =
+  | {
+      readonly kind: "match";
+      readonly project: EnvironmentProject;
+      readonly sameRepository: boolean;
+    }
+  | { readonly kind: "fallback"; readonly project: EnvironmentProject };
+
+export function resolveEnvironmentSwitchTarget(input: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly environmentId: EnvironmentId;
+  readonly selectedProject: EnvironmentProject | null;
+  readonly scratchWorkspaceRoot: string | null | undefined;
+  readonly threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly archivedAt: string | null;
+    readonly updatedAt: string;
+  }>;
+}): EnvironmentSwitchTarget | null {
+  const pickable = input.projects.filter(
+    (project) =>
+      project.environmentId === input.environmentId &&
+      isPickableProjectMember(project) &&
+      !isScratchProject(project, input.scratchWorkspaceRoot),
+  );
+  const matched = findEnvironmentProjectMatch(pickable, input.selectedProject);
+  if (matched !== null) {
+    return {
+      kind: "match",
+      project: matched,
+      sameRepository: isSameRepository(matched, input.selectedProject),
+    };
+  }
+  const byId = new Map(pickable.map((project) => [project.id, project] as const));
+  let fallback = pickable[0] ?? null;
+  let latestTimestamp = Number.NEGATIVE_INFINITY;
+  for (const thread of input.threads) {
+    if (thread.environmentId !== input.environmentId || thread.archivedAt !== null) continue;
+    const candidate = byId.get(thread.projectId);
+    const timestamp = candidate ? Date.parse(thread.updatedAt) : Number.NaN;
+    if (candidate && Number.isFinite(timestamp) && timestamp > latestTimestamp) {
+      latestTimestamp = timestamp;
+      fallback = candidate;
+    }
+  }
+  return fallback === null ? null : { kind: "fallback", project: fallback };
 }
 
 export function resolveDraftProjectSelection(
