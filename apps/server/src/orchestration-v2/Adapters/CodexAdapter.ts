@@ -101,10 +101,7 @@ import {
   CodexSettings,
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import {
-  expandAssistantCitationsForProvider,
-  userTextOfExpandedCitations,
-} from "@t3tools/shared/assistantCitations";
+import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -2666,11 +2663,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     }),
     needsOwnTurn: Effect.fn("CodexAdapter.needsOwnTurn")(function ({ text, providerThreadId }) {
       const skillNames = skillNamesByCwd.get(threadCwds.get(providerThreadId) ?? "");
-      // `text` still holds citations as links; `steerTurn` gets them expanded.
-      return Effect.succeed(
-        skillNames !== undefined &&
-          steerInvokesCodexSkill(expandAssistantCitationsForProvider(text), skillNames),
-      );
+      return Effect.succeed(skillNames !== undefined && steerInvokesCodexSkill(text, skillNames));
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
