@@ -9,7 +9,7 @@ import {
   type TextGeneratorForm,
   textGeneratorForm,
   textGeneratorHost,
-  textGeneratorLock,
+  textGeneratorConnectionLock,
   textGeneratorLogo,
   type TextGeneratorRow,
   textGeneratorView,
@@ -93,7 +93,7 @@ export function TextGeneratorsSection(props: {
                 : gt`No text generators yet`}
             </Text>
           )}
-          {online.some((environment) => textGeneratorLock(environment) === null) ? (
+          {online.some((environment) => textGeneratorConnectionLock(environment) === null) ? (
             <ListActionRow
               icon="plus"
               label={gt`Add text generator`}

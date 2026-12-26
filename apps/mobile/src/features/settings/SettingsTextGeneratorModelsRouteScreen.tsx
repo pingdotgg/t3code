@@ -5,7 +5,7 @@ import {
   buildTextGeneratorRows,
   refreshTextGeneratorModels,
   textGeneratorFailure,
-  textGeneratorLock,
+  textGeneratorConnectionLock,
   type TextGeneratorModelRow,
   textGeneratorModelRows,
   textGeneratorModelsKey,
@@ -42,7 +42,7 @@ export function SettingsTextGeneratorModelsRouteScreen({
   );
   const cells = (generator?.cells ?? []).filter(
     ({ environment, id, config }) =>
-      environment.online && config.enabled && textGeneratorLock(environment, id) === null,
+      environment.online && config.enabled && textGeneratorConnectionLock(environment, id) === null,
   );
   const results = useAtomValue(
     textGeneratorModels.catalogAtom(

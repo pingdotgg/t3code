@@ -81,11 +81,14 @@ export function TextGeneratorsSettings({
   environmentLabel,
   providers,
   readOnly,
+  canWriteSettings,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly readOnly: boolean;
+  /** Adding, editing and listing models ask the service for its models, which takes this. */
+  readonly canWriteSettings: boolean;
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -109,9 +112,13 @@ export function TextGeneratorsSettings({
     <>
       <SettingsSection
         {...setting("text-generators")}
-        description={gt`Model APIs that write thread titles, commit messages, and other short text without starting a coding agent.`}
+        description={
+          readOnly || canWriteSettings
+            ? gt`Model APIs that write thread titles, commit messages, and other short text without starting a coding agent.`
+            : gt`This connection lacks permission to change settings on the selected environment.`
+        }
         headerAction={
-          !readOnly ? (
+          !readOnly && canWriteSettings ? (
             <Button size="xs" variant="outline" onClick={() => setEditing("new")}>
               <PlusIcon className="size-3" aria-hidden />
               <T>Add generator</T>
@@ -139,7 +146,7 @@ export function TextGeneratorsSettings({
               enabled={config.enabled}
               readOnly={readOnly}
               menuItems={
-                config.enabled ? (
+                config.enabled && canWriteSettings ? (
                   <MenuItem onClick={() => setViewing({ id, config })}>
                     <T>Show models</T>
                   </MenuItem>
@@ -151,7 +158,7 @@ export function TextGeneratorsSettings({
                   textGenerators: { [id]: acceptsUpdates ? { update: next } : next },
                 });
               }}
-              onEdit={() => setEditing({ id, config })}
+              onEdit={canWriteSettings ? () => setEditing({ id, config }) : undefined}
               onRemove={() => setRemoving({ id, name })}
             />
           );

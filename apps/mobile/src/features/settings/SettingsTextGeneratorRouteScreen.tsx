@@ -13,6 +13,7 @@ import {
   setTextGeneratorEnabled,
   testTextGenerator,
   textGeneratorFailure,
+  textGeneratorConnectionLock,
   textGeneratorLock,
   type TextGeneratorRow,
 } from "@t3tools/client-runtime/text-generators";
@@ -58,12 +59,19 @@ export function SettingsTextGeneratorRouteScreen({
     const cell = cells.find((entry) => entry.environment === environment);
     return cell === undefined ? null : textGeneratorLock(environment, cell.id);
   };
-  const editable = cells.filter(({ environment }) => lockOf(environment) === null);
+  const removable = cells.filter(({ environment }) => lockOf(environment) === null);
+  // Editing and testing list the service's models, which removing and switching off do not.
+  const connectionLockOf = (environment: ProvidersEnvironment) => {
+    const cell = cells.find((entry) => entry.environment === environment);
+    return cell === undefined ? null : textGeneratorConnectionLock(environment, cell.id);
+  };
+  const editable = cells.filter(({ environment }) => connectionLockOf(environment) === null);
   const testable = editable.filter(
     ({ environment, config }) => environment.online && config.enabled,
   );
   const single = environments.length === 1;
-  const onlyLock = single && environments[0] !== undefined ? lockOf(environments[0]) : null;
+  const onlyLock =
+    single && environments[0] !== undefined ? connectionLockOf(environments[0]) : null;
   const test = async () => {
     setBusy("test");
     setTested(null);
@@ -72,8 +80,8 @@ export function SettingsTextGeneratorRouteScreen({
     setTested({ problem: textGeneratorFailure(outcome, single, m) });
   };
   const remove = () => {
-    const last = editable.length === cells.length;
-    const places = editable.map(({ environment }) => environment.label).join(", ");
+    const last = removable.length === cells.length;
+    const places = removable.map(({ environment }) => environment.label).join(", ");
     void Dialog.confirm({
       title: gt`Remove ${{ label: page.name }}?`,
       message: gt`This deletes its API key on ${{ environments: places }}. What it writes goes back to the text generation model.`,
@@ -81,7 +89,7 @@ export function SettingsTextGeneratorRouteScreen({
       destructive: true,
       onConfirm: () => {
         setBusy("remove");
-        void removeTextGenerator(editable, textGeneratorCommands.update).then((outcome) => {
+        void removeTextGenerator(removable, textGeneratorCommands.update).then((outcome) => {
           setBusy(null);
           const failure = environmentWriteFailure(outcome, m);
           if (failure !== null) Dialog.alert(failure.title, failure.message);
@@ -166,7 +174,7 @@ export function SettingsTextGeneratorRouteScreen({
             {single ? null : (
               <SettingsSection separated title={gt`Environments`}>
                 {sortMatrixEnvironments(row, environments).map((environment) => {
-                  const lock = lockOf(environment);
+                  const lock = connectionLockOf(environment);
                   return (
                     <MatrixListRow
                       key={environment.environmentId}
@@ -187,7 +195,7 @@ export function SettingsTextGeneratorRouteScreen({
                 })}
               </SettingsSection>
             )}
-            {editable.length === 0 ? null : (
+            {removable.length === 0 ? null : (
               <SettingsSection>
                 <ListActionRow
                   icon="trash"

@@ -231,6 +231,19 @@ export function textGeneratorLock(environment: ProvidersEnvironment, id = "") {
     : msg`Managed by ${{ organization: policy.organization }}.`;
 }
 
+/**
+ * Why a session can't add a generator, change its connection, or list its models, or null. Each of
+ * these asks the service for its models, which takes settings access on top of managing providers.
+ */
+export function textGeneratorConnectionLock(environment: ProvidersEnvironment, id = "") {
+  return (
+    textGeneratorLock(environment, id) ??
+    (environment.canWriteSettings
+      ? null
+      : msg("This connection lacks permission to change settings on the selected environment."))
+  );
+}
+
 interface SentTextGenerator {
   readonly draft: Pick<TextGeneratorConfig, "kind" | "label" | "baseUrl">;
   /** Where the same one was before, so finding it there later proves nothing. */
@@ -344,7 +357,7 @@ export function textGeneratorView(
     }),
     ready: ({ config }) => config !== null,
     lock: (environment) =>
-      textGeneratorLock(
+      textGeneratorConnectionLock(
         environment,
         editing?.cells.find((cell) => cell.environment.environmentId === environment.environmentId)
           ?.id,
