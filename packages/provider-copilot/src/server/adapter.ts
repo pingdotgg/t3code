@@ -216,6 +216,7 @@ interface ActiveTurn {
   /** Done once Copilot reads the prompt; earlier output belongs to work it had already begun. */
   prompted: boolean;
   readonly compacting: boolean;
+  steersRead: number;
   readonly unreadSteers: Set<ProviderAdapter.ProviderAdapterTurnMessage["messageId"]>;
   /** Copilot's own id for each message sent, the only one it gives for a message it refuses. */
   readonly sent: Map<string, SentMessage>;
@@ -1483,16 +1484,22 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               return;
             }
             const steer = [...turn.unreadSteers].find((messageId) => messageId === clientTurnId);
-            return steer === undefined ? undefined : yield* settleSteer(turn, steer);
+            if (steer === undefined) return;
+            turn.steersRead++;
+            return yield* settleSteer(turn, steer);
           }
           case "assistant.idle":
             // Work begun before the prompt ends with its own idle.
             if (!turn.prompted || turn.compacting) return;
             // Copilot runs a steer that came too late as the next prompt, which still answers it.
             if (turn.unreadSteers.size > 0 && !turn.interrupted) {
-              const late = [...turn.unreadSteers];
-              return yield* settleTurnAfter(state, turn, STEER_SETTLE_DELAY, () =>
-                late.some((messageId) => turn.unreadSteers.has(messageId)),
+              // Reading any steer starts more work. Wait for its idle before timing out the rest.
+              const { steersRead } = turn;
+              return yield* settleTurnAfter(
+                state,
+                turn,
+                STEER_SETTLE_DELAY,
+                () => turn.steersRead === steersRead,
               );
             }
             return yield* settleTurn(state, turn);
@@ -2636,6 +2643,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           completed: yield* Deferred.make<void>(),
           prompted: false,
           compacting,
+          steersRead: 0,
           unreadSteers: new Set(),
           sent: new Map(),
           models: new Set(),

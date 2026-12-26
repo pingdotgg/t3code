@@ -718,6 +718,36 @@ describe("CopilotAdapter", () => {
         ),
     );
 
+    it.effect("keeps answering the first late steer while a second is still unread", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({
+            onSend: (session, message) => {
+              if (message.prompt === "Work") session.readPrompt(message);
+            },
+          });
+          const turn = yield* thread.startTurn("Work");
+          const first = yield* turn.steer("Review the change");
+          const second = yield* turn.steer("Run the tests");
+          copilot.session.idle();
+          copilot.session.readPrompt({ prompt: "Review the change", clientTurnId: first });
+          yield* harness.awaitEventOf("steer.updated", (event) => event.messageId === first);
+          yield* TestClock.adjust("11 seconds");
+          assert.isEmpty(harness.terminals());
+          copilot.session.say("Reviewed");
+          copilot.session.idle();
+          copilot.session.reply({ prompt: "Run the tests", clientTurnId: second }, "Tests passed");
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+          assert.include(harness.assistantText(turn), "Reviewed");
+          assert.include(harness.assistantText(turn), "Tests passed");
+          assert.deepEqual(
+            harness.eventsOf("steer.updated").map((item) => item.status),
+            ["completed", "completed"],
+          );
+        }),
+      ),
+    );
+
     it.effect.each([
       "before send",
       "before acknowledgement",
