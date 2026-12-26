@@ -120,8 +120,9 @@ const DEFAULT_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
 const MAX_HISTORY_FILENAME_BYTES = 143;
 const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
 const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
-// OpenCode and Claude Code miss a size that is put back before they have read it.
-const REPAINT_RESIZE_HOLD = "100 millis";
+// OpenCode and Claude Code miss a size that is put back before they have read it, and Claude Code
+// and Vim take up to 25 ms to paint after each change.
+const REPAINT_RESIZE_HOLD = "50 millis";
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const MAX_SUBPROCESS_POLL_INTERVAL_MS = 60_000;
@@ -1237,12 +1238,15 @@ export class BoundedTerminalHistory {
   private cachedValue: string | null = "";
   private generation = 0;
   private appendedLength = 0;
-  private trimmed = false;
+  private appendedBytes = 0;
+  // Where the output of the program's last requested repaint, or of the program itself, starts.
+  private repaintStart = 0;
 
   constructor(maxLines: number, initial: string, maxBytes = DEFAULT_HISTORY_BYTE_LIMIT) {
     this.maxLines = maxLines;
     this.maxBytes = maxBytes;
     this.append(initial);
+    this.markRepaint();
   }
 
   append(text: string): void {
@@ -1273,6 +1277,7 @@ export class BoundedTerminalHistory {
       previous.data += text[0];
       previous.byteLength += 1;
       this.byteLength += 1;
+      this.appendedBytes += 1;
       this.lastCodeUnit = firstCode;
       offset = 1;
       this.trim();
@@ -1309,13 +1314,13 @@ export class BoundedTerminalHistory {
       this.chunks.push({ data, byteLength, lineBreaks });
     }
     this.byteLength += byteLength;
+    this.appendedBytes += byteLength;
     this.lineBreaks += lineBreaks;
     this.lastCodeUnit = data.charCodeAt(data.length - 1);
     this.cachedValue = null;
   }
 
   private discardChunk(): void {
-    this.trimmed = true;
     const first = this.chunks[this.start]!;
     this.sequenceState = terminalSequenceStateAfter(this.sequenceState, first.data);
     this.byteLength -= first.byteLength;
@@ -1329,7 +1334,6 @@ export class BoundedTerminalHistory {
       this.discardChunk();
       return;
     }
-    this.trimmed = true;
     this.sequenceState = terminalSequenceStateAfter(this.sequenceState, first.data, 0, offset);
     first.data = first.data.slice(offset);
     first.byteLength -= byteLength;
@@ -1397,7 +1401,8 @@ export class BoundedTerminalHistory {
   clear(): void {
     this.generation += 1;
     this.appendedLength = 0;
-    this.trimmed = false;
+    this.appendedBytes = 0;
+    this.repaintStart = 0;
     this.chunks = [];
     this.start = 0;
     this.byteLength = 0;
@@ -1461,9 +1466,23 @@ export class BoundedTerminalHistory {
     return state;
   }
 
-  /** Whether a replay of the final `maxBytes` misses earlier output. */
-  isCutAt(maxBytes = Infinity): boolean {
-    return this.trimmed || this.byteLength > maxBytes;
+  /** The program is about to paint its whole screen. */
+  markRepaint(): void {
+    this.repaintStart = this.appendedBytes;
+  }
+
+  /** Whether a replay of the final `maxBytes` can start after the program's last full paint. */
+  mayMissScreen(maxBytes = Infinity): boolean {
+    if (this.appendedBytes - this.repaintStart <= Math.min(maxBytes, this.byteLength)) return false;
+    let scanned = 0;
+    for (let index = this.chunks.length - 1; index >= this.start; index -= 1) {
+      const chunk = this.chunks[index]!;
+      scanned += chunk.byteLength;
+      if (scanned > maxBytes) break;
+      // Nothing drawn before a screen clear is still visible.
+      if (chunk.data.includes("\u001b[2J")) return false;
+    }
+    return true;
   }
 
   /** Return at least the final `maxBytes` UTF-8 bytes without flattening earlier chunks. */
@@ -2920,6 +2939,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     cols: number,
     rows: number,
   ) {
+    session.history.markRepaint();
     yield* resizePtyProcess(session, process, cols, rows);
     session.cols = cols;
     session.rows = rows;
@@ -2955,13 +2975,29 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   // A program that redraws only changed cells comes back partly blank when the replay starts after
   // its last full paint. Only a size change makes every such program repaint, so the PTY is one row
-  // off for a moment, in the background; viewers keep their grid and get the repaint as output.
+  // off for a moment, in the background. Viewers keep their grid, so output waits meanwhile and
+  // reaches them in one piece that ends with the paint at their size.
+  const heldOutput = new Map<PtyAdapter.PtyProcess, string[]>();
+  const releaseHeldOutput = (session: TerminalSessionState, process: PtyAdapter.PtyProcess) => {
+    const data = heldOutput.get(process)?.join("") ?? "";
+    heldOutput.delete(process);
+    if (data !== "" && enqueueProcessEvent(session, process.pid, { type: "output", data })) {
+      runFork(drainProcessEvents(session, process.pid));
+    }
+  };
   const repaintCutScreen = (session: TerminalSessionState, maxHistoryBytes: number | undefined) => {
     const process = session.process;
-    if (!process || session.status !== "running" || !session.history.isCutAt(maxHistoryBytes)) {
+    if (
+      !process ||
+      session.status !== "running" ||
+      heldOutput.has(process) ||
+      !session.history.mayMissScreen(maxHistoryBytes)
+    ) {
       return Effect.void;
     }
     return Effect.suspend(() => {
+      heldOutput.set(process, []);
+      session.history.markRepaint();
       // A shorter ConPTY scrolls its own screen, which then no longer lines up with the viewers'.
       const step = platform === "win32" || session.rows === 1 ? 1 : -1;
       return resizePtyProcess(session, process, session.cols, session.rows + step);
@@ -2973,9 +3009,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           Effect.suspend(() => resizePtyProcess(session, process, session.cols, session.rows)),
         ),
       ),
+      Effect.andThen(Effect.sleep(REPAINT_RESIZE_HOLD)),
       // The process can exit meanwhile, which leaves nothing to repaint.
       Effect.ignore,
-      Effect.forkIn(workerScope),
+      Effect.ensuring(Effect.sync(() => releaseHeldOutput(session, process))),
+      Effect.forkIn(workerScope, { startImmediately: true }),
       Effect.asVoid,
     );
   };
@@ -3853,12 +3891,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               liveHistories.set(session.history, Deferred.makeUnsafe<void>());
               // onExit may replay an exit immediately; accept it before subscribing.
               session.unsubscribeData = spawnResult.process.onData((data) => {
+                const held = heldOutput.get(spawnResult.process);
+                if (held) {
+                  held.push(data);
+                  return;
+                }
                 if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
                   return;
                 }
                 if (eventsActivated) runFork(drainProcessEvents(session, processPid));
               });
               session.unsubscribeExit = spawnResult.process.onExit((event) => {
+                releaseHeldOutput(session, spawnResult.process);
                 if (!enqueueProcessEvent(session, processPid, { type: "exit", event })) {
                   return;
                 }

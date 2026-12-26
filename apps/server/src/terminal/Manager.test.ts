@@ -2840,7 +2840,7 @@ it.layer(
   );
 
   it.effect(
-    "repaints for each cut replay, including a caught-up client's, and puts the size back",
+    "repaints only for a replay that may miss the screen, and shows viewers one finished paint",
     () =>
       Effect.gen(function* () {
         const { manager, ptyAdapter } = yield* createManager();
@@ -2851,6 +2851,7 @@ it.layer(
         process.resize = (cols, rows) => {
           resize(cols, rows);
           Queue.offerUnsafe(resizedRows, rows);
+          process.emitData(`<${rows}>`);
         };
         const attach = Effect.fnUntraced(function* (
           maxHistoryBytes: number,
@@ -2869,28 +2870,42 @@ it.layer(
           detach();
           return snapshots[0]!;
         });
-        const received = yield* Deferred.make<void>();
+        const outputs = yield* Queue.unbounded<string>();
         const unsubscribe = yield* manager.subscribe((event) =>
           event.type === "output"
-            ? Deferred.succeed(received, undefined).pipe(Effect.asVoid)
+            ? Queue.offer(outputs, event.data).pipe(Effect.asVoid)
             : Effect.void,
         );
-        process.emitData("0123456789");
-        yield* Deferred.await(received);
-        unsubscribe();
+        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        const emit = (data: string) =>
+          Effect.suspend(() => {
+            process.emitData(data);
+            return Queue.take(outputs);
+          });
+        const updates = "x".repeat(20_000);
 
-        yield* attach(1024);
-        const full = yield* attach(4);
+        yield* emit(updates);
+        yield* attach(100_000);
+        yield* attach(8_192);
         expect(yield* Queue.takeN(resizedRows, 2)).toEqual([23, 24]);
+        expect(yield* Queue.take(outputs)).toBe("<23><24>");
+
+        // The replay holds that repaint, then a clear that nothing older survives.
+        yield* attach(8_192);
+        yield* emit(`${updates}\u001b[2J`);
+        yield* attach(8_192);
+        expect(process.resizeCalls).toHaveLength(2);
 
         // A remounted view replays the client's own buffer, which is cut at the same size.
-        const caughtUp = yield* attach(4, {
+        yield* emit(updates);
+        const full = yield* attach(100_000);
+        const caughtUp = yield* attach(8_192, {
           afterSequence: full.sequence,
           sessionGeneration: full.sessionGeneration,
         });
         expect(caughtUp).toMatchObject({ incremental: true, history: "" });
         expect(yield* Queue.takeN(resizedRows, 2)).toEqual([23, 24]);
-        expect(process.resizeCalls).toHaveLength(4);
+        expect(yield* Queue.take(outputs)).toBe("<23><24>");
       }).pipe(Effect.provide(layerWithHostPlatform("linux"))),
   );
 
