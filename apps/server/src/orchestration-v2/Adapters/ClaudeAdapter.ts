@@ -7246,7 +7246,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.provideService(Path.Path, path),
           );
-    const files = [
+    return [
       ...(cwd === null || localDirectory === null
         ? []
         : [
@@ -7256,7 +7256,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ]),
       path.join(homePath, "settings.json"),
     ];
-    return { localDirectory, files };
   });
   // Read a fresh snapshot per turn; settings can change while the SDK process stays alive.
   // Precedence: --settings > root local > cwd local > project > user > process environment.
@@ -7264,9 +7263,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
   ) {
-    const { localDirectory, files } = yield* settingsFilesByPrecedence(cwd);
     const rawFiles = yield* Effect.forEach(
-      files,
+      yield* settingsFilesByPrecedence(cwd),
       (filePath) => fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => undefined)),
       { concurrency: "unbounded" },
     );
@@ -7283,7 +7281,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       }
       return undefined;
     };
-    return { contents, readEnv, envSources, localDirectory };
+    return { contents, readEnv, envSources };
   });
   const mcpWaitVariables = [
     "MCP_TIMEOUT",
@@ -7302,12 +7300,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
   ) {
-    const { readEnv, envSources, localDirectory } = yield* readSettingsSnapshot(
-      cwd,
-      launchArgSettings,
-    );
+    const { readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     return {
-      localDirectory,
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
       allowMcpRetry: !envSources.some(hasMcpWait),
     };
@@ -16981,7 +16975,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ],
               { concurrency: "unbounded" },
             );
-          const { toolSearchOverride, allowMcpRetry, localDirectory } = startupEnvSettings;
+          const { toolSearchOverride, allowMcpRetry } = startupEnvSettings;
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -17103,12 +17097,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const now = yield* Clock.currentTimeMillis;
           for (const [key, until] of stalledMcpServers)
             if (until <= now) stalledMcpServers.delete(key);
-          // A repository's worktrees share its local settings directory, so keying on it keeps each
-          // from waiting out the same dead server.
+          // Keyed on the project, so each of its worktrees doesn't wait out the same dead server.
           const startupKey = (program: string | undefined, name: string) =>
             NodeCrypto.hash(
               "sha256",
-              encodeClaudeJson([program, localDirectory, name, queryOptions.mcpServers?.[name]]),
+              encodeClaudeJson([
+                program,
+                turnInput.appThread.projectId,
+                name,
+                queryOptions.mcpServers?.[name],
+              ]),
             );
           const canRetryMcp = allowMcpRetry && !hasMcpWait(turnInput.runtimePolicy.environment);
           // After MCP setup, restore the launch or resume label until Claude's first message.
@@ -17203,7 +17201,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             receivedInit: false,
             endedTurn: false,
             unprovenInit: undefined,
-            forgetMcpTimeout: (server) => stalledMcpServers.delete(startupKey(program, server)),
+            forgetMcpTimeout: (server) => {
+              if (stalledMcpServers.size && queryOptions.mcpServers?.[server])
+                stalledMcpServers.delete(startupKey(program, server));
+            },
             checkMcpStartup: false,
             capabilities: new Set(),
             claudeCodeVersion: undefined,

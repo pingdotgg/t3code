@@ -28,6 +28,7 @@ import {
   CheckpointId,
   EnvironmentId,
   MessageId,
+  ProjectId,
   NodeId,
   ProviderSessionId,
   ProviderTurnId,
@@ -5957,87 +5958,79 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("retries a timed-out MCP command until it connects or its wait expires", () =>
-    Effect.gen(function* () {
-      const timedOut = ["docs"];
-      const h = yield* makeClaudeHarness({
-        query: {
-          mcp: {
-            timedOutMcpServers: timedOut,
-            // Claude's own retry has replaced the timeout by the end of the turn.
-            mcpServerStatus: Effect.succeed([
-              { name: "docs", status: "failed", error: "HTTP 502" },
-            ]),
+  it.effect.each(["linux", "win32"] as const)(
+    "retries a timed-out MCP command until it connects or its wait expires on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const timedOut = ["docs"];
+        const h = yield* makeClaudeHarness({
+          query: {
+            mcp: {
+              timedOutMcpServers: timedOut,
+              // Claude's own retry has replaced the timeout by the end of the turn.
+              mcpServerStatus: Effect.succeed([
+                { name: "docs", status: "failed", error: "HTTP 502" },
+              ]),
+            },
           },
-        },
-      });
-      yield* (yield* McpProviderSessions.McpProviderSessions).set(
-        makeMcpSession(h.threadId, {
-          tools: {
-            servers: [
-              { name: "docs", transport: { type: "stdio", command: "docs", args: [], env: [] } },
-            ],
-            disabledSkills: [],
-            fingerprint: "docs",
-          },
-        }),
-      );
-      const fs = yield* FileSystem.FileSystem;
-      const root = yield* fs.makeTempDirectoryScoped();
-      for (const name of ["one", "two"]) {
-        yield* fs.makeDirectory(`${root}/repo/.git/worktrees/${name}`, { recursive: true });
-        yield* fs.writeFileString(`${root}/repo/.git/worktrees/${name}/commondir`, "../..\n");
-        yield* fs.makeDirectory(`${root}/${name}`);
-        yield* fs.writeFileString(
-          `${root}/${name}/.git`,
-          `gitdir: ${root}/repo/.git/worktrees/${name}\n`,
-        );
-      }
-      yield* fs.makeDirectory(`${root}/other/.git`, { recursive: true });
-      const launch = Effect.fn(function* (
-        directory: "one" | "two" | "other",
-        status: "failed" | "connected",
-        { customWait = false, clears = false } = {},
-      ) {
-        const environment = {
-          RUN: Redacted.make(String(h.claude.processCount())),
-          ...(customWait && { MCP_TIMEOUT: Redacted.make("10000") }),
-        };
-        const cwd = `${root}/${directory}`;
-        yield* h.startTurn("Read docs", { runtimePolicy: { environment, cwd } });
-        const opened = h.claude.openedInputs().at(-1)!;
-        const retry = opened.retryMcpInBackground?.("docs") ?? false;
-        const init = F.init({
-          claude_code_version: "2.1.326",
-          mcp_servers: [{ name: "docs", status }],
         });
-        yield* h.claude.emitAndWait(init);
-        if (clears) {
-          yield* TestClock.adjust("15 minutes");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set(
+          makeMcpSession(h.threadId, {
+            tools: {
+              servers: [
+                { name: "docs", transport: { type: "stdio", command: "docs", args: [], env: [] } },
+              ],
+              disabledSkills: [],
+              fingerprint: "docs",
+            },
+          }),
+        );
+        const launch = Effect.fn(function* (
+          directory: "one" | "two" | "other",
+          status: "failed" | "connected",
+          { customWait = false, clears = false } = {},
+        ) {
+          const environment = {
+            RUN: Redacted.make(String(h.claude.processCount())),
+            ...(customWait && { MCP_TIMEOUT: Redacted.make("10000") }),
+          };
+          const cwd = `/work/${directory}`;
+          yield* h.startTurn("Read docs", {
+            runtimePolicy: { environment, cwd },
+            appThread: { projectId: ProjectId.make(directory === "other" ? "other" : "repo") },
+          });
+          const opened = h.claude.openedInputs().at(-1)!;
+          const retry = opened.retryMcpInBackground?.("docs") ?? false;
+          const init = F.init({
+            claude_code_version: "2.1.326",
+            mcp_servers: [{ name: "docs", status }],
+          });
           yield* h.claude.emitAndWait(init);
-        }
-        yield* h.finishTurn();
-        return retry;
-      });
-      assert.isFalse(yield* launch("one", "failed"));
-      assert.isFalse(yield* launch("one", "failed", { customWait: true }));
-      // Another project can run a different server from the same relative command.
-      assert.isFalse(yield* launch("other", "connected"));
-      assert.isTrue(yield* launch("two", "connected"));
-      assert.isFalse(yield* launch("one", "failed"));
-      yield* TestClock.adjust("10 minutes");
-      // Only a full wait that times out starts the 15 minutes.
-      timedOut.length = 0;
-      assert.isTrue(yield* launch("two", "failed"));
-      yield* TestClock.adjust("5 minutes");
-      timedOut.push("docs");
-      assert.isFalse(yield* launch("one", "failed", { clears: true }));
-      assert.isFalse(yield* launch("two", "failed"));
-    }).pipe(
-      // Windows keeps an entry per worktree.
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provide(layerAdapterTest),
-    ),
+          if (clears) {
+            yield* TestClock.adjust("15 minutes");
+            yield* h.claude.emitAndWait(init);
+          }
+          yield* h.finishTurn();
+          return retry;
+        });
+        assert.isFalse(yield* launch("one", "failed"));
+        assert.isFalse(yield* launch("one", "failed", { customWait: true }));
+        // Another project can run a different server from the same relative command.
+        assert.isFalse(yield* launch("other", "connected"));
+        assert.isTrue(yield* launch("two", "connected"));
+        assert.isFalse(yield* launch("one", "failed"));
+        yield* TestClock.adjust("10 minutes");
+        // Only a full wait that times out starts the 15 minutes.
+        timedOut.length = 0;
+        assert.isTrue(yield* launch("two", "failed"));
+        yield* TestClock.adjust("5 minutes");
+        timedOut.push("docs");
+        assert.isFalse(yield* launch("one", "failed", { clears: true }));
+        assert.isFalse(yield* launch("two", "failed"));
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, platform),
+        Effect.provide(layerAdapterTest),
+      ),
   );
 
   it.effect(
