@@ -181,4 +181,40 @@ describe("loadOpenCode2DirectoryCatalog", () => {
       );
     }),
   );
+
+  // regression: #66526 a cold location lists models its config disables until its plugins activate
+  it.effect("does not settle on the startup catalog of a cold location", () =>
+    Effect.gen(function* () {
+      const activatedAt = (yield* Clock.currentTimeMillis) + 2_000;
+      const onceActivated = (before: string, after: string) =>
+        Effect.map(Clock.currentTimeMillis, (now) => (now >= activatedAt ? after : before));
+      const models = JSON.parse(MODELS_BODY);
+      const fiber = yield* Effect.forkChild(
+        readSettledOpenCode2Catalog(
+          readCatalog(
+            {
+              "/api/plugin": onceActivated(
+                '{"location":{"directory":"/project"},"data":[]}',
+                '{"location":{"directory":"/project"},"data":[{"id":"opencode.config.provider","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}]}',
+              ),
+              "/api/model": onceActivated(
+                MODELS_BODY,
+                JSON.stringify({ ...models, data: models.data.slice(1) }),
+              ),
+              "/api/provider": PROVIDERS_BODY,
+            },
+            [],
+            loadOpenCode2DirectoryCatalog,
+          ),
+        ),
+      );
+      yield* TestClock.adjust("10 seconds");
+
+      const settled = Option.getOrThrow(yield* Fiber.join(fiber));
+      assert.deepStrictEqual(
+        settled.map((model) => model.providerID),
+        ["opencode"],
+      );
+    }),
+  );
 });
