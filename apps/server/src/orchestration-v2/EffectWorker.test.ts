@@ -54,6 +54,7 @@ function makeExecutorLayer(input: {
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
   readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
+  readonly interruptAndAwaitTerminal?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interruptAndAwaitTerminal"];
   readonly decorateThreads: (
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
@@ -86,6 +87,9 @@ function makeExecutorLayer(input: {
       Effect.map(ProviderTurnControlService.ProviderTurnControlServiceV2, (control) => ({
         ...control,
         ...(input.steer === undefined ? {} : { steer: input.steer }),
+        ...(input.interruptAndAwaitTerminal === undefined
+          ? {}
+          : { interruptAndAwaitTerminal: input.interruptAndAwaitTerminal }),
       })),
     ).pipe(
       Layer.provide(ProviderTurnControlService.layer),
@@ -580,4 +584,72 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       assert.include(stored.value.lastError ?? "", "simulated success settlement failure");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect(
+  "a restart whose interrupt never succeeds stops blocking its thread's later effects",
+  () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const restartId = "effect:restart-never-interrupts";
+      const laterId = "effect:after-restart-never-interrupts";
+      const commandId = CommandId.make("command:restart-never-interrupts");
+      const providerSessionId = ProviderSessionId.make("session:restart-never-interrupts");
+      const providerTurnId = ProviderTurnId.make("turn:restart-never-interrupts");
+      yield* outbox.enqueue([
+        {
+          id: restartId,
+          commandId,
+          threadId,
+          request: {
+            type: "provider-turn.restart",
+            providerSessionId,
+            providerThreadId,
+            providerTurnId,
+            interruptedAttemptId: RunAttemptId.make("attempt:restart-never-interrupts"),
+            runId,
+          },
+        },
+        {
+          id: laterId,
+          commandId,
+          threadId,
+          request: { type: "provider-session.detach", providerSessionId },
+        },
+      ]);
+
+      const layerExecutor = makeExecutorLayer({
+        decorateThreads: (threads) => threads,
+        interruptAndAwaitTerminal: (input) =>
+          Effect.fail(
+            new ProviderTurnControlService.ProviderTurnControlError({
+              threadId: input.threadId,
+              operation: "restart",
+              providerTurnId: input.providerTurnId,
+              cause: "The provider turn did not terminalize before restart.",
+            }),
+          ),
+      });
+      const layerWorker = EffectWorker.layerWithOptions({
+        workerId: "worker-restart-never-interrupts",
+        maxAttempts: 2,
+      }).pipe(
+        Layer.provide(
+          Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          yield* worker.drain();
+          yield* TestClock.adjust("30 seconds");
+        }
+      }).pipe(Effect.provide(layerWorker));
+
+      const restart = Option.getOrThrow(yield* outbox.get(restartId));
+      const later = Option.getOrThrow(yield* outbox.get(laterId));
+      assert.notInclude(["pending", "running"], restart.status);
+      assert.equal(later.status, "succeeded");
+    }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
