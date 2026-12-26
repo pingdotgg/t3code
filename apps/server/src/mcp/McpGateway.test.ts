@@ -723,9 +723,9 @@ it.live("refuses every request it can't tie to the routed session and current se
   }).pipe(Effect.scoped),
 );
 
-it.live("ends open streams when the credential is revoked or settings change", () =>
+it.live("ends open streams when the credential is revoked or settings drop the server", () =>
   Effect.gen(function* () {
-    const { route, services, gateway, servers } = yield* setup;
+    const { route, services, gateway, servers, logs } = yield* setup;
     yield* route();
     const { handler } = yield* handlerFor(services, { servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
@@ -738,6 +738,11 @@ it.live("ends open streams when the credential is revoked or settings change", (
     yield* route();
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     const changed = yield* openHeldStream(handler);
+    // Saving anything else leaves the call running.
+    const open = yield* gateway.upstream(scopeOf(threadA, "credential-a"), "logs");
+    const saved = { ...DEFAULT_SERVER_SETTINGS, mcpServers: { logs: { ...logs, enabled: true } } };
+    yield* gateway.policyChanged(saved).pipe(Effect.provide(services));
+    assert.isTrue(yield* open!.active);
     yield* gateway.policyChanged(DEFAULT_SERVER_SETTINGS).pipe(Effect.provide(services));
     assert.isTrue((yield* Effect.promise(() => changed.reader.read())).done);
 
