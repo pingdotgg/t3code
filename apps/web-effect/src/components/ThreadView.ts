@@ -264,7 +264,10 @@ import {
   threadFindResults,
 } from "./thread/threadFind.ts";
 import { MinimapStripRef, minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
-import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import {
+  queuedRunEditBlockedReason,
+  withoutRemovedScreenshots,
+} from "@t3tools/client-runtime/queued-run-edit";
 import { modelMentionLabels, QueuedMessages } from "./thread/queuedMessages.ts";
 import { markdownMentionsOf } from "../lib/markdown/mentions.ts";
 import { CodexFeedbackSubmissions, withFeedbackRows } from "./composer/codexFeedback.ts";
@@ -1538,11 +1541,11 @@ const saveQueuedEdit = Effect.fn("ThreadView.saveQueuedEdit")(function* (
       attachments,
       context: {
         version: 1,
-        records: [
+        records: withoutRemovedScreenshots([
           ...new Map(
             [...kept, ...added].map((record) => [record.contextId, record] as const),
           ).values(),
-        ],
+        ]),
       },
     },
   });
