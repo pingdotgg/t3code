@@ -25,7 +25,7 @@ import {
 import {
   OrchestratorMcpTaskRole,
   orchestratorMcpQuestionBlocksSend,
-  orchestratorMcpQueuedSendNext,
+  orchestratorMcpQueueSendNext,
   orchestratorMcpReadOnlySubagentSend,
   orchestratorMcpThreadReadOnly,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -1444,7 +1444,7 @@ export const buildMessages = (sample: Sample) => {
       const replayed =
         normalizeToolName(tool.name) === "orchestrator_capabilities"
           ? capabilities(sample, result)
-          : withQueuedSendNext(
+          : withQueueSendNext(
               normalizeToolName(tool.name),
               input,
               sample.priorResults.get(prior) ?? result,
@@ -2134,21 +2134,20 @@ const providerSubagentParent = (sample: Sample, threadId: string): string | unde
   return visit([mocks, priorTurns?.flatMap((turn) => turn.toolCalls ?? [])]);
 };
 
-/** T3's `next` on a queued send to a running thread, for prior and live sends alike. */
-const withQueuedSendNext = (name: string, input: unknown, value: unknown): unknown =>
+/** T3's `next` on a `queue` send, for prior and live sends alike. */
+const withQueueSendNext = (name: string, input: unknown, value: unknown): unknown =>
   name === "t3_thread_send" &&
   isRecord(input) &&
   isRecord(value) &&
   input.mode === "queue" &&
   input.freshContext !== true &&
   input.outputSchema === undefined &&
-  value.delivery === "queued"
+  (value.delivery === "queued" || value.delivery === "started")
     ? {
         ...value,
-        next: orchestratorMcpQueuedSendNext({
+        next: orchestratorMcpQueueSendNext(value.delivery, {
           threadId: valueText(input.threadId),
           queuedRunId: valueText(value.runId),
-          targetRunId: "run-active",
         }),
       }
     : value;
@@ -2846,7 +2845,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
                       ? sample.sidebarRowLayout
                       : DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
                 }
-              : withQueuedSendNext(name, input, mock),
+              : withQueueSendNext(name, input, mock),
             testCase.setup.role === "delegated-child",
           ),
     );
@@ -2887,7 +2886,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         ? capabilities(sample, value)
         : withProductFields(
             name,
-            withQueuedSendNext(name, input, value),
+            withQueueSendNext(name, input, value),
             testCase.setup.role === "delegated-child",
           ),
     );
