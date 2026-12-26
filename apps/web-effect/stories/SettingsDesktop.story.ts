@@ -142,6 +142,32 @@ it.effect(
     ),
 );
 
+// The build carries the Stable package version, as a custom frontend does.
+it.effect(
+  "About reports the running Nightly app, not a custom frontend's Stable build (#66152)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const running = "0.1.18-nightly.20261226.6805";
+      assert.notStrictEqual(import.meta.env.APP_VERSION, running);
+      yield* play.expect(HtmlLocator.label("Update track")).toHaveValue("nightly");
+      yield* play.expect(HtmlLocator.role("button", { name: `Copy version ${running}` })).toExist();
+      yield* play.expect(Locator.text("still runs", { exact: false })).toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        desktopApp(
+          "/settings/about",
+          updater([], {
+            ...IDLE_UPDATE_STATE,
+            status: "up-to-date",
+            channel: "nightly",
+            currentVersion: "0.1.18-nightly.20261226.6805",
+          }),
+        ),
+      ),
+    ),
+);
+
 const updateCalls: Array<string> = [];
 
 it.effect("Settings → About checks, then downloads, then offers to install an update", () =>

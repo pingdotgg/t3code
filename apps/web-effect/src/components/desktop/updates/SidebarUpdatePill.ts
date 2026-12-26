@@ -59,6 +59,7 @@ import {
   type UpdateEverythingRun,
   type UpdateRunLocalState,
 } from "../../../domain/updates/updateEverything.logic.ts";
+import { runningAppVersionOf } from "../../../services/DesktopHost.ts";
 import type { FleetMachine } from "../../../services/desktop/UpdateFleet.ts";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog.ts";
 import { FleetMachinesSchema, planUpdateEverything, UpdateRunSchema } from "./updatePlan.ts";
@@ -248,8 +249,6 @@ function ReleaseNotes(h: H, state: DesktopUpdateState, m: M, now: number, embedd
     );
 }
 
-const APP_VERSION = import.meta.env.APP_VERSION as string | undefined;
-
 const PillModel = Schema.Struct({
   state: Schema.NullOr(DesktopUpdateStateSchema),
   pending: Schema.Boolean,
@@ -275,7 +274,7 @@ function everythingOf(model: PillModel, m: M) {
   const plan = planUpdateEverything({
     machines: model.machines,
     localUpdateVersion,
-    appVersion: APP_VERSION ?? state?.currentVersion ?? "",
+    appVersion: runningAppVersionOf(state) ?? "",
     m,
   });
   const runsEverything = plan.hasUpdates && state?.status !== "downloading";

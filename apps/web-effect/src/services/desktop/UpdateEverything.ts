@@ -682,7 +682,7 @@ const make = Effect.gen(function* () {
       ) {
         return;
       }
-      const appVersion = import.meta.env.APP_VERSION as string | undefined;
+      const appVersion = yield* host.runningAppVersion;
       const handedOffServers = saved.value.handedOff ?? [];
       yield* notify(
         { ...saved.value, restarting: handedOffServers.map((server) => server.label) },

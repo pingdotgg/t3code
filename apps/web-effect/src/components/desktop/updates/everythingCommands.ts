@@ -30,8 +30,6 @@ import { UpdateTracks } from "../../../services/desktop/UpdateTracks.ts";
 // The Commands and Subscriptions the sidebar pill and Settings → About use to plan, start and
 // steer an "update everything" run or an update-track switch.
 
-const APP_VERSION = import.meta.env.APP_VERSION as string | undefined;
-
 const ReleaseSchema = Schema.Struct({
   channel: DesktopUpdateChannelSchema,
   version: Schema.String,
@@ -135,6 +133,7 @@ export class StartUpdateEverything extends Command.Service<StartUpdateEverything
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
+      const host = yield* DesktopHost.DesktopHost;
       const fleet = yield* UpdateFleet;
       const everything = yield* UpdateEverything;
       const tracks = yield* UpdateTracks;
@@ -145,7 +144,7 @@ export class StartUpdateEverything extends Command.Service<StartUpdateEverything
             Stream.runHead,
             Effect.map(Option.getOrElse((): ReadonlyArray<FleetMachine> => [])),
           );
-          const appVersion = APP_VERSION ?? localUpdateVersion ?? "";
+          const appVersion = (yield* host.runningAppVersion) ?? localUpdateVersion ?? "";
           // Servers follow the registry only when this app updates in the same run, so they never
           // move ahead of it. Preview builds have no registry track. A managed fleet can install
           // from an update mirror that trails the registry, so it keeps the version this app found.
@@ -326,10 +325,11 @@ export class StartTrackSwitch extends Command.Service<StartTrackSwitch>()(
             Stream.runHead,
             Effect.map(Option.getOrElse((): ReadonlyArray<FleetMachine> => [])),
           );
+          const appVersion = (yield* host.runningAppVersion) ?? release.version;
           const everythingPlan = planUpdateEverything({
             machines,
             localUpdateVersion: switchesLocal ? release.version : null,
-            appVersion: APP_VERSION ?? release.version,
+            appVersion,
             channelSwitch: release,
             m,
           });
@@ -338,7 +338,7 @@ export class StartTrackSwitch extends Command.Service<StartTrackSwitch>()(
             : Option.none();
           yield* everything.start({
             m,
-            appVersion: APP_VERSION ?? release.version,
+            appVersion,
             servers: everythingPlan.servers,
             providerMachines: [],
             stageable: [],

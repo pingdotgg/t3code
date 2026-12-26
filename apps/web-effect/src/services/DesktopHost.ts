@@ -59,6 +59,8 @@ export class DesktopHost extends Context.Service<
   {
     /** The updater's state, current first, then every change; empty without the bridge. */
     readonly updateState: Stream.Stream<DesktopUpdateState>;
+    /** `runningAppVersionOf` the updater's state, read once; the build's own if that fails. */
+    readonly runningAppVersion: Effect.Effect<string | undefined>;
     readonly checkForUpdate: Call<DesktopUpdateCheckResult>;
     readonly downloadUpdate: Call<DesktopUpdateActionResult>;
     /**
@@ -108,6 +110,13 @@ export class DesktopHost extends Context.Service<
     readonly pickThemeFiles: Call<ReadonlyArray<PickedThemeFile> | null>;
   }
 >()("@t3tools/web-effect/services/DesktopHost") {}
+
+const BUILD_VERSION = import.meta.env.APP_VERSION as string | undefined;
+
+/** The installed app's version. Under a custom frontend the build's version is only that frontend's. */
+export const runningAppVersionOf = (
+  state: Pick<DesktopUpdateState, "currentVersion"> | null | undefined,
+): string | undefined => state?.currentVersion ?? BUILD_VERSION;
 
 const makeFor = (bridge: DesktopBridge | undefined) => {
   const call = <A>(operation: string, run: (bridge: DesktopBridge) => Promise<A> | A): Call<A> =>
@@ -170,6 +179,10 @@ const makeFor = (bridge: DesktopBridge | undefined) => {
 
   return DesktopHost.of({
     updateState,
+    runningAppVersion: call("read the update state", (b) => b.getUpdateState()).pipe(
+      Effect.map(runningAppVersionOf),
+      Effect.orElseSucceed(() => BUILD_VERSION),
+    ),
     checkForUpdate: call("check for updates", (b) => b.checkForUpdate()),
     downloadUpdate: call("download the update", (b) => b.downloadUpdate()),
     installUpdate,

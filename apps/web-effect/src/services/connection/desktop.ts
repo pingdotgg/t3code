@@ -39,10 +39,9 @@ import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 
 import { currentClientMetadata } from "./clientMetadata.ts";
+import { runningAppVersionOf } from "../DesktopHost.ts";
 
 /** apps/web's connection/desktopLocal.ts, platform.ts and environments/primary: the Electron half. */
-
-const APP_VERSION = import.meta.env.APP_VERSION as string | undefined;
 
 /** A desktop bridge call that threw or rejected. */
 export class DesktopBridgeError extends Schema.TaggedError<DesktopBridgeError>()(
@@ -145,7 +144,8 @@ type SshBridge = Pick<
   | "fetchSshEnvironmentDescriptor"
   | "bootstrapSshBearerSession"
   | "fetchSshSessionState"
->;
+> &
+  Partial<Pick<DesktopBridge, "getUpdateState">>;
 
 interface SshSetups {
   readonly pending: Map<string, PendingSshSetup>;
@@ -252,25 +252,31 @@ const authenticateSshEnvironment = Effect.fn("DesktopConnection.authenticateSsh"
   }
   const access = yield* Effect.tryPromise({
     try: () => bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, pairingToken),
-    catch: (cause) => {
-      const error = sshPreparationError(cause);
-      // A reused remote server on another build can fail to decode the grant the desktop's
-      // runner just minted, and answers 500 on every retry.
-      if (
-        error._tag === "ConnectionBlockedError" ||
-        descriptor.serverVersion === APP_VERSION ||
-        !error.detail.includes("[ssh_http:500]")
-      ) {
-        return error;
-      }
-      return new ConnectionBlockedError({
-        reason: "configuration",
-        detail: asText(
-          msg`${{ label: descriptor.label }} runs T3 Code ${{ serverVersion: descriptor.serverVersion }}, but this desktop is ${{ appVersion: APP_VERSION ?? "" }}, and that server could not accept its pairing. Restart the T3 server on ${{ label: descriptor.label }} so it runs ${{ appVersion: APP_VERSION ?? "" }}, then retry.`,
-        ),
-      });
-    },
-  });
+    catch: sshPreparationError,
+  }).pipe(
+    Effect.catch(
+      Effect.fnUntraced(function* (error) {
+        // A reused remote server on another build can fail to decode the grant the desktop's
+        // runner just minted, and answers 500 on every retry.
+        if (error._tag === "ConnectionBlockedError" || !error.detail.includes("[ssh_http:500]")) {
+          return yield* error;
+        }
+        const appVersion = runningAppVersionOf(
+          yield* Effect.tryPromise({
+            try: async () => bridge.getUpdateState?.(),
+            catch: (cause) => new DesktopBridgeError({ operation: "read the update state", cause }),
+          }).pipe(Effect.orElseSucceed(() => undefined)),
+        );
+        if (descriptor.serverVersion === appVersion) return yield* error;
+        return yield* new ConnectionBlockedError({
+          reason: "configuration",
+          detail: asText(
+            msg`${{ label: descriptor.label }} runs T3 Code ${{ serverVersion: descriptor.serverVersion }}, but this desktop is ${{ appVersion: appVersion ?? "" }}, and that server could not accept its pairing. Restart the T3 server on ${{ label: descriptor.label }} so it runs ${{ appVersion: appVersion ?? "" }}, then retry.`,
+          ),
+        });
+      }),
+    ),
+  );
   return {
     environmentId: descriptor.environmentId,
     label: descriptor.label,

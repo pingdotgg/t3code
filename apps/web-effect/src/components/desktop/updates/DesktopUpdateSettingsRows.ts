@@ -77,15 +77,13 @@ import {
   copyVersionFailedToast,
   versionTitle,
 } from "../../settings/AboutVersionTitle.ts";
+import { runningAppVersionOf } from "../../../services/DesktopHost.ts";
 import type { FleetMachine } from "../../../services/desktop/UpdateFleet.ts";
 import { FleetMachinesSchema, planUpdateEverything } from "./updatePlan.ts";
 
 // Settings → About in the desktop app: apps/web's AboutVersionSection version row (check,
 // download, install), the update track switch with apps/web's UpdateTrackSwitchDialog (this app
 // and every connected machine whose database allows it), and the Rosetta warning.
-
-/** apps/web shows the app's own build version; a dev shell's updater reports Electron's. */
-const BUILD_VERSION = import.meta.env.APP_VERSION as string | undefined;
 
 const RestartIds = Schema.Struct({
   stopped: Schema.Array(EnvironmentId),
@@ -304,7 +302,7 @@ export const DesktopUpdateSettingsRows = Html.component({
         const { state, pending } = $.model;
         if (pending || state === null || $.model.runActive) return $.model;
         const locale = $.reads.i18n.locale;
-        const appVersion = BUILD_VERSION ?? state.currentVersion;
+        const appVersion = state.currentVersion;
         const machines = $.model.machines;
         return $.evolve({ pending: true, checkingTrack: { channel, failure: null } }).run(
           PlanTrackSwitch.make({ locale, channel, state, appVersion }).pipe(
@@ -412,13 +410,13 @@ export const DesktopUpdateSettingsRows = Html.component({
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const { state, pending } = model;
-      const version = BUILD_VERSION ?? h.props.fallbackVersion;
+      const version = runningAppVersionOf(state) ?? h.props.fallbackVersion;
       // A switch that failed part way leaves this app on the other track. With its updater
       // off, a switch cannot move it, so it does not count.
       const appOffTrack =
         state !== null &&
         state.enabled !== false &&
-        desktopUpdateChannelOf(BUILD_VERSION ?? state.currentVersion) !== state.channel;
+        desktopUpdateChannelOf(state.currentVersion) !== state.channel;
       const savedChannel = state?.channel ?? "latest";
       const checkingTrack = model.checkingTrack;
       const policy = primaryPolicy(model.machines);
@@ -592,7 +590,7 @@ export const DesktopUpdateSettingsRows = Html.component({
                 ),
               )
           : null,
-        TrackSwitchDialog(h, model, m, BUILD_VERSION ?? state?.currentVersion ?? ""),
+        TrackSwitchDialog(h, model, m, runningAppVersionOf(state) ?? ""),
         checkingTrack === null
           ? null
           : Dialog.AlertRoot(h, {
