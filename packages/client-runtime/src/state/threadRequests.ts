@@ -507,6 +507,7 @@ const threadRequestsResolvedListeners = new Set<(event: ThreadRequestsResolved) 
  * Clients register draft pruners once at module level. Thread state announces
  * when its synchronized projection first lands and whenever a request leaves
  * pending, wherever the resolution came from (another device, interrupt, turn end).
+ * A thread nobody reads does not sync, so it announces when it is next opened.
  */
 export function onThreadRequestsResolved(
   listener: (event: ThreadRequestsResolved) => void,

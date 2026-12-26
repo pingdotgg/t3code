@@ -243,7 +243,7 @@ export const voiceInputAtom = Atom.make((get) => {
       session.controller.cancel();
     }
   });
-  // A question can close anywhere, and its answer field takes no transcript after that.
+  // A question that closes, here or on another device, takes no more dictation.
   const stopWatchingRequests = onThreadRequestsResolved((event) => {
     const { ownerKey } = session;
     if (ownerKey !== null && isResolvedUserInputVoiceOwner(ownerKey, event)) {
