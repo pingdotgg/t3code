@@ -119,11 +119,11 @@ export const linkedWorkflowRun = (
     scope.client.senderThread !== undefined ||
     run.environmentId === scope.environmentId ||
     run.environmentId.length > WORKFLOW_RUN_ID_MAX_LENGTH ||
-    run.runId.length > WORKFLOW_RUN_ID_MAX_LENGTH ||
-    Object.values(run).some((part) => CONTROL_CHARACTERS.test(part))
+    run.runId.length > WORKFLOW_RUN_ID_MAX_LENGTH
   )
     return undefined;
-  return withShortWorkflowNames(run);
+  const short = withShortWorkflowNames(run);
+  return Object.values(short).some((part) => CONTROL_CHARACTERS.test(part)) ? undefined : short;
 };
 
 /** A header because older peers reject unknown tool arguments. */
