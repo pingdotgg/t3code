@@ -12371,6 +12371,7 @@
   "fb8d1b27c581abb5": [["count", "plural", { "one": [["formatted"], " Sitzung"], "other": [["formatted"], " Sitzungen"] }]],
   "d818fe0e2e529c56": "API-Schätzung",
   "5966626a3cd05f14": "Details zur Nutzung ohne Preis",
+  "4dc585042a46a498": [["tokens"], " ", ["n", "plural", { "one": "Token", "other": "Tokens" }]],
   "a9f93d88f46da966": [["share"], " der Kosten · ", ["tokens"], " ", ["n", "plural", { "one": "Token", "other": "Tokens" }]],
   "537e46319d96bb6d": [["share"], " der Tokens · ", ["cost"]],
   "68fe54fc4a6d82fb": "Verarbeitete Tokens pro Stunde",

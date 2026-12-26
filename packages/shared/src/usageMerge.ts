@@ -15,7 +15,17 @@ export interface EnvironmentUsage {
   readonly summary: UsageSummary;
 }
 
+export interface InstanceTotals {
+  unpricedRecords: number;
+  key: string;
+  label: string;
+  costUsd: number | null;
+  totalTokens: number;
+}
+
 export interface ProviderTotals {
+  readonly unpricedRecords: number;
+  readonly instances?: readonly InstanceTotals[];
   readonly provider: UsageProviderKind;
   readonly costUsd: number;
   readonly totalTokens: number;
@@ -38,9 +48,14 @@ export interface ModelTotals {
   readonly tokenShare: number;
 }
 
+export function usageCostStatus(totals: Pick<ProviderTotals, "records" | "unpricedRecords">) {
+  if (totals.unpricedRecords === 0) return "priced";
+  return totals.unpricedRecords >= totals.records ? "unpriced" : "partial";
+}
+
 /** When every record lacks rates, costUsd is unknown and must not be displayed as a dollar figure. */
 export function isModelCostUnknown(model: ModelTotals): boolean {
-  return model.records > 0 && model.unpricedRecords >= model.records;
+  return usageCostStatus(model) === "unpriced";
 }
 
 export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
@@ -200,21 +215,26 @@ function bucketKey(bucket: UsageBucket): string {
   return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
 }
 
+interface SourceScan {
+  readonly environment: EnvironmentUsage;
+  readonly source: UsageSource;
+}
+
 function claimSources(
   environments: readonly EnvironmentUsage[],
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
-  readonly ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>;
-  readonly supplementalBucketsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<UsageBucket>>;
+  readonly ownerScanByFingerprint: ReadonlyMap<string, SourceScan>;
+  readonly supplementalBucketsByEnvironment: ReadonlyMap<
+    EnvironmentId,
+    ReadonlyMap<UsageBucket, SourceScan>
+  >;
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
 } {
-  const ownerScanByFingerprint = new Map<
-    string,
-    { environment: EnvironmentUsage; source: UsageSource }
-  >();
+  const ownerScanByFingerprint = new Map<string, SourceScan>();
   const seenBucketKeysByFingerprint = new Map<string, Set<string>>();
-  const supplementalBucketsByEnvironment = new Map<EnvironmentId, Set<UsageBucket>>();
+  const supplementalBucketsByEnvironment = new Map<EnvironmentId, Map<UsageBucket, SourceScan>>();
   const sessionsByFingerprint = new Map<string, number>();
   const duplicates: string[] = [];
 
@@ -260,13 +280,14 @@ function claimSources(
         seenBucketKeysByFingerprint.set(key, seen);
       }
       const supplemental =
-        supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
+        supplementalBucketsByEnvironment.get(environment.environmentId) ??
+        new Map<UsageBucket, SourceScan>();
       let added = false;
       for (const bucket of bucketsForSource(environment.summary, source)) {
         const cell = bucketKey(bucket);
         if (seen.has(cell)) continue;
         seen.add(cell);
-        supplemental.add(bucket);
+        supplemental.set(bucket, owner);
         added = true;
       }
       if (!added) continue;
@@ -288,8 +309,8 @@ function claimSources(
 
 function ownedContribution(
   environment: EnvironmentUsage,
-  ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>,
-  supplementalBuckets: ReadonlySet<UsageBucket>,
+  ownerScanByFingerprint: ReadonlyMap<string, SourceScan>,
+  supplementalBuckets: ReadonlyMap<UsageBucket, SourceScan>,
   sessionsByFingerprint: ReadonlyMap<string, number>,
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
@@ -397,7 +418,7 @@ export function usageByComputer(
     const { buckets } = ownedContribution(
       environment,
       ownerScanByFingerprint,
-      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Map(),
       sessionsByFingerprint,
       sourceKey,
     );
@@ -497,9 +518,16 @@ export function mergeUsage(
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   const speedCost = { fast: 0, ultrafast: 0, premium: 0 };
 
+  const acpInstances = new Map<string, InstanceTotals>();
   const providerAccumulator = new Map<
     UsageProviderKind,
-    { costUsd: number; totalTokens: number; records: number; sessions: number }
+    {
+      costUsd: number;
+      totalTokens: number;
+      records: number;
+      unpricedRecords: number;
+      sessions: number;
+    }
   >();
   const modelAccumulator = new Map<
     string,
@@ -534,10 +562,11 @@ export function mergeUsage(
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
+    const supplemental = supplementalBucketsByEnvironment.get(environment.environmentId);
     const { buckets, sessionsByProvider } = ownedContribution(
       environment,
       ownerScanByFingerprint,
-      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+      supplemental ?? new Map(),
       sessionsByFingerprint,
       sourceKey,
     );
@@ -550,6 +579,7 @@ export function mergeUsage(
         costUsd: 0,
         totalTokens: 0,
         records: 0,
+        unpricedRecords: 0,
         sessions: 0,
       };
       provider.sessions += providerSessions;
@@ -583,12 +613,33 @@ export function mergeUsage(
         costUsd: 0,
         totalTokens: 0,
         records: 0,
+        unpricedRecords: 0,
         sessions: 0,
       };
       provider.costUsd += bucket.costUsd;
       provider.totalTokens += tokens;
       provider.records += bucket.records;
+      provider.unpricedRecords += bucket.unpricedRecords;
       providerAccumulator.set(bucket.provider, provider);
+      if (bucket.provider === "acpRegistry" && bucket.sourcePath) {
+        const owner = supplemental?.get(bucket);
+        const instanceEnvironment = owner?.environment ?? environment;
+        const id = owner?.source.fingerprint.resolvedHomePath ?? bucket.sourcePath;
+        const key = JSON.stringify([instanceEnvironment.environmentId, id]);
+        const label = current.length > 1 ? `${instanceEnvironment.label} · ${id}` : id;
+        const instance = acpInstances.get(key) ?? {
+          key,
+          label,
+          costUsd: null,
+          totalTokens: 0,
+          unpricedRecords: 0,
+        };
+        if (bucket.unpricedRecords < bucket.records)
+          instance.costUsd = (instance.costUsd ?? 0) + bucket.costUsd;
+        instance.unpricedRecords += bucket.unpricedRecords;
+        instance.totalTokens += tokens;
+        acpInstances.set(key, instance);
+      }
 
       const modelKey = `${bucket.provider} ${bucket.model}`;
       const model = modelAccumulator.get(modelKey) ?? {
@@ -664,9 +715,11 @@ export function mergeUsage(
   const providers: ProviderTotals[] = [...providerAccumulator.entries()]
     .map(([provider, totals]) => ({
       provider,
+      ...(provider === "acpRegistry" ? { instances: [...acpInstances.values()] } : {}),
       costUsd: totals.costUsd,
       totalTokens: totals.totalTokens,
       records: totals.records,
+      unpricedRecords: totals.unpricedRecords,
       sessions: totals.sessions,
       costShare: costUsd === 0 ? 0 : totals.costUsd / costUsd,
       tokenShare: totalTokens === 0 ? 0 : totals.totalTokens / totalTokens,

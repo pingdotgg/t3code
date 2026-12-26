@@ -567,6 +567,70 @@ describe("Codex usage history", () => {
 
 describe("UsageService", () => {
   it.effect(
+    "counts only complete ACP turns from authorised instances, excluding context snapshots",
+    () =>
+      Effect.gen(function* () {
+        const { home } = yield* setup;
+        const driver = ProviderDriverKind.make("acpRegistry");
+        const config = { source: "registry", agentId: "example" };
+        const settings = {
+          providerInstances: {
+            [ProviderInstanceId.make("alpha")]: { driver, config, usageAccess: "allowed" as const },
+            [ProviderInstanceId.make("other")]: {
+              driver,
+              config: { source: "local", commandPath: "other" },
+              usageAccess: "allowed" as const,
+            },
+            [ProviderInstanceId.make("hidden")]: { driver, config, usageAccess: "denied" as const },
+          },
+        };
+        yield* TestClock.setTime(Date.parse("2026-08-01T10:00:00Z"));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const time = "2026-08-01T09:00:00Z";
+          for (const id of ["alpha", "hidden", "other"]) {
+            yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
+            (provider_thread_id, provider, driver, provider_instance_id, status, updated_at, payload_json)
+            VALUES (${id}, 'acpRegistry', 'acpRegistry', ${id}, 'idle', ${time}, '{}')`;
+            for (const [ordinal, usageStatus] of ["complete", "partial", "unavailable"].entries()) {
+              const payload = JSON.stringify({
+                model: "flash",
+                tokenUsage: { usedTokens: 5000 },
+                turnTokenUsage: {
+                  usageStatus,
+                  inputTokens: 100,
+                  cachedInputTokens: 70,
+                  cacheCreationTokens: 5,
+                  outputTokens: 40,
+                  reasoningTokens: 10,
+                },
+              });
+              yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+              (provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, completed_at, payload_json)
+              VALUES (${id + ordinal}, 'thread', ${id}, 'node', ${ordinal + 1}, 'completed', ${time}, ${payload})`;
+            }
+          }
+          const service = yield* UsageService.make;
+          const summary = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(
+            summary.buckets.map((b) => [b.provider, b.sourcePath, b.model, b.totals]).sort(),
+            ["alpha", "other"].map((id) => [
+              "acpRegistry",
+              id,
+              "flash",
+              {
+                uncachedInputTokens: 25,
+                cachedInputTokens: 70,
+                cacheCreationTokens: 5,
+                outputTokens: 40,
+                reasoningTokens: 10,
+              },
+            ]),
+          );
+        }).pipe(Effect.provide(layerService({ prefix: "acp", home, settings })));
+      }).pipe(Effect.scoped),
+  );
+  it.effect(
     "isolates sample receipts when another Codex instance is unasked, denied or disabled",
     () =>
       Effect.gen(function* () {

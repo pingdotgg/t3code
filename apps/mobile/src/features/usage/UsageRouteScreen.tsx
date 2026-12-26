@@ -14,7 +14,6 @@ import {
 } from "@t3tools/client-runtime/state/usage-progress";
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
   splitOutputTokens,
   type DailyTotals,
   type MergedUsage,
@@ -24,6 +23,7 @@ import {
   enumerateHourStarts,
   formatCount,
   formatPercent,
+  formatTokenCount,
   formatTokens,
   formatUsd,
   makeWindow,
@@ -31,6 +31,7 @@ import {
 import {
   formatUsageContractMismatch,
   formatCacheSavings,
+  formatUsageCost,
   usageSourceMessages,
 } from "@t3tools/shared/usageFormatCopy";
 import {
@@ -697,13 +698,11 @@ function UsageRows({
       {ordered.map((entry, index) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? gt({ context: "model with no known price" })`Unpriced`
-          : formatUsd(entry.costUsd, locale);
-        const tokens = formatTokens(entry.totalTokens, locale);
+        const amount = formatUsageCost(entry, m, locale);
+        const price = amount ?? gt({ context: "model with no known price" })`Unpriced`;
+        const { tokens, count } = formatTokenCount(entry.totalTokens, locale);
         const share =
-          cost && unpriced
+          cost && amount === null
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
         const name = model ? entry.model : PROVIDER_LABEL[provider];
@@ -713,16 +712,27 @@ function UsageRows({
           formatCount(entry.totalTokens, locale),
           m,
         );
+        const breakdown = model
+          ? undefined
+          : entry.instances
+              ?.map((instance) => {
+                const price =
+                  formatUsageCost(instance, m, locale) ??
+                  gt({ context: "model with no known price" })`Unpriced`;
+                return `${instance.label} · ${cost ? price : formatTokens(instance.totalTokens, locale)}`;
+              })
+              .join("\n");
         return (
           <View
             key={model ? `${provider}:${entry.model}` : provider}
             accessible
             accessibilityLabel={[
               name,
+              breakdown,
               detail,
-              cost ? amount : spokenTokens,
+              cost ? price : spokenTokens,
               share && (cost ? gt`${{ share }} of cost` : gt`${{ share }} of tokens`),
-              cost ? spokenTokens : amount,
+              cost ? spokenTokens : price,
             ]
               .filter(Boolean)
               .join(", ")}
@@ -736,6 +746,9 @@ function UsageRows({
               <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
                 {name}
               </Text>
+              {breakdown ? (
+                <Text className="text-sm text-foreground-muted">{breakdown}</Text>
+              ) : null}
               <View className="flex-row items-center gap-1.5">
                 {model ? null : (
                   <View
@@ -750,10 +763,10 @@ function UsageRows({
             </View>
             <View className="max-w-[46%] items-end gap-0.5">
               <Text className="text-base font-t3-medium tabular-nums text-foreground">
-                {cost ? amount : tokens}
+                {cost ? price : tokens}
               </Text>
               <Text className="text-sm tabular-nums text-foreground-muted">
-                {cost ? tokenLabel(entry.totalTokens, tokens, m) : amount}
+                {cost ? tokenLabel(count, tokens, m) : price}
               </Text>
             </View>
           </View>
@@ -779,6 +792,7 @@ function TotalsSection(props: {
   const observedInput = merged.uncachedInputTokens + merged.cachedInputTokens;
   const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
   const { thinking } = splitOutputTokens(merged);
+  const cacheWrites = formatTokenCount(merged.cacheCreationTokens, locale);
 
   return (
     <SettingsSection title={gt`Totals`}>
@@ -821,10 +835,10 @@ function TotalsSection(props: {
           label={gt`Uncached input`}
           value={formatTokens(merged.uncachedInputTokens, locale)}
           detail={gt`${plural(
-            { n: merged.cacheCreationTokens },
+            { n: cacheWrites.count },
             {
-              one: part`${{ tokens: formatTokens(merged.cacheCreationTokens, locale) }} token written to cache`,
-              other: part`${{ tokens: formatTokens(merged.cacheCreationTokens, locale) }} tokens written to cache`,
+              one: part`${{ tokens: cacheWrites.tokens }} token written to cache`,
+              other: part`${{ tokens: cacheWrites.tokens }} tokens written to cache`,
             },
           )}`}
         />

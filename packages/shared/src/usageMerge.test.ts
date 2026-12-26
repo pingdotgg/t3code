@@ -10,7 +10,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { mergeUsage, type EnvironmentUsage } from "./usageMerge.ts";
+import { mergeUsage, usageCostStatus, type EnvironmentUsage } from "./usageMerge.ts";
 
 const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
@@ -82,6 +82,53 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("keeps independent ACP sources and their pricing separate when instance IDs match", () => {
+    const provider = "acpRegistry" as const;
+    const source = (volumeId: string, homePath = "agent") => ({
+      provider,
+      hostId: "same",
+      homePath,
+      volumeId,
+    });
+    const free = bucket({ provider, sourcePath: "agent", costUsd: 0 });
+    const unknown = { ...free, unpricedRecords: free.records, costSource: "unpriced" as const };
+    const one = environment("one", summary([free], [source("a")]));
+    const two = environment("two", summary([unknown], [source("b")]));
+    const mixed = environment(
+      "three",
+      summary(
+        [
+          free,
+          bucket({ provider, sourcePath: "other", unpricedRecords: 2 }),
+          { ...unknown, model: "unknown", sourcePath: "other" },
+        ],
+        [source("c"), source("c", "other")],
+      ),
+    );
+    const merge = (...inputs: EnvironmentUsage[]) => mergeUsage(inputs, USAGE_CONTRACT_VERSION);
+    expect(merge(one).providers.map(usageCostStatus)).toEqual(["priced"]);
+    expect(merge(two).providers.map(usageCostStatus)).toEqual(["unpriced"]);
+    const recent = summary(
+      [free, { ...free, day: "2026-08-08" as UsageDay, costUsd: 3 }],
+      [source("a")],
+    );
+    const supplement = environment("partial", {
+      ...recent,
+      readAt: "2026-08-08T01:00:00.000Z",
+      sources: recent.sources.map((entry) => ({ ...entry, status: "partial" as const })),
+    });
+    const result = merge(one, two, mixed, supplement);
+    expect(result.providers.map(usageCostStatus)).toEqual(["partial"]);
+    expect(result.providers[0]?.instances).toMatchObject([
+      { label: "one · agent", costUsd: 3, totalTokens: 2320 },
+      { label: "two · agent", costUsd: null },
+      { label: "three · agent", costUsd: 0 },
+      { label: "three · other", costUsd: 10, unpricedRecords: 7 },
+    ]);
+    expect(result.totalTokens).toBe(6 * 1160);
+    expect(result.models).toHaveLength(2);
+  });
+
   it("distinguishes missing rates from zero savings across servers", () => {
     const reported = bucket({ costSource: "providerReported", cacheSavingsUsd: 0 });
     const costs = (...buckets: UsageBucket[]) =>

@@ -25,7 +25,6 @@ import {
 
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
@@ -56,6 +55,7 @@ import {
   formatDateTimeShort,
   formatDayShort,
   formatPercent,
+  formatTokenCount,
   formatTokens,
   formatUsd,
   makeWindow,
@@ -63,6 +63,7 @@ import {
 import {
   formatUsageContractMismatch,
   formatCacheSavings,
+  formatUsageCost,
   usageSourceMessages,
 } from "@t3tools/shared/usageFormatCopy";
 import { Button, InlineButton } from "../ui/button";
@@ -762,6 +763,9 @@ function UsageOverview({
           {rankedProviders.map((provider) => {
             const totals = merged.providers.find((entry) => entry.provider === provider);
             const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
+            const cost = totals ? formatUsageCost(totals, m, locale) : formatUsd(0, locale);
+            const providerCost = cost ?? gt`Unpriced`;
+            const { tokens, count } = formatTokenCount(totals?.totalTokens ?? 0, locale);
             const providerSessions = totals?.sessions ?? 0;
             const formatted = formatCount(providerSessions, locale);
             const sessionLabel = gt`${plural(
@@ -801,13 +805,24 @@ function UsageOverview({
                       figureClass(providerLoading),
                     )}
                   >
-                    {awaitingData
-                      ? "-"
-                      : metric === "cost"
-                        ? formatUsd(totals?.costUsd ?? 0, locale)
-                        : formatTokens(totals?.totalTokens ?? 0, locale)}
+                    {awaitingData ? "-" : metric === "cost" ? providerCost : tokens}
                   </dd>
                 </dl>
+                {totals?.instances?.map((instance) => (
+                  <div
+                    key={instance.key}
+                    className="flex items-baseline justify-between gap-2 pl-5 text-xs text-muted-foreground"
+                  >
+                    <span dir="auto" className="truncate">
+                      {instance.label}
+                    </span>
+                    <span className="shrink-0 tabular-nums">
+                      {metric === "cost"
+                        ? (formatUsageCost(instance, m, locale) ?? <T>Unpriced</T>)
+                        : formatTokens(instance.totalTokens, locale)}
+                    </span>
+                  </div>
+                ))}
                 <p
                   className={cn(
                     "text-xs text-muted-foreground",
@@ -816,14 +831,16 @@ function UsageOverview({
                   )}
                 >
                   {metric === "cost"
-                    ? gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0, locale) }} ${plural(
-                        { n: Math.round(totals?.totalTokens ?? 0) },
-                        {
-                          one: "token",
-                          other: "tokens",
-                        },
-                      )}`
-                    : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(totals?.costUsd ?? 0, locale) }}`}
+                    ? cost === null
+                      ? gt`${{ tokens }} ${plural({ n: count }, { one: "token", other: "tokens" })}`
+                      : gt`${{ share: formatPercent(share, undefined, locale) }} of cost · ${{ tokens }} ${plural(
+                          { n: count },
+                          {
+                            one: "token",
+                            other: "tokens",
+                          },
+                        )}`
+                    : gt`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: providerCost }}`}
                 </p>
               </div>
             );
@@ -979,6 +996,7 @@ function UsageOverview({
                   const hasBar = value > 0 && breakdownPeak > 0;
                   const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
                   const rowFigures = figureClass(loadingProviders.has(model.provider));
+                  const modelCost = formatUsageCost(model, m, locale);
                   return (
                     <tr
                       key={key}
@@ -1009,14 +1027,14 @@ function UsageOverview({
                           </div>
                         ) : null}
                       </td>
-                      <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                        {isModelCostUnknown(model) ? (
-                          <span className="text-muted-foreground">
-                            <T>Unpriced</T>
-                          </span>
-                        ) : (
-                          formatUsd(model.costUsd, locale)
+                      <td
+                        className={cn(
+                          "py-2.5 pl-6",
+                          modelCost !== null && "text-foreground",
+                          rowFigures,
                         )}
+                      >
+                        {modelCost ?? <T>Unpriced</T>}
                       </td>
                       <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
                         {share === null ? "" : formatPercent(share, undefined, locale)}

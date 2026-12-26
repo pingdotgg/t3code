@@ -101,7 +101,15 @@ export function formatCount(value: number, locale?: string): string {
 const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
 
 export function formatTokens(value: number, locale?: string): string {
-  if (Math.abs(Math.round(value)) < 1e3) return getIntegerFormatter().format(Math.round(value));
+  return formatTokenCount(value, locale).tokens;
+}
+
+/** Pair a compact label with the token count it represents for plural selection. */
+export function formatTokenCount(value: number, locale?: string) {
+  if (Math.abs(Math.round(value)) < 1e3) {
+    const count = Math.round(value);
+    return { tokens: getIntegerFormatter().format(count), count };
+  }
   let unit = 0;
   // Choose the unit after rounding, so 999,999 reads 1M rather than 1000K.
   while (Math.abs(value) / 1e3 ** (unit + 1) >= 999.5 && unit < TOKEN_SUFFIXES.length - 1) {
@@ -114,7 +122,10 @@ export function formatTokens(value: number, locale?: string): string {
   const rounded =
     (Math.sign(value) * Math.round(Math.abs(value) / 10 ** (3 * (unit + 1) - digits))) /
     10 ** digits;
-  return `${trim(rounded, digits, formatLocale(locale))}${TOKEN_SUFFIXES[unit]}`;
+  return {
+    tokens: `${trim(rounded, digits, formatLocale(locale))}${TOKEN_SUFFIXES[unit]}`,
+    count: Math.round(rounded * 1e3 ** (unit + 1)),
+  };
 }
 
 const tokenFormatters = new Map<string, Intl.NumberFormat>();

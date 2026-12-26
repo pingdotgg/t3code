@@ -12858,6 +12858,7 @@
   "fb8d1b27c581abb5": [["count", "plural", { "few": [["formatted"], " sesje"], "many": [["formatted"], " sesji"], "one": [["formatted"], " sesja"], "other": [["formatted"], " sesji"] }]],
   "d818fe0e2e529c56": "Szacunkowe API",
   "5966626a3cd05f14": "Szczegóły użycia bez ceny",
+  "4dc585042a46a498": [["tokens"], " ", ["n", "plural", { "few": "tokeny", "many": "tokenów", "one": "token", "other": "tokena" }]],
   "a9f93d88f46da966": [["share"], " kosztu · ", ["tokens"], " ", ["n", "plural", { "few": "tokeny", "many": "tokenów", "one": "token", "other": "tokena" }]],
   "537e46319d96bb6d": [["share"], " tokenów · ", ["cost"]],
   "68fe54fc4a6d82fb": "Godzinowo przetworzone tokeny",

@@ -12180,6 +12180,7 @@
   "fb8d1b27c581abb5": [["count", "plural", { "one": [["formatted"], " session"], "other": [["formatted"], " sessions"] }]],
   "d818fe0e2e529c56": "Estimation API",
   "5966626a3cd05f14": "Détails de l’utilisation sans prix",
+  "4dc585042a46a498": [["tokens"], " ", ["n", "plural", { "one": "token", "other": "tokens" }]],
   "a9f93d88f46da966": [["share"], " du coût · ", ["tokens"], " ", ["n", "plural", { "one": "token", "other": "tokens" }]],
   "537e46319d96bb6d": [["share"], " des tokens · ", ["cost"]],
   "68fe54fc4a6d82fb": "Tokens traités par heure",

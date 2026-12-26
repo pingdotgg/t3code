@@ -7,7 +7,26 @@ import {
   formatUsd,
   usageSourceMessages as usageSourceMessagesWith,
 } from "./usageFormat.ts";
-import type { CostQuality, UsageContractMismatch } from "./usageMerge.ts";
+import {
+  usageCostStatus,
+  type CostQuality,
+  type InstanceTotals,
+  type ProviderTotals,
+  type ModelTotals,
+  type UsageContractMismatch,
+} from "./usageMerge.ts";
+
+/** Returns null when no records are priced, including instances with no known cost. */
+export function formatUsageCost(
+  totals: ProviderTotals | ModelTotals | InstanceTotals,
+  resolve: M,
+  locale: string,
+): string | null {
+  if (totals.costUsd === null || ("records" in totals && usageCostStatus(totals) === "unpriced"))
+    return null;
+  const amount = formatUsd(totals.costUsd, locale);
+  return totals.unpricedRecords > 0 ? resolve(msg`${{ amount }} (partial)`) : amount;
+}
 
 /** @public */
 export function formatCacheSavings(quality: CostQuality, resolve: M, locale: string): string {

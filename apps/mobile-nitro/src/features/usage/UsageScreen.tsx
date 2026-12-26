@@ -11,19 +11,19 @@ import {
   formatDayShort,
   formatHourShort,
   formatPercent,
+  formatTokenCount,
   formatTokens,
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import {
+  formatCacheSavings,
+  formatUsageCost,
+  usageSourceMessages,
+} from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
-import {
-  isModelCostUnknown,
-  splitOutputTokens,
-  type DailyTotals,
-  type MergedUsage,
-} from "@t3tools/shared/usageMerge";
+import { splitOutputTokens, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import {
   type ReactNode,
@@ -731,15 +731,23 @@ function UsageRows(props: {
       {ordered.map((entry) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? m(msg({ context: "model with no known price" })`Unpriced`)
-          : formatUsd(entry.costUsd, locale);
-        const tokens = formatTokens(entry.totalTokens, locale);
+        const amount = formatUsageCost(entry, m, locale);
+        const price = amount ?? m(msg({ context: "model with no known price" })`Unpriced`);
+        const { tokens, count } = formatTokenCount(entry.totalTokens, locale);
         const share =
-          cost && unpriced
+          cost && amount === null
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
+        const breakdown = model
+          ? undefined
+          : entry.instances
+              ?.map((instance) => {
+                const price =
+                  formatUsageCost(instance, m, locale) ??
+                  m(msg({ context: "model with no known price" })`Unpriced`);
+                return `${instance.label} · ${cost ? price : formatTokens(instance.totalTokens, locale)}`;
+              })
+              .join("\n");
         return (
           <View
             key={model ? `${provider}:${entry.model}` : provider}
@@ -750,6 +758,11 @@ function UsageRows(props: {
               <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
                 {model ? entry.model : PROVIDER_LABEL[provider]}
               </Text>
+              {breakdown ? (
+                <Text fontSize={12} color={theme.foreground}>
+                  {breakdown}
+                </Text>
+              ) : null}
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 {model ? null : <ColorKey color={colors[provider]} />}
                 <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
@@ -764,14 +777,14 @@ function UsageRows(props: {
             </View>
             <View layout={{ alignItems: "flex-end", gap: 2 }}>
               <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
-                {cost ? amount : tokens}
+                {cost ? price : tokens}
               </Text>
               <Text fontSize={12} color={theme.secondary}>
                 {cost
                   ? m(
-                      msg`${plural({ count: Math.round(entry.totalTokens) }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
+                      msg`${plural({ count }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
                     )
-                  : amount}
+                  : price}
               </Text>
             </View>
           </View>
