@@ -142,7 +142,7 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         const resolveLauncher = Effect.fn(function* (
           installDir: string,
           env: NodeJS.ProcessEnv = {},
-          exported = "",
+          preamble = "",
         ) {
           const cli = path.join(
             root,
@@ -158,7 +158,7 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
           const binaryPath = path.join(bin, `pi-${installDir}`);
           yield* fileSystem.writeFileString(
             binaryPath,
-            `#!/bin/sh\n${exported}exec node "${cli}" "$@"\n`,
+            `#!/bin/sh\n${preamble}exec node "${cli}" "$@"\n`,
           );
           yield* fileSystem.chmod(binaryPath, 0o755);
           return yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
@@ -178,12 +178,18 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
           PI_SELF_UPDATE_COMMAND: "my-updater",
         });
         assert.equal(configured.update?.lockKey, "pi-native");
-        // Pi sees what the launcher exports, which the resolver's environment does not hold.
-        for (const exported of [
+        const managed = yield* resolveLauncher("project", {
+          PI_MANAGED_INSTALL_ROOT: path.join(root, "project"),
+        });
+        assert.equal(managed.update?.lockKey, "pi-native");
+        // A launcher that does more than start Pi can set Pi's updater or run the update itself.
+        for (const preamble of [
           'export PI_SELF_UPDATE_COMMAND="my-updater {installSpec}"\n',
-          `export PI_CODING_AGENT_DIR=${path.join(root, "other-agent")}\n`,
+          `export PI_MANAGED_INSTALL_ROOT=${path.join(root, "project")}\n`,
+          `. ${path.join(root, "pi-env")}\n`,
+          'if [ "$1" = update ]; then exec npm install --prefix /opt/my-pi pi@latest; fi\n',
         ]) {
-          const launcher = yield* resolveLauncher("project", {}, exported);
+          const launcher = yield* resolveLauncher("project", {}, preamble);
           assert.equal(launcher.update?.lockKey, "pi-native");
         }
       }).pipe(Effect.scoped),

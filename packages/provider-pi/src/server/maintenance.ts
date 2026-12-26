@@ -89,22 +89,31 @@ function execTarget(script: string) {
 }
 
 const PACKAGE_SEGMENT = `/node_modules/${NPM_PACKAGE_NAME}/`;
-// Each alternative is one run to its closing quote or the next space, so a scan is linear.
-const SCRIPT_ABSOLUTE_PATH = /"(\/[^"\n]+)"|'(\/[^'\n]+)'|(?<![^\s=])(\/[^\s"']+)/g;
-const MAX_SCRIPT_PACKAGE_PATHS = 4;
-const LAUNCHER_SET_ENVIRONMENT =
-  /PI_SELF_UPDATE_COMMAND|PI_CODING_AGENT_DIR|PI_PACKAGE_DIR|npm_config_/i;
+// The whole command of a launcher that only starts Pi: an optional `exec`, an optional Node, one
+// absolute path and the forwarded arguments. Anchored, with one run per part, so it is linear.
+const FORWARDING_LAUNCH =
+  /^(?:exec[ \t]+)?(?:(?:\S*\/)?node[ \t]+)?(?:"(\/[^"]+)"|'(\/[^']+)'|(\/[^\s"'$`\\;&|<>()]+))[ \t]+"\$@"$/;
+
+/** The path a script starts when that is all it does, so Pi runs in the environment T3 Code sees. */
+function forwardedLaunchTarget(script: string) {
+  const commands = script
+    .split("\n")
+    .slice(1)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"));
+  const match = commands.length === 1 ? FORWARDING_LAUNCH.exec(commands[0]!) : null;
+  return match?.[1] ?? match?.[2] ?? match?.[3];
+}
+
 // Layouts where Pi runs yarn's or bun's updater, and pnpm's global store.
 const OTHER_GLOBAL_LAYOUT =
   /\/\.?yarn\/|\/install\/global\/node_modules\/|\/global\/[^/]+\/\.pnpm\//;
 
-function packageDirs(targets: ReadonlyArray<string | undefined>) {
-  return targets.flatMap((target) => {
-    const index = target?.lastIndexOf(PACKAGE_SEGMENT) ?? -1;
-    return target === undefined || index < 0
-      ? []
-      : [target.slice(0, index + PACKAGE_SEGMENT.length - 1)];
-  });
+function packageDir(target: string | undefined) {
+  const index = target?.lastIndexOf(PACKAGE_SEGMENT) ?? -1;
+  return target === undefined || index < 0
+    ? []
+    : [target.slice(0, index + PACKAGE_SEGMENT.length - 1)];
 }
 
 const hasGlobalLayout = (dirs: ReadonlyArray<string>) =>
@@ -115,29 +124,31 @@ const hasGlobalLayout = (dirs: ReadonlyArray<string>) =>
   );
 
 /**
- * Whether a launcher script starts a Pi npm package that no global install owns, as a project
+ * Whether a launcher script only starts a Pi npm package that no global install owns, as a project
  * dependency is. `pi update --self` refuses those: Pi updates a package only below `npm root -g`
  * (`pnpm root -g` in pnpm's layout) or a `<prefix>/lib/node_modules`. Anything this cannot tell
  * apart keeps Pi's own updater.
  */
 const launchesUnmanagedNpmInstall = Effect.fn("PiMaintenance.launchesUnmanagedNpmInstall")(
   function* (script: string, context: ProviderMaintenanceResolutionContext) {
-    if (context.platform === "win32" || context.env.PI_PACKAGE_DIR) return false;
-    // Pi and npm then run in an environment the launcher changed, which this one cannot stand for.
-    if (LAUNCHER_SET_ENVIRONMENT.test(script)) return false;
-    const named = Array.from(script.matchAll(SCRIPT_ABSOLUTE_PATH), (m) => m[1] ?? m[2] ?? m[3])
-      .filter((target) => target !== undefined)
-      .filter((target) => target.includes("/node_modules/"))
-      .slice(0, MAX_SCRIPT_PACKAGE_PATHS);
-    const namedDirs = packageDirs(named);
-    if (named.length === 0 || hasGlobalLayout(namedDirs)) return false;
+    // Pi updates an install under PI_MANAGED_INSTALL_ROOT itself, whoever owns its npm package.
+    if (
+      context.platform === "win32" ||
+      context.env.PI_PACKAGE_DIR ||
+      context.env.PI_MANAGED_INSTALL_ROOT
+    ) {
+      return false;
+    }
+    const target = forwardedLaunchTarget(script);
+    const namedDirs = packageDir(target);
+    if (!target?.includes("/node_modules/") || hasGlobalLayout(namedDirs)) return false;
 
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const realPath = (target: string) =>
-      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => undefined));
+    const realPath = (file: string) =>
+      fileSystem.realPath(file).pipe(Effect.orElseSucceed(() => undefined));
     // `node_modules/.bin/pi` names the package only once its link is followed.
-    const realDirs = packageDirs(yield* Effect.forEach(named, realPath));
+    const realDirs = packageDir(yield* realPath(target));
     if (realDirs.length === 0 || hasGlobalLayout(realDirs)) return false;
     if (context.env.PI_SELF_UPDATE_COMMAND?.trim()) return false;
     const settings = yield* readPiGlobalSettings(context);
