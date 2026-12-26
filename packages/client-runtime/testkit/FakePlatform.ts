@@ -94,6 +94,8 @@ export interface InMemoryStorage {
         origin?: Persistence.CachedShellSnapshot["origin"],
       ) => Effect.Effect<void>)
     | undefined;
+  /** Set when the platform cannot save registrations, as on a desktop without a keyring. */
+  saveRefusal?: Persistence.ConnectionPersistenceError | undefined;
   /** Fault injection hooks (one-shot when cleared by caller or self-clearing). */
   beforeRegister?:
     | ((
@@ -222,8 +224,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
       const registrationStore = Layer.succeed(
         Persistence.ConnectionRegistrationStore,
         Persistence.ConnectionRegistrationStore.of({
+          assertWritable: Effect.suspend(() => storage.saveRefusal ?? Effect.void),
           register: Effect.fn("InMemoryRegistrationStore.register")(
             function* (registration, routes) {
+              if (storage.saveRefusal !== undefined) return yield* storage.saveRefusal;
               if (storage.beforeRegister !== undefined) {
                 yield* storage.beforeRegister(registration, routes);
               }

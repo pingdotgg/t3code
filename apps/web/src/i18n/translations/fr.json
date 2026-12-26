@@ -4057,7 +4057,7 @@
   "3a703b6967707a9a": "Erreur d’écriture IndexedDB inconnue",
   "95f022c48452dc26": "Erreur de suppression IndexedDB inconnue",
   "209af684ae725118": "Erreur de curseur IndexedDB inconnue",
-  "3d972ff4e82a7a4a": "Le stockage sécurisé de l’app desktop n’est pas disponible dans ce contexte système.",
+  "f198c8df3002d687": "Déverrouillez votre trousseau (GNOME Keyring ou KWallet sous Linux), puis redémarrez T3 Code.",
   "fc37d0dc21caa8aa": [["count", "plural", { "one": [["count"], " fil clos"], "other": [["count"], " fils clos"] }]],
   "7863022caf672849": [["count", "plural", { "one": [["count"], " fil reporté"], "other": [["count"], " fils reportés"] }]],
   "f7fe3cc2801edda5": [["count", "plural", { "one": [["count"], " fil désépinglé"], "other": [["count"], " fils désépinglés"] }]],

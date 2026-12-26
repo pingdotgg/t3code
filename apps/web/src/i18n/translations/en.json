@@ -3532,7 +3532,7 @@
   "3a703b6967707a9a": "Unknown IndexedDB write error",
   "95f022c48452dc26": "Unknown IndexedDB remove error",
   "209af684ae725118": "Unknown IndexedDB cursor error",
-  "3d972ff4e82a7a4a": "Desktop secure storage is unavailable in this system context.",
+  "f198c8df3002d687": "Unlock your keyring (GNOME Keyring or KWallet on Linux) and restart T3 Code.",
   "fc37d0dc21caa8aa": ["Settled ", ["count", "plural", { "one": [["count"], " thread"], "other": [["count"], " threads"] }]],
   "7863022caf672849": ["Snoozed ", ["count", "plural", { "one": [["count"], " thread"], "other": [["count"], " threads"] }]],
   "f7fe3cc2801edda5": ["Unpinned ", ["count", "plural", { "one": [["count"], " thread"], "other": [["count"], " threads"] }]],

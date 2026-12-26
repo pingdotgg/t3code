@@ -4191,7 +4191,7 @@
   "3a703b6967707a9a": "Unbekannter IndexedDB-Schreibfehler",
   "95f022c48452dc26": "Unbekannter IndexedDB-Fehler beim Entfernen",
   "209af684ae725118": "Unbekannter IndexedDB-Cursorfehler",
-  "3d972ff4e82a7a4a": "Der sichere Desktop-Speicher ist in diesem Systemkontext nicht verfügbar.",
+  "f198c8df3002d687": "Entsperre deinen Schlüsselbund (unter Linux GNOME Keyring oder KWallet) und starte T3 Code dann neu.",
   "fc37d0dc21caa8aa": [["count", "plural", { "one": [["count"], " Thread"], "other": [["count"], " Threads"] }], " erledigt"],
   "7863022caf672849": [["count", "plural", { "one": [["count"], " Thread"], "other": [["count"], " Threads"] }], " zurückgestellt"],
   "f7fe3cc2801edda5": [["count", "plural", { "one": [["count"], " Thread"], "other": [["count"], " Threads"] }], " losgelöst"],

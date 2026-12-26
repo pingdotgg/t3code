@@ -3990,7 +3990,7 @@
   "3a703b6967707a9a": "Erro desconhecido de gravação do IndexedDB",
   "95f022c48452dc26": "Erro desconhecido de remoção do IndexedDB",
   "209af684ae725118": "Erro desconhecido de cursor do IndexedDB",
-  "3d972ff4e82a7a4a": "O armazenamento seguro do desktop não está disponível neste contexto do sistema.",
+  "f198c8df3002d687": "Desbloqueie seu chaveiro (GNOME Keyring ou KWallet no Linux) e reinicie o T3 Code.",
   "fc37d0dc21caa8aa": [["count", "plural", { "one": [["count"], " thread concluída"], "other": [["count"], " threads concluídas"] }]],
   "7863022caf672849": [["count", "plural", { "one": [["count"], " thread adiada"], "other": [["count"], " threads adiadas"] }]],
   "f7fe3cc2801edda5": [["count", "plural", { "one": [["count"], " thread desafixada"], "other": [["count"], " threads desafixadas"] }]],

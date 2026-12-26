@@ -131,6 +131,10 @@ export class EnvironmentRegistry extends Context.Service<
     readonly assertKnownAddress: (
       route: ConnectionRoute,
     ) => Effect.Effect<void, ConnectionBlockedError>;
+    /** Fails when this device cannot save the environment. A platform-managed one is never saved. */
+    readonly assertCanSave: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>;
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
     ) => Effect.Effect<void>;
@@ -672,6 +676,13 @@ export const make = Effect.gen(function* () {
         ),
       });
     }
+  });
+
+  const assertCanSave = Effect.fn("EnvironmentRegistry.assertCanSave")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
+    yield* registrations.assertWritable;
   });
 
   // A sign-out cleanup waits for an adoption save in flight, then ends that listing's generation.
@@ -1460,6 +1471,7 @@ export const make = Effect.gen(function* () {
     register,
     relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
+    assertCanSave,
     reconcilePlatform,
     remove,
     removeRoute,

@@ -4026,7 +4026,7 @@
   "3a703b6967707a9a": "Error de escritura desconocido de IndexedDB",
   "95f022c48452dc26": "Error de eliminación desconocido de IndexedDB",
   "209af684ae725118": "Error de cursor desconocido de IndexedDB",
-  "3d972ff4e82a7a4a": "El almacenamiento seguro del escritorio no está disponible en este contexto del sistema.",
+  "f198c8df3002d687": "Desbloquea tu llavero (GNOME Keyring o KWallet en Linux) y reinicia T3 Code.",
   "fc37d0dc21caa8aa": [["count", "plural", { "one": ["Se resolvió ", ["count"], " hilo"], "other": ["Se resolvieron ", ["count"], " hilos"] }]],
   "7863022caf672849": [["count", "plural", { "one": ["Se pospuso ", ["count"], " hilo"], "other": ["Se pospusieron ", ["count"], " hilos"] }]],
   "f7fe3cc2801edda5": [["count", "plural", { "one": ["Se desfijó ", ["count"], " hilo"], "other": ["Se desfijaron ", ["count"], " hilos"] }]],

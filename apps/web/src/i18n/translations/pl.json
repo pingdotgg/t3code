@@ -4541,7 +4541,7 @@
   "3a703b6967707a9a": "Nieznany błąd zapisu IndexedDB",
   "95f022c48452dc26": "Nieznany błąd usuwania IndexedDB",
   "209af684ae725118": "Nieznany błąd kursora IndexedDB",
-  "3d972ff4e82a7a4a": "Bezpieczny magazyn desktopa jest niedostępny w tym kontekście systemowym.",
+  "f198c8df3002d687": "Odblokuj pęk kluczy (GNOME Keyring lub KWallet w systemie Linux), a następnie uruchom ponownie T3 Code.",
   "fc37d0dc21caa8aa": ["Dokończono ", ["count", "plural", { "few": [["count"], " wątki"], "many": [["count"], " wątków"], "one": [["count"], " wątek"], "other": [["count"], " wątków"] }]],
   "7863022caf672849": ["Uśpiono ", ["count", "plural", { "few": [["count"], " wątki"], "many": [["count"], " wątków"], "one": [["count"], " wątek"], "other": [["count"], " wątków"] }]],
   "f7fe3cc2801edda5": ["Odpięto ", ["count", "plural", { "few": [["count"], " wątki"], "many": [["count"], " wątków"], "one": [["count"], " wątek"], "other": [["count"], " wątków"] }]],
