@@ -69,7 +69,7 @@ import * as Persistence from "../platform/persistence.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
-const MAX_PING_REPLY_GRACE_NANOS = Duration.toNanosUnsafe("5 seconds");
+const DEFAULT_PING_REPLY_GRACE = Duration.seconds(5);
 const MIN_COALESCED_PING_IDLE_NANOS = Duration.toNanosUnsafe("1 second");
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 
@@ -90,6 +90,7 @@ function withIdleOnlyClientPings(
   options: {
     readonly pingInterval: Duration.Duration;
     readonly pingTimeout: Duration.Duration;
+    readonly pingReplyGrace: Duration.Duration;
     readonly onPingTimeout: () => void;
     readonly pingCohort: PingCohort;
   },
@@ -103,7 +104,10 @@ function withIdleOnlyClientPings(
   const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
   // A delayed first tick still needs time for a reply, but a longer idle interval
   // must not extend the 15s silence deadline by another full interval after sleep.
-  const probeReplyWindowNanos = minBigInt(intervalNanos, MAX_PING_REPLY_GRACE_NANOS);
+  const probeReplyWindowNanos = minBigInt(
+    intervalNanos,
+    Duration.toNanosUnsafe(options.pingReplyGrace),
+  );
   // Sockets that just received a frame stay quiet while other idle sockets share the burst.
   const minCoalescedIdleNanos = minBigInt(intervalNanos / 4n, MIN_COALESCED_PING_IDLE_NANOS);
   return Socket.make({
@@ -324,12 +328,14 @@ export interface RpcSessionOptions {
   readonly providerStatusDeltas?: boolean;
   readonly modelCapabilityProfiles?: boolean;
   readonly pingInterval?: Duration.Input;
+  /** Least time a ping gets for its reply, up to `pingInterval`. */
+  readonly pingReplyGrace?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
 
 export type ServerConfigSubscriptionDefaults = Omit<
   RpcSessionOptions,
-  "pingInterval" | "onInitialConfig"
+  "pingInterval" | "pingReplyGrace" | "onInitialConfig"
 >;
 
 /** Config subscription options the connection's sessions were opened with. */
@@ -502,6 +508,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     options.pingInterval === undefined
       ? DEFAULT_PING_INTERVAL
       : Duration.fromInputUnsafe(options.pingInterval);
+  const pingReplyGrace =
+    options.pingReplyGrace === undefined
+      ? DEFAULT_PING_REPLY_GRACE
+      : Duration.fromInputUnsafe(options.pingReplyGrace);
   const pingCohort: PingCohort = new Set();
   const withoutDeltaOptions = (
     input: ServerConfigSubscriptionInput,
@@ -593,6 +603,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
           pingTimeout: PING_TIMEOUT_DURATION,
+          pingReplyGrace,
           onPingTimeout: () => {
             pingTimedOut = true;
           },

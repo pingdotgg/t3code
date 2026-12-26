@@ -179,6 +179,8 @@ const layerConnection = layerClientState.pipe(
       ...serverConfigOptions,
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",
+      // On a weak mobile signal a reply can take longer than the usual 5 s.
+      pingReplyGrace: "10 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
     }),
   ),
