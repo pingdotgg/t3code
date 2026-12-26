@@ -1,0 +1,429 @@
+import {
+  deduplicateWrappedEnvironments,
+  type EnvironmentWrappedStatus,
+} from "@t3tools/client-runtime/state/wrapped";
+import {
+  ENDING,
+  LOOKS,
+  type SlideLook,
+  slidesOf,
+} from "@t3tools/client-runtime/state/wrapped-slides";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WrappedHistory } from "@t3tools/contracts/wrapped";
+import {
+  buildWrappedReport,
+  WRAPPED_MIN_PROMPTS,
+  type WrappedReport,
+} from "@t3tools/shared/wrappedReport";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as Component from "effect/ui/Component";
+import * as Subscription from "effect/ui/Subscription";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as Html from "effect/ui/html/Html";
+import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
+import { msg } from "gt-i18n";
+import { ChevronLeft, ChevronRight, Pause, Play, RotateCw } from "lucide";
+
+import { I18n } from "../i18n/I18n.ts";
+import { messagesFor } from "../i18n/messages.ts";
+import {
+  GetWrappedHistory,
+  type WrappedHistoryError,
+} from "../queries/wrapped/GetWrappedHistory.ts";
+import { Button, LucideIcon } from "../ui/index.ts";
+import { finaleStats, slideHeadline, titleSlide } from "./wrapped/wrappedCopy.ts";
+import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
+
+// Port of apps/web/src/components/wrapped/WrappedPage.tsx and WrappedStory.tsx: a start page that
+// reads every machine's year, then the story, one slide at a time.
+
+/** How long the start page waits for every machine before it starts without the slow ones. */
+const PATIENCE = "5 seconds";
+
+export const WrappedEnvironment = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  connected: Schema.Boolean,
+  /** A manual retry or first connection; a background backoff counts as offline. */
+  connecting: Schema.Boolean,
+});
+export type WrappedEnvironment = typeof WrappedEnvironment.Type;
+
+export const WrappedProps = Schema.Struct({
+  environments: Schema.Array(WrappedEnvironment),
+});
+
+export const WrappedEvents = UiSchema.TaggedEnum({
+  RequestedClose: {},
+  RequestedConnectDevices: {},
+});
+
+export const WrappedMessage = UiSchema.TaggedEnum({
+  ElapsedPatience: {},
+  PressedStart: {},
+  PressedClose: {},
+  PressedConnectDevices: {},
+  PressedStep: { delta: Schema.Number },
+  PressedToggle: {},
+  ElapsedSlide: {},
+  /** The page showed, which marks Wrapped opened as apps/web's route does on entering. */
+  Showed: {},
+});
+
+const ReportSchema = Schema.declare(
+  (input: unknown): input is WrappedReport => typeof input === "object" && input !== null,
+);
+
+const WrappedModel = Schema.Struct({
+  patience: Schema.Boolean,
+  /** Start was pressed, and the report had too few prompts for a story. */
+  tried: Schema.Boolean,
+  /** The story keeps the report it started with; nothing follows the machines while it plays. */
+  playing: Schema.NullOr(ReportSchema),
+  index: Schema.Number,
+  /** Counts slide changes, so the same slide shown again restarts its timer. */
+  run: Schema.Number,
+  paused: Schema.Boolean,
+});
+type WrappedModel = typeof WrappedModel.Type;
+
+type HistoryResult = {
+  readonly args: { readonly environmentId: EnvironmentId };
+  readonly result: AsyncResult.AsyncResult<WrappedHistory, WrappedHistoryError>;
+};
+
+/** client-runtime's createWrappedViewAtom, read from this page's queries. */
+const wrappedState = (
+  environments: ReadonlyArray<WrappedEnvironment>,
+  histories: ReadonlyArray<HistoryResult>,
+  patience: boolean,
+) => {
+  const byId = new Map(histories.map(({ args, result }) => [args.environmentId, result]));
+  const ready: Array<WrappedHistory> = [];
+  const statuses = environments.map((env): EnvironmentWrappedStatus => {
+    const result = byId.get(env.environmentId);
+    const status = ((): EnvironmentWrappedStatus["status"] => {
+      if (!env.connected || result === undefined) return env.connecting ? "loading" : "offline";
+      if (result._tag === "Success") {
+        ready.push(result.value);
+        return "ready";
+      }
+      if (result._tag === "Initial" || result.waiting) return "loading";
+      return Option.match(AsyncResult.error(result), {
+        onNone: () => "failed" as const,
+        onSome: (error) => error.reason,
+      });
+    })();
+    return { environmentId: env.environmentId, label: env.label, status };
+  });
+  const isLoading = statuses.some(({ status }) => status === "loading");
+  const isPending = isLoading && (ready.length === 0 || !patience);
+  return { statuses, ready, isPending, isLoading };
+};
+
+const timeZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+const lookOf = (report: WrappedReport, index: number): SlideLook => {
+  const id = slidesOf(report)[index] ?? "finale";
+  return id === "finale" ? ENDING : LOOKS[id];
+};
+
+const stepTo = ($: { readonly model: WrappedModel }, index: number) => {
+  const { playing } = $.model;
+  if (playing === null) return null;
+  const next = Math.max(0, Math.min(index, slidesOf(playing).length - 1));
+  return next === $.model.index ? null : { index: next, run: $.model.run + 1 };
+};
+
+const WrappedViewBase = Html.component({
+  name: "WrappedView",
+  props: WrappedProps,
+  model: WrappedModel,
+  message: WrappedMessage,
+  events: WrappedEvents,
+  reads: { i18n: I18n, opened: StoredWrappedOpened },
+  queries: {
+    histories: {
+      queryMany: GetWrappedHistory,
+      args: ({ props }) =>
+        props.environments
+          .filter((env) => env.connected)
+          .map(({ environmentId }) => ({ environmentId })),
+    },
+  },
+  restore: false,
+}).make({
+  init: () => ({
+    patience: false,
+    tried: false,
+    playing: null,
+    index: 0,
+    run: 1,
+    paused: false,
+  }),
+  update: {
+    ElapsedPatience: ($) => $.evolve({ patience: true }),
+    PressedStart: ($) => {
+      const state = wrappedState($.props.environments, $.queries.histories, $.model.patience);
+      if (state.isPending || state.ready.length === 0) return $;
+      const report = buildWrappedReport(state.ready, timeZone());
+      return report.prompts < WRAPPED_MIN_PROMPTS
+        ? $.evolve({ tried: true })
+        : $.evolve({ playing: report, index: 0, run: $.model.run + 1, paused: false });
+    },
+    PressedClose: ($) => $.emit(WrappedEvents.RequestedClose()),
+    PressedConnectDevices: ($) => $.emit(WrappedEvents.RequestedConnectDevices()),
+    PressedStep: ($, { delta }) => {
+      if ($.model.playing !== null && $.model.index === 0 && delta < 0) {
+        return $.emit(WrappedEvents.RequestedClose());
+      }
+      const next = stepTo($, $.model.index + delta);
+      return next === null ? $ : $.evolve(next);
+    },
+    PressedToggle: ($) => {
+      const { playing } = $.model;
+      if (playing === null) return $;
+      if ($.model.index === slidesOf(playing).length - 1) {
+        return $.evolve({ index: 0, run: $.model.run + 1, paused: false });
+      }
+      return $.evolve({ paused: !$.model.paused });
+    },
+    Showed: ($) => ($.reads.opened ? $ : $.run(StoredWrappedOpened.set(true))),
+    ElapsedSlide: ($) => {
+      const next = stepTo($, $.model.index + 1);
+      return next === null ? $ : $.evolve(next);
+    },
+  },
+  subscriptions: ({ model, props, queries }) => {
+    const playing = model.playing;
+    // Enter starts only once every machine has been read; Start anyway is a button.
+    const readingAny =
+      playing === null && wrappedState(props.environments, queries.histories, true).isLoading;
+    const last = playing === null ? 0 : slidesOf(playing).length - 1;
+    return [
+      Subscription.make("wrapped-showed", Stream.make(WrappedMessage.Showed())),
+      !model.patience &&
+        Subscription.make(
+          "wrapped-patience",
+          Stream.fromEffect(Effect.as(Effect.sleep(PATIENCE), WrappedMessage.ElapsedPatience())),
+        ),
+      // Each slide plays for its look's time, then the next one shows.
+      playing !== null &&
+        !model.paused &&
+        model.index < last &&
+        Subscription.make(
+          "wrapped-slide",
+          [model.run, lookOf(playing, model.index).dur],
+          ([, dur]) =>
+            Stream.fromEffect(Effect.as(Effect.sleep(dur), WrappedMessage.ElapsedSlide())),
+        ),
+      HtmlSubscription.onDocument(
+        "keydown",
+        (press) => {
+          if (press.meta || press.ctrl || press.alt || press.modal || press.defaultPrevented) {
+            return undefined;
+          }
+          if (press.key === "Escape") return WrappedMessage.PressedClose();
+          if (playing === null) {
+            return press.key === "Enter" && !press.editable && !readingAny
+              ? WrappedMessage.PressedStart()
+              : undefined;
+          }
+          if (press.key === "ArrowRight") return WrappedMessage.PressedStep({ delta: 1 });
+          if (press.key === "ArrowLeft") return WrappedMessage.PressedStep({ delta: -1 });
+          return press.key === " " && !press.editable ? WrappedMessage.PressedToggle() : undefined;
+        },
+        { capture: true, preventDefault: true },
+      ),
+    ];
+  },
+  view: (h, model) => {
+    const locale = h.reads.i18n.locale;
+    const m = messagesFor(locale);
+    if (model.playing !== null) return storyView(h, model, model.playing, m, locale);
+    const state = wrappedState(h.props.environments, h.queries.histories, model.patience);
+    const machines = deduplicateWrappedEnvironments(state.statuses);
+    const report =
+      model.tried && !state.isPending && state.ready.length > 0
+        ? buildWrappedReport(state.ready, timeZone())
+        : null;
+    // Another computer can still bring enough.
+    const isTooFew = report !== null && report.prompts < WRAPPED_MIN_PROMPTS;
+    const canStart = !state.isPending && !isTooFew && state.ready.length > 0;
+    const note = (status: EnvironmentWrappedStatus["status"]) => {
+      switch (status) {
+        case "ready":
+          return null;
+        case "loading":
+          return m(msg("reading…"));
+        case "offline":
+          return m(msg("offline"));
+        case "outdated":
+          return m(msg("update T3 Code there"));
+        case "denied":
+          return m(msg("no access to its history"));
+        case "failed":
+          return m(msg("could not be read"));
+      }
+    };
+    return h.div
+      .attr("data-wrapped", "start")
+      .class(
+        "fixed inset-0 z-50 flex flex-col justify-between overflow-hidden px-[clamp(24px,4.4vw,88px)] pt-[clamp(34px,7vh,80px)] pb-[clamp(20px,4vh,44px)] font-sans",
+      )
+      .style({ background: ENDING.bg, color: ENDING.ink })
+      .children(
+        h.h1
+          .class(
+            "-ml-[0.03em] max-w-[11em] text-[clamp(40px,min(8.2vw,15vh),150px)] leading-none font-bold tracking-[-0.05em] text-balance",
+          )
+          .children(isTooFew ? m(msg("Not enough prompts.")) : m(msg("Your year in T3 Code."))),
+        h.div.class("flex flex-col gap-4").children(
+          h.div.class("max-h-[24vh] overflow-y-auto sm:text-right").children(
+            ...machines.map((env) => {
+              const shown = note(env.status);
+              return h.p
+                .key(env.environmentId)
+                .class(
+                  shown === null
+                    ? "font-semibold leading-snug"
+                    : "font-semibold leading-snug opacity-65",
+                )
+                .children(shown === null ? env.label : `${env.label} · ${shown}`);
+            }),
+          ),
+          h.div
+            .class("flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end")
+            .children(
+              h.div.class("flex justify-between gap-2").children(
+                Button(h, {
+                  size: "lg",
+                  variant: "ghost",
+                  onPress: WrappedMessage.PressedClose(),
+                }).children(m(msg("Back"))),
+                Button(h, {
+                  size: "lg",
+                  variant: "ghost",
+                  onPress: WrappedMessage.PressedConnectDevices(),
+                }).children(m(msg("Connect devices"))),
+              ),
+              // A slow machine is still being read: Start waits for it, Start anyway does not.
+              !isTooFew &&
+                canStart &&
+                state.isLoading &&
+                Button(h, {
+                  size: "lg",
+                  variant: "ghost",
+                  onPress: WrappedMessage.PressedStart(),
+                }).children(m(msg("Start anyway"))),
+              !isTooFew &&
+                Button(h, {
+                  size: "lg",
+                  disabled: !canStart || state.isLoading,
+                  onPress: WrappedMessage.PressedStart(),
+                }).children(
+                  state.isPending || state.isLoading
+                    ? m(msg("Reading your year…"))
+                    : m(msg("Start")),
+                ),
+            ),
+        ),
+      );
+  },
+});
+
+const storyView = (
+  h: Html.H<typeof WrappedMessage.Type>,
+  model: WrappedModel,
+  report: WrappedReport,
+  m: ReturnType<typeof messagesFor>,
+  locale: string,
+) => {
+  const slides = slidesOf(report);
+  const id = slides[model.index] ?? "finale";
+  const look = lookOf(report, model.index);
+  const last = slides.length - 1;
+  const body =
+    id === "finale"
+      ? [
+          h.h2
+            .class("text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em]")
+            .children(m(msg("See you next year."))),
+          h.dl
+            .class("mt-8 grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3")
+            .children(
+              ...finaleStats(m, report, locale).map((stat) =>
+                h.div
+                  .key(stat.label)
+                  .children(
+                    h.dt.class("text-[clamp(24px,3vw,44px)] font-bold").children(stat.value),
+                    h.dd.class("opacity-75").children(stat.label),
+                  ),
+              ),
+            ),
+        ]
+      : id === "title"
+        ? (() => {
+            const title = titleSlide(m, report, locale);
+            return [
+              h.h2
+                .class("text-[clamp(40px,8vw,140px)] leading-none font-bold tracking-[-0.05em]")
+                .style({ color: look.accent })
+                .children(title.name),
+              h.p.class("mt-6 max-w-[32em] text-[clamp(18px,2vw,28px)]").children(title.line),
+            ];
+          })()
+        : [
+            h.h2
+              .class(
+                "max-w-[14em] text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em] text-balance",
+              )
+              .children(slideHeadline(m, id, report, locale)),
+          ];
+  return h.div
+    .attr("data-wrapped", "story")
+    .attr("data-slide", id)
+    .attr("lang", locale)
+    .class(
+      "fixed inset-0 z-50 flex flex-col justify-between overflow-hidden px-[clamp(24px,4.4vw,88px)] pt-[clamp(34px,7vh,80px)] pb-[clamp(20px,4vh,44px)] font-sans",
+    )
+    .style({ background: look.bg, color: look.ink })
+    .children(
+      h.div.key(`slide:${model.run}`).children(...body),
+      h.div.class("flex justify-center gap-2").children(
+        Button(h, {
+          size: "lg",
+          variant: "secondary",
+          onPress: WrappedMessage.PressedStep({ delta: -1 }),
+        }).children(LucideIcon(h, ChevronLeft, { size: 16 }), m(msg("Back"))),
+        model.index !== last &&
+          Button(h, {
+            size: "lg",
+            variant: "secondary",
+            onPress: WrappedMessage.PressedToggle(),
+          })
+            .attr("aria-pressed", model.paused ? "true" : "false")
+            .children(
+              LucideIcon(h, model.paused ? Play : Pause, { size: 16 }),
+              model.paused ? m(msg("Play")) : m(msg("Pause")),
+            ),
+        model.index === last
+          ? Button(h, {
+              size: "lg",
+              variant: "secondary",
+              onPress: WrappedMessage.PressedToggle(),
+            }).children(m(msg("Replay")), LucideIcon(h, RotateCw, { size: 16 }))
+          : Button(h, {
+              size: "lg",
+              variant: "secondary",
+              onPress: WrappedMessage.PressedStep({ delta: 1 }),
+            }).children(m(msg("Next")), LucideIcon(h, ChevronRight, { size: 16 })),
+      ),
+    );
+};
+
+export const WrappedView = WrappedViewBase.pipe(Component.provide(GetWrappedHistory.layer));

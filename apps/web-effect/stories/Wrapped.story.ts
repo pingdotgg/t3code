@@ -1,0 +1,181 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as Locator from "effect/ui/testing/Locator";
+import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
+import { AppRoute } from "../src/routes.ts";
+import { edited } from "../testkit/ComposerHost.ts";
+import type { WrappedOptions } from "../testkit/server/Wrapped.ts";
+import { SHORT_WRAPPED_HISTORY, WRAPPED_HISTORY } from "../testkit/fixtures/Wrapped.ts";
+import { type PageStorage, storedLocally } from "../testkit/FakeBrowser.ts";
+import { makePlayApp, type PlayHost } from "../testkit/PlayApp.ts";
+
+const wrappedApp = (
+  url: string,
+  wrapped: WrappedOptions,
+  saved: ReadonlyArray<PlayHost> = [],
+  storage: PageStorage = {},
+) =>
+  Layer.mergeAll(
+    makePlayApp({ url, primary: { wrapped }, saved, storage }),
+    TestGlobalEvents.layer,
+  );
+
+/** apps/web's key for Wrapped having been opened on this browser. */
+const OPENED_KEY = "t3code:wrapped-2026-opened";
+const unopenedDot = Locator.attr("data-wrapped-unopened");
+
+const heading = (name: string | RegExp) => HtmlLocator.role("heading", { name });
+const button = (name: string | RegExp) => HtmlLocator.role("button", { name });
+// The first day is the viewer's own, so the date depends on the time zone.
+const firstSlide = heading(/^28 prompts since /);
+
+it.effect(
+  "Wrapped opens from the sidebar, reads the year, and its story plays, pauses and replays to the card",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Wrapped 2026"));
+      yield* play.expect(heading("Your year in T3 Code.")).toExist();
+      yield* play.expect(Locator.text("Local", { exact: true })).toExist();
+      yield* play.click(button("Start"));
+      yield* play.expect(firstSlide).toExist();
+      // Each slide plays for its time, then the next one shows.
+      yield* TestClock.adjust("7 seconds");
+      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(Locator.text("28 prompts this year.", { exact: true })).toExist();
+
+      // Paused, the slide stays.
+      yield* play.click(button("Pause"));
+      yield* TestClock.adjust("1 minute");
+      yield* play.expect(heading("Regular")).toExist();
+      yield* play.click(button("Play"));
+      yield* play.click(button("Next"));
+      yield* play.expect(heading("See you next year.")).toExist();
+      yield* play.expect(Locator.text("active days", { exact: true })).toExist();
+
+      yield* play.click(button("Replay"));
+      yield* play.expect(firstSlide).toExist();
+      yield* play.press("ArrowRight");
+      yield* play.expect(heading("Regular")).toExist();
+      yield* play.press("ArrowLeft");
+      yield* play.expect(firstSlide).toExist();
+      yield* play.press("Escape");
+      yield* play.expect(firstSlide).toBeAbsent();
+    }).pipe(Effect.provide(wrappedApp("/", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect("the command palette opens Wrapped", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+    yield* play.click(HtmlLocator.role("option", { name: /Open Wrapped 2026/ }));
+    yield* play.expect(heading("Your year in T3 Code.")).toExist();
+  }).pipe(Effect.provide(wrappedApp("/", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect("/wrapped in the composer opens Wrapped", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.mounted(MountPromptEditor, edited("/wrap"));
+    yield* play.click(HtmlLocator.role("option", { name: /\/wrapped/ }));
+    yield* play.expect(heading("Your year in T3 Code.")).toExist();
+  }).pipe(Effect.provide(wrappedApp("/", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect("a year with too few prompts says so instead of starting", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(button("Start"));
+    yield* play.expect(heading("Not enough prompts.")).toExist();
+    yield* play.expect(button("Start")).toBeAbsent();
+  }).pipe(Effect.provide(wrappedApp("/wrapped", { history: SHORT_WRAPPED_HISTORY }))),
+);
+
+it.effect(
+  "a machine on an older T3 Code asks for an update, and the story starts with the rest",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("Build box · update T3 Code there", { exact: true }))
+        .toExist();
+      yield* play.click(button("Start"));
+      yield* play.expect(firstSlide).toExist();
+    }).pipe(
+      Effect.provide(
+        wrappedApp("/wrapped", { history: WRAPPED_HISTORY }, [
+          {
+            environmentId: EnvironmentId.make("build-box"),
+            label: "Build box",
+            wrapped: { history: "outdated" },
+          },
+        ]),
+      ),
+    ),
+);
+
+const slowBox = Deferred.makeUnsafe<void>();
+
+it.effect("Start waits for a machine still being read, and Start anyway plays without it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Slow box · reading…", { exact: true })).toExist();
+    yield* play.expect(button("Reading your year…")).toBeDisabled();
+    // Past the start page's patience the ready machines can start on their own.
+    yield* TestClock.adjust("5 seconds");
+    yield* play.expect(button("Reading your year…")).toBeDisabled();
+    // Enter waits for every machine too.
+    yield* play.press("Enter");
+    yield* play.expectIgnored();
+    yield* play.click(button("Start anyway"));
+    yield* play.expect(firstSlide).toExist();
+  }).pipe(
+    Effect.provide(
+      wrappedApp("/wrapped", { history: WRAPPED_HISTORY }, [
+        {
+          environmentId: EnvironmentId.make("slow-box"),
+          label: "Slow box",
+          wrapped: { history: WRAPPED_HISTORY, held: Deferred.await(slowBox) },
+        },
+      ]),
+    ),
+  ),
+);
+
+it.effect("a dot marks Wrapped in the sidebar until it is opened, and stays gone", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // The sidebar's threads are from this year, so Wrapped has something to tell.
+    yield* play.expect(Locator.inside(button("Wrapped 2026"), unopenedDot)).toExist();
+    yield* play.click(button("Wrapped 2026"));
+    yield* play.expect(heading("Your year in T3 Code.")).toExist();
+    yield* play.press("Escape");
+    yield* play.expect(heading("Your year in T3 Code.")).toBeAbsent();
+    yield* play.expect(button("Wrapped 2026")).toExist();
+    yield* play.expect(unopenedDot).toBeAbsent();
+    assert.strictEqual((yield* storedLocally).local?.[OPENED_KEY], "true");
+  }).pipe(Effect.provide(wrappedApp("/", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect("Wrapped opened in apps/web shows no dot", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(button("Wrapped 2026")).toExist();
+    yield* play.expect(unopenedDot).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      wrappedApp("/", { history: WRAPPED_HISTORY }, [], { local: { [OPENED_KEY]: "true" } }),
+    ),
+  ),
+);

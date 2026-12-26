@@ -80,6 +80,7 @@ import {
   ArrowUp,
   Bug,
   ChartNoAxesColumn,
+  Gift,
   Check,
   ChevronRight,
   CircleDot,
@@ -557,7 +558,14 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
 });
 export type CommandPaletteMessage = typeof CommandPaletteMessage.Type;
 
-const NavigateTarget = Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]);
+const NavigateTarget = Schema.Literals([
+  "new",
+  "pull-requests",
+  "issues",
+  "workflows",
+  "usage",
+  "wrapped",
+]);
 
 export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
@@ -2029,6 +2037,7 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
   "action:issues": CircleDot,
   "action:workflows": Workflow,
   "action:usage": ChartNoAxesColumn,
+  "action:wrapped": Gift,
   "action:settings": Settings,
   "action:theme": Palette,
   "action:toggle-boring-sidebar": Folder,

@@ -486,7 +486,7 @@ it.effect("modified arrows reach the editor while composer suggestions are open 
       yield* play.expect(row(/^\/model/)).toHaveAttribute("aria-selected", "true");
     }
     yield* play.keydown(prompt, "ArrowDown");
-    yield* play.expect(row(/^\/side/)).toHaveAttribute("aria-selected", "true");
+    yield* play.expect(row(/^\/wrapped/)).toHaveAttribute("aria-selected", "true");
   }).pipe(Effect.provide(playComposer())),
 );
 

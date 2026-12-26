@@ -27,6 +27,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChartNoAxesColumn,
+  Gift,
   CircleDot,
   ListFilter,
   GitPullRequestArrow,
@@ -171,6 +172,7 @@ import {
   treeKeyOf,
 } from "./sidebar/sidebarTree.ts";
 import { branchCheckOf } from "./sidebar/SidebarBranchMismatch.ts";
+import { hasWrappedYear } from "@t3tools/client-runtime/state/wrapped-notice";
 import {
   clampWidth,
   maxWidthOf,
@@ -373,6 +375,7 @@ const NOT_MAIN_APP_ROUTES: ReadonlySet<string> = new Set([
   "Settings",
   "SettingsSection",
   "Usage",
+  "Wrapped",
   "Pair",
   "Welcome",
   "ConnectAgent",
@@ -2767,6 +2770,33 @@ export const SidebarNoDeps = SidebarDef.make({
                                 active: h.props.activeRouteTag === "Usage",
                               }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
                             }),
+                          sidebarTip(h, {
+                            id: "wrapped",
+                            label: m(msg("Wrapped 2026")),
+                            element: SidebarIconButton(h, {
+                              shrinks: true,
+                              label: m(msg("Wrapped 2026")),
+                              onPress: SidebarMessage.PressedNavigate({ target: "wrapped" }),
+                            }).children(
+                              LucideIcon(h, Gift, { size: 16 }),
+                              // apps/web's SidebarChrome: marks Wrapped until it is opened.
+                              !h.reads.wrappedOpened &&
+                                hasWrappedYear(
+                                  h.props.threads.flatMap((thread) =>
+                                    thread.createdAt === undefined
+                                      ? []
+                                      : [{ createdAt: thread.createdAt }],
+                                  ),
+                                  (h.props.olderSettledCuts ?? []).map(({ cut }) => cut.count),
+                                ) &&
+                                h.span
+                                  .attr("aria-hidden", "true")
+                                  .attr("data-wrapped-unopened", "")
+                                  .class(
+                                    "absolute right-1 top-1 size-2 rounded-full bg-primary ring-2 ring-sidebar",
+                                  ),
+                            ),
+                          }),
                         ],
                     shownUndoNotice !== null
                       ? UndoNotice(h, m, shownUndoNotice, undoShortcut)

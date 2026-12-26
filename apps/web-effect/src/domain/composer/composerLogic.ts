@@ -134,7 +134,7 @@ export type ComposerMenuItem =
       readonly id: string;
       readonly label: string;
       readonly description: string;
-      readonly command: "model" | "secret" | "clear" | "side" | "btw" | "fork";
+      readonly command: "model" | "secret" | "clear" | "side" | "btw" | "fork" | "wrapped";
     }
   | {
       readonly kind: "thread";
@@ -435,6 +435,13 @@ export function buildMenuItems(
       label: "/model",
       description: resolve(msg("Switch response model for this thread")),
       command: "model",
+    },
+    {
+      kind: "builtin",
+      id: "slash:wrapped",
+      label: "/wrapped",
+      description: resolve(msg("Open your T3 Code Wrapped 2026")),
+      command: "wrapped",
     },
     ...(context.secretAvailable === true
       ? [

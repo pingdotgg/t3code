@@ -426,7 +426,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** A project clone toast's button, or the toast closing ("closed"). */
   PressedProjectCloneToast: { project: ScopedProjectRef, choice: ProjectCloneChoice },
   RequestedNavigateWorkspace: {
-    target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]),
+    target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage", "wrapped"]),
   },
   RequestedGoHome: {},
   /** The sidebar's T3 Code brand: home as a new history entry, as apps/web's link to `/`. */

@@ -7515,6 +7515,8 @@ const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQue
           return step
             .evolve({ freshSession: true })
             .emit(ComposerEvents.ChangedFreshSession({ armed: true }));
+        case "wrapped":
+          return step.run(openWrapped);
       }
     }
   }
@@ -9260,6 +9262,8 @@ const NEW_VOICE_SETUP = {
   error: null,
   microphones: [],
 } as const;
+
+const openWrapped = Router.push(AppRoute, AppRoute.Wrapped()).pipe(Command.asNoop);
 
 const openVoiceSettings = Router.push(
   AppRoute,
