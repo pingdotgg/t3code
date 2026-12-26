@@ -4510,6 +4510,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         input.threadId,
         input.terminalId,
         (event) => {
+          if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
+            return Effect.void;
+          }
           if (!deliverLive) {
             bufferedEvents.push(event);
             return Effect.void;

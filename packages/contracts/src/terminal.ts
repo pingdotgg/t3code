@@ -171,7 +171,11 @@ export function retainedTerminalHistory(
   // Each UTF-16 unit encodes to at least one UTF-8 byte; +1 ensures a split leading surrogate falls outside maxBytes.
   const suffix = history.length > maxBytes + 1 ? history.slice(-(maxBytes + 1)) : history;
   const encoded = historyEncoder.encode(suffix);
-  if (suffix.length === history.length && encoded.byteLength <= maxBytes) {
+  if (
+    initialState === TERMINAL_SEQUENCE_GROUND &&
+    suffix.length === history.length &&
+    encoded.byteLength <= maxBytes
+  ) {
     return history;
   }
 
