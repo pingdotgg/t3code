@@ -65,6 +65,8 @@ export interface ComposerDraft {
   readonly newChat?: typeof NewChat.Type;
   readonly newChatFromCache?: true;
   readonly newChatPicks?: typeof NewChatPicks.Type;
+  /** A permission pick its thread does not have yet. */
+  readonly runtimeModePick?: RuntimeMode | undefined;
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
 }
@@ -88,6 +90,7 @@ const SavedDraft = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   newChat: Schema.optionalKey(NewChat),
   newChatPicks: Schema.optionalKey(NewChatPicks),
+  runtimeModePick: Schema.optionalKey(RuntimeMode),
 });
 const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
   Schema.fromJsonString(
@@ -158,12 +161,23 @@ function load() {
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
             ...(newChat ? { newChat, newChatFromCache: true } : {}),
             ...(newChatPicks ? { newChatPicks } : {}),
+            ...(draft.runtimeModePick ? { runtimeModePick: draft.runtimeModePick } : {}),
           };
         }
       }
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
       const drafts = { ...saved, ...current };
+      for (const [key, draft] of Object.entries(saved)) {
+        const edited = current[key];
+        if (edited === undefined) continue;
+        // A permission pick alone says nothing about the text.
+        const onlyPicked =
+          "runtimeModePick" in edited && edited.text === "" && edited.records.length === 0;
+        drafts[key] = onlyPicked
+          ? { ...draft, ...edited, text: draft.text, records: draft.records }
+          : { runtimeModePick: draft.runtimeModePick, ...edited };
+      }
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
@@ -179,7 +193,9 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        if (isEmptyComposerDraft(drafts[threadKey])) {
+          drafts[threadKey] = { ...drafts[threadKey], ...draft, text };
+        }
       }
       appAtomRegistry.set(state, { drafts, ready: true });
     });
@@ -198,7 +214,9 @@ function save() {
       }
       const drafts = Object.fromEntries(
         Object.entries(current).flatMap(([key, draft]) =>
-          isEmptyComposerDraft(draft) && !draft.newChatPicks?.attachments.length
+          isEmptyComposerDraft(draft) &&
+          !draft.newChatPicks?.attachments.length &&
+          !draft.runtimeModePick
             ? []
             : [
                 [
@@ -207,6 +225,7 @@ function save() {
                     text: draft.text,
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
                     ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+                    ...(draft.runtimeModePick ? { runtimeModePick: draft.runtimeModePick } : {}),
                     // One draft over the limit would stop the save of all of them.
                     ...(draft.records.length > 0
                       ? {
@@ -288,7 +307,15 @@ export function setNewChatTarget(
 export function forgetNewChatTarget(key: string): void {
   const { newChat, newChatPicks } = readComposerDraft(key);
   if (newChat === undefined && newChatPicks === undefined) return;
-  update(key, ({ text, records }) => ({ text, records }));
+  update(
+    key,
+    ({ newChat: _chat, newChatFromCache: _cached, newChatPicks: _picks, ...draft }) => draft,
+  );
+}
+
+export function setComposerDraftRuntimeModePick(key: string, pick: RuntimeMode | undefined): void {
+  if (readComposerDraft(key).runtimeModePick === pick) return;
+  update(key, (draft) => ({ ...draft, runtimeModePick: pick }));
 }
 
 export function setComposerDraftText(key: string, text: string): void {
@@ -346,8 +373,8 @@ export function keepUnsentMessage(
 
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
-  const draft = readComposerDraft(from);
-  update(to, () => draft);
+  const { text, records } = readComposerDraft(from);
+  update(to, (draft) => ({ ...draft, text, records }));
   clearComposerDraft(from);
 }
 

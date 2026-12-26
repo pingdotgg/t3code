@@ -1000,7 +1000,9 @@ export function useThreadComposerState(input: {
       attachments,
       context: draft.context,
       modelSelection,
-      runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+      ...(draft.runtimeMode
+        ? { runtimeMode: draft.runtimeMode }
+        : { shownRuntimeMode: thread.runtimeMode }),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
@@ -1109,7 +1111,7 @@ export function useThreadComposerState(input: {
       restoreToDraft: false,
       attachments: [],
       modelSelection,
-      runtimeMode: thread.runtimeMode,
+      shownRuntimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,
     });

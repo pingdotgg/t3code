@@ -162,6 +162,8 @@ import {
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
+import { selectThreadRuntimeMode } from "../../state/thread-model-selection";
+import { waitForComposerDraftsLoaded } from "../../state/use-composer-drafts";
 import {
   useAndroidWorkspaceBack,
   useWorkspaceBackNavigation,
@@ -927,6 +929,18 @@ function ThreadRouteContent(
   useEffect(() => {
     if (previewTarget) revealPreview();
   }, [previewTarget]);
+  const resumePermissionPick = useEffectEvent((openEnvironmentId: EnvironmentId, id: ThreadId) =>
+    waitForComposerDraftsLoaded().then(() =>
+      selectThreadRuntimeMode({ environmentId: openEnvironmentId, threadId: id }, null, m),
+    ),
+  );
+  const openEnvironmentId = selectedThread?.environmentId;
+  const openThreadId = selectedThread?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pick restored from storage is not followed until its thread opens
+  useEffect(() => {
+    if (openEnvironmentId && openThreadId)
+      void resumePermissionPick(openEnvironmentId, openThreadId);
+  }, [openEnvironmentId, openThreadId]);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
   const routeConnectionState = useRouteConnectionState(
     environmentId,

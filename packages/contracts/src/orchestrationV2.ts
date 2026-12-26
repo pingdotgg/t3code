@@ -753,6 +753,8 @@ export const IDLE_COMPACTION_TEXT = "/compact";
  */
 export const RUN_STOPPED_BY_USER_REASON = "Stopped by user";
 export const RUN_STOPPED_BY_PROVIDER_REASON = "Stopped by the provider";
+export const RUNTIME_MODE_CHANGED_ELSEWHERE_REASON =
+  "This thread's permissions were changed elsewhere in the meantime.";
 
 interface CompactionMessageFields {
   readonly role: string;
@@ -3981,6 +3983,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runtimeMode: RuntimeMode,
+    /** The mode this one was picked over; a wider pick is refused once the thread has another. */
+    expectedRuntimeMode: Schema.optional(RuntimeMode),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.interaction-mode.set"),

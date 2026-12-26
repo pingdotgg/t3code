@@ -35,6 +35,7 @@ vi.mock("../platform/native.ts", () => ({
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
           "recovered:chat": savedNewChat("Typed since", "new"),
+          "env:idle": { text: "", runtimeModePick: "approval-required" },
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
@@ -83,10 +84,14 @@ const {
   keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
+  setComposerDraftRuntimeModePick,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
+
+// Picked before the saved drafts are read, which must not cost the text saved with it.
+setComposerDraftRuntimeModePick("env:typing", "approval-required");
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
@@ -121,17 +126,27 @@ it("returns an edit left open at quit to its thread's composer only when that is
   await waitForComposerDraftsLoaded();
 
   // The queued message keeps its attachment, so its chip stays behind.
-  expect(readComposerDraft("env:idle").text).toBe("Unsaved edit ");
+  expect(readComposerDraft("env:idle")).toMatchObject({
+    text: "Unsaved edit ",
+    runtimeModePick: "approval-required",
+  });
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
   expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
-  expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
+  expect(readComposerDraft("env:typing")).toMatchObject({
+    text: "Unsent draft",
+    runtimeModePick: "approval-required",
+  });
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
 });
 
-it("writes an edit at once when the app leaves the foreground", async () => {
+it("writes an edit and a waiting permission pick when the app leaves the foreground", async () => {
   setComposerDraftText("env:backgrounded", "Pasted just now");
+  setComposerDraftRuntimeModePick("env:picked", "approval-required");
   await flushComposerDrafts();
-  expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
+  expect(JSON.parse(writeCacheFile.mock.lastCall![1]).drafts).toMatchObject({
+    "env:backgrounded": { text: "Pasted just now" },
+    "env:picked": { runtimeModePick: "approval-required" },
+  });
 });
 
 it("merges a draft it can read again into the new chat typed since, files included", async () => {

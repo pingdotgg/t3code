@@ -647,10 +647,21 @@ it.live.each([
           },
         ]);
         const start = a.handoff.start({ threadId, environmentId: box.environmentId });
+        // Taken here, a stricter pick would look saved while the thread goes on in the old mode there.
+        const refusedPick = (id: string) =>
+          a.orchestrator
+            .dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: CommandId.make(`command:mode:${id}`),
+              threadId,
+              runtimeMode: "approval-required",
+            })
+            .pipe(Effect.flip);
         if (lost > 0) {
           yield* Effect.flip(start);
           const before = yield* a.orchestrator.getThreadProjection(threadId);
           expect(before.thread.handoff?.state).toBe("departing");
+          expect((yield* refusedPick("sent")).message).toBe("This thread is moving to Box.");
           if (checkoutRemoved) {
             expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
             yield* fileSystem.remove(laptopRepo, { recursive: true });
@@ -703,6 +714,7 @@ it.live.each([
           })
           .pipe(Effect.flip);
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
+        expect((yield* refusedPick("moved")).message).toBe(refused.message);
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );

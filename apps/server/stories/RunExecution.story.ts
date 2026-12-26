@@ -373,6 +373,20 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  it.effect("refuses a wider runtime mode picked over one the thread no longer has", () => {
+    const t1 = Thread.ref("runtime-mode-late-save");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.when(Thread.setRuntimeMode(t1, "auto", "full-access")),
+      Story.rejected("OrchestratorDispatchError", /permissions were changed elsewhere/),
+      Story.when(Thread.setRuntimeMode(t1, "auto", "approval-required")),
+      // A stricter mode applies whatever it was picked over.
+      Story.when(Thread.setRuntimeMode(t1, "auto-accept-edits", "full-access")),
+      Story.projection(t1, (p) => assert.equal(p.thread.runtimeMode, "auto-accept-edits")),
+    );
+  });
+
   describe("paragraph streaming", () => {
     const paragraphs = Story.make({
       name: "run-execution-paragraphs",

@@ -55,6 +55,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
+import { useApplyThreadRuntimeModePick } from "./useApplyThreadRuntimeModePick";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -426,6 +427,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const startThreadTurn = useOrchestrationCommand(startComposerTurn, {
     reportFailure: false,
   });
+  const applyThreadRuntimeModePick = useApplyThreadRuntimeModePick();
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
     reportFailure: false,
   });
@@ -1601,7 +1603,11 @@ export function useComposerSend(input: ComposerSendInput) {
       ? scopeThreadRef(environmentId, threadIdForSend)
       : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
-    if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
+    if (sentDraftThreadRef) {
+      markPromotedDraftThreadByRef(sentDraftThreadRef);
+      // The thread is created with this mode, so the draft lets go of it once the thread arrives.
+      applyThreadRuntimeModePick(sentDraftThreadRef, runtimeMode);
+    }
     const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
     let markMessageSent!: () => void;
     const messageSent = new Promise<void>((resolve) => {

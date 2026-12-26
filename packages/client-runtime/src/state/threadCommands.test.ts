@@ -9,12 +9,15 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Cause from "effect/Cause";
+import { mSource } from "gt-i18n";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -27,6 +30,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -49,6 +53,8 @@ import {
   getShellArrayReplacementIndex,
   type ShellStreamEvent,
 } from "./shellReducer.ts";
+import type { AtomCommandResult } from "./runtime.ts";
+import { applyRuntimeModePick } from "./runtimeModePick.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
@@ -503,6 +509,26 @@ describe("remote thread lifecycle commands", () => {
     ),
   );
 
+  // Shown earlier, a message sent right after the pick would skip saving a mode that is then refused.
+  it.effect("shows a permission change only once the server accepted it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const result = yield* Effect.forkChild(
+        h.commands.setRuntimeMode.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, runtimeMode: "approval-required" },
+        }),
+        { startImmediately: true },
+      );
+      const request = yield* Queue.take(h.requests);
+      const shown = () => h.registry.get(h.visibleAtom)?.threads[0]?.runtimeMode;
+      expect(shown()).toBe("full-access");
+      yield* Deferred.succeed(request.reply, { sequence: 3 });
+      yield* Fiber.join(result);
+      expect(shown()).toBe("approval-required");
+    }),
+  );
+
   it.effect("keeps the preview after acknowledgement until the matching shell update arrives", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
@@ -894,4 +920,192 @@ describe("branch pull requests linked elsewhere", () => {
       step(patch(next(), BYSTANDER, { itemCount: 11 }));
     }),
   );
+});
+
+describe("a permission pick on an existing thread", () => {
+  type Picked = Parameters<typeof applyRuntimeModePick>[0];
+  type Shown = NonNullable<Atom.Type<ReturnType<Picked["threadShellAtom"]>>>;
+  type Listed = Atom.Type<ReturnType<Picked["shellStateAtom"]>>;
+  const at = (status: "idle" | "running", runtimeMode: RuntimeMode): Shown => ({
+    title: "Fix sign-in",
+    handoff: null,
+    runtimeMode,
+    runtime: {
+      status,
+      activeRunId: status === "idle" ? null : RunId.make("run"),
+    } as NonNullable<Shown["runtime"]>,
+  });
+
+  const setup = (id: string, initial: Shown, status: Listed["status"] = "live") => {
+    const registry = AtomRegistry.make();
+    const threadAtom = Atom.make<Shown | null>(initial).pipe(Atom.keepAlive);
+    const list = (next: Listed["status"]): Listed => ({ status: next, snapshot: Option.none() });
+    const listAtom = Atom.make(list(status)).pipe(Atom.keepAlive);
+    const saves: Array<{
+      mode: RuntimeMode;
+      over: RuntimeMode | undefined;
+      reply: (accepted: boolean, reason?: string) => Promise<void>;
+    }> = [];
+    const told: Array<string> = [];
+    const descriptions: Array<string> = [];
+    const composer = { held: null as RuntimeMode | null };
+    const pick = (mode: RuntimeMode, resumed = false) => {
+      composer.held = mode;
+      applyRuntimeModePick({
+        registry,
+        threadRef: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make(id) },
+        threadShellAtom: () => threadAtom,
+        shellStateAtom: () => listAtom,
+        pick: mode,
+        resumed,
+        held: () => composer.held,
+        release: () => (composer.held = null),
+        save: ({ input: { expectedRuntimeMode: over } }) => {
+          const settled = Promise.withResolvers<AtomCommandResult<unknown, unknown>>();
+          saves.push({
+            mode,
+            over,
+            reply: async (accepted, reason = "Refused") => {
+              // The accepted mode shows on the thread before the reply resolves.
+              if (accepted)
+                registry.set(threadAtom, { ...registry.get(threadAtom)!, runtimeMode: mode });
+              settled.resolve(
+                accepted
+                  ? AsyncResult.success(undefined)
+                  : AsyncResult.failure(Cause.fail(new Error(reason))),
+              );
+              await settled.promise;
+            },
+          });
+          return settled.promise;
+        },
+        tell: (kind, _title, description) => {
+          told.push(kind);
+          descriptions.push(description);
+        },
+        m: mSource,
+      });
+    };
+    const show = (thread: Shown) => registry.set(threadAtom, thread);
+    const connect = () => registry.set(listAtom, list("live"));
+    return { composer, pick, saves, show, connect, told, descriptions };
+  };
+
+  const saved = (h: ReturnType<typeof setup>) => h.saves.map(({ mode }) => mode);
+
+  it("is saved at once while idle and let go on the reply", async () => {
+    const h = setup("idle", at("idle", "full-access"));
+    h.pick("approval-required");
+    expect(h.composer.held).toBe("approval-required");
+    await h.saves[0]!.reply(true);
+    expect(saved(h)).toEqual(["approval-required"]);
+    expect(h.composer.held).toBeNull();
+    expect(h.told).toEqual([]);
+  });
+
+  it.each([false, true])("is saved after the run when it is stricter (resumed: %s)", (resumed) => {
+    const h = setup(`stricter-${resumed}`, at("running", "full-access"));
+    h.pick("approval-required", resumed);
+    expect(saved(h)).toEqual([]);
+    expect(h.told).toEqual(["info"]);
+    // Whatever another client widened meanwhile, the stricter pick still counts.
+    h.show(at("idle", "auto"));
+    expect(saved(h)).toEqual(["approval-required"]);
+  });
+
+  // Saved late, it could undo a stricter choice this client has not seen.
+  it("is never saved after a wait when it is wider", () => {
+    const h = setup("wider", at("running", "auto"));
+    h.pick("full-access");
+    h.show(at("idle", "auto"));
+    expect(h.composer.held).toBe("full-access");
+    h.show(at("idle", "approval-required"));
+    expect(h.composer.held).toBeNull();
+    h.pick("full-access", true);
+    expect(h.composer.held).toBeNull();
+    expect(saved(h)).toEqual([]);
+  });
+
+  it("stays for the next message when refused, and a stricter one tries again", async () => {
+    const h = setup("refused", at("idle", "full-access"));
+    h.pick("approval-required");
+    await h.saves[0]!.reply(false);
+    expect(h.composer.held).toBe("approval-required");
+    expect(h.told).toEqual(["error"]);
+    // Background work can refuse it and end without a run, also while the refusal is on its way.
+    h.show(at("idle", "full-access"));
+    h.show(at("idle", "full-access"));
+    await h.saves[1]!.reply(false);
+    expect(saved(h)).toEqual(["approval-required", "approval-required", "approval-required"]);
+    expect(h.told).toEqual(["error"]);
+  });
+
+  // Until the list is live, the thread can be stricter than its old copy shows.
+  it.each(["approval-required", "full-access"] as const)(
+    "is compared with the live thread, now %s, when it is resumed",
+    (now) => {
+      const h = setup(`old-copy-${now}`, at("idle", "full-access"), "cached");
+      h.pick("auto", true);
+      expect(saved(h)).toEqual([]);
+      h.show(at("idle", now));
+      h.connect();
+      expect(saved(h)).toEqual(now === "full-access" ? ["auto"] : []);
+    },
+  );
+
+  it("is not saved when it is the mode already chosen, but goes back from another pick", () => {
+    const h = setup("chosen", at("idle", "auto"));
+    h.pick("auto");
+    expect(h.composer.held).toBeNull();
+    expect(saved(h)).toEqual([]);
+    h.pick("full-access");
+    h.pick("auto");
+    expect(h.composer.held).toBe("auto");
+  });
+
+  it("waits for the live thread when an old copy shows it as already chosen", () => {
+    const h = setup("chosen-on-old-copy", at("idle", "approval-required"), "cached");
+    h.pick("approval-required");
+    expect(saved(h)).toEqual([]);
+    expect(h.told).toEqual([]);
+    h.show(at("idle", "full-access"));
+    h.connect();
+    expect(saved(h)).toEqual(["approval-required"]);
+  });
+
+  // The thread can have become stricter meanwhile; the server refuses for that too.
+  it("names the mode it was picked over, and a wider one is dropped when refused", async () => {
+    const h = setup("wider-refused", at("idle", "auto"));
+    h.pick("full-access");
+    expect(h.saves[0]!.over).toBe("auto");
+    await h.saves[0]!.reply(false);
+    expect(h.composer.held).toBeNull();
+    expect(h.told).toEqual(["error"]);
+
+    h.show(at("idle", "full-access"));
+    h.pick("auto");
+    h.show(at("idle", "approval-required"));
+    await h.saves[1]!.reply(false);
+    expect(h.composer.held).toBeNull();
+
+    // Refused before the new mode shows here: a message sent until then must not bring the pick.
+    h.show(at("idle", "full-access"));
+    h.pick("auto");
+    h.show(at("running", "full-access"));
+    await h.saves[2]!.reply(false, RUNTIME_MODE_CHANGED_ELSEWHERE_REASON);
+    expect(h.descriptions.at(-1)).toBe(RUNTIME_MODE_CHANGED_ELSEWHERE_REASON);
+    expect(h.composer.held).toBeNull();
+  });
+
+  it("follows a save in flight, and only a stricter pick is then saved at once", async () => {
+    const h = setup("quick", at("idle", "full-access"));
+    h.pick("auto");
+    h.pick("approval-required");
+    await h.saves[0]!.reply(true);
+    expect(saved(h)).toEqual(["auto", "approval-required"]);
+    h.pick("full-access");
+    await h.saves[1]!.reply(true);
+    expect(saved(h)).toEqual(["auto", "approval-required"]);
+    expect(h.composer.held).toBe("full-access");
+  });
 });

@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -11,8 +12,9 @@ import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
+import { useApplyThreadRuntimeModePick } from "./useApplyThreadRuntimeModePick";
 import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
-import { type SetStateAction } from "react";
+import { type SetStateAction, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toastManager } from "../ui/toast";
 import { resolveAppModelSelectionForInstance } from "../../modelSelection";
@@ -96,14 +98,31 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const applyThreadModelPick = useApplyThreadModelPick();
+  const applyThreadRuntimeModePick = useApplyThreadRuntimeModePick();
+  const resumeRuntimeModePick = useStableCallback(
+    (environment: EnvironmentId, threadId: ThreadId) =>
+      applyThreadRuntimeModePick(scopeThreadRef(environment, threadId), null),
+  );
+  const serverThreadId = isLocalDraftThread ? undefined : activeThread?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pick restored from storage is not followed until its thread opens
+  useEffect(() => {
+    if (serverThreadId) resumeRuntimeModePick(environmentId, serverThreadId);
+  }, [environmentId, serverThreadId, resumeRuntimeModePick]);
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
-    if (mode === runtimeMode) return;
+    // Picked again, a mode the thread does not have yet is saved again.
+    if (mode === runtimeMode && mode === (activeThread?.runtimeMode ?? mode)) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
-    setComposerDraftRuntimeMode(composerDraftTarget, mode);
+    // A sent draft already launched its thread with the mode picked before.
+    const threadRef = isLocalDraftThread
+      ? draftThread?.promotedTo
+      : activeThread && scopeThreadRef(environmentId, activeThread.id);
+    // The mode is the thread's, also while the composer edits a queued message in its own draft.
+    setComposerDraftRuntimeMode(threadRef ?? composerDraftTarget, mode);
     if (isLocalDraftThread) {
       setDraftThreadContext(composerDraftTarget, { runtimeMode: mode });
     }
+    if (threadRef) applyThreadRuntimeModePick(threadRef, mode);
     scheduleComposerFocus();
   };
   const handleRuntimeModeChangeStable = useStableCallback(handleRuntimeModeChange);

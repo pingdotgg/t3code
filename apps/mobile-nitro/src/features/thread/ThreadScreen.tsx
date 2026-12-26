@@ -134,8 +134,10 @@ import {
   threadEnvironment,
   threadStateAtom,
   unconfirmedEnvironmentAtom,
+  selectThreadRuntimeMode,
   visitThread,
 } from "../../state/threads.ts";
+import { waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
@@ -567,7 +569,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   useEffect(() => {
     void visitThread(threadRef);
-  }, [threadRef]);
+    void waitForComposerDraftsLoaded().then(() =>
+      selectThreadRuntimeMode(threadRef, null, {
+        tell: (kind, title, message) => {
+          if (kind === "error" || navigation.isFocused()) void showAlert(title, message);
+        },
+        m: mNow,
+      }),
+    );
+  }, [navigation, threadRef]);
 
   const focused = useIsFocused();
   const shellRun = shell?.latestRun ?? null;

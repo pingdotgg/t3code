@@ -126,6 +126,7 @@
     "./errors": "./src/errors/index.ts",
     "./rpc": "./src/rpc/index.ts",
     "./state/resume-thread": "./src/state/resumeThread.ts",
+    "./state/runtime-mode-pick": "./src/state/runtimeModePick.ts",
     "./operations": "./src/operations/index.ts",
     "./operations/projects": "./src/operations/projects.ts",
     "./platform": "./src/platform/index.ts",

@@ -78,6 +78,7 @@ import {
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
+  RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -5804,6 +5805,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
+      });
+    }
+    // Until the import is sent, a stricter mode is taken and stops the move: the import still names
+    // the old one, which is above the limit `PeerForwarding` reads from the thread as it sends.
+    if (
+      command.type === "thread.runtime-mode.set" &&
+      (thread.handoff?.state !== "departing" || thread.handoff.confirmingImport)
+    ) {
+      yield* refuseMovedThread(command, thread.handoff);
+    }
+    if (
+      command.type === "thread.runtime-mode.set" &&
+      command.expectedRuntimeMode !== undefined &&
+      command.expectedRuntimeMode !== thread.runtimeMode &&
+      isRuntimeModeAbove(command.runtimeMode, thread.runtimeMode)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: RUNTIME_MODE_CHANGED_ELSEWHERE_REASON,
       });
     }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {

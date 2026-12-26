@@ -1,4 +1,5 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   clampManagedRuntimeMode,
   type ManagedPolicySummary,
@@ -9,15 +10,13 @@ import { View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import {
-  updateComposerDraftSettings,
-  useComposerDraftSettings,
-} from "../../state/use-composer-drafts";
+import { selectThreadRuntimeMode } from "../../state/thread-model-selection";
+import { useComposerDraftSettings } from "../../state/use-composer-drafts";
 import { runtimeModeChoicesForSupportedModes } from "./thread-settings-options";
 
 /**
  * Shown while a thread's mode is above its environment's managed ceiling, where the server
- * refuses every turn. Switching sets the draft's mode, which the next send applies first.
+ * refuses every turn.
  */
 export function ManagedRuntimeModeNotice(props: {
   readonly threadKey: string;
@@ -27,6 +26,7 @@ export function ManagedRuntimeModeNotice(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const threadRef = parseScopedThreadKey(props.threadKey);
   const draftSettings = useComposerDraftSettings(props.threadKey);
   const runtimeMode = draftSettings.runtimeMode ?? props.threadRuntimeMode;
   const denial = managedRuntimeModeDenial(props.policy, runtimeMode, messages);
@@ -46,7 +46,7 @@ export function ManagedRuntimeModeNotice(props: {
       {target === undefined || targetLabel === undefined ? null : (
         <Button
           label={gt`Switch to ${{ mode: messages(targetLabel) }}`}
-          onPress={() => updateComposerDraftSettings(props.threadKey, { runtimeMode: target })}
+          onPress={() => threadRef && selectThreadRuntimeMode(threadRef, target, messages)}
         />
       )}
     </View>

@@ -605,7 +605,7 @@ describe("mobile task permissions", () => {
         restoreToDraft: false,
         attachments: [],
         modelSelection: state.thread.modelSelection,
-        runtimeMode: state.thread.runtimeMode,
+        shownRuntimeMode: state.thread.runtimeMode,
       }),
     );
     expect(state.clearDraft).not.toHaveBeenCalled();

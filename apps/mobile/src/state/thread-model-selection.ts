@@ -3,19 +3,24 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { applyRuntimeModePick } from "@t3tools/client-runtime/state/runtime-mode-pick";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
+import { rootNavigationRef } from "../lib/rootNavigation";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import * as Dialog from "../components/ui/Dialog";
 import { type M, msg } from "gt-react-native";
 import { appAtomRegistry } from "./atom-registry";
 import { activeComposerDraftKey, getQueuedRunEdit, isQueuedRunEditSaving } from "./queued-run-edit";
 import { readEnvironmentScope } from "./session";
+import { environmentShell } from "./shell";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import {
+  getComposerDraftSnapshot,
   releaseComposerDraftModelSelection,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
@@ -68,5 +73,44 @@ export function selectThreadModel(
         ),
       );
     }
+  });
+}
+
+/**
+ * Sets an existing thread's permission pick on the thread; see `applyRuntimeModePick`. Without a
+ * pick, it takes up the one the thread's draft kept through a restart, if any.
+ */
+export function selectThreadRuntimeMode(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  made: RuntimeMode | null,
+  m: M,
+): void {
+  const threadKey = scopedThreadKey(ref.environmentId, ref.threadId);
+  if (made) updateComposerDraftSettings(threadKey, { runtimeMode: made });
+  const held = () => getComposerDraftSnapshot(threadKey).runtimeMode;
+  const pick = held();
+  if (!pick) return;
+  applyRuntimeModePick({
+    registry: appAtomRegistry,
+    threadRef: ref,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    shellStateAtom: environmentShell.stateValueAtom,
+    pick,
+    resumed: made === null,
+    held,
+    release: () => updateComposerDraftSettings(threadKey, { runtimeMode: undefined }),
+    save: (command) =>
+      runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, command, {
+        label: "change permissions",
+      }),
+    tell: (kind, title, description) => {
+      const shown = rootNavigationRef.getCurrentRoute()?.params as
+        | { threadId?: string }
+        | undefined;
+      // A resumed pick can speak after its thread left the screen.
+      if (made || kind === "error" || shown?.threadId === ref.threadId)
+        Dialog.alert(title, description);
+    },
+    m,
   });
 }
