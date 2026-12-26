@@ -4512,8 +4512,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.equal(h.claude.offers()[0]?.message.content, "Ultrathink:\nStart the long task.");
       yield* h.nextRead;
       assert.isFalse(yield* h.needsOwnTurn("also run the tests"));
-      assert.isTrue(yield* h.needsOwnTurn("then $review it"));
-      assert.isTrue(yield* h.needsOwnTurn("also print $HOME"));
       const quoting = expandAssistantCitationsForProvider(
         serializeAssistantCitation({
           version: 1,
@@ -4529,6 +4527,13 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         }),
       );
       assert.isFalse(yield* h.needsOwnTurn(quoting));
+
+      const undecided = yield* h.needsOwnTurn("also print $HOME");
+      assert(typeof undecided === "object");
+      yield* Deferred.succeed(h.release, undefined);
+      yield* undecided.knownAfter;
+      assert.isFalse(yield* h.needsOwnTurn("also print $HOME"));
+      assert.isTrue(yield* h.needsOwnTurn("then $review it"));
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -4544,7 +4549,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* h.nextRead;
         assert.isFalse(yield* h.runtime.holdsSkillHooks!);
         yield* h.runSkill(skill);
+        const undecided = yield* h.needsOwnTurn("then $review it");
+        assert(typeof undecided === "object");
         yield* h.finishTurn();
+        // The turn's end answers too, so nothing waits for a turn that is over.
+        yield* undecided.knownAfter;
         assert.isTrue(yield* h.runtime.holdsSkillHooks!);
 
         // The next turn's load starts to read once this one is done.
@@ -4567,14 +4576,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* Fiber.join(start);
       assert.equal(h.claude.offers()[0]?.message.content, "/review");
       assert.isTrue(yield* h.runtime.holdsSkillHooks!);
-
-      // The next plain prompt's turn goes by these skills until it has loaded its own.
-      yield* h.finishTurn();
-      yield* h.startTurn("Now the tests.", {
-        modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
-      });
-      assert.isTrue(yield* h.needsOwnTurn("then $review it"));
-      assert.isFalse(yield* h.needsOwnTurn("also print $HOME"));
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

@@ -6607,13 +6607,23 @@ interface ClaudeLiveQueryContext {
   transcriptPath: string | undefined;
   // Set once this process runs a skill with hooks of its own; they last until it exits.
   hasSkillHooks: boolean;
-  // Skills this process ran while their turn's load could not yet say whether they have hooks.
-  uncheckedSkills: Array<{ readonly name: string; readonly load: ClaudeSkillLoad }>;
+  // How many skills this process ran whose turn's load cannot say yet whether they have hooks.
+  uncheckedSkillRuns: number;
 }
 
 interface ClaudeSkillLoad {
   /** The installed skills with hooks of their own; undefined while they load. */
   hookSkills?: ReadonlySet<string>;
+  /** Skills that ran while they load. */
+  readonly runs: Array<{ readonly name: string; readonly live: ClaudeLiveQueryContext }>;
+}
+
+function settleClaudeSkillLoad(load: ClaudeSkillLoad, hookSkills: ReadonlySet<string>) {
+  load.hookSkills = hookSkills;
+  for (const { name, live } of load.runs.splice(0)) {
+    live.uncheckedSkillRuns -= 1;
+    if (hookSkills.has(name)) live.hasSkillHooks = true;
+  }
 }
 
 /** Claude runs `/name` only when it starts the message's last text block. */
@@ -7425,8 +7435,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       Effect.tap((skills) =>
         Effect.sync(() => {
           if (load === undefined) return;
-          load.hookSkills = new Set(
-            skills.flatMap((skill) => (skill.addsSessionHooks ? [skill.name] : [])),
+          settleClaudeSkillLoad(
+            load,
+            new Set(skills.flatMap((skill) => (skill.addsSessionHooks ? [skill.name] : []))),
           );
         }),
       ),
@@ -7443,15 +7454,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     );
   interface RunningTurnSkills {
     readonly providerTurnId: string;
-    /** The session's last known skills while a plain prompt's turn loads them; undefined if none. */
+    /** Undefined while a plain prompt's turn still loads them. */
     skills: ReadonlyMap<string, ClaudeSkillTarget> | undefined;
+    /** Done once the skills are known or the turn is over. */
+    readonly settled: Deferred.Deferred<void>;
   }
   // The skills each running turn loaded, so promotion can check a message without disk I/O.
   const runningTurnSkills = new Map<string, RunningTurnSkills>();
   const forgetTurnSkills = (providerThreadId: string, providerTurnId: string) => {
-    if (runningTurnSkills.get(providerThreadId)?.providerTurnId === providerTurnId) {
-      runningTurnSkills.delete(providerThreadId);
-    }
+    const turn = runningTurnSkills.get(providerThreadId);
+    if (turn?.providerTurnId !== providerTurnId) return;
+    runningTurnSkills.delete(providerThreadId);
+    Deferred.doneUnsafe(turn.settled, Effect.void);
   };
 
   return ProviderAdapter.ProviderAdapter.of({
@@ -7464,8 +7478,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return Effect.succeed(turnScopedSelectionTransition());
     }),
     // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
-    // so a steer naming one would sit unread until the running turn ends. Before the session's first
-    // load, any mention may be one: a steer declined later could lose its place in the queue.
+    // so a steer naming one would sit unread until the running turn ends. While the turn still loads
+    // its skills, a mention has to wait for them: a steer declined later could lose its place in the
+    // queue, and a `$HOME` held back would miss the turn.
     needsOwnTurn: Effect.fn("ClaudeAdapter.needsOwnTurn")(function ({
       text,
       providerThreadId,
@@ -7476,9 +7491,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const turn = runningTurnSkills.get(providerThreadId);
       if (turn === undefined) return Effect.succeed(false);
       return Effect.succeed(
-        turn.skills === undefined
-          ? hasClaudeSkillMention(userTextOfExpandedCitations(text))
-          : steerInvokesClaudeSkill(text, turn.skills),
+        turn.skills !== undefined
+          ? steerInvokesClaudeSkill(text, turn.skills)
+          : hasClaudeSkillMention(userTextOfExpandedCitations(text)) && {
+              knownAfter: Deferred.await(turn.settled),
+            },
       );
     }),
     openSession: Effect.fn("ClaudeAdapter.openSession")(
@@ -7501,24 +7518,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
         // The skills as of the last turn start; Claude reloads edited skills too.
-        let skillLoad: ClaudeSkillLoad = { hookSkills: new Set() };
-        let knownSkills: ReadonlyMap<string, ClaudeSkillTarget> | undefined;
+        let skillLoad: ClaudeSkillLoad = { hookSkills: new Set(), runs: [] };
         // Loads that plain prompts leave behind run one at a time.
         const skillLoadLock = yield* Semaphore.make(1);
         const noteSkillRun = (live: ClaudeLiveQueryContext, name: string) => {
           if (skillLoad.hookSkills?.has(name)) live.hasSkillHooks = true;
           else if (skillLoad.hookSkills === undefined && !live.hasSkillHooks) {
-            live.uncheckedSkills.push({ name, load: skillLoad });
+            live.uncheckedSkillRuns += 1;
+            skillLoad.runs.push({ name, live });
           }
-        };
-        const mayHaveSkillHooks = (live: ClaudeLiveQueryContext) => {
-          live.hasSkillHooks ||= live.uncheckedSkills.some(({ name, load }) =>
-            load.hookSkills?.has(name),
-          );
-          live.uncheckedSkills = live.hasSkillHooks
-            ? []
-            : live.uncheckedSkills.filter(({ load }) => load.hookSkills === undefined);
-          return live.hasSkillHooks || live.uncheckedSkills.length > 0;
         };
         const taskOutputTails = new Map<
           string,
@@ -17269,7 +17277,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
             hasSkillHooks: false,
-            uncheckedSkills: [],
+            uncheckedSkillRuns: 0,
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
@@ -17579,17 +17587,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 appliedSessionTitles.set(nativeThreadId, recordedTitle);
               }
             }
-            const turnSkillLoad: ClaudeSkillLoad = {};
-            const loadTurnSkills = userInvocableSkills(
-              turnInput.runtimePolicy.cwd,
-              turnSkillLoad,
-            ).pipe(
-              Effect.tap((loaded) =>
-                Effect.sync(() => {
-                  knownSkills = loaded;
-                }),
-              ),
-            );
+            const turnSkillLoad: ClaudeSkillLoad = { runs: [] };
+            const loadTurnSkills = userInvocableSkills(turnInput.runtimePolicy.cwd, turnSkillLoad);
             const needsSkillsBeforeMessage =
               promptUuid !== null &&
               !turnInput.resume &&
@@ -17668,7 +17667,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (promptUuid !== null) {
               const turnSkills: RunningTurnSkills = {
                 providerTurnId,
-                skills: loadedSkills ?? knownSkills,
+                skills: loadedSkills,
+                settled: yield* Deferred.make<void>(),
               };
               // Discovery reads every installed plugin. A plain prompt cannot name a skill, so only
               // promotion and skill hooks need it and the message does not wait.
@@ -17678,12 +17678,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }),
                 // A newer prompt replaced this load before it began, and no skill run waits for it.
                 Effect.when(
-                  Effect.map(
-                    Ref.get(queryContext),
-                    (live) =>
-                      skillLoad === turnSkillLoad ||
-                      live?.uncheckedSkills.some(({ load }) => load === turnSkillLoad) === true,
-                  ),
+                  Effect.sync(() => skillLoad === turnSkillLoad || turnSkillLoad.runs.length > 0),
                 ),
                 skillLoadLock.withPermits(1),
               );
@@ -17694,11 +17689,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   skillLoad = turnSkillLoad;
                   if (loadedSkills !== undefined) return Effect.void;
                   return restore(loadBehind).pipe(
-                    Effect.onError((cause) =>
+                    Effect.onExit((exit) =>
                       Effect.sync(() => {
-                        turnSkillLoad.hookSkills ??= new Set();
+                        if (turnSkillLoad.hookSkills === undefined) {
+                          settleClaudeSkillLoad(turnSkillLoad, new Set());
+                        }
+                        turnSkills.skills ??= new Map();
+                        Deferred.doneUnsafe(turnSkills.settled, Effect.void);
                         // The session closed, perhaps before the turn is active.
-                        if (Cause.hasInterrupts(cause)) {
+                        if (Exit.hasInterrupts(exit)) {
                           forgetTurnSkills(turnInput.providerThread.id, providerTurnId);
                         }
                       }),
@@ -19150,7 +19149,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }),
           holdsSkillHooks: Ref.get(queryContext).pipe(
             Effect.map(
-              (live) => live !== null && !hasClaudeQueryEnded(live) && mayHaveSkillHooks(live),
+              (live) =>
+                live !== null &&
+                !hasClaudeQueryEnded(live) &&
+                (live.hasSkillHooks || live.uncheckedSkillRuns > 0),
             ),
           ),
           hasPendingBackgroundWorkForThread,
