@@ -59,12 +59,14 @@ interface InstanceSecrets {
   readonly config: ReadonlyArray<SettingsSecretSlot & { readonly value: string }>;
 }
 
+type DrainableEdit = "catalog" | "settings";
+
 interface LiveEntry {
   readonly instance: ProviderInstance;
   readonly scope: Scope.Closeable;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
-  readonly drain: (onClosed: () => void) => Effect.Effect<boolean>;
+  readonly drain: (edit: DrainableEdit, onClosed: () => void) => Effect.Effect<boolean>;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
 }
 
@@ -123,16 +125,43 @@ const sensitiveSecrets = ({ environment, config }: InstanceSecrets) => ({
   config,
 });
 
-// Never delay a disable, a driver switch, or a usage access or credential change.
-const canDrain = <R>(
+const catalogOnly = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean => {
+  const omitModels = (config: unknown) => {
+    // The first custom model turns an implicit default instance into an explicit config.
+    if (config == null) return {};
+    if (typeof config !== "object" || Array.isArray(config)) return config;
+    const { customModels: _models, ...rest } = config as Record<string, unknown>;
+    return rest;
+  };
+  return runtimeEqual(
+    { ...a, config: omitModels(a.config) },
+    { ...b, config: omitModels(b.config) },
+  );
+};
+
+// Undefined closes at once: never delay a disable, a driver switch, or a usage access or credential
+// change.
+const drainableEdit = Effect.fnUntraced(function* <R>(
   driver: AnyProviderDriver<R> | undefined,
-  a: ProviderInstanceConfig,
-  b: ProviderInstanceConfig,
-): boolean =>
-  a.driver === b.driver &&
-  resolveProviderInstanceEnabled(b) &&
-  a.usageAccess === b.usageAccess &&
-  sameCredentials(driver, a, b);
+  { entry, instance }: LiveEntry,
+  next: ProviderInstanceConfig,
+): Effect.fn.Return<DrainableEdit | undefined> {
+  if (
+    entry.driver !== next.driver ||
+    !resolveProviderInstanceEnabled(next) ||
+    entry.usageAccess !== next.usageAccess ||
+    !sameCredentials(driver, entry, next)
+  ) {
+    return undefined;
+  }
+  if (catalogOnly(entry, next)) return "catalog";
+  // Other threads join a shared session while it drains, and would run on the old account.
+  const shared = yield* instance.orchestrationAdapter.getCapabilities().pipe(
+    Effect.map(({ sessions }) => sessions.supportsMultipleProviderThreadsPerSession),
+    Effect.orElseSucceed(() => true),
+  );
+  return shared ? undefined : "settings";
+});
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports. Clients learn `investigatesCheckout` here too.
@@ -474,7 +503,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const retired = yield* Deferred.make<void>();
   yield* Scope.addFinalizer(childScope, Deferred.done(retired, Exit.void));
   const created = createResult.success;
-  const superseded = yield* Deferred.make<void>();
+  const superseded = yield* Deferred.make<DrainableEdit>();
   let sessions = 0;
   let onDrained: (() => void) | undefined;
   const lease = Effect.acquireRelease(
@@ -528,10 +557,10 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       entry,
       secrets,
       setPresentation: setLiveEntry,
-      drain: (onClosed) =>
+      drain: (edit, onClosed) =>
         Effect.suspend(() => {
           onDrained = onClosed;
-          return Deferred.succeed(superseded, undefined).pipe(Effect.as(sessions !== 0));
+          return Deferred.succeed(superseded, edit).pipe(Effect.as(sessions !== 0));
         }),
     },
   };
@@ -567,7 +596,7 @@ const makeReconcile = <R>(input: {
         if (
           next &&
           !rebuild.has(id) &&
-          canDrain(driversById.get(live.entry.driver), live.entry, next)
+          (yield* drainableEdit(driversById.get(live.entry.driver), live, next)) !== undefined
         ) {
           continue;
         }
@@ -578,7 +607,7 @@ const makeReconcile = <R>(input: {
       // New sessions see the replacement while open sessions finish on the old settings.
       const removedIds: Array<ProviderInstanceId> = [];
       const replacedIds = new Set<ProviderInstanceId>();
-      const drained = new Map<ProviderInstanceId, LiveEntry>();
+      const drained = new Map<ProviderInstanceId, readonly [LiveEntry, DrainableEdit]>();
       for (const [instanceId, live] of previousEntries) {
         if (!nextKeys.has(instanceId)) {
           removedIds.push(instanceId);
@@ -590,12 +619,9 @@ const makeReconcile = <R>(input: {
           (nextEntry !== undefined && !runtimeEqual(live.entry, nextEntry))
         ) {
           replacedIds.add(instanceId);
-          if (
-            nextEntry &&
-            !rebuild.has(instanceId) &&
-            canDrain(driversById.get(live.entry.driver), live.entry, nextEntry)
-          ) {
-            drained.set(instanceId, live);
+          if (nextEntry && !rebuild.has(instanceId)) {
+            const edit = yield* drainableEdit(driversById.get(live.entry.driver), live, nextEntry);
+            if (edit) drained.set(instanceId, [live, edit]);
           }
         }
       }
@@ -724,8 +750,8 @@ const makeReconcile = <R>(input: {
         yield* Ref.set(state.entries, builtEntries);
         // Stop admission on every old adapter before waiting for any driver's finalizers.
         const closing: Array<Scope.Closeable> = [];
-        for (const live of drained.values()) {
-          if (yield* live.drain(() => draining.delete(live))) draining.add(live);
+        for (const [live, edit] of drained.values()) {
+          if (yield* live.drain(edit, () => draining.delete(live))) draining.add(live);
           else closing.push(live.scope);
         }
         // A secret can rotate behind the same reference even if driver creation fails.

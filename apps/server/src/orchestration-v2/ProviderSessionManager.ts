@@ -416,7 +416,7 @@ interface LiveSessionEntry {
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
-  readonly superseded: Deferred.Deferred<void> | undefined;
+  readonly superseded: Deferred.Deferred<"catalog" | "settings"> | undefined;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
@@ -2204,8 +2204,13 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
+          // Released now, a session on replaced settings does not hold up the next send.
+          const settingsReplaced =
+            entry.superseded !== undefined &&
+            (yield* Deferred.isDone(entry.superseded)) &&
+            (yield* Deferred.await(entry.superseded)) === "settings";
           const hasPendingRuntimeWork =
-            probedRuntime.hasPendingBackgroundWork === undefined
+            settingsReplaced || probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
@@ -2214,26 +2219,30 @@ export const layerWithOptions = (
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
-            ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+          const hasListeningAgentServer =
+            settingsReplaced || runtimeProcessBound
+              ? false
+              : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
           const holdsSkillHooks =
-            probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
+            !settingsReplaced &&
+            probedRuntime.holdsSkillHooks !== undefined &&
+            (yield* probedRuntime.holdsSkillHooks);
           const hasPendingWork =
-            hasPendingRuntimeWork ||
-            hasListeningAgentServer ||
-            holdsSkillHooks ||
-            // Releasing the session drops its background copies, while preparing and once ready.
-            (yield* Ref.get(entry.preparingCompactions)) > 0 ||
-            (yield* Ref.get(entry.readyCompactions)).size > 0 ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
-            Option.isSome(
-              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
-                delegatedChildArchive(threadId).pipe(
-                  Effect.map((child) => child === "awaiting_delivery"),
+            !settingsReplaced &&
+            (hasPendingRuntimeWork ||
+              hasListeningAgentServer ||
+              holdsSkillHooks ||
+              // Releasing the session drops its background copies, while preparing and once ready.
+              (yield* Ref.get(entry.preparingCompactions)) > 0 ||
+              (yield* Ref.get(entry.readyCompactions)).size > 0 ||
+              // Closing now would skip the archive of a child whose parent has not taken its result.
+              Option.isSome(
+                yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+                  delegatedChildArchive(threadId).pipe(
+                    Effect.map((child) => child === "awaiting_delivery"),
+                  ),
                 ),
-              ),
-            );
+              ));
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -4215,11 +4224,13 @@ export const layerWithOptions = (
                   ? yield* Deferred.make<void>()
                   : undefined;
               const superseded =
-                adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
+                adapter.superseded === undefined
+                  ? undefined
+                  : yield* Deferred.make<"catalog" | "settings">();
               if (requestIdleRelease && adapter.superseded && superseded) {
                 // A settings edit lets the running turn finish, then reopens on the new settings.
                 yield* adapter.superseded.pipe(
-                  Effect.andThen(Deferred.succeed(superseded, undefined)),
+                  Effect.flatMap((edit) => Deferred.succeed(superseded, edit)),
                   Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
                   Effect.forkIn(sessionScope),
                 );

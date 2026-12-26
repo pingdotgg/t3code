@@ -425,7 +425,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           .pipe(Effect.scoped);
       const a = yield* open("a").pipe(Effect.forkChild({ startImmediately: true }));
       const b = yield* open("b").pipe(Effect.forkChild({ startImmediately: true }));
-      const next = { ...entry, config: { customModels: ["new"], launchArgs: "--next" } };
+      const next = { ...entry, config: { customModels: ["new"] } };
       if (reason === "failed swap" || rotate) {
         failCreate = true;
         yield* mutator.reconcile({ [instanceId]: next });
@@ -470,7 +470,13 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       next: { environment: [token, { name: "token", value: "new", sensitive: false }] },
     },
     { edit: "a secret config field", drains: false, next: { config: { apiKey: "new" } } },
-  ])("editing $edit lets open sessions finish: $drains", ({ drains, next }) =>
+    {
+      edit: "the account folder when threads share a session",
+      drains: false,
+      shared: true,
+      next: { config: { apiKey: "old", shadowHomePath: "/other-account" } },
+    },
+  ])("editing $edit lets open sessions finish: $drains", ({ drains, next, shared = false }) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
       const driver: AnyProviderDriver = {
@@ -479,7 +485,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         create: () =>
           Effect.succeed({
             snapshot: {},
-            orchestrationAdapter: { openSession: () => Effect.never },
+            orchestrationAdapter: {
+              openSession: () => Effect.never,
+              getCapabilities: () =>
+                Effect.succeed({ sessions: { supportsMultipleProviderThreadsPerSession: shared } }),
+            },
           } as unknown as ProviderInstance),
       };
       const entry: ProviderInstanceConfig = {
