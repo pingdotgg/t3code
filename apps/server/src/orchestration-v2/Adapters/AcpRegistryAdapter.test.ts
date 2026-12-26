@@ -1643,6 +1643,8 @@ describe("AcpRegistryAdapter", () => {
             u.child("child-1", { state: "idle", stopReason: "end_turn" }),
             ["child-1", u.msg("delegate-2", ROOT, "child-1", "Review it again")],
             ["child-1", u.chunk("Second review")],
+            ["child-1", u.msg("delegate-3", ROOT, "child-1", "Check the tests too")],
+            ["child-1", u.chunk("Tests review")],
             u.child("child-1", { state: "idle", stopReason: "end_turn" }),
             u.idle(),
           ),
@@ -1668,7 +1670,15 @@ describe("AcpRegistryAdapter", () => {
       );
       assert.deepEqual(
         [...rows].toSorted(([left], [right]) => left - right).map(([, row]) => row),
-        ["Review the code", "dynamic_tool", "First review", "Review it again", "Second review"],
+        [
+          "Review the code",
+          "dynamic_tool",
+          "First review",
+          "Review it again",
+          "Second review",
+          "Check the tests too",
+          "Tests review",
+        ],
       );
       assert.isFalse(yield* reg.harness.session.hasPendingBackgroundWork!);
     }).pipe(Effect.provide(layerTest)),

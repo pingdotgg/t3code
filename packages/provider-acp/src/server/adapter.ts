@@ -2298,7 +2298,7 @@ interface ActiveAcpSubagent {
   wakeTranscript: "pending" | "retry" | undefined;
   assistantText: string;
   /** Messages sent without an id that a later step closed. */
-  closedUnnamedMessages: { count: number; text: string; pendingWhitespace: string };
+  closedUnnamedMessages: { count: number; text: string };
   readonly assistantMessages: Map<string, string>;
   // Messages whose latest text waits for a delayed flush.
   readonly pendingAssistantMessages: Set<string>;
@@ -4808,6 +4808,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:message:${messageId ?? unnamedId}`;
         };
 
+        // Text after a new step belongs below it, so it starts a new message.
+        const closeUnnamedSubagentMessage = (subagent: ActiveAcpSubagent) => {
+          const nativeItemId = subagentMessageNativeId(subagent);
+          const text = subagent.assistantMessages.get(nativeItemId);
+          if (
+            text === undefined ||
+            !subagent.childItemOrdinals.has(nativeItemId) ||
+            acpUnnamedTextEndsInsideCode(text)
+          )
+            return;
+          const { count, text: closedText } = subagent.closedUnnamedMessages;
+          subagent.closedUnnamedMessages = { count: count + 1, text: closedText + text };
+        };
+
         const emitSubagentAssistant = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           text: string,
@@ -4817,29 +4831,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (text.length === 0 && mode === "append") return;
           const nativeItemId = subagentMessageNativeId(subagent, messageId);
           const previous = subagent.assistantMessages.get(nativeItemId);
-          const closed = subagent.closedUnnamedMessages;
-          if (messageId == null && closed.count > 0 && previous === undefined && !text.trim()) {
-            // Whitespace between two steps belongs to the result but is no message of its own.
-            closed.text += text;
-            closed.pendingWhitespace += text;
-            return;
-          }
           const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
-          const assistantMessageText =
-            messageId == null && previous !== undefined
-              ? messageText.startsWith(closed.pendingWhitespace)
-                ? messageText.slice(closed.pendingWhitespace.length)
-                : messageText
-              : messageText;
-          const emittedMessageText =
-            messageId == null && previous === undefined
-              ? `${closed.pendingWhitespace}${messageText}`
-              : messageText;
-          subagent.assistantMessages.set(nativeItemId, emittedMessageText);
+          subagent.assistantMessages.set(nativeItemId, messageText);
+          const started = subagent.childItemOrdinals.has(nativeItemId);
+          // Whitespace alone takes no position: a step may still come before the text it leads.
+          if (messageId == null && mode === "append" && !started && !messageText.trim()) return;
           // The text can stand in for the subagent's result, so it spans every unnamed message.
           subagent.assistantText =
-            messageId == null ? closed.text + assistantMessageText : messageText;
-          if (mode === "append" && previous !== undefined) {
+            messageId == null ? subagent.closedUnnamedMessages.text + messageText : messageText;
+          if (mode === "append" && started) {
             if (subagent.pendingAssistantMessages.has(nativeItemId)) return;
             subagent.pendingAssistantMessages.add(nativeItemId);
             yield* writeSubagentAssistant(subagent, nativeItemId, true).pipe(
@@ -4981,22 +4981,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const status = projectedStatus ?? toolStatus(merged.status);
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
-          if (!subagent.childItemOrdinals.has(key)) {
-            const text = subagent.assistantMessages.get(subagentMessageNativeId(subagent));
-            if (text !== undefined && !acpUnnamedTextEndsInsideCode(text)) {
-              const closed = subagent.closedUnnamedMessages;
-              const textAfterBufferedWhitespace = text.startsWith(closed.pendingWhitespace)
-                ? text.slice(closed.pendingWhitespace.length)
-                : text;
-              subagent.closedUnnamedMessages = {
-                count: closed.count + 1,
-                text: closed.text + textAfterBufferedWhitespace,
-                pendingWhitespace: "",
-              };
-            } else {
-              subagent.closedUnnamedMessages.pendingWhitespace = "";
-            }
-          }
+          if (!subagent.childItemOrdinals.has(key)) closeUnnamedSubagentMessage(subagent);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
           yield* emitProviderEvent({
             type: "turn_item.updated",
@@ -5662,7 +5647,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             childSessionId: null,
             wakeTranscript: undefined,
             assistantText: "",
-            closedUnnamedMessages: { count: 0, text: "", pendingWhitespace: "" },
+            closedUnnamedMessages: { count: 0, text: "" },
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
             childItemOrdinals: new Map(),
@@ -5965,7 +5950,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             child.subagent.closedUnnamedMessages = {
               count: child.subagent.closedUnnamedMessages.count + 1,
               text: "",
-              pendingWhitespace: "",
             };
             child.subagent.assistantMessages.clear();
             child.subagent.pendingAssistantMessages.clear();
@@ -6110,6 +6094,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ) {
               const nativeItemId = `${sessionId}:prompt:${child.delegationId}`;
               if (!subagent.childItemOrdinals.has(nativeItemId)) {
+                closeUnnamedSubagentMessage(subagent);
                 const now = yield* DateTime.now;
                 const artifacts = makeSubagentConversationArtifacts({
                   senderThreadId: subagent.task.threadId,
