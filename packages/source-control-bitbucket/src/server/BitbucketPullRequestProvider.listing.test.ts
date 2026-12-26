@@ -155,23 +155,12 @@ it.effect("requests a review only from reviewers who have not voted", () =>
                 }
                 const params = new URL(url, "https://api.bitbucket.org").searchParams;
                 const fields = params.get("fields")?.split(",") ?? [];
-                const query = params.get("q") ?? "";
-                const before = /updated_on < (\S+)/.exec(query)?.[1];
-                const values = rows.flatMap(({ row, people }) =>
-                  query.includes(`id != ${row.id}`) ||
-                  (before !== undefined && Date.parse(row.updated_on) >= Date.parse(before))
-                    ? []
-                    : [
-                        {
-                          ...row,
-                          ...Object.fromEntries(
-                            Object.entries(people).filter(([name]) =>
-                              fields.includes(`+values.${name}`),
-                            ),
-                          ),
-                        },
-                      ],
-                );
+                const values = rows.map(({ row, people }) => ({
+                  ...row,
+                  ...Object.fromEntries(
+                    Object.entries(people).filter(([name]) => fields.includes(`+values.${name}`)),
+                  ),
+                }));
                 return Effect.succeed({ body: JSON.stringify({ values }), truncated: false });
               },
             }),
@@ -195,24 +184,17 @@ it.effect("requests a review only from reviewers who have not voted", () =>
       ],
     );
 
-    // Each slice reads one row, so the first holds only the pull request the viewer voted on.
-    const reviewing = { ...input, involvement: "reviewing", limit: 1 } as const;
-    const first = yield* provider.listChangeRequests(reviewing);
-    assert.deepStrictEqual(first.items, []);
-    assert.isTrue(first.truncated);
-    assert.isTrue(first.thinned);
-    const second = yield* provider.listChangeRequests({
-      ...reviewing,
-      cursor: {
-        updatedBefore: "1970-01-01T00:00:00.000Z",
-        delivered: 0,
-        seenAt: [],
-        resumeAfter: first.resumeAfter,
-      },
+    const reviewing = yield* provider.listChangeRequests({
+      ...input,
+      involvement: "reviewing",
+      limit: 10,
     });
     assert.deepStrictEqual(
-      second.items.map((item) => item.number),
+      reviewing.items.map((item) => item.number),
       [1],
     );
+    assert.deepStrictEqual(reviewing.dropped, [
+      { number: 2, updatedAt: "2026-12-22T00:00:00.000Z" },
+    ]);
   }),
 );

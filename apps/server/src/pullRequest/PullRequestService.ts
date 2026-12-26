@@ -513,7 +513,7 @@ function azureLegacyHost(canonicalRepo: PullRequestRefreshRepository): string | 
 // Preserve exclusions across slices sharing a timestamp to avoid redelivery.
 function nextListCursor(
   previous: ListCursor | undefined,
-  fetched: ReadonlyArray<ProviderChangeRequest>,
+  fetched: ReadonlyArray<Pick<ProviderChangeRequest, "number" | "updatedAt">>,
   delivered: ReadonlyArray<ProviderChangeRequest>,
   /** A provider may consume malformed offset-paged rows that never appear in `delivered`. */
   cursorAdvance = delivered.length,
@@ -534,7 +534,7 @@ function nextListCursor(
 function listCursorAt(
   previous: ListCursor | undefined,
   boundary: string,
-  fetched: ReadonlyArray<ProviderChangeRequest>,
+  fetched: ReadonlyArray<Pick<ProviderChangeRequest, "number" | "updatedAt">>,
   deliveredCount: number,
   resumeAfter?: string,
 ): string {
@@ -1931,7 +1931,7 @@ const make = Effect.gen(function* () {
                   page.continues && page.truncated
                     ? nextListCursor(
                         cursor,
-                        page.items,
+                        page.dropped === undefined ? page.items : [...page.items, ...page.dropped],
                         items,
                         page.cursorAdvance,
                         page.resumeAfter,
