@@ -20,6 +20,7 @@ import {
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  MCP_APP_MIN_HEIGHT,
   mcpAppAllowAttribute,
   mcpAppFileName,
   mcpAppReferencesEqual,
@@ -565,10 +566,15 @@ export function ThreadMcpApp(props: {
   // React Native draws the border inside the height, so a framed row adds it back.
   const framedHeight = app.prefersBorder === true ? height + 2 : height;
 
+  // Status views need room for their text and buttons even after an app collapsed to 0.
+  const statusHeight = Math.max(framedHeight, MCP_APP_MIN_HEIGHT);
+  const rowHeight =
+    navigatedAway || crashed || unsupported ? statusHeight : height === 0 ? 0 : framedHeight;
+
   if (presentedFullscreen) {
     return (
       <View
-        style={{ height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
+        style={{ height: statusHeight, marginBottom: ROW_BOTTOM_MARGIN }}
         className="items-center justify-center rounded-lg border border-border"
       >
         <Text className="text-sm text-foreground-muted">
@@ -583,7 +589,7 @@ export function ThreadMcpApp(props: {
   if (closed) {
     return (
       <View
-        style={{ height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
+        style={{ height: statusHeight, marginBottom: ROW_BOTTOM_MARGIN }}
         className="items-center justify-center gap-2 rounded-lg border border-border"
       >
         <Text className="text-sm text-foreground-muted">
@@ -605,10 +611,14 @@ export function ThreadMcpApp(props: {
     );
   }
 
-  const framed = app.prefersBorder === true && !fullscreen && !unsupported;
+  const framed = app.prefersBorder === true && !fullscreen && !unsupported && rowHeight > 0;
   return (
     <View
-      style={fullscreen ? { flex: 1 } : { height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
+      style={
+        fullscreen
+          ? { flex: 1 }
+          : { height: rowHeight, marginBottom: rowHeight === 0 ? 0 : ROW_BOTTOM_MARGIN }
+      }
       className={framed ? "overflow-hidden rounded-lg border border-border" : undefined}
     >
       {unsupported ? (
