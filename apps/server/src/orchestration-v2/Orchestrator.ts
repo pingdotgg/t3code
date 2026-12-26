@@ -17634,7 +17634,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    */
   const interruptFailedRunTurns = Effect.fn("Orchestrator.interruptFailedRunTurns")(function* (
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
-    providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     const read = <K extends ProjectionRecordField>(
@@ -17652,6 +17651,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     });
     const { runs } = yield* read(["runs"], { runIds: attempts.map((attempt) => attempt.runId) });
+    // Read after the runs: a give-up restores the old binding in the write that fails its run,
+    // and it can land after Stop loaded the thread.
+    const { providerThreads } = yield* read(["providerThreads"], {
+      providerThreadIds: providerTurns.map((turn) => turn.providerThreadId),
+    });
     for (const turn of providerTurns) {
       const runId = attempts.find((attempt) => attempt.id === turn.runAttemptId)?.runId;
       if (runs.find((run) => run.id === runId)?.status !== "failed") continue;
@@ -17750,7 +17754,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(events, (existing) => [...existing, ...written]);
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
-        yield* interruptFailedRunTurns(command, projection.providerThreads, effects);
+        yield* interruptFailedRunTurns(command, effects);
         yield* stopDelegatedTasks;
         return interrupted.value;
       }
@@ -17817,7 +17821,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
-    yield* interruptFailedRunTurns(command, projection.providerThreads, effects);
+    yield* interruptFailedRunTurns(command, effects);
     yield* stopDelegatedTasks;
     return undefined;
   });
