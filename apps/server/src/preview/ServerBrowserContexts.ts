@@ -230,6 +230,8 @@ export const pagePainting = async (page: Page) => {
     if (painting) {
       if (!fullscreen) void setWindow("normal");
       void emulateFocus(true);
+      // A page that was hidden is refused fullscreen until its window is active again.
+      void session.send("Page.bringToFront").catch(Function.constVoid);
       return;
     }
     fullscreen = false;
