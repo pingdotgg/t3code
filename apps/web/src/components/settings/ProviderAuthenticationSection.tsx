@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { hasSharedClaudeConfigDirectory } from "@t3tools/client-runtime/claude-config-sharing";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -31,7 +33,7 @@ import type {
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { CheckIcon, ChevronDownIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CopyIcon, ExternalLinkIcon, InfoIcon } from "lucide-react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useFinishedToast } from "../../hooks/useFinishedToast";
@@ -40,8 +42,9 @@ import { ensureLocalApi } from "../../localApi";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { textDirection } from "../../textDirection";
-import { serverEnvironment } from "../../state/server";
+import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -101,6 +104,8 @@ export function ProviderAuthenticationSection({
 }) {
   const m = useMessages();
   const gt = useGT();
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+  const sharesClaudeConfigDirectory = hasSharedClaudeConfigDirectory(provider, providers);
   const target = { environmentId, input: { instanceId } };
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
   const commands = { reportFailure: false, reportDefect: false };
@@ -421,6 +426,23 @@ export function ProviderAuthenticationSection({
         )
       }
     >
+      {sharesClaudeConfigDirectory ? (
+        <div className="py-2">
+          <Alert variant="info" role="note">
+            <InfoIcon aria-hidden />
+            <AlertDescription>
+              <p className="m-0">
+                <T>
+                  Claude instances that use this config directory share one sign-in and auto-memory.
+                  Signing in, changing accounts, or signing out here affects every instance that
+                  uses it. Set a different <code>CLAUDE_CONFIG_DIR</code> path in this instance's
+                  settings to use a separate account.
+                </T>
+              </p>
+            </AlertDescription>
+          </Alert>
+        </div>
+      ) : null}
       {interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
       interaction?.type === "plaintextStorage" ||

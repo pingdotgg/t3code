@@ -8945,6 +8945,12 @@
   "918e0fc512a9f13b": "Could not send input to the provider sign-in terminal.",
   "663df6ba60de573b": "Open docs",
   "78a1a02732fc74e8": "Sign out",
+  "d91d67b41f5515ab": ["By default, Claude instances use the same config directory and share one sign-in and auto-memory. Enter a different", " ", { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" }, " path to use a separate account."],
+  "1c9949da16504d63": [
+    "Claude instances that use this config directory share one sign-in and auto-memory. Signing in, changing accounts, or signing out here affects every instance that uses it. Set a different ",
+    { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" },
+    " path in this instance's settings to use a separate account."
+  ],
   "cc3ba9e67fbfaf2b": ["Enter code", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "in your browser."],
   "a11d2816a2b3106c": "Loading sign-in terminal…",
   "b2f7638eb3def111": "If the final localhost page does not load, paste its full URL here.",

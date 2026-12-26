@@ -10138,6 +10138,12 @@
   "918e0fc512a9f13b": "Nie udało się wysłać danych wejściowych do terminala logowania dostawcy.",
   "663df6ba60de573b": "Otwórz dokumentację",
   "78a1a02732fc74e8": "Wyloguj się",
+  "d91d67b41f5515ab": ["Domyślnie instancje Claude używają tego samego katalogu konfiguracji i współdzielą jedno logowanie oraz pamięć automatyczną. Aby używać osobnego konta, ustaw inną ścieżkę dla", " ", { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" }, "."],
+  "1c9949da16504d63": [
+    "Instancje Claude korzystające z tego katalogu konfiguracji współdzielą jedno logowanie i pamięć automatyczną. Zalogowanie, zmiana konta lub wylogowanie tutaj wpłynie na każdą korzystającą z niego instancję. Aby używać osobnego konta, ustaw inną ścieżkę ",
+    { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" },
+    " w ustawieniach tej instancji."
+  ],
   "cc3ba9e67fbfaf2b": ["Wpisz kod", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "w przeglądarce."],
   "a11d2816a2b3106c": "Ładowanie terminala logowania…",
   "b2f7638eb3def111": "Jeśli końcowa strona localhost się nie ładuje, wklej jej pełny adres URL tutaj.",

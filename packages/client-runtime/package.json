@@ -290,6 +290,7 @@
     "./issue-selection": "./src/issueSelection.ts",
     "./pull-request-selection": "./src/pullRequestSelection.ts",
     "./provider-clients": "./src/providerClients.ts",
+    "./claude-config-sharing": "./src/claudeConfigSharing.ts",
     "./provider-instance-ids": "./src/providerInstanceIds.ts",
     "./pull-request-references": "./src/pullRequestReferences.ts",
     "./composer-editor/rich-text": "./src/composerEditor/richText.ts",

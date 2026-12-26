@@ -9437,6 +9437,12 @@
   "918e0fc512a9f13b": "Não foi possível enviar entrada ao terminal de login do provedor.",
   "663df6ba60de573b": "Abrir documentação",
   "78a1a02732fc74e8": "Sair",
+  "d91d67b41f5515ab": ["Por padrão, as instâncias do Claude usam o mesmo diretório de configuração e compartilham o mesmo login e a memória automática. Para usar uma conta separada, defina outro caminho para", " ", { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" }, "."],
+  "1c9949da16504d63": [
+    "As instâncias do Claude que usam este diretório de configuração compartilham o mesmo login e a memória automática. Fazer login, trocar de conta ou sair aqui afeta todas as instâncias que o usam. Para usar uma conta separada, defina outro caminho de ",
+    { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" },
+    " nas configurações desta instância."
+  ],
   "cc3ba9e67fbfaf2b": ["Digite o código", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "no seu navegador."],
   "a11d2816a2b3106c": "Carregando terminal de login…",
   "b2f7638eb3def111": "Se a página final em localhost não carregar, cole a URL completa dela aqui.",

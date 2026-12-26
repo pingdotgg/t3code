@@ -9476,6 +9476,12 @@
   "918e0fc512a9f13b": "No se pudo enviar la entrada a la terminal de inicio de sesión del proveedor.",
   "663df6ba60de573b": "Abrir documentación",
   "78a1a02732fc74e8": "Cerrar sesión",
+  "d91d67b41f5515ab": ["De forma predeterminada, las instancias de Claude usan el mismo directorio de configuración y comparten una sesión y la memoria automática. Para usar una cuenta separada, introduce una ruta distinta para", " ", { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" }, "."],
+  "1c9949da16504d63": [
+    "Las instancias de Claude que usan este directorio de configuración comparten una misma sesión y la memoria automática. Iniciar sesión, cambiar de cuenta o cerrar sesión aquí afecta a todas las instancias que lo usan. Configura una ruta de ",
+    { "t": "code", "i": 1, "c": "CLAUDE_CONFIG_DIR" },
+    " distinta en los ajustes de esta instancia para usar una cuenta separada."
+  ],
   "cc3ba9e67fbfaf2b": ["Introduce el código", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " ", "en tu navegador."],
   "a11d2816a2b3106c": "Cargando la terminal de inicio de sesión…",
   "b2f7638eb3def111": "Si la última página de localhost no carga, pega aquí su URL completa.",
