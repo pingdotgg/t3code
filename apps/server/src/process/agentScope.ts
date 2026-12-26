@@ -101,24 +101,37 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
-/**
- * Mount points by FUSE connection, from /proc/self/mountinfo. The connection is the minor of
- * the mount's device, which has major 0.
- */
-function parseFuseMounts(mountinfo: string): Map<string, Array<string>> {
-  const mounts = new Map<string, Array<string>>();
+interface FuseMount {
+  /** The minor of the mount's device, which has major 0. */
+  readonly connection: string;
+  readonly mountPoint: string;
+  /** Who mounted it, from the `user_id` option. */
+  readonly userId: string | undefined;
+}
+
+/** The FUSE mounts in /proc/self/mountinfo. */
+function parseFuseMounts(mountinfo: string): ReadonlyArray<FuseMount> {
+  const mounts: Array<FuseMount> = [];
   for (const line of mountinfo.split("\n")) {
     const [, , device, , mountPoint] = line.split(" ");
     if (mountPoint === undefined || !device!.startsWith("0:")) continue;
     if (!/ - fuse(\.\S+)? /.test(line)) continue;
-    const connection = device!.slice(2);
-    // The kernel writes a space, tab, newline or backslash in a path as a three-digit octal escape.
-    const path = mountPoint.replace(/\\([0-7]{3})/g, (_, octal: string) =>
-      String.fromCharCode(Number.parseInt(octal, 8)),
-    );
-    mounts.set(connection, [...(mounts.get(connection) ?? []), path]);
+    mounts.push({
+      connection: device!.slice(2),
+      // The kernel writes a space, tab, newline or backslash in a path as a three-digit octal escape.
+      mountPoint: mountPoint.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+        String.fromCharCode(Number.parseInt(octal, 8)),
+      ),
+      userId: /[ ,]user_id=(\d+)/.exec(line)?.[1],
+    });
   }
   return mounts;
+}
+
+/** Linux 6.16 names the connection of a /dev/fuse descriptor in its fdinfo. */
+function namesFuseConnections(kernelRelease: string): boolean {
+  const [major = 0, minor = 0] = kernelRelease.split(".").map((part) => Number.parseInt(part, 10));
+  return major > 6 || (major === 6 && minor >= 16);
 }
 
 // systemd's default 90 s stop timeout would outlast our leftover-agent wait.
@@ -137,8 +150,6 @@ const OOMD_KILL_MESSAGE_ID = "d989611b15e44c9dbf31e3c81256e4ed";
 const SHUTDOWN_STOP_GRACE = "2 seconds";
 // Past TimeoutStopSec, when systemd has killed whatever ignored the stop.
 const STOPPED_UNIT_RETENTION = "15 seconds";
-// Half of TimeoutStopSec: time to exit on the stop signal, then time to move before the kill.
-const BUSY_MOUNT_GRACE = "5 seconds";
 const STOP_RETRY_INTERVAL = "5 seconds";
 const STOP_RETRY_ATTEMPTS = 5;
 const STOPPING_POLL_INTERVAL = "100 millis";
@@ -386,6 +397,8 @@ export const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const { hasOtherLiveOwner } = yield* ProviderProcesses.ProviderProcesses;
   const totalMemoryBytes = yield* HostProcess.TotalMemoryBytes;
+  const fdinfoNamesConnections = namesFuseConnections(yield* HostProcess.KernelRelease);
+  const userId = String(yield* HostProcess.UserId);
   const ownedSlice = ownedAgentSlice(stateDir);
   const layerScope = yield* Effect.scope;
 
@@ -765,7 +778,10 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  /** The FUSE connections a process serves. A descriptor that was never mounted has none. */
+  /**
+   * The FUSE connections a process serves: none without /dev/fuse open, `undefined` when the
+   * kernel does not say which. A descriptor that was never mounted has none.
+   */
   const servedConnections = (pid: string) =>
     fileSystem.readDirectory(`/proc/${pid}/fd`).pipe(
       Effect.flatMap(
@@ -774,70 +790,94 @@ export const make = Effect.gen(function* () {
             Effect.flatMap((target) =>
               target === "/dev/fuse"
                 ? fileSystem.readFileString(`/proc/${pid}/fdinfo/${fd}`)
-                : Effect.succeed(""),
+                : Effect.undefined,
             ),
-            Effect.map((info) => /^fuse_connection:\s*(\d+)$/m.exec(info)?.[1]),
             Effect.orElseSucceed(() => undefined),
           ),
         ),
       ),
-      Effect.map(Arr.filter((connection) => connection !== undefined)),
+      Effect.map((infos) => {
+        const served = infos.filter((info) => info !== undefined);
+        if (served.length > 0 && !fdinfoNamesConnections) return undefined;
+        return served.flatMap((info) => /^fuse_connection:\s*(\d+)$/m.exec(info)?.[1] ?? []);
+      }),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     );
 
-  /** The mount points among `mounts` that a process outside the control group works in. */
+  /**
+   * The mount points among `mountPoints` that a process outside the control group has in use:
+   * as its working or root directory, through an open file, or through a mapped one, which
+   * includes its executable. These are what makes an unmount fail as busy.
+   */
   const mountsUsedOutside = Effect.fn("agentScope.mountsUsedOutside")(function* (
     controlGroup: string,
-    mounts: ReadonlyArray<string>,
+    mountPoints: ReadonlyArray<string>,
   ) {
     const used = new Set<string>();
+    const mark = (path: string) => {
+      const mount = mountPoints.find((mount) => path === mount || path.startsWith(`${mount}/`));
+      if (mount !== undefined) used.add(mount);
+    };
+    const read = (file: string) =>
+      fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+    const link = (file: string) => fileSystem.readLink(file).pipe(Effect.orElseSucceed(() => ""));
     const pids = yield* fileSystem
       .readDirectory("/proc")
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-    for (const pid of pids) {
-      if (!/^\d+$/.test(pid)) continue;
-      const cwd = yield* fileSystem
-        .readLink(`/proc/${pid}/cwd`)
-        .pipe(Effect.orElseSucceed(() => ""));
-      const mount = mounts.find((mount) => cwd === mount || cwd.startsWith(`${mount}/`));
-      if (mount === undefined || used.has(mount)) continue;
-      const own = /^0::(.*)$/m.exec(
-        yield* fileSystem
-          .readFileString(`/proc/${pid}/cgroup`)
-          .pipe(Effect.orElseSucceed(() => "")),
-      )?.[1];
-      if (own !== undefined && own !== controlGroup && !own.startsWith(`${controlGroup}/`))
-        used.add(mount);
-    }
+    yield* Effect.forEach(
+      pids.filter((pid) => /^\d+$/.test(pid)),
+      Effect.fnUntraced(function* (pid) {
+        if (used.size === mountPoints.length) return;
+        const own = /^0::(.*)$/m.exec(yield* read(`/proc/${pid}/cgroup`))?.[1];
+        if (own === undefined || own === controlGroup || own.startsWith(`${controlGroup}/`)) return;
+        mark(yield* link(`/proc/${pid}/cwd`));
+        mark(yield* link(`/proc/${pid}/root`));
+        const fds = yield* fileSystem
+          .readDirectory(`/proc/${pid}/fd`)
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+        for (const fd of fds) mark(yield* link(`/proc/${pid}/fd/${fd}`));
+        if (used.size === mountPoints.length) return;
+        for (const line of (yield* read(`/proc/${pid}/maps`)).split("\n")) {
+          const path = line.indexOf("/");
+          if (path !== -1) mark(line.slice(path));
+        }
+      }),
+      { concurrency: 8, discard: true },
+    );
     return used;
   });
 
   /**
-   * A FUSE server that outlives the stop signal while a process outside the scope works in its
-   * mount is shared, often with another thread: the kill at TimeoutStopSec would break that
-   * mount. It moves to a scope of its own instead. Everything else stays to be killed.
+   * A FUSE server whose mount a process outside the scope has in use is shared, often with
+   * another thread, and cannot unmount: the stop would end in a kill that breaks the mount.
+   * It moves to a scope of its own before the stop, so it is never signalled. Where the kernel
+   * does not say which mount a server has, any of this user's FUSE mounts may be its own.
    */
-  const keepBusyMounts = Effect.fn("agentScope.keepBusyMounts")(function* (
+  const releaseSharedMounts = Effect.fn("agentScope.releaseSharedMounts")(function* (
     unit: string,
     controlGroup: string,
   ) {
-    yield* Effect.sleep(BUSY_MOUNT_GRACE);
-    const remaining = (yield* readCgroupFile(controlGroup, "cgroup.procs"))
+    const members = (yield* readCgroupFile(controlGroup, "cgroup.procs"))
       .split("\n")
       .filter((pid) => /^\d+$/.test(pid));
-    const servers = (yield* Effect.forEach(remaining, (pid) =>
+    const servers = (yield* Effect.forEach(members, (pid) =>
       servedConnections(pid).pipe(Effect.map((connections) => ({ pid, connections }))),
-    )).filter((server) => server.connections.length > 0);
+    )).filter((server) => server.connections === undefined || server.connections.length > 0);
     if (servers.length === 0) return;
-    const mountsByConnection = parseFuseMounts(
+    const mounts = parseFuseMounts(
       yield* fileSystem.readFileString("/proc/self/mountinfo").pipe(Effect.orElseSucceed(() => "")),
     );
-    const mountsOf = (connections: ReadonlyArray<string>) =>
-      connections.flatMap((connection) => mountsByConnection.get(connection) ?? []);
-    const used = yield* mountsUsedOutside(
-      controlGroup,
-      servers.flatMap((server) => mountsOf(server.connections)),
-    );
+    const mountsOf = (connections: ReadonlyArray<string> | undefined) =>
+      mounts
+        .filter((mount) =>
+          connections === undefined
+            ? mount.userId === userId
+            : connections.includes(mount.connection),
+        )
+        .map((mount) => mount.mountPoint);
+    const used = yield* mountsUsedOutside(controlGroup, [
+      ...new Set(servers.flatMap((server) => mountsOf(server.connections))),
+    ]);
     const pids = servers
       .filter((server) => mountsOf(server.connections).some((mount) => used.has(mount)))
       .map((server) => server.pid);
@@ -870,8 +910,8 @@ export const make = Effect.gen(function* () {
     const kept = moved !== undefined && moved._tag === "Some" && moved.value.code === 0;
     yield* Effect.logWarning(
       kept
-        ? "Kept a mount server that was still in use out of a stopped agent scope"
-        : "Could not keep a mount server that is still in use; its agent scope will kill it",
+        ? "Kept a mount server that is in use elsewhere out of an agent scope being stopped"
+        : "Could not keep a mount server that is in use elsewhere out of its agent scope",
       { unit, pids },
     );
   });
@@ -915,10 +955,8 @@ export const make = Effect.gen(function* () {
     )
       return true;
     if (options?.stopDelay !== undefined) yield* Effect.sleep(options.stopDelay);
+    if (state.controlGroup.length > 0) yield* releaseSharedMounts(unit, state.controlGroup);
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
-    if (stopped._tag === "Some" && stopped.value.code === 0 && state.controlGroup.length > 0) {
-      yield* keepBusyMounts(unit, state.controlGroup).pipe(Effect.forkIn(layerScope));
-    }
     // systemctl exits 5 for a unit that has unloaded since the read above.
     return stopped._tag === "Some" && (stopped.value.code === 0 || stopped.value.code === 5);
   });

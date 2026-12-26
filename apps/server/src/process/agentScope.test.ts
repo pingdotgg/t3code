@@ -43,8 +43,6 @@ const withFakeSystemd = <A, E>(
     readonly scope: Effect.Success<typeof make>;
     readonly units: Map<string, FakeUnit>;
     readonly calls: ReadonlyArray<ReadonlyArray<string>>;
-    /** The next call with this argument, for work that reads real files before it runs. */
-    readonly nextCall: (argument: string) => Effect.Effect<ReadonlyArray<string>>;
     /** The calls that have exited. */
     readonly completed: ReadonlyArray<ReadonlyArray<string>>;
     readonly failingVerbs: Set<string>;
@@ -64,12 +62,15 @@ const withFakeSystemd = <A, E>(
     leftovers = false,
     liveOwner = false,
     slow = false,
+    kernelRelease = "6.16.0-generic",
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
     /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
     readonly slow?: boolean;
+    /** Linux 6.16 is the first to name a /dev/fuse descriptor's connection. */
+    readonly kernelRelease?: string;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -84,12 +85,6 @@ const withFakeSystemd = <A, E>(
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const completed: Array<ReadonlyArray<string>> = [];
-    const awaited = new Map<string, Deferred.Deferred<ReadonlyArray<string>>>();
-    const nextCall = Effect.fnUntraced(function* (argument: string) {
-      const call = yield* Deferred.make<ReadonlyArray<string>>();
-      awaited.set(argument, call);
-      return yield* Deferred.await(call);
-    });
     const firstCall = yield* Deferred.make<void>();
     const failingVerbs = new Set<string>();
     const timingOutVerbs = new Set<string>();
@@ -110,9 +105,6 @@ const withFakeSystemd = <A, E>(
       run: ({ command, args }) =>
         Effect.gen(function* () {
           calls.push(args);
-          for (const [argument, call] of awaited) {
-            if (args.includes(argument)) yield* Deferred.succeed(call, args);
-          }
           if (timingOutVerbs.has(args[1]!)) {
             return yield* new ProcessRunner.ProcessTimeoutError({
               command,
@@ -153,6 +145,8 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.TotalMemoryBytes, () => memory.total),
+      Effect.provideService(HostProcess.KernelRelease, kernelRelease),
+      Effect.provideService(HostProcess.UserId, 1000),
       Effect.provideService(HostProcess.Environment, {
         PATH: bin,
         XDG_RUNTIME_DIR: "/run/user/1",
@@ -168,8 +162,20 @@ const withFakeSystemd = <A, E>(
             const target = hostPath(path);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
           }),
-        readDirectory: (path, options) => fileSystem.readDirectory(hostPath(path), options),
-        readLink: (path) => fileSystem.readLink(hostPath(path)),
+        // /proc is read synchronously too. A missing entry reads as empty, which is how
+        // the service takes a failed read.
+        readDirectory: (path, options) =>
+          path.startsWith("/proc")
+            ? Effect.sync(() =>
+                NodeFS.existsSync(hostPath(path)) ? NodeFS.readdirSync(hostPath(path)) : [],
+              )
+            : fileSystem.readDirectory(hostPath(path), options),
+        readLink: (path) =>
+          Effect.sync(() =>
+            NodeFS.lstatSync(hostPath(path), { throwIfNoEntry: false }) === undefined
+              ? ""
+              : NodeFS.readlinkSync(hostPath(path)),
+          ),
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(hostPath(path), data, options),
       }),
@@ -180,7 +186,6 @@ const withFakeSystemd = <A, E>(
           scope,
           units,
           calls,
-          nextCall,
           completed,
           failingVerbs,
           timingOutVerbs,
@@ -264,6 +269,44 @@ const exitedAgent = (
   }
   units.set(unit, { activeState: "active", result: "success", oomPolicy, controlGroup });
 };
+
+/** A stand-in /proc entry; `fuse` is the fdinfo of a /dev/fuse descriptor the process holds. */
+const fakeProcesses =
+  (procRoot: string, scopeControlGroup: string) =>
+  (
+    pid: number,
+    {
+      cwd = "/",
+      cgroup = scopeControlGroup,
+      fuse,
+      open,
+      maps = "",
+    }: { cwd?: string; cgroup?: string; fuse?: string; open?: string; maps?: string },
+  ) => {
+    const dir = NodePath.join(procRoot, String(pid));
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+    NodeFS.mkdirSync(NodePath.join(dir, "fd"), { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(dir, "fdinfo"));
+    NodeFS.symlinkSync(cwd, NodePath.join(dir, "cwd"));
+    NodeFS.symlinkSync("/", NodePath.join(dir, "root"));
+    NodeFS.writeFileSync(NodePath.join(dir, "cgroup"), `0::${cgroup}\n`);
+    NodeFS.writeFileSync(NodePath.join(dir, "maps"), maps);
+    NodeFS.symlinkSync(open ?? "/dev/null", NodePath.join(dir, "fd", "0"));
+    if (fuse === undefined) return;
+    NodeFS.symlinkSync("/dev/fuse", NodePath.join(dir, "fd", "3"));
+    NodeFS.writeFileSync(NodePath.join(dir, "fdinfo", "3"), `pos:\t0\nino:\t88\n${fuse}`);
+  };
+
+const fakeMounts = (procRoot: string, lines: ReadonlyArray<string>) => {
+  NodeFS.mkdirSync(NodePath.join(procRoot, "self"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(procRoot, "self", "mountinfo"), `${lines.join("\n")}\n`);
+};
+
+/** The processes each move to a scope of their own names. */
+const movedPids = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
+  calls
+    .filter((args) => args.includes("StartTransientUnit"))
+    .map((args) => args.slice(args.indexOf("au") + 2, args.indexOf("CollectMode")));
 
 const stopsOf = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter(([, verb]) => verb === "stop");
@@ -656,8 +699,8 @@ describe("AgentScope service", () => {
     }),
   );
 
-  it.effect("moves only a mount server another scope works in out of the stopped scope", () =>
-    withFakeSystemd(({ scope, units, calls, nextCall, cgroupRoot, procRoot }) =>
+  it.effect("moves a mount server in use outside the scope out before the stop, and no other", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot, procRoot }) =>
       Effect.gen(function* () {
         const unit = unitOf(
           yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
@@ -665,65 +708,72 @@ describe("AgentScope service", () => {
         exitedAgent(units, cgroupRoot, unit, {
           populated: true,
           oomKills: 0,
-          procs: [200, 201, 202, 203],
+          procs: [200, 201, 202, 203, 204, 205],
         });
-        const fakeProcess = (
-          pid: number,
-          { cwd, cgroup = `/${unit}`, fuse }: { cwd: string; cgroup?: string; fuse?: string },
-        ) => {
-          const dir = NodePath.join(procRoot, String(pid));
-          NodeFS.mkdirSync(NodePath.join(dir, "fd"), { recursive: true });
-          NodeFS.mkdirSync(NodePath.join(dir, "fdinfo"));
-          NodeFS.symlinkSync(cwd, NodePath.join(dir, "cwd"));
-          NodeFS.writeFileSync(NodePath.join(dir, "cgroup"), `0::${cgroup}\n`);
-          NodeFS.symlinkSync("/dev/null", NodePath.join(dir, "fd", "0"));
-          if (fuse === undefined) return;
-          NodeFS.symlinkSync("/dev/fuse", NodePath.join(dir, "fd", "3"));
-          NodeFS.writeFileSync(NodePath.join(dir, "fdinfo", "3"), `pos:\t0\nino:\t88\n${fuse}`);
-        };
-        // A tool of the stopped session that ignores the stop, working in the private mount.
-        fakeProcess(200, { cwd: "/mnt/private/src" });
+        const fake = fakeProcesses(procRoot, `/${unit}`);
+        // A tool of the stopped session, working in the private mount.
+        fake(200, { cwd: "/mnt/private/src" });
         // Opened /dev/fuse and stalled before mounting.
-        fakeProcess(201, { cwd: "/", fuse: "" });
-        fakeProcess(202, { cwd: "/", fuse: "fuse_connection:\t54\n" });
-        fakeProcess(203, { cwd: "/", fuse: "fuse_connection:\t55\n" });
-        // Another thread's shell, working in a checkout of the shared mount.
-        fakeProcess(300, { cwd: "/mnt/shared dir/s2", cgroup: "/t3code-acp-0badcafe.scope" });
-        NodeFS.mkdirSync(NodePath.join(procRoot, "self"));
-        NodeFS.writeFileSync(
-          NodePath.join(procRoot, "self", "mountinfo"),
-          [
-            "30 1 0:55 / /run rw shared:5 - tmpfs tmpfs rw",
-            "938 32 0:54 / /mnt/private rw,nosuid shared:835 - fuse /dev/fuse rw,user_id=1000",
-            "939 32 0:55 / /mnt/shared\\040dir rw,nosuid shared:836 - fuse.checkouts checkouts rw",
-            "",
-          ].join("\n"),
-        );
-        const moves = () => calls.filter((args) => args.includes("StartTransientUnit"));
-
-        yield* scope.stop(unit);
-        yield* TestClock.adjust("4 seconds");
-        expect(moves()).toEqual([]);
-        const move = yield* Effect.forkChild(nextCall("StartTransientUnit"));
-        yield* TestClock.adjust("1 second");
-        const moved = yield* Fiber.join(move);
-        expect(moved.slice(moved.indexOf("PIDs"))).toEqual([
-          "PIDs",
-          "au",
-          "1",
-          "203",
-          "CollectMode",
-          "s",
-          "inactive-or-failed",
-          "0",
+        fake(201, { fuse: "" });
+        fake(202, { fuse: "fuse_connection:\t54\n" });
+        fake(203, { fuse: "fuse_connection:\t55\n" });
+        fake(204, { fuse: "fuse_connection:\t56\n" });
+        fake(205, { fuse: "fuse_connection:\t57\n" });
+        // Other threads: a shell in a checkout, a watcher with a file open, a running program.
+        const elsewhere = "/t3code-acp-0badcafe.scope";
+        fake(300, { cgroup: elsewhere, cwd: "/mnt/shared dir/s2" });
+        fake(301, { cgroup: elsewhere, open: "/mnt/files/lane/file.txt" });
+        fake(302, {
+          cgroup: elsewhere,
+          maps: "7f00-7f01 r-xp 00000000 00:39 12   /mnt/bin/tool\n",
+        });
+        fakeMounts(procRoot, [
+          "30 1 0:55 / /run rw shared:5 - tmpfs tmpfs rw",
+          "938 32 0:54 / /mnt/private rw,nosuid shared:835 - fuse /dev/fuse rw,user_id=1000",
+          "939 32 0:55 / /mnt/shared\\040dir rw,nosuid shared:836 - fuse.checkouts checkouts rw",
+          "940 32 0:56 / /mnt/files rw,nosuid shared:837 - fuse /dev/fuse rw,user_id=1000",
+          "941 32 0:57 / /mnt/bin rw,nosuid shared:838 - fuse /dev/fuse rw,user_id=1000",
         ]);
 
-        // The usual stop: everything exited on the signal.
-        exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0 });
         yield* scope.stop(unit);
-        yield* TestClock.adjust("5 seconds");
-        expect(moves()).toHaveLength(1);
+        const verbs = calls.map((args) => (args.includes("StartTransientUnit") ? "move" : args[1]));
+        expect(verbs.filter((verb) => verb === "move" || verb === "stop")).toEqual([
+          "move",
+          "stop",
+        ]);
+        expect(movedPids(calls)).toEqual([["203", "204", "205"]]);
       }),
+    ),
+  );
+
+  it.effect("before Linux 6.16, takes any of the user's mounts in use outside for a server's", () =>
+    withFakeSystemd(
+      ({ scope, units, calls, cgroupRoot, procRoot }) =>
+        Effect.gen(function* () {
+          const stopWith = Effect.fnUntraced(function* (thread: string, outsideCwd: string) {
+            const unit = unitOf(
+              yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: thread }),
+            );
+            exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0, procs: [201] });
+            const fake = fakeProcesses(procRoot, `/${unit}`);
+            // A mounted server: this kernel's fdinfo says no more than for any other file.
+            fake(201, { fuse: "" });
+            fake(300, { cgroup: "/t3code-acp-0badcafe.scope", cwd: outsideCwd });
+            yield* scope.stop(unit);
+          });
+          fakeMounts(procRoot, [
+            "281 578 0:61 / /run/user/0/root rw shared:224 - fuse.other other rw,user_id=0",
+            "939 32 0:55 / /mnt/shared rw,nosuid shared:836 - fuse.checkouts checkouts rw,user_id=1000",
+          ]);
+
+          yield* stopWith("a", "/run/user/0/root/music");
+          expect(movedPids(calls)).toEqual([]);
+          expect(stopsOf(calls)).toHaveLength(1);
+
+          yield* stopWith("b", "/mnt/shared/s2");
+          expect(movedPids(calls)).toEqual([["201"]]);
+        }),
+      { kernelRelease: "6.12.48+deb13-amd64" },
     ),
   );
 
