@@ -16699,6 +16699,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           effects,
           now,
         });
+      } else if (command.stopReachedLiveRun === true && stoppedRun.status === "failed") {
+        // The provider died before answering Stop, and a failed terminal writes no result.
+        const { turnItems: stopSignals, nodes } = yield* loadProjectionForCommand(
+          command,
+          ["turnItems", "nodes"],
+          {
+            turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+            turnItemStatuses: ["completed", "interrupted"],
+            turnItemRunIds: [stoppedRun.id],
+            nodeIds: stoppedRun.rootNodeId === null ? [] : [stoppedRun.rootNodeId],
+          },
+        );
+        const request = stopSignals.find((item) => item.type === "run_interrupt_request");
+        const rootNode = nodes.find((node) => node.id === stoppedRun.rootNodeId);
+        const providerThread = projection.providerThreads.find(
+          (candidate) => candidate.id === stoppedRun.providerThreadId,
+        );
+        if (
+          request?.type === "run_interrupt_request" &&
+          !stopSignals.some((item) => item.type === "run_interrupt_result") &&
+          rootNode !== undefined &&
+          providerThread !== undefined
+        ) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            runId: stoppedRun.id,
+            nodeId: rootNode.id,
+            providerInstanceId: stoppedRun.providerInstanceId,
+            occurredAt: now,
+            payload: makeInterruptResultTurnItem({
+              idAllocator,
+              run: stoppedRun,
+              rootNode,
+              providerThread,
+              reason: command.reason ?? request.message,
+              completedAt: now,
+            }),
+          });
+        }
       }
       // A new turn may have started since Stop; its work is not this Stop's.
       if (runs.some((run) => run.id !== stoppedRun.id && isLiveRun(run))) {
@@ -17342,6 +17385,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerThreadId: providerThread.id,
           providerTurnId: providerTurn.id,
           ...interruptScope,
+          ...(isLiveRun(run) ? { stopReachedLiveRun: true as const } : {}),
         },
       } satisfies PendingOrchestrationEffectV2,
       ...otherProviderInterrupts,
