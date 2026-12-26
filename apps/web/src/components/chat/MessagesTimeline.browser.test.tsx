@@ -59,6 +59,7 @@ import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
+import { OwnerMessageAuthorContext } from "./TimelineRowParts";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
@@ -1872,6 +1873,50 @@ describe("MessagesTimeline agent messages", () => {
     expect(
       range.startContainer.parentElement?.closest("[data-thread-find-highlights]"),
     ).not.toBeNull();
+  });
+
+  it("applies timelineMinimapItems in chat and leaves guest views unfiltered", async () => {
+    setup();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      timelineMinimapItems: { agent: false },
+    });
+    using _reset = {
+      [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+    };
+    const entries = [
+      message("First own prompt", {}, "filter-own-1"),
+      message(
+        "Update from worker 1",
+        { createdBy: "agent", senderThreadId: SENDER_THREAD_ID },
+        "filter-agent-1",
+      ),
+      message(
+        "Update from worker 2",
+        { createdBy: "agent", senderThreadId: SENDER_THREAD_ID },
+        "filter-agent-2",
+      ),
+      message("Second own prompt", {}, "filter-own-2"),
+    ];
+    await using ownerScreen = await renderTimeline(entries);
+    await vi.waitFor(() =>
+      expect(ownerScreen.container.querySelectorAll("[data-minimap-strip]")).toHaveLength(2),
+    );
+
+    await using guestScreen = await renderElement(
+      <OwnerMessageAuthorContext value="Owner">
+        <MessagesTimeline {...baseProps()} timelineEntries={entries} />
+      </OwnerMessageAuthorContext>,
+    );
+    await vi.waitFor(() =>
+      expect(guestScreen.container.querySelectorAll("[data-minimap-strip]")).toHaveLength(4),
+    );
+
+    // Filtering a multi-turn thread down to 1 matching message keeps the minimap visible.
+    await using singleMatchScreen = await renderTimeline(entries.slice(0, 3));
+    await vi.waitFor(() =>
+      expect(singleMatchScreen.container.querySelectorAll("[data-minimap-strip]")).toHaveLength(1),
+    );
   });
 });
 

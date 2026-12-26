@@ -33,6 +33,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
+  resolveTimelineMinimapCurrentIndex,
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
@@ -4328,4 +4329,37 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+});
+
+describe("resolveTimelineMinimapCurrentIndex", () => {
+  it("handles viewports above, inside, and between filtered turns", () => {
+    const turns = [
+      { rowIndex: 5, endRowIndex: 8 },
+      { rowIndex: 15, endRowIndex: 18 },
+    ];
+    expect(resolveTimelineMinimapCurrentIndex({ visibleStart: 0, visibleEnd: 2, turns })).toEqual({
+      index: -1,
+      afterTurn: false,
+    });
+    expect(resolveTimelineMinimapCurrentIndex({ visibleStart: 6, visibleEnd: 7, turns })).toEqual({
+      index: 0,
+      afterTurn: false,
+    });
+    expect(resolveTimelineMinimapCurrentIndex({ visibleStart: 8, visibleEnd: 12, turns })).toEqual({
+      index: 0,
+      afterTurn: true,
+    });
+    expect(resolveTimelineMinimapCurrentIndex({ visibleStart: 19, visibleEnd: 22, turns })).toEqual(
+      {
+        index: 1,
+        afterTurn: true,
+      },
+    );
+    expect(
+      resolveTimelineMinimapCurrentIndex({ visibleStart: 0, visibleEnd: 2, turns: [] }),
+    ).toEqual({
+      index: null,
+      afterTurn: false,
+    });
+  });
 });

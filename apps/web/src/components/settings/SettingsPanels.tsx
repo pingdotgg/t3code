@@ -11,8 +11,8 @@ import {
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
-import { CheckIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, plural, part, Var, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
@@ -59,6 +59,11 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
 import { buildHostedChannelSelectionUrl, type HostedAppChannel } from "../../hostedPairing";
 import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
+import {
   readAppearanceModePreference,
   readThemeHalves,
   readThemePreference,
@@ -92,6 +97,13 @@ import {
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
+import {
+  isDefaultTimelineMinimapVisibility,
+  resolveTimelineMinimapVisibility,
+  setTimelineMinimapItem,
+  TIMELINE_MINIMAP_MESSAGE_KINDS,
+  type TimelineMinimapMessageKind,
+} from "@t3tools/client-runtime/timeline-minimap";
 import { isMacPlatform } from "../../lib/utils";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
@@ -100,6 +112,7 @@ import {
 } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
+import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -616,6 +629,11 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage
       ? [gt`Open threads at your last message`]
       : []),
+    ...(!isDefaultTimelineMinimapVisibility(
+      resolveTimelineMinimapVisibility(settings.timelineMinimapItems),
+    )
+      ? [gt`Timeline minimap`]
+      : []),
     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
       ? [gt`Screen reader announcements`]
       : []),
@@ -753,6 +771,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
+      timelineMinimapItems: DEFAULT_UNIFIED_SETTINGS.timelineMinimapItems,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
@@ -1652,6 +1671,10 @@ export function ChatSettingsPanel() {
         />
       </SettingsSection>
 
+      <SettingsSection id="timeline" title={gt`Timeline`}>
+        <TimelineMinimapItemsRow />
+      </SettingsSection>
+
       <SettingsSection id="activity" title={gt`Activity`}>
         <ToolCallVisibilityRow />
       </SettingsSection>
@@ -1661,6 +1684,86 @@ export function ChatSettingsPanel() {
         <ScreenReaderWindowTitleRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+const TIMELINE_MINIMAP_KIND_LABELS: Record<TimelineMinimapMessageKind, string | Msg> = {
+  user: msg("You"),
+  agent: msg("Other agents"),
+  automation: msg("Automations"),
+  guest: msg("Guests"),
+  t3code: "T3 Code",
+};
+
+function TimelineMinimapItemsRow() {
+  const messages = useMessages();
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const timelineMinimapItems = useClientSettings((settings) => settings.timelineMinimapItems);
+  const visibility = resolveTimelineMinimapVisibility(timelineMinimapItems);
+  const total = TIMELINE_MINIMAP_MESSAGE_KINDS.length;
+  const enabled = TIMELINE_MINIMAP_MESSAGE_KINDS.filter((kind) => visibility[kind]).length;
+  return (
+    <SettingsRow
+      {...setting("timeline-minimap-items")}
+      description={gt`Choose whose messages appear on the minimap beside the thread and when stepping between turns.`}
+      resetAction={
+        isDefaultTimelineMinimapVisibility(visibility) ? null : (
+          <SettingResetButton
+            ariaLabel={gt`Reset timeline minimap to default`}
+            onClick={() =>
+              void updateClientSettings({
+                timelineMinimapItems: DEFAULT_UNIFIED_SETTINGS.timelineMinimapItems,
+              })
+            }
+          />
+        )
+      }
+      control={
+        <div className="grid w-full sm:w-40">
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={gt`Timeline minimap: ${{ enabled }} of ${{ total }} on`}
+                />
+              }
+            >
+              <span className="flex w-full items-center justify-between gap-1.5">
+                <span>
+                  <T>
+                    <Var>{enabled}</Var> of <Var>{total}</Var> on
+                  </T>
+                </span>
+                <ChevronDownIcon aria-hidden />
+              </span>
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {TIMELINE_MINIMAP_MESSAGE_KINDS.map((kind) => (
+                <MenuCheckboxItem
+                  key={kind}
+                  indicatorPlacement="end"
+                  checked={visibility[kind]}
+                  onCheckedChange={(checked) =>
+                    void updateClientSettings({
+                      timelineMinimapItems: setTimelineMinimapItem(
+                        getClientSettings().timelineMinimapItems,
+                        kind,
+                        checked,
+                      ),
+                    })
+                  }
+                >
+                  {messages(TIMELINE_MINIMAP_KIND_LABELS[kind])}
+                </MenuCheckboxItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        </div>
+      }
+    />
   );
 }
 

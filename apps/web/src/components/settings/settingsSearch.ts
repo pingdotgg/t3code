@@ -611,6 +611,17 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "timeline-minimap-items",
+    title: msg("Timeline minimap"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("Timeline"),
+      msg(
+        "minimap rail bar notches vertical navigation messages you other agents threads subagents automations guests",
+      ),
+    ],
+  },
+  {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
     to: "/settings/chat",

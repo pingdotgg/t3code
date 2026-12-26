@@ -39,7 +39,11 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
-import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
+import { resolveTimelineMinimapVisibility } from "@t3tools/client-runtime/timeline-minimap";
+import {
+  deriveTimelineMinimapItems,
+  hasMultipleTimelineUserMessages,
+} from "./timelineMinimapItems";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   expandRunFold,
@@ -119,6 +123,7 @@ import {
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
+  TIMELINE_MINIMAP_MIN_ITEMS,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
@@ -137,6 +142,7 @@ import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
+import { OwnerMessageAuthorContext } from "./TimelineRowParts";
 import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
@@ -264,6 +270,7 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH = {
 } as const satisfies MaintainScrollAtEndOptions;
 
 const CITED_HISTORY_LOADING: CitedHistory = { _tag: "loading" };
+const EMPTY_TIMELINE_MINIMAP_ITEMS: Readonly<Record<string, boolean>> = {};
 
 export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
@@ -526,9 +533,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
+  const isGuestView = use(OwnerMessageAuthorContext) !== undefined;
   const openAtLastUserMessage = useClientSettings(
     (settings) => settings.openThreadsAtLastUserMessage,
   );
+  const timelineMinimapItems = useClientSettings((settings) => settings.timelineMinimapItems);
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
@@ -878,8 +887,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
-  const minimapItems = deriveTimelineMinimapItems(rows);
-  const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
+  const minimapItems = deriveTimelineMinimapItems(
+    rows,
+    resolveTimelineMinimapVisibility(
+      isGuestView ? EMPTY_TIMELINE_MINIMAP_ITEMS : timelineMinimapItems,
+    ),
+  );
+  // Keep a single filtered marker visible in multi-turn threads, while still hiding the rail on 1-turn threads.
+  const minimapMinItems = hasMultipleTimelineUserMessages(rows) ? 1 : TIMELINE_MINIMAP_MIN_ITEMS;
   const restoreRowIndex = restoringThreadPosition
     ? (resolveTimelineOpeningTarget(rows, rememberedPosition, anchorLastUserMessage)?.index ?? -1)
     : -1;
@@ -1067,6 +1082,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
     if (!state || minimapItems.length === 0) {
+      visibleMinimapStrips.current.clear();
       return;
     }
 
@@ -1086,10 +1102,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
     // Long threads share a strip between items; it is in view if any of them is.
     const stripsInView = new Set<HTMLSpanElement>();
-    for (const [index, item] of minimapItems.entries()) {
+    for (const item of minimapItems) {
       const inView = isTimelineMinimapTurnVisible(
         item.rowIndex,
-        minimapItems[index + 1]?.rowIndex,
+        item.endRowIndex,
         visibleRange.start,
         visibleRange.end,
       );
@@ -1112,12 +1128,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       scroll: scroll + currentInset,
       scrollLength: state.scrollLength - currentInset,
     });
-    const nextCurrentIndex = resolveTimelineMinimapCurrentIndex({
+    const nextCurrent = resolveTimelineMinimapCurrentIndex({
       visibleStart: currentRange.start,
       visibleEnd: currentRange.end,
-      rowIndices: minimapRowIndices,
+      turns: minimapItems,
     });
-    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
+    minimapRef.current?.setCurrentIndex(nextCurrent.index, nextCurrent.afterTurn);
     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
     minimapRef.current?.setAtEnd(
       viewport !== undefined &&
@@ -1135,10 +1151,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and a restore or filter change can land without a scroll event
   useLayoutEffect(() => {
     if (!restoringThreadPosition) scheduleMinimapRefresh();
-  }, [restoringThreadPosition, scheduleMinimapRefresh]);
+  }, [
+    restoringThreadPosition,
+    scheduleMinimapRefresh,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a filter change swaps the minimap strips without scrolling, so refresh their in-view state
+    timelineMinimapItems,
+  ]);
 
   // The measurement the last remember wrote, so a follow release can rewrite
   // it without reading render state from a listener.
@@ -1997,6 +2018,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ref={minimapRef}
                 scrollNode={timelineScrollNode}
                 items={minimapItems}
+                minItems={minimapMinItems}
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}

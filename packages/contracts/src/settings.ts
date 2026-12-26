@@ -620,6 +620,11 @@ export const ClientSettingsSchema = Schema.Struct({
   openThreadsAtLastUserMessage: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  // Sparse show/hide overrides for timeline minimap message kinds. Missing ids default to shown,
+  // so new kinds appear for everyone and unknown ids survive a downgrade.
+  timelineMinimapItems: Schema.Record(Schema.String, Schema.Boolean).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   screenReaderAnnouncements: ScreenReaderAnnouncements.pipe(
     Schema.withDecodingDefault(Effect.succeed("status" as const)),
   ),
