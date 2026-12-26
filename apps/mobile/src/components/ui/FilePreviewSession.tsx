@@ -18,7 +18,8 @@ import {
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { usePreviewPresentation } from "../../lib/previewPresentation";
 import { translatableError } from "@t3tools/client-runtime/errors";
-import { refreshAssetUrl } from "../../state/assets";
+import { cachedAssetImageUri } from "../../lib/cachedAssetImage";
+import { refreshAssetUrlSuccess } from "../../state/assets";
 import {
   filePreviewGallery,
   filePreviewKey,
@@ -83,10 +84,15 @@ async function resolvePreviewUri(
     });
   }
   // Refresh expired URLs before handing them to Quick Look or ACTION_VIEW, which retain them.
-  const url = await refreshAssetUrl(item.environmentId, item.resource, signal)
-    .then((value) => {
-      if (!value) throw translatableError(msg("Reconnect to this environment and try again."));
-      return value;
+  const url = await refreshAssetUrlSuccess(item.environmentId, item.resource, signal)
+    .then(async (asset) => {
+      if (!asset) throw translatableError(msg("Reconnect to this environment and try again."));
+      // The thread may hold this revision already, under a key that outlives its signed URLs.
+      const cached =
+        item.kind === "image"
+          ? await cachedAssetImageUri(item.environmentId, item.resource, asset.fileRevision)
+          : null;
+      return cached ?? asset.url;
     })
     .catch((error: unknown) => {
       // The server cannot fetch this host (an older release, or the host turned off), so the

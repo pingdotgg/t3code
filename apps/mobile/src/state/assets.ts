@@ -163,14 +163,14 @@ export function useRefreshAssetUrlSuccess(
 }
 
 /**
- * {@link useRefreshAssetUrl} for async tasks that resolve several resources at once. Resolves
+ * {@link useRefreshAssetUrlSuccess} for async tasks that resolve several resources at once. Resolves
  * null without a connection and rejects with the server's error when it refuses the URL.
  */
-export async function refreshAssetUrl(
+export async function refreshAssetUrlSuccess(
   environmentId: EnvironmentId,
   resource: AssetResource,
   signal?: AbortSignal,
-): Promise<string | null> {
+): Promise<Extract<AssetUrlState, { readonly _tag: "Success" }> | null> {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
   const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
@@ -185,7 +185,16 @@ export async function refreshAssetUrl(
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
-  return state._tag === "Success" ? state.url : null;
+  return state._tag === "Success" ? state : null;
+}
+
+/** The URL of {@link refreshAssetUrlSuccess}. */
+export async function refreshAssetUrl(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  return (await refreshAssetUrlSuccess(environmentId, resource, signal))?.url ?? null;
 }
 
 export interface AuthorizedAssetUrl {

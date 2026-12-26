@@ -29,10 +29,15 @@ import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFavico
 import * as AssetUrlMinter from "./assetUrlMinter.ts";
 import { resolveAssetUrl } from "./assetUrlMinter.ts";
 import * as ProjectFaviconUrls from "./projectFaviconUrls.ts";
-import { createEnvironmentQueryAtomFamily, createRuntimeCommand } from "./runtime.ts";
+import {
+  createEnvironmentCommand,
+  createEnvironmentQueryAtomFamily,
+  createRuntimeCommand,
+} from "./runtime.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
+const ASSET_URL_ANSWER_TIMEOUT_MS = 3_000;
 
 // Family keys are built here from typed values. Re-decoding them against the wire schema would
 // throw in render on a resource the server is the one to reject, such as an over-long path.
@@ -273,6 +278,10 @@ export function makeRevisionedAssetUrlFamily(
     family(JSON.stringify([target.environmentId, target.input.resource, target.revision]));
 }
 
+/** An environment signs only a few URLs at a time, so the image being looked at goes first. */
+export const nearestFirst = <T>(items: ReadonlyArray<T>, index: number) =>
+  [...items.entries()].sort(([a], [b]) => Math.abs(a - index) - Math.abs(b - index));
+
 export function createAssetEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     EnvironmentRegistry.EnvironmentRegistry | AssetUrlMinter.AssetUrlMinter | R,
@@ -324,6 +333,13 @@ export function createAssetEnvironmentAtoms<R, E>(
     refreshTrigger: ({ input }) =>
       input.resource._tag === "media-file" ? localMediaEnvironment : undefined,
   });
+  const mintUrl = createEnvironmentCommand(runtime, {
+    label: "environment-data:assets:mint-url",
+    execute: (input: AssetCreateUrlInput) =>
+      Effect.flatMap(AssetUrlMinter.AssetUrlMinter, (minter) => minter.mint(input)).pipe(
+        Effect.timeoutOption(ASSET_URL_ANSWER_TIMEOUT_MS),
+      ),
+  });
   const createUrlsFamily = Atom.family((key: string) => {
     const [environmentId, resources] = parseAssetCollectionKey(key);
     return Atom.make((get) =>
@@ -343,6 +359,11 @@ export function createAssetEnvironmentAtoms<R, E>(
 
   return {
     createUrl,
+    /**
+     * Mints once for the caller, on this environment only. Readers of `createUrl` keep what they
+     * show, even if it fails. None when the server takes longer than a few seconds.
+     */
+    mintUrl,
     createUrls: (target: {
       readonly environmentId: EnvironmentId;
       readonly resources: ReadonlyArray<AssetResource>;

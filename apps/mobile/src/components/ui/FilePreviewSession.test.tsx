@@ -12,6 +12,8 @@ import type { useMediaActions } from "../../state/mediaActions";
 const harness = vi.hoisted(() => ({
   refreshAssetUrl:
     vi.fn<(environmentId: string, resource: { url: string }) => Promise<string | null>>(),
+  fileRevision: undefined as string | undefined,
+  cachePath: vi.fn<(key: string) => Promise<string | null>>(async () => null),
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
@@ -21,10 +23,14 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("../../state/assets", () => ({
-  refreshAssetUrl: harness.refreshAssetUrl,
+  refreshAssetUrlSuccess: async (environmentId: string, resource: { url: string }) => {
+    const url = await harness.refreshAssetUrl(environmentId, resource);
+    return url === null ? null : { _tag: "Success", url, fileRevision: harness.fileRevision };
+  },
   useRefreshAssetUrl: (environmentId: string, resource: { url: string }) => () =>
     harness.refreshAssetUrl(environmentId, resource),
 }));
+vi.mock("expo-image", () => ({ Image: { getCachePathAsync: harness.cachePath } }));
 vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
 vi.mock("../../lib/attachmentDownload", () => ({
   downloadAndShareAttachment: harness.share,
@@ -54,8 +60,12 @@ vi.mock("react-native-pdf-jsi", () => ({
 }));
 vi.mock("expo-file-system", () => ({
   File: class {
+    constructor(readonly uri: string) {}
     open() {
-      return { readBytes: () => new TextEncoder().encode("%PDF-"), close: () => {} };
+      const bytes = this.uri.startsWith("file:///cache/png")
+        ? new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+        : new TextEncoder().encode(this.uri.startsWith("file:///cache/svg") ? "<svg>" : "%PDF-");
+      return { readBytes: () => bytes, close: () => {} };
     }
   },
   FileMode: { ReadOnly: "r" },
@@ -288,4 +298,32 @@ it("loads a workspace PDF when retried after reconnecting through a new address"
   )!;
   await act(async () => retry.click());
   expect(preview.container.textContent).toBe("Project manual");
+});
+
+it("opens what the thread already downloaded only for the revision the server names", async () => {
+  const file = (path: string): FilePreviewItem => ({
+    kind: "image",
+    environmentId,
+    resource: { _tag: "media-file", threadId: ThreadId.make("thread"), path },
+  });
+  const gallery = [file("/shot.png"), file("/not-shown.png"), file("/badge")];
+  harness.refreshAssetUrl.mockImplementation(async () => "https://signed.test/image");
+  harness.cachePath.mockImplementation(async (key) => {
+    if (!key.includes("revision-1") || key.includes("not-shown")) return null;
+    return key.includes("badge") ? "/cache/svg" : `/cache/png","1"]`;
+  });
+  const open = async (fileRevision: string) => {
+    harness.fileRevision = fileRevision;
+    await using _preview = await openGallery(gallery[0]!, gallery, true);
+    const { images } = harness.previews.at(-1) as { images: readonly { uri?: string }[] };
+    return images.map(({ uri }) => uri);
+  };
+
+  // Only a response's type tells that a file without an extension is an SVG.
+  expect(await open("revision-1")).toEqual([
+    "file:///cache/png%22%2C%221%22%5D",
+    "https://signed.test/image",
+    "https://signed.test/image",
+  ]);
+  expect(await open("revision-2")).toEqual(gallery.map(() => "https://signed.test/image"));
 });

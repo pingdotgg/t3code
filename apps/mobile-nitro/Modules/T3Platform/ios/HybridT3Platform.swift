@@ -176,6 +176,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
+  func cacheFileUrl(path: String) throws -> any Promise<String?> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+      return (size ?? 0) > 0 ? url.absoluteString : nil
+    }
+  }
+
   func copyCacheFile(path: String, destination: String) throws -> any Promise<String> {
     return .async {
       let copy = try Self.cacheURL(destination)

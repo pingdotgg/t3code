@@ -11,10 +11,17 @@ import {
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import {
+  executeAtomQuery,
+  isAtomCommandOutcomeUnknown,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
@@ -25,6 +32,8 @@ import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
 export type { AssetUrlState };
+
+const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
 const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
@@ -95,6 +104,19 @@ export function useImageAssetUrlState(
   resource: AssetResource | null,
 ): AssetUrlState {
   return useShownAssetUrl(environmentId, resource).state;
+}
+
+/** The asset as last signed, without asking the server. */
+export function signedAsset(environmentId: EnvironmentId, resource: AssetResource) {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  if (connection._tag === "None") return null;
+  const state = assetUrlStateFromResult(
+    appAtomRegistry.get(assetEnvironment.createUrl({ environmentId, input: { resource } })),
+    connection.value.httpBaseUrl,
+  );
+  return state._tag === "Success" ? state : null;
 }
 
 /**
@@ -173,4 +195,34 @@ export async function refreshAssetUrl(
   if (connection._tag === "None") return null;
   const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
   return state._tag === "Success" ? state.url : null;
+}
+
+/**
+ * Asks the server about an asset that is already shown: a new URL and the current revision, null
+ * when it refuses, or undefined without an answer in time. The shared URL stays as it is, because a
+ * connection lost on the way would fail it for every image that shows it.
+ */
+export async function confirmAsset(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  shownUrl: string,
+  signal: AbortSignal,
+) {
+  const phase = appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId));
+  if (phase !== "connected") return undefined;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    assetEnvironment.mintUrl,
+    { environmentId, input: { resource } },
+    { reportFailure: false, signal },
+  );
+  if (result._tag === "Success") {
+    if (Option.isNone(result.value)) return undefined;
+    const { relativeUrl, fileRevision, expiresAt } = result.value.value;
+    return { url: new URL(relativeUrl, shownUrl).href, fileRevision, expiresAt };
+  }
+  return isAtomCommandOutcomeUnknown(result) ||
+    isEnvironmentRpcUnavailable(squashAtomCommandFailure(result))
+    ? undefined
+    : null;
 }
