@@ -1847,7 +1847,7 @@ const awaitJob = (
     Effect.map((jobs) => Option.getOrUndefined(jobs)?.find((job) => job.id === id)),
   );
 
-it.effect(
+it.live(
   "auto deploy skips a build that changes nothing, while a manual deploy still builds",
   () => {
     const fixture = createReleaseFixture("cue-release-auto-skip");

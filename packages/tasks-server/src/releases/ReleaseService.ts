@@ -317,6 +317,17 @@ export function resolveDeployCommand(options: {
   return null;
 }
 
+/**
+ * A checkout with its dependencies is hundreds of thousands of files. Node's own recursive delete
+ * keeps every file thread of the server busy until it ends, so each other file read waits behind it.
+ */
+async function removeCheckout(dir: string): Promise<void> {
+  const removed = await runCommand("rm", ["-rf", "--", NodePath.resolve(dir)], "/");
+  if (removed.ok) return;
+  // Windows has no rm.
+  await NodeFS.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+}
+
 function tmpReleaseBaseDir(): string {
   const home =
     process.env.CUE_HOME ||
@@ -384,7 +395,7 @@ export async function sweepStaleReleaseDirs(nowMs: number): Promise<void> {
     const fullPath = NodePath.join(base, name);
     const commonGitDir = resolveWorktreeRepoCommonDir(fullPath);
     if (commonGitDir) commonGitDirsToPrune.add(commonGitDir);
-    await NodeFS.promises.rm(fullPath, { recursive: true, force: true }).catch(() => {});
+    await removeCheckout(fullPath);
   }
   for (const gitDir of commonGitDirsToPrune) {
     if (!NodeFS.existsSync(gitDir)) continue;
@@ -446,7 +457,7 @@ async function removeReleaseWorktree(tmpDir: string, repoCwd: string): Promise<v
   const resolvedTarget = NodePath.resolve(tmpDir);
   if (resolvedTarget.startsWith(`${resolvedBase}${NodePath.sep}`)) {
     // Direct rm + prune avoids git worktree remove timing out on large node_modules trees.
-    await NodeFS.promises.rm(resolvedTarget, { recursive: true, force: true }).catch(() => {});
+    await removeCheckout(resolvedTarget);
   } else {
     await runCommand("git", ["worktree", "remove", "--force", tmpDir], repoCwd, 30_000);
   }
