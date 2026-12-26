@@ -1,12 +1,10 @@
 import type { SourceControlMediaRequest } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  type HttpClientResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as Credentials from "./TanStackSourceCredentials.ts";
 import * as Hosts from "./tanStackSourceHosts.ts";
@@ -50,7 +48,7 @@ export const make = Effect.gen(function* () {
           Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         );
       // The source may hold a newer token than the one that was refused.
-      if (response.status === 401 && host !== null) yield* credentials.invalidate(host);
+      if (response.status === 401 && credential !== null) yield* credentials.invalidate(credential);
       if (response.status === 304 || response.status < 300 || response.status >= 400) {
         return response;
       }

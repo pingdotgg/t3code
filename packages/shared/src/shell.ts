@@ -1,8 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- shell and PATH probing is synchronous: execFileSync, accessSync and win32/posix path rules
+// oxlint-disable effecttsgo/node-builtin-import -- PATH probing uses accessSync, detached spawns and win32/posix path rules
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import type * as NodeStream from "node:stream";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -11,8 +12,9 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
-import type { ShellEnvironmentPatch } from "@t3tools/contracts";
+import type { ShellEnvironmentPatch } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "./HostProcess.ts";
 import * as Context from "effect/Context";
 import { routineSpan } from "./observability.ts";
@@ -24,17 +26,115 @@ const WINDOWS_SHELL_PROBE_TIMEOUT_MS = 5000;
 // A shell stuck in the kernel survives the kill and holds stdout, so execFile's callback never fires.
 const WINDOWS_SHELL_PROBE_DEADLINE = Duration.millis(WINDOWS_SHELL_PROBE_TIMEOUT_MS + 1000);
 
-type ExecFileSyncLike = (
+const LOGIN_SHELL_PROBE_TIMEOUT = Duration.seconds(5);
+// execFileSync's default maxBuffer.
+const POSIX_PROBE_MAX_OUTPUT_BYTES = 1024 * 1024;
+
+export class PosixProbeTimeoutError extends Schema.TaggedError<PosixProbeTimeoutError>()(
+  "PosixProbeTimeoutError",
+  { file: Schema.String },
+) {
+  override get message(): string {
+    return `${this.file} timed out.`;
+  }
+}
+
+class PosixProbeError extends Schema.TaggedError<PosixProbeError>()("PosixProbeError", {
+  file: Schema.String,
+  exitCode: Schema.optional(Schema.NullOr(Schema.Number)),
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.exitCode === undefined
+      ? `${this.file} could not be read.`
+      : `${this.file} exited with code ${this.exitCode}.`;
+  }
+}
+
+export type PosixProbe = (
   file: string,
   args: ReadonlyArray<string>,
-  options: {
-    encoding: "utf8";
-    timeout: number;
-    killSignal?: NodeJS.Signals | number;
-    detached?: true;
-    stdio?: ["ignore", "pipe", "ignore"];
-  },
-) => string;
+  timeout: Duration.Duration,
+) => Effect.Effect<string, PosixProbeTimeoutError | PosixProbeError>;
+
+/**
+ * A probe's timeout starts once this completes. Work that blocks the event loop beside the probe
+ * would otherwise use up the timeout of a command that has already finished.
+ */
+export const PosixProbeTimeoutStart = Context.Reference<Effect.Effect<void>>(
+  "@t3tools/shared/shell/PosixProbeTimeoutStart",
+  { defaultValue: () => Effect.void },
+);
+
+/**
+ * Reads a command's stdout without blocking the event loop. Like execFileSync, it waits for stdout
+ * to close, which a background job started by a shell profile can delay until the timeout.
+ */
+export const runPosixProbe: PosixProbe = (file, args, timeout) => {
+  const read = Effect.callback<string, PosixProbeError>((resume) => {
+    const fail = (fields: { readonly exitCode?: number | null; readonly cause?: unknown }) =>
+      resume(Effect.fail(new PosixProbeError({ file, ...fields })));
+    let child: NodeChildProcess.ChildProcessByStdio<null, NodeStream.Readable, null>;
+    try {
+      // Interactive startup loads PATH entries; detaching prevents job control on an
+      // inherited controlling TTY from stopping the probe.
+      child = NodeChildProcess.spawn(file, args, {
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch (cause) {
+      fail({ cause });
+      return;
+    }
+    const stop = () => {
+      // Only the shell: its process group also holds jobs the profile started to outlive it.
+      child.kill("SIGKILL");
+      // Releases stdout even when one of those jobs still holds the other end.
+      child.stdout.destroy();
+      child.unref();
+    };
+    const chunks: Array<Buffer> = [];
+    let bytes = 0;
+    let ended = false;
+    let exitCode: number | null | undefined;
+    const settle = () => {
+      if (!ended || exitCode === undefined) return;
+      if (exitCode === 0) resume(Effect.succeed(Buffer.concat(chunks).toString("utf8")));
+      else fail({ exitCode });
+    };
+    child.once("error", (cause) => fail({ cause }));
+    // A failed spawn may have no pipes; its error event follows.
+    if (child.pid === undefined) return;
+    child.once("exit", (code) => {
+      exitCode = code;
+      settle();
+    });
+    child.stdout.once("error", (cause) => {
+      stop();
+      fail({ cause });
+    });
+    child.stdout.once("end", () => {
+      ended = true;
+      settle();
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > POSIX_PROBE_MAX_OUTPUT_BYTES) {
+        stop();
+        fail({ cause: new Error("The output is too long.") });
+        return;
+      }
+      chunks.push(chunk);
+    });
+    return Effect.sync(stop);
+  });
+  const expire = PosixProbeTimeoutStart.pipe(
+    Effect.flatten,
+    Effect.andThen(Effect.sleep(timeout)),
+    Effect.andThen(Effect.fail(new PosixProbeTimeoutError({ file }))),
+  );
+  return Effect.raceFirst(read, expire);
+};
 
 function canExecuteFile(filePath: string): boolean {
   try {
@@ -207,20 +307,11 @@ export function listLoginShellCandidates(
   return candidates;
 }
 
-export function readPathFromLaunchctl(
-  execFile: ExecFileSyncLike = NodeChildProcess.execFileSync,
-): string | undefined {
-  try {
-    return trimNonEmpty(
-      execFile("/bin/launchctl", ["getenv", "PATH"], {
-        encoding: "utf8",
-        timeout: 2000,
-      }),
-    );
-  } catch {
-    return undefined;
-  }
-}
+export const readPathFromLaunchctl = (probe: PosixProbe) =>
+  probe("/bin/launchctl", ["getenv", "PATH"], Duration.seconds(2)).pipe(
+    Effect.map(trimNonEmpty),
+    Effect.orElseSucceed(() => undefined),
+  );
 
 export function mergePathEntries(
   preferredPath: string | undefined,
@@ -438,33 +529,21 @@ export function extractEnvironmentValues(
   return environment;
 }
 
-export type ShellEnvironmentReader = (
-  shell: string,
-  names: ReadonlyArray<string>,
-  execFile?: ExecFileSyncLike,
-) => Partial<Record<string, string>>;
-
-export const readEnvironmentFromLoginShell: ShellEnvironmentReader = (
-  shell,
-  names,
-  execFile = NodeChildProcess.execFileSync,
-) => {
-  if (names.length === 0) {
-    return {};
-  }
-
-  // Interactive startup loads PATH entries; detaching prevents job control on an
-  // inherited controlling TTY from stopping the probe while the parent waits.
-  const output = execFile(shell, ["-ilc", buildEnvironmentCaptureCommand(shell, names)], {
-    encoding: "utf8",
-    timeout: 5000,
-    killSignal: "SIGKILL",
-    detached: true,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-
-  return extractEnvironmentValues(output, names);
-};
+export const readEnvironmentFromLoginShell = Effect.fn("shell.readEnvironmentFromLoginShell")(
+  function* (
+    shell: string,
+    names: ReadonlyArray<string>,
+    probe: PosixProbe,
+    timeout = LOGIN_SHELL_PROBE_TIMEOUT,
+  ) {
+    const output = yield* probe(
+      shell,
+      ["-ilc", buildEnvironmentCaptureCommand(shell, names)],
+      timeout,
+    );
+    return extractEnvironmentValues(output, names);
+  },
+);
 
 export type WindowsShellEnvironmentReader = (
   names: ReadonlyArray<string>,
@@ -1375,16 +1454,19 @@ export function npmShimExecutable(
 
 export type XcodeGitLocator = (env: NodeJS.ProcessEnv) => string | undefined;
 
-// xcrun honors DEVELOPER_DIR and the `xcode-select` choice, as the shim does.
-function locateXcodeGitWithXcrun(env: NodeJS.ProcessEnv): string | undefined {
+// Honors DEVELOPER_DIR and the selected tools, as the shim does. Unlike `xcrun --find`, it does
+// not open Apple's install dialog when no developer tools are installed.
+function locateXcodeGitWithXcodeSelect(env: NodeJS.ProcessEnv): string | undefined {
   try {
-    const located = NodeChildProcess.execFileSync("/usr/bin/xcrun", ["--find", "git"], {
+    const developerDir = NodeChildProcess.execFileSync("/usr/bin/xcode-select", ["-p"], {
       encoding: "utf8",
       env,
       timeout: 5_000,
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
-    return NodePath.isAbsolute(located) ? located : undefined;
+    return NodePath.isAbsolute(developerDir)
+      ? NodePath.join(developerDir, "usr/bin/git")
+      : undefined;
   } catch {
     return undefined;
   }
@@ -1392,14 +1474,18 @@ function locateXcodeGitWithXcrun(env: NodeJS.ProcessEnv): string | undefined {
 
 export const XcodeGitLocation = Context.Reference<XcodeGitLocator>(
   "@t3tools/shared/shell/XcodeGitLocation",
-  { defaultValue: () => locateXcodeGitWithXcrun },
+  { defaultValue: () => locateXcodeGitWithXcodeSelect },
 );
 
 const MACOS_GIT_SHIM = "/usr/bin/git";
+// macOS keeps /var/empty empty, so spawning this fails as a missing git does. The shim would open
+// Apple's install dialog instead.
+const MACOS_MISSING_GIT = "/var/empty/git";
 
 /**
  * Skip the xcrun shim's per-spawn lookup only when git resolves to /usr/bin/git.
- * User-selected git on PATH still wins, children keep PATH, and lookup failures use `git`.
+ * User-selected git on PATH still wins and children keep PATH. A shim with no git behind it
+ * counts as a missing git.
  */
 const resolveMacosGit = Effect.fnUntraced(function* (
   env: NodeJS.ProcessEnv,
@@ -1425,6 +1511,7 @@ const resolveMacosGit = Effect.fnUntraced(function* (
     const cachedPath = cached.resolvedPath;
     if (
       cachedPath === null ||
+      cachedPath === MACOS_MISSING_GIT ||
       (yield* Effect.promise(async () => resolveExecutable(cachedPath, "darwin", env))) !==
         undefined
     ) {
@@ -1437,11 +1524,13 @@ const resolveMacosGit = Effect.fnUntraced(function* (
     located !== undefined &&
     (yield* Effect.promise(async () => resolveExecutable(located, "darwin", env))) !== undefined
       ? located
-      : // A match anchored to the cwd came through an empty PATH entry, which a child would search
-        // again from its own cwd; launch the file that was checked instead of bare `git`.
-        typeof cwd === "string" && pathGit === NodePath.posix.join(cwd, "git")
-        ? pathGit
-        : null;
+      : pathGit === MACOS_GIT_SHIM
+        ? MACOS_MISSING_GIT
+        : // A match anchored to the cwd came through an empty PATH entry, which a child would search
+          // again from its own cwd; launch the file that was checked instead of bare `git`.
+          typeof cwd === "string" && pathGit === NodePath.posix.join(cwd, "git")
+          ? pathGit
+          : null;
   // The lookups above await and the cwd can move meanwhile; cache only what the key's cwd found.
   if (cwd !== null && pathSearchCwd(pathValue, "darwin") === cwd) {
     cacheCommandResolution(cache, cacheKey, realGit, nowNanos);
@@ -1454,23 +1543,59 @@ export interface SpawnCommandOptions extends CommandAvailabilityOptions {
   readonly bypassNpmShim?: boolean;
 }
 
-// `*` is one argument that is not an option. These forms read refs or config
-// only, so git starts no hook, helper, pager, editor or lazy fetch for them.
+// In the list below, a name from this table matches one argument, `...` repeats the
+// name before it, and any other word matches itself.
+const GIT_ARGUMENTS = new Map([
+  // Anything but an option.
+  ["*", /^(?!-)/],
+  // A ref name. `^`, `~`, `:`, `..` and a short hash can make git read objects.
+  ["<ref>", /^(?!-|.*\.\.|[\da-f]+$)[^~^:]+$/i],
+  // Only fields git fills from the ref or config. `upstream:track` and `contents` read objects.
+  [
+    "--format=<ref-fields>",
+    /^--format=(?:%\((?:refname|objectname|upstream|worktreepath)(?::(?:short|remotename|remoteref|l?strip=\d))?\)|%00|[ \t])+$/,
+  ],
+]);
+
+// These forms read refs or config only, so git starts no hook, helper, pager,
+// editor or lazy fetch for them.
 const CONSOLE_FREE_GIT_READS = [
   "rev-parse --git-path index",
   "rev-parse --git-common-dir",
   "rev-parse --show-toplevel",
   "rev-parse --git-common-dir --show-toplevel",
   "rev-parse --path-format=absolute --git-path index --git-common-dir --show-toplevel",
-  "rev-parse --symbolic-full-name HEAD",
+  "rev-parse --symbolic-full-name <ref>",
+  "rev-parse --symbolic-full-name <ref> refs/remotes/origin/HEAD",
+  "rev-parse --verify --quiet --symbolic-full-name <ref>",
   "rev-parse --abbrev-ref --symbolic-full-name @{upstream}",
   "symbolic-ref --quiet HEAD",
   "symbolic-ref *",
+  "for-each-ref --format=<ref-fields> * ...",
+  "for-each-ref --count=1 --format=<ref-fields> * ...",
   "remote",
+  "remote -v",
   "remote get-url *",
   "remote get-url -- *",
   "config --get *",
+  "config --get-all *",
+  "config --get-regexp *",
+  "config -z --get-all *",
+  "config -z --get-regexp *",
+  "config --null --get-regexp *",
+  "var GIT_CONFIG_GLOBAL",
+  "var GIT_CONFIG_SYSTEM",
 ].map((form) => form.split(" "));
+
+function matchesGitRead(form: ReadonlyArray<string>, args: ReadonlyArray<string>): boolean {
+  const repeats = form.at(-1) === "...";
+  const parts = repeats ? form.slice(0, -1) : form;
+  if (repeats ? args.length < parts.length : args.length !== parts.length) return false;
+  return args.every((arg, i) => {
+    const part = parts[Math.min(i, parts.length - 1)]!;
+    return GIT_ARGUMENTS.get(part)?.test(arg) ?? part === arg;
+  });
+}
 
 export function runsGitWithoutConsole(
   platform: NodeJS.Platform,
@@ -1485,15 +1610,12 @@ export function runsGitWithoutConsole(
     return false;
   }
   if (!GIT_FOR_WINDOWS_BUILDS.some((candidate) => candidate === build)) return false;
-  const rest =
-    args[0] === "--git-dir" && args[1] !== undefined && !args[1].startsWith("-")
-      ? args.slice(2)
-      : args;
-  return CONSOLE_FREE_GIT_READS.some(
-    (form) =>
-      form.length === rest.length &&
-      form.every((part, i) => part === rest[i] || (part === "*" && !rest[i]!.startsWith("-"))),
-  );
+  // These only choose the repository.
+  let rest = args;
+  if (rest[0] === "-C") rest = rest.slice(2);
+  if (rest[0] === "--git-dir") rest = rest.slice(2);
+  else if (rest[0] === "--git-dir=.") rest = rest.slice(1);
+  return CONSOLE_FREE_GIT_READS.some((form) => matchesGitRead(form, rest));
 }
 
 export const resolveSpawnCommand = Effect.fnUntraced(function* (

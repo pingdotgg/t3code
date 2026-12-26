@@ -3,37 +3,13 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./client": {
-      "types": "./src/client.ts",
-      "import": "./src/client.ts"
-    },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
-    },
-    "./server": {
-      "types": "./src/server.ts",
-      "import": "./src/server.ts"
-    },
-    "./server/driver": {
-      "types": "./src/server/driver.ts",
-      "import": "./src/server/driver.ts"
-    },
-    "./testing": {
-      "types": "./src/testing.ts",
-      "import": "./src/testing.ts"
-    },
-    "./server/AcpRegistrySupport": {
-      "types": "./src/server/AcpRegistrySupport.ts",
-      "import": "./src/server/AcpRegistrySupport.ts"
-    },
-    "./server/AcpRegistryRuntimeCoordinator": {
-      "types": "./src/server/AcpRegistryRuntimeCoordinator.ts",
-      "import": "./src/server/AcpRegistryRuntimeCoordinator.ts"
-    }
-  },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "./client": "./src/client.ts",
+    "./settings": "./src/settings.ts",
+    "./server": "./src/server.ts",
+    "./server/driver": "./src/server/driver.ts",
+    "./testing": "./src/testing.ts",
+    "./server/AcpRegistrySupport": "./src/server/AcpRegistrySupport.ts",
+    "./server/AcpRegistryRuntimeCoordinator": "./src/server/AcpRegistryRuntimeCoordinator.ts"
   },
   "dependencies": {
     "@noble/hashes": "catalog:",

@@ -1,11 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  OrchestrationV2ShellHttpSnapshot,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ShellHttpSnapshot } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -20,6 +17,7 @@ import {
   applyShellStreamEvents,
   applyShellStreamEventsWithStatus,
   applyShellStreamThreadPatch,
+  getShellArrayReplacementIndex,
   type ShellStreamEvent,
   mergeShellSnapshotProjects,
   reuseUnchangedThreadShells,
@@ -294,6 +292,13 @@ describe("applyShellStreamEvents", () => {
         patch: { archivedAt: later },
       },
     ];
+    const single = applyShellStreamEvents(seed, [
+      ...mixed.slice(0, 2),
+      { kind: "cursor", sequence: 8 },
+    ]);
+    expect(single.snapshotSequence).toBe(8);
+    expect(getShellArrayReplacementIndex(seed.threads, single.threads)).toBe(0);
+
     const batched = applyShellStreamEvents(seed, mixed);
     const sequential = mixed.reduce(applyShellStreamEvent, seed);
     expect(batched).toEqual(sequential);
