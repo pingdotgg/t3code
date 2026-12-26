@@ -1633,6 +1633,26 @@ const windowsLongPathConfigEnv = (
 ): NodeJS.ProcessEnv =>
   platform === "win32" ? gitConfigEnv(env, "core.longpaths", "true", platform) : {};
 
+// Leading `NAME=value` words, then the executable word. Anything the shell would expand to
+// unknown text or treat as an operator does not match.
+const SHELL_WORD = /(?:[^\s'"\\$`;|&<>()#]|'[^']*'|"(?:[^"\\$`]|\\.|\$(?=\w))*"|\\.|\$(?=\w))/
+  .source;
+const SSH_COMMAND_EXECUTABLE = new RegExp(
+  `^\\s*(?:[A-Za-z_]\\w*=${SHELL_WORD}*\\s+)*(?![A-Za-z_]\\w*=)(${SHELL_WORD}+)(?=\\s|$)`,
+);
+
+// `AddKeysToAgent yes` makes every poll offer the key to the agent, and gpg-agent answers with its
+// own passphrase dialog. OpenSSH keeps the first value it sees, so the option goes before the rest.
+const withoutAgentKeyStorage = (command: string, variant: string | undefined) => {
+  if (/^(?:plink|putty|tortoiseplink|simple)$/.test(variant ?? "")) return command;
+  const match = SSH_COMMAND_EXECUTABLE.exec(command);
+  if (!match || !/(?:^|\/)ssh(?:\.exe)?$|\\ssh\.exe$/i.test(match[1]!.replace(/['"]/g, ""))) {
+    return command;
+  }
+  const end = match[0].length;
+  return `${command.slice(0, end)} -o AddKeysToAgent=no${command.slice(end)}`;
+};
+
 export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -2815,7 +2835,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? executable
       : `'${executable.replaceAll("'", "'\\''")}'`;
     return {
-      ...override("GIT_SSH_COMMAND", command ?? fallback),
+      ...override("GIT_SSH_COMMAND", withoutAgentKeyStorage(command ?? fallback, variant)),
       ...override("GIT_SSH_VARIANT", variant ?? "auto"),
     };
   });

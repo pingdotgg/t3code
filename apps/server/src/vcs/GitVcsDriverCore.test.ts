@@ -2805,7 +2805,32 @@ it.effect.each([
   {
     name: "built-in SSH defaults",
     trustedConfig: [],
-    expected: ["ssh", "auto"],
+    expected: ["ssh -o AddKeysToAgent=no", "auto"],
+  },
+  {
+    name: "OpenSSH configuration that stores keys in the agent",
+    trustedConfig: ["global", "core.sshcommand\nssh -o AddKeysToAgent=yes -F custom.conf"],
+    expected: ["ssh -o AddKeysToAgent=no -o AddKeysToAgent=yes -F custom.conf", "auto"],
+  },
+  {
+    name: "quoted OpenSSH path after an environment assignment",
+    trustedConfig: [],
+    inherited: ["FOO=\"a b\" 'C:\\Program Files\\OpenSSH\\ssh.exe' -F cfg", "ssh"],
+    expected: [
+      "FOO=\"a b\" 'C:\\Program Files\\OpenSSH\\ssh.exe' -o AddKeysToAgent=no -F cfg",
+      "ssh",
+    ],
+  },
+  {
+    name: "non-OpenSSH variant",
+    trustedConfig: ["global", "ssh.variant\nplink"],
+    expected: ["ssh", "plink"],
+  },
+  {
+    name: "SSH command whose executable is unknown",
+    trustedConfig: [],
+    inherited: ["FOO=/usr/bin/ssh ${CLIENT:- ssh } -F cfg", "auto"],
+    expected: ["FOO=/usr/bin/ssh ${CLIENT:- ssh } -F cfg", "auto"],
   },
   {
     name: "a selected valueless SSH setting",
