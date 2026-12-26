@@ -46,6 +46,7 @@ const THEME_UTILITY_ROLES: Readonly<Partial<Record<string, ThemeColorRole>>> = {
   accent: "accentSurface",
   "accent-foreground": "accentSurfaceForeground",
   destructive: "error",
+  "destructive-fill": "error",
   "destructive-foreground": "errorForeground",
   error: "error",
   "error-foreground": "errorForeground",

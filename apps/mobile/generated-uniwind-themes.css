@@ -374,7 +374,7 @@
       --color-warning-border: rgba(245, 158, 11, 0.32);
       --color-warning-foreground: #b05109;
       --color-danger: #fde4f1;
-      --color-danger-border: rgba(247, 8, 108, 0.32);
+      --color-danger-border: rgba(223, 0, 89, 0.32);
       --color-danger-foreground: #9d174d;
       --color-update: #fadfef;
       --color-update-foreground: #ac1668;
@@ -537,7 +537,7 @@
       --color-warning-border: rgba(245, 158, 11, 0.32);
       --color-warning-foreground: #fbbf24;
       --color-danger: #331a2b;
-      --color-danger-border: rgba(157, 23, 77, 0.32);
+      --color-danger-border: rgba(229, 95, 136, 0.32);
       --color-danger-foreground: #fbd0e8;
       --color-update: #37152b;
       --color-update-foreground: #fbd0e8;
@@ -700,7 +700,7 @@
       --color-warning-border: rgba(254, 154, 0, 0.32);
       --color-warning-foreground: #b64a00;
       --color-danger: #f4e7e5;
-      --color-danger-border: rgba(251, 44, 54, 0.32);
+      --color-danger-border: rgba(227, 0, 31, 0.32);
       --color-danger-foreground: #c10007;
       --color-update: #d0e3da;
       --color-update-foreground: #125134;
@@ -863,7 +863,7 @@
       --color-warning-border: rgba(254, 154, 0, 0.32);
       --color-warning-foreground: #ffb900;
       --color-danger: #3f2c28;
-      --color-danger-border: rgba(251, 65, 74, 0.32);
+      --color-danger-border: rgba(255, 70, 78, 0.32);
       --color-danger-foreground: #ff6668;
       --color-update: #345f48;
       --color-update-foreground: #9ee4be;
@@ -1026,7 +1026,7 @@
       --color-warning-border: rgba(254, 154, 0, 0.32);
       --color-warning-foreground: #b74b00;
       --color-danger: #f5e6e9;
-      --color-danger-border: rgba(251, 44, 54, 0.32);
+      --color-danger-border: rgba(227, 0, 31, 0.32);
       --color-danger-foreground: #c10007;
       --color-update: #d4e1ed;
       --color-update-foreground: #194a72;
@@ -1352,7 +1352,7 @@
       --color-warning-border: rgba(254, 154, 0, 0.32);
       --color-warning-foreground: #b84b00;
       --color-danger: #f9e7e6;
-      --color-danger-border: rgba(251, 44, 54, 0.32);
+      --color-danger-border: rgba(227, 0, 31, 0.32);
       --color-danger-foreground: #c10007;
       --color-update: #edddd5;
       --color-update-foreground: #71381b;
@@ -1678,7 +1678,7 @@
       --color-warning-border: rgba(254, 154, 0, 0.32);
       --color-warning-foreground: #b84b00;
       --color-danger: #f8e6ea;
-      --color-danger-border: rgba(251, 44, 54, 0.32);
+      --color-danger-border: rgba(227, 0, 31, 0.32);
       --color-danger-foreground: #c10007;
       --color-update: #e2ddef;
       --color-update-foreground: #4a3678;

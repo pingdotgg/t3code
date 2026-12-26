@@ -301,6 +301,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-input: var(--contrast-input);
   --color-border: var(--contrast-border);
   --color-destructive: var(--destructive);
+  --color-destructive-fill: var(--destructive-fill);
   --color-accent-foreground: var(--contrast-accent-foreground);
   --color-accent: var(--contrast-accent);
   --color-muted-foreground: var(--contrast-muted-foreground);
@@ -1355,6 +1356,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --tool-error-icon: var(--error);
   --error-surface: color-mix(in srgb, var(--error) 8%, transparent);
   --destructive: var(--error);
+  --destructive-fill: var(--destructive);
   --border: var(--color-zinc-200);
   --input: var(--color-zinc-300);
   --ring: var(--primary);
@@ -1579,6 +1581,10 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --tool-error-icon: var(--error-foreground);
   --error-surface: var(--app-theme-error-surface);
   --destructive: var(--error);
+  /* Solid destructive controls carry white labels: a red lighter than this drops below 4.5:1. */
+  @supports (color: oklch(from white min(l, 0.57) c h)) {
+    --destructive-fill: oklch(from var(--destructive) min(l, 0.57) c h);
+  }
   --destructive-foreground: var(--error-foreground);
   --warning: var(--app-theme-warning);
   --warning-foreground: var(--app-theme-warning-foreground);
