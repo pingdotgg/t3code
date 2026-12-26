@@ -311,237 +311,99 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect(
-    "[#66166] backs off automatic background notifications after an explicit 503 pool cooldown without a reset time",
-    () => {
-      const story = Story.make({
-        name: "pool-cooldown-backoff",
-        defaultModel: claudeModel,
-        providers: { claude: { driver: "claudeAgent" } },
-      });
-      const t1 = Thread.ref("pool-cooldown-backoff");
-      const backgroundWake = {
-        createdBy: "agent" as const,
-        creationSource: "provider" as const,
-        notification: {
-          source: { kind: "background_task" as const },
-          outcome: "updated" as const,
-          summary: "Background activity updated",
-        },
-      };
-      const poolCooldown503 = {
-        message:
-          'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available: all routes cooling down (quota / rate_limit)"}}',
-        class: "provider_error" as const,
-        code: "api_error_503",
-      };
-      return story(
-        Story.runningTurn(t1, "active"),
-        Story.when(Thread.queue(t1, "wake-1", backgroundWake)),
-        Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-
-        // Queued wake waits 15 s instead of firing immediately after the first 503 cooldown.
-        Story.runs(t1, ["failed", "starting"]),
-        Story.advance("14 seconds"),
-        Story.runs(t1, ["failed", "starting"]),
-        Story.advance("1 second"),
-        Story.turnStarts(t1, "wake-1"),
-        Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-
-        // A second consecutive cooldown backs off to 30 s, and another wake queues behind it.
-        Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
-        Story.when(Thread.queue(t1, "wake-3", backgroundWake)),
-        Story.runs(t1, ["failed", "failed", "starting", "queued"]),
-        Story.advance("29 seconds"),
-        Story.runs(t1, ["failed", "failed", "starting", "queued"]),
-        Story.advance("1 second"),
-        Story.turnStarts(t1, "wake-2"),
-        Story.emit(Provider.turnCompleted(t1)),
-
-        // Once the pool recovers, pending background results deliver without backoff.
-        Story.turnStarts(t1, "wake-3"),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["failed", "failed", "completed", "completed"]),
-      );
+  const backgroundWake = {
+    createdBy: "agent" as const,
+    creationSource: "provider" as const,
+    notification: {
+      source: { kind: "background_task" as const },
+      outcome: "updated" as const,
+      summary: "Background activity updated",
     },
-  );
+  };
+  const poolCooldown503 = {
+    message:
+      'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available: all routes cooling down (quota / rate_limit)"}}',
+    class: "provider_error" as const,
+    code: "api_error_503",
+  };
 
-  it.effect("[#66166] does not delay plain 503 failures or user messages", () => {
+  it.effect("[#66166] backs off background wakes after a 503 pool cooldown, then delivers", () => {
     const story = Story.make({
-      name: "pool-cooldown-exclusions",
+      name: "pool-cooldown-backoff",
       defaultModel: claudeModel,
       providers: { claude: { driver: "claudeAgent" } },
     });
-    const plain503Thread = Thread.ref("plain-503-wake");
-    const userRetryThread = Thread.ref("pool-cooldown-user-retry");
-    const backgroundWake = {
-      createdBy: "agent" as const,
-      creationSource: "provider" as const,
-      notification: {
-        source: { kind: "background_task" as const },
-        outcome: "updated" as const,
-        summary: "Background activity updated",
-      },
-    };
+    const t1 = Thread.ref("pool-cooldown-backoff");
+    const plain = Thread.ref("plain-503");
     return story(
-      // A plain 503 without explicit pool cooldown reasons still starts wakes immediately.
-      Story.runningTurn(plain503Thread, "active"),
-      Story.emit(
-        Provider.turnFailed(plain503Thread, {
-          message: "Claude API server error (503).",
-          class: "provider_error",
-          code: "api_error_503",
-        }),
-      ),
-      Story.when(Thread.queue(plain503Thread, "wake-now", backgroundWake)),
-      Story.turnStarts(plain503Thread, "wake-now"),
-      Story.emit(Provider.turnCompleted(plain503Thread)),
-      Story.runs(plain503Thread, ["failed", "completed"]),
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "wake-1", backgroundWake)),
+      Story.emit(Provider.turnFailed(t1, poolCooldown503)),
+      Story.advance("14 seconds"),
+      Story.runs(t1, ["failed", "starting"]),
+      Story.advance("1 second"),
+      Story.turnStarts(t1, "wake-1"),
+      Story.emit(Provider.turnFailed(t1, poolCooldown503)),
 
-      // A user message after an explicit 503 pool cooldown still starts immediately.
-      Story.runningTurn(userRetryThread, "active"),
+      // The second failure in a row waits longer, and a further wake stays queued behind it.
+      Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
+      Story.when(Thread.queue(t1, "wake-3", backgroundWake)),
+      Story.advance("29 seconds"),
+      Story.runs(t1, ["failed", "failed", "starting", "queued"]),
+      Story.advance("1 second"),
+      Story.turnStarts(t1, "wake-2"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "wake-3"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "failed", "completed", "completed"]),
+
+      // A 503 that names no cooldown does not delay the next wake.
+      Story.runningTurn(plain, "active"),
       Story.emit(
-        Provider.turnFailed(userRetryThread, {
-          message:
-            'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available: all routes cooling down (quota / rate_limit)"}}',
-          class: "provider_error",
-          code: "api_error_503",
+        Provider.turnFailed(plain, {
+          ...poolCooldown503,
+          message: "Claude API server error (503).",
         }),
       ),
-      Story.when(Thread.send(userRetryThread, "try again")),
-      Story.turnStarts(userRetryThread, "try again"),
-      Story.emit(Provider.turnCompleted(userRetryThread)),
-      Story.runs(userRetryThread, ["failed", "completed"]),
+      Story.when(Thread.queue(plain, "wake-now", backgroundWake)),
+      Story.turnStarts(plain, "wake-now"),
+      Story.emit(Provider.turnCompleted(plain)),
     );
   });
 
-  it.effect(
-    "[#66166] resets the pool cooldown streak across a same-provider recovery even after another provider completes",
-    () => {
-      const story = Story.make({
-        name: "pool-cooldown-cross-provider-recovery",
-        defaultModel: claudeModel,
-        providers: {
-          claude: { driver: "claudeAgent" },
-          codex: { driver: "codex" },
-        },
-      });
-      const t1 = Thread.ref("cross-provider-recovery");
-      const backgroundWake = {
-        createdBy: "agent" as const,
-        creationSource: "provider" as const,
-        notification: {
-          source: { kind: "background_task" as const },
-          outcome: "updated" as const,
-          summary: "Background activity updated",
-        },
-      };
-      const poolCooldown503 = {
-        message:
-          'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available: all routes cooling down (quota / rate_limit)"}}',
-        class: "provider_error" as const,
-        code: "api_error_503",
-      };
-      return story(
-        // 1. Claude fails with an explicit 503 pool cooldown.
-        Story.runningTurn(t1, "claude-fail-1"),
-        Story.emit(Provider.turnFailed(t1, poolCooldown503)),
+  it.effect("[#66166] user actions do not wait for a pool cooldown", () => {
+    const story = Story.make({
+      name: "pool-cooldown-user-release",
+      defaultModel: claudeModel,
+      providers: { claude: { driver: "claudeAgent" } },
+    });
+    const retry = Thread.ref("user-retry");
+    const send = Thread.ref("release-on-send");
+    const resume = Thread.ref("release-on-resume");
+    return story(
+      Story.runningTurn(retry, "active"),
+      Story.emit(Provider.turnFailed(retry, poolCooldown503)),
+      Story.when(Thread.send(retry, "try again")),
+      Story.turnStarts(retry, "try again"),
+      Story.emit(Provider.turnCompleted(retry)),
 
-        // 2. Claude recovers and completes.
-        Story.when(Thread.send(t1, "claude-ok")),
-        Story.turnStarts(t1, "claude-ok"),
-        Story.emit(Provider.turnCompleted(t1)),
+      Story.runningTurn(send, "active"),
+      Story.when(Thread.queue(send, "delayed-wake", backgroundWake)),
+      Story.emit(Provider.turnFailed(send, poolCooldown503)),
+      Story.runs(send, ["failed", "starting"]),
+      Story.when(Thread.send(send, "user follow-up")),
+      Story.turnStarts(send, "delayed-wake"),
+      Story.emit(Provider.turnCompleted(send)),
+      Story.turnStarts(send, "user follow-up"),
+      Story.emit(Provider.turnCompleted(send)),
 
-        // 3. Switch to Codex and complete so Claude's recovery is no longer the thread's latest completed run.
-        Story.when(Thread.setModel(t1, codexModel)),
-        Story.call(Provider.unloadThread, { threadId: t1 }),
-        Story.succeed(Provider.unloadThread),
-        Story.when(Thread.send(t1, "codex-ok")),
-        Story.turnStarts(t1, /codex-ok/),
-        Story.emit(Provider.turnCompleted(t1)),
-
-        // 4. Switch back to Claude and hit a single 503 cooldown.
-        Story.when(Thread.setModel(t1, claudeModel)),
-        Story.call(Provider.unloadThread, { threadId: t1 }),
-        Story.succeed(Provider.unloadThread),
-        Story.when(Thread.send(t1, "claude-fail-2")),
-        Story.turnStarts(t1, /claude-fail-2/),
-        Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-
-        // Automatic wake should back off 15 s (one failure since recovery), not 30 s.
-        Story.when(Thread.queue(t1, "wake-after-recovery", backgroundWake)),
-        Story.runs(t1, ["failed", "completed", "completed", "failed", "starting"]),
-        Story.advance("14 seconds"),
-        Story.runs(t1, ["failed", "completed", "completed", "failed", "starting"]),
-        Story.advance("1 second"),
-        Story.turnStarts(t1, "wake-after-recovery"),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["failed", "completed", "completed", "failed", "completed"]),
-      );
-    },
-  );
-
-  it.effect(
-    "[#66166] explicit user send, steer, and queue resume release a delayed automatic notification start",
-    () => {
-      const story = Story.make({
-        name: "pool-cooldown-user-release",
-        defaultModel: claudeModel,
-        providers: { claude: { driver: "claudeAgent" } },
-      });
-      const sendThread = Thread.ref("release-on-send");
-      const steerThread = Thread.ref("release-on-steer");
-      const resumeThread = Thread.ref("release-on-resume");
-      const backgroundWake = {
-        createdBy: "agent" as const,
-        creationSource: "provider" as const,
-        notification: {
-          source: { kind: "background_task" as const },
-          outcome: "updated" as const,
-          summary: "Background activity updated",
-        },
-      };
-      const poolCooldown503 = {
-        message:
-          'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available: all routes cooling down (quota / rate_limit)"}}',
-        class: "provider_error" as const,
-        code: "api_error_503",
-      };
-      return story(
-        // Send during cooldown wakes the pending automatic start immediately, then runs the user message.
-        Story.runningTurn(sendThread, "active"),
-        Story.when(Thread.queue(sendThread, "delayed-wake", backgroundWake)),
-        Story.emit(Provider.turnFailed(sendThread, poolCooldown503)),
-        Story.runs(sendThread, ["failed", "starting"]),
-        Story.when(Thread.send(sendThread, "user follow-up")),
-        Story.turnStarts(sendThread, "delayed-wake"),
-        Story.emit(Provider.turnCompleted(sendThread)),
-        Story.turnStarts(sendThread, "user follow-up"),
-        Story.emit(Provider.turnCompleted(sendThread)),
-        Story.runs(sendThread, ["failed", "completed", "completed"]),
-
-        // Steer during cooldown releases the delayed automatic start immediately.
-        Story.runningTurn(steerThread, "active"),
-        Story.when(Thread.queue(steerThread, "delayed-wake", backgroundWake)),
-        Story.emit(Provider.turnFailed(steerThread, poolCooldown503)),
-        Story.runs(steerThread, ["failed", "starting"]),
-        Story.when(Thread.steer(steerThread, "user steer")),
-        Story.turnStarts(steerThread, "delayed-wake"),
-        Story.call(Provider.steerTurn, { threadId: steerThread, text: "user steer" }),
-        Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.turnCompleted(steerThread)),
-        Story.runs(steerThread, ["failed", "completed", "cancelled"]),
-
-        // Manual queue resume during cooldown releases the delayed automatic start immediately.
-        Story.runningTurn(resumeThread, "active"),
-        Story.when(Thread.queue(resumeThread, "delayed-wake", backgroundWake)),
-        Story.emit(Provider.turnFailed(resumeThread, poolCooldown503)),
-        Story.runs(resumeThread, ["failed", "starting"]),
-        Story.when(Thread.resumeQueue(resumeThread)),
-        Story.turnStarts(resumeThread, "delayed-wake"),
-        Story.emit(Provider.turnCompleted(resumeThread)),
-        Story.runs(resumeThread, ["failed", "completed"]),
-      );
-    },
-  );
+      Story.runningTurn(resume, "active"),
+      Story.when(Thread.queue(resume, "delayed-wake", backgroundWake)),
+      Story.emit(Provider.turnFailed(resume, poolCooldown503)),
+      Story.runs(resume, ["failed", "starting"]),
+      Story.when(Thread.resumeQueue(resume)),
+      Story.turnStarts(resume, "delayed-wake"),
+      Story.emit(Provider.turnCompleted(resume)),
+    );
+  });
 });

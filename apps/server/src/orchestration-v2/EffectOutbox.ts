@@ -328,7 +328,7 @@ export interface EffectOutboxV2Shape {
   /** Clears future initial backoff on pending turn starts for a thread so explicit user actions run now. */
   readonly releaseDelayedStarts: (input: {
     readonly threadId: ThreadId;
-  }) => Effect.Effect<number, EffectOutboxError>;
+  }) => Effect.Effect<void, EffectOutboxError>;
   readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
@@ -1053,7 +1053,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           if (rows.length > 0) {
             yield* notifyAvailable(["turns"], rows.length);
           }
-          return rows.length;
         },
         (effect) =>
           effect.pipe(

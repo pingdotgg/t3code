@@ -3203,6 +3203,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // notifications until the rewind waiter has reacquired the thread lock.
   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
+  // Threads whose automatic start may be waiting out a pool cooldown, so a normal send skips the
+  // outbox write. In memory is enough: a restart cancels pending turn starts.
+  const cooldownDelayedThreads = new Set<ThreadId>();
+
   /**
    * Only the newest completed run is checked, so every run that can end with nothing to show (a
    * scheduled run or an idle compaction) notes the last result as it starts. Behind an active run
@@ -4315,17 +4319,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId,
         providerInstanceId,
       );
-      if (
+      const until =
         latestCompleted === undefined ||
         projection.runs.some((run) => run.id === latestCompleted.id)
-      ) {
-        return initial;
-      }
-      return poolCooldownBackoffUntil(
-        { ...projection, runs: [...projection.runs, latestCompleted] },
-        providerInstanceId,
-        now,
-      );
+          ? initial
+          : poolCooldownBackoffUntil(
+              { ...projection, runs: [...projection.runs, latestCompleted] },
+              providerInstanceId,
+              now,
+            );
+      if (until !== undefined) cooldownDelayedThreads.add(threadId);
+      return until;
     },
   );
 
@@ -20272,14 +20276,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  // An explicit user action must not wait behind an automatic start's cooldown.
   const releaseDelayedStartsForUserAction = (command: OrchestrationV2ServerCommand) =>
-    (command.type === "message.dispatch" && command.createdBy === "user") ||
-    command.type === "queue.resume" ||
-    command.type === "queued-run.start" ||
-    command.type === "queued-message.promote-to-steer"
-      ? effectOutbox
-          .releaseDelayedStarts({ threadId: command.threadId })
-          .pipe(mapDispatchError(command))
+    ((command.type === "message.dispatch" && command.createdBy === "user") ||
+      command.type === "queue.resume" ||
+      command.type === "queued-run.start" ||
+      command.type === "queued-message.promote-to-steer") &&
+    cooldownDelayedThreads.has(command.threadId)
+      ? effectOutbox.releaseDelayedStarts({ threadId: command.threadId }).pipe(
+          Effect.tap(() => Effect.sync(() => cooldownDelayedThreads.delete(command.threadId))),
+          mapDispatchError(command),
+        )
       : Effect.void;
 
   const replayCommandReceipt = Effect.fn("orchestrationV2.dispatch.replayReceipt")(function* (
