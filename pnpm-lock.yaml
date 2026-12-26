@@ -361,6 +361,7 @@ overrides:
   '@react-navigation/native-stack': 7.21.0
   dbus-next: 0.10.2
   node-pty: 1.2.0-beta.15
+  prosemirror-view: 1.42.3
   '@vitest/browser': 5.1.2
   react-native-gesture-handler: 3.5.0
   react-native-reanimated: 4.8.0
