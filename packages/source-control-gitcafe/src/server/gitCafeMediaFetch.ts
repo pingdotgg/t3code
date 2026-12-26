@@ -18,7 +18,9 @@ export const make = Effect.gen(function* () {
     const response = yield* httpClient.get(request.url, {
       headers: { ...request.headers, "accept-encoding": "identity", authorization },
     });
-    if (response.status === 401) yield* credentials.invalidate(host);
-    return response;
+    if (response.status !== 401) return response;
+    // GitCafe refuses a stale token even for a public attachment, which loads without one.
+    yield* credentials.invalidate(host);
+    return null;
   });
 });
