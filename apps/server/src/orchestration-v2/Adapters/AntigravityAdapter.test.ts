@@ -2238,13 +2238,17 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           : [],
       );
     const finalAssistantTexts = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
-      events.flatMap((e) =>
-        e.type === "turn_item.updated" &&
-        e.turnItem.type === "assistant_message" &&
-        e.turnItem.phase === "final_answer"
-          ? [e.turnItem.text]
-          : [],
-      );
+      [
+        ...new Map(
+          events.flatMap((e) =>
+            e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"
+              ? [[String(e.turnItem.id), e.turnItem] as const]
+              : [],
+          ),
+        ).values(),
+      ]
+        .filter((item) => item.phase === "final_answer")
+        .map((item) => item.text);
 
     const layerIngest = (() => {
       const database = SqlitePersistence.layerMemory;
@@ -2546,104 +2550,111 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
-    it.effect(
-      "folds rejected Stop-hook drafts after a steer when no background work is active",
-      () =>
-        Effect.gen(function* () {
-          const agy = yield* openSteerHarness();
-          const turn = yield* agy.thread.startTurn("prompt 1", {
-            runtimePolicy: { runtimeMode: "approval-required", interactionMode: "default" },
-          });
-          yield* agy.send(u.thought("Reasoning about prompt 1."));
-          yield* agy.harness.awaitEventOf(
-            "turn_item.updated",
-            (e) => e.turnItem.type === "reasoning",
-          );
+    it.effect("folds rejected Stop-hook drafts when no background work is active", () =>
+      Effect.gen(function* () {
+        const agy = yield* openSteerHarness();
+        const turn = yield* agy.thread.startTurn("prompt 1", {
+          runtimePolicy: { runtimeMode: "approval-required", interactionMode: "default" },
+        });
+        const unsteeredDraft = `Unsteered—draft. ${"This rejected draft is long enough to qualify as substantive. ".repeat(3)}`;
+        yield* agy.send(u.msg(unsteeredDraft, "msg-unsteered-draft"));
+        yield* agy.send(AGY_USAGE);
+        // agy reports the Stop-hook retry step's usage before its tool call.
+        yield* agy.send(AGY_USAGE);
+        yield* agy.send(
+          u.tc("call_hook_0", "true", "execute", "completed", { CommandLine: "true" }),
+        );
+        yield* agy.send(u.thought("Reasoning about prompt 1."));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "reasoning",
+        );
 
-          yield* turn.steer("Summarize concisely", { messageId: MessageId.make("steer-hook-1") });
-          yield* agy.send(u.msg("Initial answer.", "msg-initial"));
-          yield* agy.send(AGY_USAGE);
-          yield* agy.send(
-            u.tc("call_fg", "jj status", "execute", "in_progress", { CommandLine: "jj status" }),
-          );
-          yield* agy.send(u.tcu("call_fg", "completed"));
-          const longDraft = `Draft—one. ${"This rejected draft is long enough to qualify as substantive. ".repeat(3)}`;
-          yield* agy.send(u.msg(longDraft, "msg-draft-1"));
-          yield* agy.send(AGY_USAGE);
-          yield* agy.send(u.thought("Stop hook rejected the draft; retrying."));
-          yield* agy.send(
-            u.tc("call_hook_1", "true", "execute", "completed", { CommandLine: "true" }),
-          );
-          yield* agy.send(u.msg("Clean rewrite.", "msg-clean-1"));
-          yield* agy.harness.awaitEventOf(
-            "turn_item.updated",
-            (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Clean rewrite.",
-          );
+        yield* turn.steer("Summarize concisely", { messageId: MessageId.make("steer-hook-1") });
+        yield* agy.send(u.msg("Initial answer.", "msg-initial"));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.send(
+          u.tc("call_fg", "jj status", "execute", "in_progress", { CommandLine: "jj status" }),
+        );
+        yield* agy.send(u.tcu("call_fg", "completed"));
+        const longDraft = `Draft—one. ${"This rejected draft is long enough to qualify as substantive. ".repeat(3)}`;
+        yield* agy.send(u.msg(longDraft, "msg-draft-1"));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.send(u.thought("Stop hook rejected the draft; retrying."));
+        yield* agy.send(
+          u.tc("call_hook_1", "true", "execute", "completed", { CommandLine: "true" }),
+        );
+        yield* agy.send(u.msg("Clean rewrite.", "msg-clean-1"));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Clean rewrite.",
+        );
 
-          const secondSteerId = MessageId.make("steer-hook-2");
-          yield* turn.steer("One more check", { messageId: secondSteerId });
-          yield* agy.send(AGY_USAGE);
-          const permFiber = yield* agy
-            .controller()
-            .requestPermission({
-              sessionId: SESSION_ID,
-              toolCall: {
-                toolCallId: "call_perm",
-                kind: "execute",
-                title: "check",
-                status: "pending",
-              },
-              options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-            })
-            .pipe(Effect.forkScoped);
-          const approvalEvt = yield* agy.harness.awaitEventOf(
-            "turn_item.updated",
-            (e) => e.turnItem.type === "approval_request",
-          );
-          if (approvalEvt.turnItem.type !== "approval_request") {
-            return assert.fail("expected approval request");
-          }
-          yield* turn.respond({ requestId: approvalEvt.turnItem.requestId, decision: "accept" });
-          yield* Fiber.join(permFiber);
-          yield* agy.send(u.tcu("call_perm", "completed"));
-          yield* agy.send(u.msg("Draft—two.", "msg-draft-2"));
-          yield* agy.send(AGY_USAGE);
-          yield* agy.send(
-            u.tc("call_hook_2", "true", "execute", "completed", { CommandLine: "true" }),
-          );
-          yield* agy.send(u.msg("Clean terminal.", "msg-terminal"));
-          yield* agy.send(AGY_USAGE);
-          yield* agy.releaseSteer;
-          yield* turn.awaitTerminal();
+        const secondSteerId = MessageId.make("steer-hook-2");
+        yield* turn.steer("One more check", { messageId: secondSteerId });
+        yield* agy.send(AGY_USAGE);
+        const permFiber = yield* agy
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: {
+              toolCallId: "call_perm",
+              kind: "execute",
+              title: "check",
+              status: "pending",
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          })
+          .pipe(Effect.forkScoped);
+        const approvalEvt = yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "approval_request",
+        );
+        if (approvalEvt.turnItem.type !== "approval_request") {
+          return assert.fail("expected approval request");
+        }
+        yield* turn.respond({ requestId: approvalEvt.turnItem.requestId, decision: "accept" });
+        yield* Fiber.join(permFiber);
+        yield* agy.send(u.tcu("call_perm", "completed"));
+        yield* agy.send(u.msg("Draft—two.", "msg-draft-2"));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.send(
+          u.tc("call_hook_2", "true", "execute", "completed", { CommandLine: "true" }),
+        );
+        yield* agy.send(u.msg("Clean terminal.", "msg-terminal"));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.releaseSteer;
+        yield* turn.awaitTerminal();
 
-          const events = agy.harness.events();
-          const latest = [
-            ...new Map(
-              events.flatMap((e) =>
-                e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"
-                  ? [[String(e.turnItem.id), e.turnItem] as const]
-                  : [],
-              ),
-            ).values(),
-          ].toSorted((a, b) => a.ordinal - b.ordinal);
-          assert.deepEqual(
-            latest.map((item) => [item.text, item.phase]),
-            [
-              ["Initial answer.", "final_answer"],
-              [longDraft, undefined],
-              ["Clean rewrite.", "final_answer"],
-              ["Draft—two.", undefined],
-              ["Clean terminal.", undefined],
-            ],
-          );
-          assert.deepStrictEqual(
-            steerEvents(events).filter(([id]) => id === secondSteerId),
-            [
-              [secondSteerId, "pending", false],
-              [secondSteerId, "completed", true],
-            ],
-          );
-        }).pipe(Effect.provide(layerSession)),
+        const events = agy.harness.events();
+        const latest = [
+          ...new Map(
+            events.flatMap((e) =>
+              e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"
+                ? [[String(e.turnItem.id), e.turnItem] as const]
+                : [],
+            ),
+          ).values(),
+        ].toSorted((a, b) => a.ordinal - b.ordinal);
+        assert.deepEqual(
+          latest.map((item) => [item.text, item.phase]),
+          [
+            [unsteeredDraft, undefined],
+            ["Initial answer.", "final_answer"],
+            [longDraft, undefined],
+            ["Clean rewrite.", "final_answer"],
+            ["Draft—two.", undefined],
+            ["Clean terminal.", undefined],
+          ],
+        );
+        assert.deepStrictEqual(
+          steerEvents(events).filter(([id]) => id === secondSteerId),
+          [
+            [secondSteerId, "pending", false],
+            [secondSteerId, "completed", true],
+          ],
+        );
+      }).pipe(Effect.provide(layerSession)),
     );
 
     it.effect.each([
@@ -2670,12 +2681,9 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           yield* agy.send(stepTool("call_step_1", "completed"));
           if (usageAfterTool) yield* agy.send(AGY_USAGE);
           yield* agy.send(stepTool("call_step_2", "in_progress"));
-          yield* agy.send(stepTool("call_step_2", "completed"));
-          if (usageAfterTool) yield* agy.send(AGY_USAGE);
-          yield* agy.send(u.thought("Checking the integration suite output."));
           yield* agy.harness.awaitEventOf(
             "turn_item.updated",
-            (e) => e.turnItem.type === "reasoning",
+            (e) => e.turnItem.nativeItemRef?.nativeId === "call_step_2",
           );
           assert.deepEqual(
             steerEvents(agy.harness.events()).filter(([id]) => id === steerId),
@@ -2683,6 +2691,15 @@ describe("AntigravityAdapter work after the prompt ends", () => {
               [steerId, "pending", false],
               [steerId, "completed", true],
             ],
+          );
+          yield* agy.send(stepTool("call_step_2", "completed"));
+          if (usageAfterTool) yield* agy.send(AGY_USAGE);
+          yield* agy.send(u.thought("Checking the integration suite output."));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) =>
+              e.turnItem.type === "reasoning" &&
+              e.turnItem.text.includes("Checking the integration suite output."),
           );
           yield* agy.releaseSteer;
           yield* turn.awaitTerminal();
