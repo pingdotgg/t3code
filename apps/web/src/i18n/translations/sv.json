@@ -2714,6 +2714,7 @@
   "f31a95961de19433": "Ärende {key}: {title}, {state}",
   "02d9667ff2c8e0b8": "Ärende {key}: {title}",
   "2dd9d295c882ef65": "{count, plural, one {{count} länkat ärende} other {{count} länkade ärenden}}",
+  "3ca303a258ae81e5": "{count, plural, one {{count} {term, select, cr {ändringsbegäran} mr {merge request} other {pull request}}} other {{count} {term, select, cr {ändringsbegäranden} mr {merge requests} other {pull requests}}}}",
   "fc2c9a91f498ad6b": "{count, plural, one {{count} terminalprocess körs. Öppna terminalen} other {{count} terminalprocesser körs. Öppna terminalen}}",
   "06d3fe3e6b255d15": [
     "+",
@@ -2733,8 +2734,7 @@
     },
     " till i Länkade objekt"
   ],
-  "56f37ff8ca568059": "stack",
-  "6831e9a46cbd8939": "kedja",
+  "4d6f7abb7c73b034": "Stack",
   "9aa9e74a3b7eee91": "Lägg till i chatten",
   "4d9a7f5bf6e64c38": "Kopiera",
   "53b43edec35ee1f9": "Klistra in",
@@ -3780,12 +3780,12 @@
   "e7205ebfead1aafc": "Expanderad videoförhandsvisning",
   "1bda77e861bb472f": "Expanderad bildförhandsvisning",
   "a992afd4cdaa1317": "Avbryt ritning",
+  "47bae54b5f532ff3": "Föregående media",
+  "e1abc4e22afc6c41": "Rita på bilden",
   "fb633d54edaeb4b1": "Stäng videoförhandsvisningen",
   "62d0c453f5803180": "Stäng bildförhandsvisningen",
-  "47bae54b5f532ff3": "Föregående media",
   "fb9434aad2b5c0bb": "Bilden kunde inte läsas in.",
   "26aee5d4e97bfb28": "Bilden är inte tillgänglig. Filen kan ha flyttats eller tagits bort.",
-  "e1abc4e22afc6c41": "Rita på bilden",
   "c53bc5a4b0314342": "Nästa media",
   "2950b1424a3cddf5": "Återanslut till den här miljön och öppna mediet igen.",
   "ef638bf1479a5461": "Miljön returnerade en ogiltig media-URL.",
@@ -6476,6 +6476,7 @@
     "."
   ],
   "216ab7514aea1d61": "Starta utan agent",
+  "3ea437f214bc0c1d": "Tillbaka",
   "501ce2d99da8bfd1": "Konfigurera en agent för att starta.",
   "f77d000c0710f066": "Aktivera",
   "4ed27bf946e504db": "Konfigurera",
@@ -6771,8 +6772,20 @@
   "a5575aaa5aa20757": "Pull request-URL eller #42",
   "2f8c6c481472d521": "Länkar...",
   "2ca5970220a74140": "Länka",
+  "a50ef1a38b4f92e8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Länka pull request",
-  "49c4ec00e1d9271b": "Koppla en pull request till den här tråden med dess URL, eller med dess nummer för trådens repo.",
   "56ac2bb7a15e029f": "Kunde inte spara underhållaråtkomst",
   "3de814733baff799": "Kunde inte kopiera numret på {term, select, mr {MR:en} cr {ändringsbegäran} other {PR:en}}",
   "4fe5c5b7867f9440": "Uppdaterar {term, select, mr {merge requesten} cr {ändringsbegäran} other {pull requesten}}",
@@ -7238,6 +7251,12 @@
   "1df18577b47fe833": "Ingen med åtkomst matchar det.",
   "605ed234cd084078": "Personerna med åtkomst kunde inte läsas.",
   "3e63297ce2f404d6": "Redan tillfrågad",
+  "f123603fdca4349c": "Kontroller misslyckas",
+  "f73f0112ae73e143": "Din granskning",
+  "a96d64f451f486ff": "Kontrollerna körs",
+  "c4da46c1c7f9360f": "Granskning krävs",
+  "8bab2d861adc005b": "Redo att mergas",
+  "6b283ade3bc91978": "Kontroller godkända",
   "3625557b4fc8ba68": "Matchad i beskrivningen",
   "ad822604a0059e71": "matchad i beskrivningen",
   "ff1f73cd2455d0f6": "Ingen merge-metod är tillgänglig för det här repot.",
@@ -7469,7 +7488,17 @@
   "b872b70a1387351a": "Länkade objekt är inte tillgängliga",
   "ff700a2d719110d8": "Trådens miljö är inte tillgänglig.",
   "b935e8d2dad4d8ba": "Länkade ärenden",
-  "e18c90152452a50e": "{openCount, plural, one {{openCount} öppen} other {{openCount} öppna}} · {linkCount, plural, one {{linkCount} länkad} other {{linkCount} länkade}}",
+  "95a1e3c7a0fe0870": "{count, plural, one {{count} länkad} other {{count} länkade}}",
+  "80ab154e532ca2a5": "{count, plural, one {{count} öppen} other {{count} öppna}}",
+  "d48283f6adc6df23": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
   "a4e0e1e0bad3dcd8": "Inga länkade pull requests",
@@ -9037,9 +9066,9 @@
   "7ee376c7db73ab57": "Länkad",
   "e9f7a62ecd609a46": "Senast nådd",
   "70bae47e93a2f207": "Visa hela felet",
+  "e8622c39abe68f9d": "standard",
   "e4099af6d85770ff": "”{font}” är inte ett teckensnitt med fast bredd",
   "a8448493d83279e2": "Kod och terminal kräver ett teckensnitt med fast bredd, så det aktuella teckensnittet behölls.",
-  "e8622c39abe68f9d": "standard",
   "5383ef2d2c09cdf7": "Sök teckensnitt…",
   "ea08337bcadd35b4": "Inga teckensnitt hittades.",
   "9fe6532ae9d26374": "Could not load GitLab projects.",
@@ -12189,6 +12218,7 @@
   "63426ea5d50585a6": "Anslut en miljö för att spara inställningen.",
   "5aedadfc9fef7d3b": "Anslut de valda utcheckningarna, eller uppdatera deras miljöer, för att återställa åsidosättningen.",
   "7d0ff8d36a670261": "Anslut miljöerna för att återställa åsidosättningarna.",
+  "92769f78c9f865c3": "Den här inställningen finns inte längre i den AgentVela-version som den här miljön kör.",
   "fdc1b4717e44b0f8": "Miljön stöder inte den här inställningen. Uppdatera AgentVela där.",
   "b39ae97dcb01d891": "Detaljer om bakgrundspolicy",
   "7e3ed96c91b96428": "Återställ {title} till standard",

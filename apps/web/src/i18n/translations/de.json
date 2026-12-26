@@ -2715,6 +2715,7 @@
   "f31a95961de19433": "Issue {key}: {title}, {state}",
   "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "2dd9d295c882ef65": "{count, plural, one {{count} verknüpftes Issue} other {{count} verknüpfte Issues}}",
+  "3ca303a258ae81e5": "{count, plural, one {{term, select, cr {{count} Änderungsanfrage} mr {{count} Merge Request} other {{count} Pull Request}}} other {{term, select, cr {{count} Änderungsanfragen} mr {{count} Merge Requests} other {{count} Pull Requests}}}}",
   "fc2c9a91f498ad6b": "{count, plural, one {{count} Terminal-Prozess läuft. Terminal öffnen} other {{count} Terminal-Prozesse laufen. Terminal öffnen}}",
   "06d3fe3e6b255d15": [
     "+",
@@ -2734,8 +2735,7 @@
     },
     " weitere unter Verknüpfte Elemente"
   ],
-  "56f37ff8ca568059": "Stack",
-  "6831e9a46cbd8939": "Kette",
+  "4d6f7abb7c73b034": "Stack",
   "9aa9e74a3b7eee91": "Zum Chat hinzufügen",
   "4d9a7f5bf6e64c38": "Kopieren",
   "53b43edec35ee1f9": "Einfügen",
@@ -3781,12 +3781,12 @@
   "e7205ebfead1aafc": "Vergrößerte Videovorschau",
   "1bda77e861bb472f": "Vergrößerte Bildvorschau",
   "a992afd4cdaa1317": "Zeichnen abbrechen",
+  "47bae54b5f532ff3": "Vorheriges Medium",
+  "e1abc4e22afc6c41": "Auf Bild zeichnen",
   "fb633d54edaeb4b1": "Videovorschau schließen",
   "62d0c453f5803180": "Bildvorschau schließen",
-  "47bae54b5f532ff3": "Vorheriges Medium",
   "fb9434aad2b5c0bb": "Dieses Bild konnte nicht geladen werden.",
   "26aee5d4e97bfb28": "Bild nicht verfügbar. Die Datei wurde möglicherweise verschoben oder gelöscht.",
-  "e1abc4e22afc6c41": "Auf Bild zeichnen",
   "c53bc5a4b0314342": "Nächstes Medium",
   "2950b1424a3cddf5": "Verbinde dich erneut mit dieser Umgebung und öffne das Medium noch einmal.",
   "ef638bf1479a5461": "Die Umgebung hat eine ungültige Medien-URL zurückgegeben.",
@@ -6474,6 +6474,7 @@
     " wird eingerichtet."
   ],
   "216ab7514aea1d61": "Ohne Agenten starten",
+  "3ea437f214bc0c1d": "Zurück",
   "501ce2d99da8bfd1": "Richte einen Agenten ein, um zu starten.",
   "f77d000c0710f066": "Aktivieren",
   "4ed27bf946e504db": "Einrichten",
@@ -6768,8 +6769,20 @@
   "a5575aaa5aa20757": "Pull-Request-URL oder #42",
   "2f8c6c481472d521": "Wird verknüpft...",
   "2ca5970220a74140": "Verknüpfen",
+  "a50ef1a38b4f92e8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "49c4ec00e1d9271b": "Hänge einen Pull Request über seine URL an diesen Thread an oder über seine Nummer im Repository dieses Threads.",
   "56ac2bb7a15e029f": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "3de814733baff799": "{term, select, mr {MR-Nummer konnte nicht kopiert werden} cr {Änderungsanfrage-Nummer konnte nicht kopiert werden} other {PR-Nummer konnte nicht kopiert werden}}",
   "4fe5c5b7867f9440": "{term, select, mr {Merge Request wird aktualisiert} cr {Änderungsanfrage wird aktualisiert} other {Pull Request wird aktualisiert}}",
@@ -7233,6 +7246,12 @@
   "1df18577b47fe833": "Niemand mit Zugriff passt dazu.",
   "605ed234cd084078": "Die Personen mit Zugriff konnten nicht gelesen werden.",
   "3e63297ce2f404d6": "Bereits angefragt",
+  "f123603fdca4349c": "Checks fehlgeschlagen",
+  "f73f0112ae73e143": "Dein Review",
+  "a96d64f451f486ff": "Checks laufen",
+  "c4da46c1c7f9360f": "Review erforderlich",
+  "8bab2d861adc005b": "Bereit zum Mergen",
+  "6b283ade3bc91978": "Checks erfolgreich",
   "3625557b4fc8ba68": "In der Beschreibung gefunden",
   "ad822604a0059e71": "in der Beschreibung gefunden",
   "ff1f73cd2455d0f6": "Für dieses Repository ist keine Merge-Methode verfügbar.",
@@ -7462,7 +7481,17 @@
   "b872b70a1387351a": "Verknüpfte Elemente nicht verfügbar",
   "ff700a2d719110d8": "Die Umgebung des Threads ist nicht verfügbar.",
   "b935e8d2dad4d8ba": "Verknüpfte Issues",
-  "e18c90152452a50e": "{openCount, plural, one {{openCount} offen} other {{openCount} offen}} · {linkCount, plural, one {{linkCount} verknüpft} other {{linkCount} verknüpft}}",
+  "95a1e3c7a0fe0870": "{count, plural, one {{count} verknüpft} other {{count} verknüpft}}",
+  "80ab154e532ca2a5": "{count, plural, one {{count} offen} other {{count} offen}}",
+  "d48283f6adc6df23": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
   "a4e0e1e0bad3dcd8": "Keine verknüpften Pull Requests",
@@ -9031,9 +9060,9 @@
   "7ee376c7db73ab57": "Verknüpft",
   "e9f7a62ecd609a46": "Zuletzt erreicht",
   "70bae47e93a2f207": "Vollständigen Fehler anzeigen",
+  "e8622c39abe68f9d": "Standard",
   "e4099af6d85770ff": "„{font}“ ist keine Monospace-Schrift",
   "a8448493d83279e2": "Code und Terminal brauchen eine Schrift mit fester Breite, daher wurde die aktuelle Schrift beibehalten.",
-  "e8622c39abe68f9d": "Standard",
   "5383ef2d2c09cdf7": "Schriften suchen…",
   "ea08337bcadd35b4": "Keine Schriften gefunden.",
   "9fe6532ae9d26374": "Could not load GitLab projects.",
@@ -12182,6 +12211,7 @@
   "63426ea5d50585a6": "Verbinde eine Umgebung, um diese Einstellung zu speichern.",
   "5aedadfc9fef7d3b": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um diese Überschreibung zurückzusetzen.",
   "7d0ff8d36a670261": "Verbinde die Umgebungen, um diese Überschreibungen zurückzusetzen.",
+  "92769f78c9f865c3": "Diese Einstellung gibt es in der AgentVela-Version dieser Umgebung nicht mehr.",
   "fdc1b4717e44b0f8": "Diese Umgebung unterstützt diese Einstellung nicht. Aktualisiere AgentVela dort.",
   "b39ae97dcb01d891": "Details zur Hintergrundrichtlinie",
   "7e3ed96c91b96428": "{title} auf Standard zurücksetzen",

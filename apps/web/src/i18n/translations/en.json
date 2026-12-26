@@ -2714,6 +2714,7 @@
   "f31a95961de19433": "Issue {key}: {title}, {state}",
   "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "2dd9d295c882ef65": "{count, plural, one {{count} linked issue} other {{count} linked issues}}",
+  "3ca303a258ae81e5": "{count, plural, one {{count} {term, select, mr {merge request} cr {change request} other {pull request}}} other {{count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}}}",
   "fc2c9a91f498ad6b": "{count, plural, one {{count} terminal process running. Open terminal} other {{count} terminal processes running. Open terminal}}",
   "06d3fe3e6b255d15": [
     "+",
@@ -2733,8 +2734,7 @@
     },
     " more in Linked items"
   ],
-  "56f37ff8ca568059": "stack",
-  "6831e9a46cbd8939": "chain",
+  "4d6f7abb7c73b034": "Stack",
   "9aa9e74a3b7eee91": "Add to chat",
   "4d9a7f5bf6e64c38": "Copy",
   "53b43edec35ee1f9": "Paste",
@@ -3780,12 +3780,12 @@
   "e7205ebfead1aafc": "Expanded video preview",
   "1bda77e861bb472f": "Expanded image preview",
   "a992afd4cdaa1317": "Cancel drawing",
+  "47bae54b5f532ff3": "Previous media",
+  "e1abc4e22afc6c41": "Draw on image",
   "fb633d54edaeb4b1": "Close video preview",
   "62d0c453f5803180": "Close image preview",
-  "47bae54b5f532ff3": "Previous media",
   "fb9434aad2b5c0bb": "This image could not be loaded.",
   "26aee5d4e97bfb28": "Image unavailable. The file may have been moved or deleted.",
-  "e1abc4e22afc6c41": "Draw on image",
   "c53bc5a4b0314342": "Next media",
   "2950b1424a3cddf5": "Reconnect to this environment and open the media again.",
   "ef638bf1479a5461": "The environment returned an invalid media URL.",
@@ -6477,6 +6477,7 @@
     "."
   ],
   "216ab7514aea1d61": "Start without an agent",
+  "3ea437f214bc0c1d": "Back",
   "501ce2d99da8bfd1": "Set up one agent to start.",
   "f77d000c0710f066": "Turn on",
   "4ed27bf946e504db": "Set up",
@@ -6772,8 +6773,20 @@
   "a5575aaa5aa20757": "Pull request URL or #42",
   "2f8c6c481472d521": "Linking...",
   "2ca5970220a74140": "Link",
+  "a50ef1a38b4f92e8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Link pull request",
-  "49c4ec00e1d9271b": "Attach a pull request to this thread by its URL, or by its number for this thread's repository.",
   "56ac2bb7a15e029f": "Could not save maintainer access",
   "3de814733baff799": "Failed to copy {term, select, mr {MR} cr {change request} other {PR}} number",
   "4fe5c5b7867f9440": "Refreshing {term, select, mr {merge request} cr {change request} other {pull request}}",
@@ -7239,6 +7252,12 @@
   "1df18577b47fe833": "Nobody with access matches that.",
   "605ed234cd084078": "The people with access could not be read.",
   "3e63297ce2f404d6": "Already asked",
+  "f123603fdca4349c": "Checks failing",
+  "f73f0112ae73e143": "Your review",
+  "a96d64f451f486ff": "Checks running",
+  "c4da46c1c7f9360f": "Review required",
+  "8bab2d861adc005b": "Ready to merge",
+  "6b283ade3bc91978": "Checks passing",
   "3625557b4fc8ba68": "Matched in the description",
   "ad822604a0059e71": "matched in the description",
   "ff1f73cd2455d0f6": "No merge method is available for this repository.",
@@ -7470,7 +7489,17 @@
   "b872b70a1387351a": "Linked items unavailable",
   "ff700a2d719110d8": "The thread's environment is not available.",
   "b935e8d2dad4d8ba": "Linked issues",
-  "e18c90152452a50e": "{openCount, plural, one {{openCount} open} other {{openCount} open}} · {linkCount, plural, one {{linkCount} linked} other {{linkCount} linked}}",
+  "95a1e3c7a0fe0870": "{count, plural, one {{count} linked} other {{count} linked}}",
+  "80ab154e532ca2a5": "{count, plural, one {{count} open} other {{count} open}}",
+  "d48283f6adc6df23": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
   "a4e0e1e0bad3dcd8": "No linked pull requests",
@@ -9039,9 +9068,9 @@
   "7ee376c7db73ab57": "Linked",
   "e9f7a62ecd609a46": "Last reached",
   "70bae47e93a2f207": "Show full error",
+  "e8622c39abe68f9d": "default",
   "e4099af6d85770ff": "\"{font}\" isn't monospace",
   "a8448493d83279e2": "Code and terminal need a fixed-width font, so the current font was kept.",
-  "e8622c39abe68f9d": "default",
   "5383ef2d2c09cdf7": "Search fonts…",
   "ea08337bcadd35b4": "No fonts found.",
   "9fe6532ae9d26374": "Could not load GitLab projects.",
@@ -12191,6 +12220,7 @@
   "63426ea5d50585a6": "Connect an environment to save this setting.",
   "5aedadfc9fef7d3b": "Connect the selected checkouts, or update their environments, to reset this override.",
   "7d0ff8d36a670261": "Connect the environments to reset these overrides.",
+  "92769f78c9f865c3": "This setting no longer exists in the AgentVela version this environment runs.",
   "fdc1b4717e44b0f8": "This environment does not support this setting. Update AgentVela on it.",
   "b39ae97dcb01d891": "Background policy details",
   "7e3ed96c91b96428": "Reset {title} to default",

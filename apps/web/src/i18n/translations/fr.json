@@ -2714,6 +2714,7 @@
   "f31a95961de19433": "Ticket {key} : {title}, {state}",
   "02d9667ff2c8e0b8": "Ticket {key} : {title}",
   "2dd9d295c882ef65": "{count, plural, one {{count} ticket lié} other {{count} tickets liés}}",
+  "3ca303a258ae81e5": "{count, plural, one {{count} {term, select, cr {demande de modification} mr {merge request} other {pull request}}} other {{count} {term, select, cr {demandes de modification} mr {merge requests} other {pull requests}}}}",
   "fc2c9a91f498ad6b": "{count, plural, one {{count} processus de terminal en cours. Ouvrir le terminal} other {{count} processus de terminal en cours. Ouvrir le terminal}}",
   "06d3fe3e6b255d15": [
     "+",
@@ -2733,8 +2734,7 @@
     },
     " de plus dans Éléments associés"
   ],
-  "56f37ff8ca568059": "pile",
-  "6831e9a46cbd8939": "chaîne",
+  "4d6f7abb7c73b034": "Pile",
   "9aa9e74a3b7eee91": "Ajouter à la discussion",
   "4d9a7f5bf6e64c38": "Copier",
   "53b43edec35ee1f9": "Coller",
@@ -3780,12 +3780,12 @@
   "e7205ebfead1aafc": "Aperçu vidéo agrandi",
   "1bda77e861bb472f": "Aperçu d’image agrandi",
   "a992afd4cdaa1317": "Annuler le dessin",
+  "47bae54b5f532ff3": "Média précédent",
+  "e1abc4e22afc6c41": "Dessiner sur l'image",
   "fb633d54edaeb4b1": "Fermer l’aperçu vidéo",
   "62d0c453f5803180": "Fermer l’aperçu d’image",
-  "47bae54b5f532ff3": "Média précédent",
   "fb9434aad2b5c0bb": "Impossible de charger cette image.",
   "26aee5d4e97bfb28": "Image indisponible. Le fichier a peut-être été déplacé ou supprimé.",
-  "e1abc4e22afc6c41": "Dessiner sur l'image",
   "c53bc5a4b0314342": "Média suivant",
   "2950b1424a3cddf5": "Reconnectez-vous à cet environnement et ouvrez à nouveau le média.",
   "ef638bf1479a5461": "L’environnement a renvoyé une URL de média non valide.",
@@ -6476,6 +6476,7 @@
     "."
   ],
   "216ab7514aea1d61": "Commencer sans agent",
+  "3ea437f214bc0c1d": "Retour",
   "501ce2d99da8bfd1": "Configurez un agent pour commencer.",
   "f77d000c0710f066": "Activer",
   "4ed27bf946e504db": "Configurer",
@@ -6770,8 +6771,20 @@
   "a5575aaa5aa20757": "URL de la pull request ou #42",
   "2f8c6c481472d521": "Association...",
   "2ca5970220a74140": "Associer",
+  "a50ef1a38b4f92e8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Associer une pull request",
-  "49c4ec00e1d9271b": "Rattachez une pull request à ce fil par son URL, ou par son numéro pour le dépôt de ce fil.",
   "56ac2bb7a15e029f": "Impossible d’enregistrer l’accès des mainteneurs",
   "3de814733baff799": "Impossible de copier le numéro de la {term, select, mr {MR} cr {demande de modification} other {PR}}",
   "4fe5c5b7867f9440": "Actualisation de la {term, select, mr {merge request} cr {demande de modification} other {pull request}}",
@@ -7233,6 +7246,12 @@
   "1df18577b47fe833": "Aucune personne ayant accès ne correspond.",
   "605ed234cd084078": "Impossible de lire la liste des personnes ayant accès.",
   "3e63297ce2f404d6": "Déjà sollicité",
+  "f123603fdca4349c": "Vérifications en échec",
+  "f73f0112ae73e143": "Votre revue",
+  "a96d64f451f486ff": "Vérifications en cours",
+  "c4da46c1c7f9360f": "Revue requise",
+  "8bab2d861adc005b": "Prête à fusionner",
+  "6b283ade3bc91978": "Vérifications réussies",
   "3625557b4fc8ba68": "Trouvé dans la description",
   "ad822604a0059e71": "trouvé dans la description",
   "ff1f73cd2455d0f6": "Aucune méthode de fusion n’est disponible pour ce dépôt.",
@@ -7464,7 +7483,17 @@
   "b872b70a1387351a": "Éléments associés indisponibles",
   "ff700a2d719110d8": "L’environnement du fil n’est pas disponible.",
   "b935e8d2dad4d8ba": "Tickets associés",
-  "e18c90152452a50e": "{openCount, plural, one {{openCount} ouverte} other {{openCount} ouvertes}} · {linkCount, plural, one {{linkCount} associée} other {{linkCount} associées}}",
+  "95a1e3c7a0fe0870": "{count, plural, one {{count} associée} other {{count} associées}}",
+  "80ab154e532ca2a5": "{count, plural, one {{count} ouverte} other {{count} ouvertes}}",
+  "d48283f6adc6df23": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
   "a4e0e1e0bad3dcd8": "Aucune pull request associée",
@@ -9030,9 +9059,9 @@
   "7ee376c7db73ab57": "Associé",
   "e9f7a62ecd609a46": "Dernier contact",
   "70bae47e93a2f207": "Afficher l’erreur complète",
+  "e8622c39abe68f9d": "par défaut",
   "e4099af6d85770ff": "« {font} » n’est pas à chasse fixe",
   "a8448493d83279e2": "Le code et le terminal nécessitent une police à chasse fixe, la police actuelle a donc été conservée.",
-  "e8622c39abe68f9d": "par défaut",
   "5383ef2d2c09cdf7": "Rechercher des polices…",
   "ea08337bcadd35b4": "Aucune police trouvée.",
   "9fe6532ae9d26374": "Could not load GitLab projects.",
@@ -12181,6 +12210,7 @@
   "63426ea5d50585a6": "Connectez un environnement pour enregistrer ce paramètre.",
   "5aedadfc9fef7d3b": "Connectez les checkouts sélectionnés, ou mettez à jour leurs environnements, pour réinitialiser ce remplacement.",
   "7d0ff8d36a670261": "Connectez les environnements pour réinitialiser ces remplacements.",
+  "92769f78c9f865c3": "Ce paramètre n'existe plus dans la version d'AgentVela de cet environnement.",
   "fdc1b4717e44b0f8": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y AgentVela à jour.",
   "b39ae97dcb01d891": "Détails de la règle d’arrière-plan",
   "7e3ed96c91b96428": "Réinitialiser {title} à la valeur par défaut",

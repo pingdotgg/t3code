@@ -2714,6 +2714,7 @@
   "f31a95961de19433": "Issue {key}: {title}, {state}",
   "02d9667ff2c8e0b8": "Issue {key}: {title}",
   "2dd9d295c882ef65": "{count, plural, one {{count} issue vinculada} other {{count} issues vinculadas}}",
+  "3ca303a258ae81e5": "{count, plural, one {{count} {term, select, cr {solicitação de alteração} mr {merge request} other {pull request}}} other {{count} {term, select, cr {solicitações de alteração} mr {merge requests} other {pull requests}}}}",
   "fc2c9a91f498ad6b": "{count, plural, one {{count} processo do terminal em execução. Abrir terminal} other {{count} processos do terminal em execução. Abrir terminal}}",
   "06d3fe3e6b255d15": [
     "+",
@@ -2733,8 +2734,7 @@
     },
     " mais em Itens vinculados"
   ],
-  "56f37ff8ca568059": "pilha",
-  "6831e9a46cbd8939": "cadeia",
+  "4d6f7abb7c73b034": "Pilha",
   "9aa9e74a3b7eee91": "Adicionar ao chat",
   "4d9a7f5bf6e64c38": "Copiar",
   "53b43edec35ee1f9": "Colar",
@@ -3780,12 +3780,12 @@
   "e7205ebfead1aafc": "Pré-visualização de vídeo expandida",
   "1bda77e861bb472f": "Pré-visualização de imagem expandida",
   "a992afd4cdaa1317": "Cancelar desenho",
+  "47bae54b5f532ff3": "Mídia anterior",
+  "e1abc4e22afc6c41": "Desenhar na imagem",
   "fb633d54edaeb4b1": "Fechar a pré-visualização do vídeo",
   "62d0c453f5803180": "Fechar a pré-visualização da imagem",
-  "47bae54b5f532ff3": "Mídia anterior",
   "fb9434aad2b5c0bb": "Não foi possível carregar esta imagem.",
   "26aee5d4e97bfb28": "Imagem indisponível. O arquivo pode ter sido movido ou excluído.",
-  "e1abc4e22afc6c41": "Desenhar na imagem",
   "c53bc5a4b0314342": "Próxima mídia",
   "2950b1424a3cddf5": "Reconecte-se a este ambiente e abra a mídia novamente.",
   "ef638bf1479a5461": "O ambiente retornou uma URL de mídia inválida.",
@@ -6475,6 +6475,7 @@
     "."
   ],
   "216ab7514aea1d61": "Começar sem agente",
+  "3ea437f214bc0c1d": "Voltar",
   "501ce2d99da8bfd1": "Configure um agente para começar.",
   "f77d000c0710f066": "Ativar",
   "4ed27bf946e504db": "Configurar",
@@ -6769,8 +6770,20 @@
   "a5575aaa5aa20757": "URL do pull request ou #42",
   "2f8c6c481472d521": "Vinculando...",
   "2ca5970220a74140": "Vincular",
+  "a50ef1a38b4f92e8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Vincular pull request",
-  "49c4ec00e1d9271b": "Anexe um pull request a esta thread pela URL ou pelo número, no repositório desta thread.",
   "56ac2bb7a15e029f": "Não foi possível salvar o acesso dos mantenedores",
   "3de814733baff799": "Falha ao copiar o número {term, select, mr {do MR} cr {da solicitação de alteração} other {do PR}}",
   "4fe5c5b7867f9440": "Atualizando {term, select, mr {o merge request} cr {a solicitação de alteração} other {o pull request}}",
@@ -7232,6 +7245,12 @@
   "1df18577b47fe833": "Ninguém com acesso corresponde.",
   "605ed234cd084078": "Não foi possível ler as pessoas com acesso.",
   "3e63297ce2f404d6": "Já solicitado",
+  "f123603fdca4349c": "Verificações falhando",
+  "f73f0112ae73e143": "Sua revisão",
+  "a96d64f451f486ff": "Verificações em execução",
+  "c4da46c1c7f9360f": "Revisão necessária",
+  "8bab2d861adc005b": "Pronto para mesclar",
+  "6b283ade3bc91978": "Verificações passando",
   "3625557b4fc8ba68": "Encontrado na descrição",
   "ad822604a0059e71": "encontrado na descrição",
   "ff1f73cd2455d0f6": "Nenhum método de merge disponível para este repositório.",
@@ -7463,7 +7482,17 @@
   "b872b70a1387351a": "Itens vinculados indisponíveis",
   "ff700a2d719110d8": "O ambiente da thread não está disponível.",
   "b935e8d2dad4d8ba": "Issues vinculadas",
-  "e18c90152452a50e": "{openCount, plural, one {{openCount} aberto} other {{openCount} abertos}} · {linkCount, plural, one {{linkCount} vinculado} other {{linkCount} vinculados}}",
+  "95a1e3c7a0fe0870": "{count, plural, one {{count} vinculado} other {{count} vinculados}}",
+  "80ab154e532ca2a5": "{count, plural, one {{count} aberto} other {{count} abertos}}",
+  "d48283f6adc6df23": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
   "a4e0e1e0bad3dcd8": "Nenhum pull request vinculado",
@@ -9029,9 +9058,9 @@
   "7ee376c7db73ab57": "Vinculado",
   "e9f7a62ecd609a46": "Último contato",
   "70bae47e93a2f207": "Mostrar erro completo",
+  "e8622c39abe68f9d": "padrão",
   "e4099af6d85770ff": "\"{font}\" não é monoespaçada",
   "a8448493d83279e2": "O código e o terminal precisam de uma fonte de largura fixa, então a fonte atual foi mantida.",
-  "e8622c39abe68f9d": "padrão",
   "5383ef2d2c09cdf7": "Pesquisar fontes…",
   "ea08337bcadd35b4": "Nenhuma fonte encontrada.",
   "9fe6532ae9d26374": "Could not load GitLab projects.",
@@ -12181,6 +12210,7 @@
   "63426ea5d50585a6": "Conecte um ambiente para salvar esta configuração.",
   "5aedadfc9fef7d3b": "Conecte os checkouts selecionados ou atualize os ambientes deles para redefinir esta substituição.",
   "7d0ff8d36a670261": "Conecte os ambientes para redefinir estas substituições.",
+  "92769f78c9f865c3": "Esta configuração não existe mais na versão do AgentVela que este ambiente executa.",
   "fdc1b4717e44b0f8": "Este ambiente não suporta esta configuração. Atualize o AgentVela nele.",
   "b39ae97dcb01d891": "Detalhes da política de segundo plano",
   "7e3ed96c91b96428": "Redefinir {title} para o padrão",
