@@ -45,6 +45,7 @@ import * as Stream from "effect/Stream";
 
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
+import { viewedImageSnapshotPath } from "./ViewedImageSnapshot.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -664,7 +665,35 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         workspaceRoot: input.workspaceRoot,
         resource: input.resource,
         expiresAt,
-      });
+      }).pipe(
+        Effect.catchTags({
+          AssetWorkspaceAssetNotFoundError: Effect.fnUntraced(function* (notFound) {
+            if (input.resource._tag !== "media-file" || !input.resource.threadId) {
+              return yield* notFound;
+            }
+            const config = yield* ServerConfig.ServerConfig;
+            const snapshotPath = viewedImageSnapshotPath({
+              attachmentsDir: config.attachmentsDir,
+              threadId: input.resource.threadId,
+              requestedPath,
+              platform: yield* HostProcess.Platform,
+              path,
+            });
+            if (
+              snapshotPath === null ||
+              !(yield* fileSystem.exists(snapshotPath).pipe(Effect.orElseSucceed(() => false)))
+            ) {
+              return yield* notFound;
+            }
+            return yield* finalizeAbsoluteMediaFileAsset({
+              requestedPath: snapshotPath,
+              workspaceRoot: config.attachmentsDir,
+              resource: input.resource,
+              expiresAt,
+            }).pipe(Effect.mapError(() => notFound));
+          }),
+        }),
+      );
       claims = finalized.claims;
       fileName = finalized.fileName;
       imageDimensions = finalized.imageDimensions;
