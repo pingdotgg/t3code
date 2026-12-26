@@ -522,6 +522,8 @@ function knownCommand(known: ReadonlyArray<string>, name: string): string | unde
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const SUPPRESS_INIT = /^\s*\/init\s+suppress\s*$/iu;
+
 /**
  * A skill or one of Copilot's commands is a prompt only its runtime can write out, so it is asked to.
  * T3 composers insert `$name`; `/name` is Copilot's own form and counts only at the start.
@@ -2587,15 +2589,23 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             { reason: "previous_turn_active" },
           );
         }
-        const session = yield* load(state, turnInput.modelSelection, turnInput.runtimePolicy);
         const { message } = turnInput;
         const instructions = turnInput.resume === true ? undefined : compactInstructions(message);
         const compacting = compactOnly || instructions !== undefined;
         const adopts =
           !compacting && message.createdBy === "agent" && message.creationSource === "provider";
+        const suppressInit =
+          !adopts && !compacting && !turnInput.resume && SUPPRESS_INIT.test(message.text);
+        if (suppressInit && message.attachments.length > 0) {
+          return yield* new CopilotSdkError({
+            operation: "commands.invoke",
+            reason: "init_suppress_attachments",
+          });
+        }
+        const session = yield* load(state, turnInput.modelSelection, turnInput.runtimePolicy);
         yield* applySettings(state, session, turnInput.modelSelection, turnInput.runtimePolicy);
         const prompt =
-          adopts || compacting
+          adopts || compacting || suppressInit
             ? undefined
             : yield* resolveMessage(
                 session,
@@ -2650,6 +2660,27 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           preserveBackgroundAgents: false,
         };
         if (turnInput.onPromptOffer !== undefined) yield* turnInput.onPromptOffer;
+        const reply = suppressInit
+          ? yield* copilotCall("commands.invoke", () => session.suppressInitSuggestion())
+          : undefined;
+        // Copilot discards unnamed sessions that have never received a prompt.
+        if (reply !== undefined) {
+          turn.failure = yield* copilotCall("sessions.save", () =>
+            client.saveSession(state.nativeId),
+          ).pipe(
+            Effect.tapError(() => reportIfLost),
+            Effect.match({
+              onFailure: (cause) =>
+                makeProviderFailure({
+                  cause,
+                  class: "provider_error",
+                  message:
+                    "GitHub Copilot could not save this session. Send /init suppress again to retry.",
+                }),
+              onSuccess: () => undefined,
+            }),
+          );
+        }
         state.turn = turn;
         if (prompt !== undefined) {
           yield* copilotCall("session.send", () =>
@@ -2675,6 +2706,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* publishThread(state);
         for (const { id, message } of state.notices.splice(0)) {
           yield* projection.emitNotice(turn.lane, id, message);
+        }
+        if (reply !== undefined) {
+          yield* projection.completeText(turn.lane, "assistant", "command", reply);
+          return yield* settleTurn(state, turn);
         }
         if (compacting) {
           yield* copilotCall("history.compact", () =>
@@ -2930,7 +2965,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   turn.interrupted ||
                   turn.compacting ||
                   // Declined, it runs as a turn of its own once this one ends.
-                  compactInstructions(steer.message) !== undefined
+                  compactInstructions(steer.message) !== undefined ||
+                  SUPPRESS_INIT.test(steer.message.text)
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                     driver: COPILOT_PROVIDER,

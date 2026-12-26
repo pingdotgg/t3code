@@ -263,6 +263,7 @@ export interface CopilotSessionHandle {
   readonly commandNames: () => Promise<ReadonlyArray<string>>;
   /** The prompt a skill or command stands for, as when it is invoked in Copilot's own CLI. */
   readonly commandPrompt: (name: string, input: string) => Promise<string>;
+  readonly suppressInitSuggestion: () => Promise<string>;
 }
 
 export interface CopilotClientHandle {
@@ -302,6 +303,7 @@ export interface CopilotClientHandle {
   readonly createSession: (
     options: CopilotSessionOptions & { readonly sessionId: string },
   ) => Promise<CopilotSessionHandle>;
+  readonly saveSession: (sessionId: string) => Promise<void>;
   readonly resumeSession: (
     sessionId: string,
     options: CopilotSessionOptions,
@@ -332,6 +334,7 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
     "unsupported_version",
     "not_signed_in",
     "session_missing",
+    "init_suppress_attachments",
     "request_failed",
   ]),
   /** The version that ran, when `unsupported_version` could still read it. */
@@ -360,6 +363,8 @@ export function copilotFailureMessage({ reason, operation, version }: CopilotSdk
       return "GitHub Copilot is not signed in. Sign in from Settings > Providers, then try again.";
     case "session_missing":
       return "GitHub Copilot no longer has this conversation.";
+    case "init_suppress_attachments":
+      return "Send /init suppress without attachments.";
     case "request_failed":
       return `GitHub Copilot request failed (${operation}).`;
   }
@@ -694,6 +699,12 @@ function sessionHandle(
           throw new Error(`/${name} works only in Copilot's own CLI.`);
       }
     },
+    suppressInitSuggestion: async () => {
+      const result = await session.rpc.commands.invoke({ name: "init", input: "suppress" });
+      if (result.kind !== "text")
+        throw new Error("Copilot could not suppress the init suggestion.");
+      return result.text;
+    },
   };
 }
 
@@ -994,6 +1005,9 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
         ),
         endProcessTree,
       ),
+    saveSession: async (sessionId) => {
+      await client.rpc.sessions.save({ sessionId, force: true });
+    },
     resumeSession: async (sessionId, options) =>
       sessionHandle(
         await openOnModel(

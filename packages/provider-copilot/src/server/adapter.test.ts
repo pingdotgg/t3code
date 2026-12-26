@@ -859,6 +859,80 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("reopens a thread after /init suppress without sending a model prompt", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          const fresh = yield* harness.ensureThread({
+            existingProviderThread: {
+              ...thread.currentProviderThread(),
+              nativeThreadRef: null,
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+            },
+          });
+          const { turn, terminal } = yield* fresh.turn("/init suppress", {
+            nativeThreadHasTurns: false,
+          });
+          assert.equal(terminal.status, "completed");
+          assert.equal(
+            harness.assistantText(turn),
+            "Init suggestion suppressed for this repository.",
+          );
+          assert.notInclude(copilot.session.calls, "send:immediate");
+
+          const reopened = yield* AdapterHarness.open(yield* makeFakeCopilotAdapter(copilot), {
+            cwd: CWD,
+            model: "auto",
+          });
+          const resumed = yield* reopened.ensureThread({
+            existingProviderThread: fresh.currentProviderThread(),
+          });
+          copilot.session.skills = { init: "Write instructions" };
+          const next = yield* resumed.turn("/init");
+          assert.equal(reopened.assistantText(next.turn), "Reply to Write instructions");
+        }),
+      ),
+    );
+
+    it.effect("keeps the /init suppress confirmation if saving fails and allows a retry", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({});
+          vi.spyOn(copilot.client, "saveSession").mockRejectedValueOnce(new Error("Disk full"));
+          const { turn, terminal } = yield* thread.turn("/init suppress");
+          assert.equal(terminal.status, "failed");
+          assert.include(
+            terminal.status === "failed" ? terminal.failure.message : "",
+            "could not save",
+          );
+          assert.equal(
+            harness.assistantText(turn),
+            "Init suggestion suppressed for this repository.",
+          );
+          assert.equal((yield* thread.turn("/init suppress")).terminal.status, "completed");
+        }),
+      ),
+    );
+
+    it.effect("declines /init suppress during a turn without changing the repository", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({
+            onSend: (session, message) => session.readPrompt(message),
+          });
+          const active = yield* thread.startTurn("Work");
+          const declined = yield* Effect.flip(active.steer(" /INIT   SUPPRESS "));
+          assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+          assert.notInclude(copilot.session.calls, "init suppress");
+          copilot.session.idle();
+          assert.equal((yield* active.awaitTerminal()).status, "completed");
+          yield* thread.turn("/init suppress");
+          assert.include(copilot.session.calls, "init suppress");
+        }),
+      ),
+    );
+
     it.effect("sends a mentioned skill's instructions with the prompt", () =>
       Effect.scoped(
         Effect.gen(function* () {
