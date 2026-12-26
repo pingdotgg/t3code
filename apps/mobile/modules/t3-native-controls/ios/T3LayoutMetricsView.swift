@@ -70,6 +70,24 @@ final class T3LayoutMetricsView: ExpoView {
     var verticalBarEdge = "none"
     var regions: [[String: Any]] = []
     var bottomBarInset: CGFloat?
+    var windowControls: [String: CGFloat]?
+    if #available(iOS 26.0, *) {
+      let horizontal = edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
+      let vertical = edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
+      // iPadOS 26+ windowed apps reserve one top corner for the traffic-light controls: vertical
+      // corner adaptation pushes top past safeAreaInsets.top while horizontal adaptation is
+      // asymmetric. Symmetric display corners on iPhones and full-screen iPads fail this check.
+      let extraTop = vertical.top - safeAreaInsets.top
+      let extraLeft = max(0, horizontal.left - safeAreaInsets.left)
+      let extraRight = max(0, horizontal.right - safeAreaInsets.right)
+      if extraTop > 1 && abs(extraLeft - extraRight) > 1 {
+        windowControls = [
+          "top": vertical.top,
+          "left": extraLeft > extraRight ? horizontal.left : 0,
+          "right": extraRight > extraLeft ? horizontal.right : 0,
+        ]
+      }
+    }
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
       let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -105,6 +123,7 @@ final class T3LayoutMetricsView: ExpoView {
       "reservedRegions": regions,
     ]
     metrics["bottomBarInset"] = bottomBarInset
+    metrics["windowControls"] = windowControls
     let next = metrics as NSDictionary
     guard lastMetrics?.isEqual(next) != true else { return }
     lastMetrics = next

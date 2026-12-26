@@ -4,6 +4,7 @@ export {
   type AttachmentPickResult,
   type ImageViewerItem,
   type PickedAttachment,
+  type WindowControlsInset,
 } from "./T3UIKit.nitro";
 export { ActivityIndicatorView } from "./ActivityIndicatorView.nitro";
 export { ShimmerView } from "./ShimmerView.nitro";
