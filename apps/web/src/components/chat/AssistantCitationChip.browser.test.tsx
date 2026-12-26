@@ -539,3 +539,38 @@ describe("citation comment voice persistence across thread switches", () => {
     expect(storedPrompts["thread-keepalive"]).toBe(expectedSaved);
   });
 });
+
+describe("citation comment with raw audio", () => {
+  it("saves the comment, then records in the composer with the caret after the quote", async () => {
+    using source = setup();
+    const calls: string[] = [];
+    const audioHandoff = {
+      start: async () => void calls.push("record"),
+      bindRecording: () => ({ stop: async () => {}, cancel() {} }),
+    };
+    function Composer() {
+      const [open, setOpen] = useState(true);
+      return (
+        <AssistantCitationChip
+          citation={citation}
+          commentEditor={{
+            open,
+            sourceAnchor: source.sourceAnchor,
+            audioHandoff,
+            onOpenChange: setOpen,
+            onSave: (comment) => (calls.push(`save ${comment}`), true),
+            onRestoreFocus: () => calls.push("caret"),
+          }}
+        />
+      );
+    }
+    await using _screen = await render(<Composer />);
+    await typeComment("typed first");
+
+    const record = document.querySelector<HTMLButtonElement>('button[aria-label="Record audio"]');
+    await act(async () => record!.click());
+
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+    expect(calls.slice(0, 3)).toEqual(["save typed first", "caret", "record"]);
+  });
+});

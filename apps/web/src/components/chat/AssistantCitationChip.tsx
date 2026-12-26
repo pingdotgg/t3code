@@ -34,6 +34,7 @@ import {
   type AssistantCitationCommentEditorHandle,
   type AssistantCitationSpeechTarget,
 } from "./AssistantCitationCommentEditor";
+import type { AudioRecorderHandoff } from "~/speech/useTextFieldSpeech";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -229,6 +230,7 @@ export function AssistantCitationChip({
     open: boolean;
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
     speechTarget?: AssistantCitationSpeechTarget | undefined;
+    audioHandoff?: AudioRecorderHandoff | undefined;
     onOpenChange: (open: boolean) => void;
     onCancel?: () => void;
     onSave: (comment: string) => boolean;
@@ -505,6 +507,16 @@ export function AssistantCitationChip({
                 inputRef={commentInputRef}
                 editorRef={editorRef}
                 speechTarget={commentEditor.speechTarget}
+                audioHandoff={
+                  commentEditor.audioHandoff && {
+                    ...commentEditor.audioHandoff,
+                    // The recording lands at the composer caret, so put it after this quote first.
+                    start: async () => {
+                      commentEditor.onRestoreFocus?.();
+                      await commentEditor.audioHandoff?.start();
+                    },
+                  }
+                }
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;

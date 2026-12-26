@@ -5407,6 +5407,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPageScrollKeyUp={onPageScrollKeyUp}
                     onPageScrollRelease={onPageScrollRelease}
                     onCitationSubmitAndSend={submitCitationAndSendStable}
+                    citationAudioHandoff={
+                      speechInput.rawAudio &&
+                      speechInput.available &&
+                      !dictationDisabled &&
+                      (speechInput.state.phase === "idle" || speechInput.state.phase === "error")
+                        ? { start: speechInput.start, bindRecording: speechInput.bindRecording }
+                        : undefined
+                    }
                     onCitationDraftSave={saveCitationDraftToPromptStable}
                     citationVoiceDraft={citationVoiceDraft}
                     onPaste={onComposerPasteStable}

@@ -21,6 +21,7 @@ import {
   TextFieldDictationCover,
   TextFieldSpeechControls,
   useTextFieldSpeech,
+  type AudioRecorderHandoff,
 } from "~/speech/useTextFieldSpeech";
 import { textDirection } from "~/textDirection";
 
@@ -50,6 +51,7 @@ export function AssistantCitationCommentEditor({
   citation,
   inputRef,
   speechTarget,
+  audioHandoff,
   onSubmit,
   onSubmitAndSend,
   onCancel,
@@ -60,6 +62,7 @@ export function AssistantCitationCommentEditor({
   citation: AssistantCitation;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
+  audioHandoff?: AudioRecorderHandoff | undefined;
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
   onCancel: () => void;
@@ -105,6 +108,14 @@ export function AssistantCitationCommentEditor({
     text: comment,
     textareaRef,
     onTextChange: updateComment,
+    audioHandoff: audioHandoff && {
+      ...audioHandoff,
+      // An over-limit comment stays open to be shortened.
+      start: async () => {
+        if (comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH || !onSubmit(comment)) return;
+        await audioHandoff.start();
+      },
+    },
   });
   const setupOpen = speech.setup.open;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the citation popover open while the voice setup dialog owns focus
