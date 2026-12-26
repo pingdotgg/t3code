@@ -103,10 +103,12 @@ export const ProvidersSettingsModel = Schema.Struct({
   /** The registry agent picked and prepared in the Provider step. */
   addAcpAgent: Schema.NullOr(AgentsAcpAgent),
   addSaving: Schema.Boolean,
+  /** The Details step's Advanced fold: instance ID and launch settings. */
+  addAdvancedOpen: Schema.Boolean,
+  /** How a new Codex runs: the Codex CLI, or T3 Code's own copy signed in to ChatGPT. */
+  addCodexAccount: Schema.Literals(["cli", "chatgpt"]),
   /** The registry instance just created; the wizard's Sign in step runs its sign-in. */
   addCreatedInstanceId: Schema.NullOr(ProviderInstanceId),
-  /** Sign in to Codex: the new instance's sign-in follows its save instead of closing. */
-  addSignIn: Schema.Boolean,
   /** A local ACP command's launch arguments, one per row. */
   addCommandArgs: Schema.Array(Schema.String),
   /** A local ACP command's environment; `restore` blanks sensitive values. */
@@ -289,13 +291,14 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedAcpLocal: {},
   PressedAcpSearchRegistry: {},
   ToggledAddShowMore: {},
+  ToggledAddAdvanced: {},
+  ChangedAddCodexAccount: { value: Schema.Literals(["cli", "chatgpt"]) },
   PressedContinueWithChatGpt: {},
   ChangedChatGptAccountName: { value: Schema.String },
   RequestedCreateChatGptAccount: {},
   CreatedChatGptAccount: { instanceId: ProviderInstanceId, error: Schema.NullOr(Schema.String) },
   FailedCreateChatGptAccount: { error: Schema.String },
   PressedCreateProvider: {},
-  PressedSignInToCodex: {},
   PressedAddLocalArgument: {},
   ChangedLocalArgument: { index: Schema.Number, value: Schema.String },
   PressedRemoveLocalArgument: { index: Schema.Number },

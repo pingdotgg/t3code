@@ -1,7 +1,7 @@
 import type * as Html from "effect/ui/html/Html";
 import { MULTIPLE_ACCOUNTS_FAQ_URL } from "@t3tools/client-runtime/new-provider";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { Check, ChevronDown, Info } from "lucide";
+import { Check, ChevronDown, ChevronRight, Info } from "lucide";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
@@ -47,7 +47,6 @@ import {
   addDialogInstanceIdError,
   driverAllowed,
   managedLocks,
-  runtimeFields,
 } from "./AgentsProviderLogic.ts";
 import type {
   AgentsAcpAgent,
@@ -428,6 +427,68 @@ const SignInStep = (
 };
 
 // apps/web's WizardPanel: a tinted band between header and footer, and the only part that scrolls.
+/** apps/web's CodexAccountChoice: the Codex CLI, or T3 Code's own copy signed in to ChatGPT. */
+const CodexAccountChoice = (
+  h: H,
+  m: M,
+  value: "cli" | "chatgpt",
+  environment: AgentsEnvironment,
+) => {
+  const options = [
+    {
+      value: "cli",
+      title: m(msg("Codex CLI")),
+      description: m(
+        msg`Uses the Codex CLI on ${{ environment: environment.environmentLabel }} and its sign-in.`,
+      ),
+    },
+    {
+      value: "chatgpt",
+      title: m(msg("ChatGPT account")),
+      description: m(
+        msg("T3 Code installs its own copy of Codex and signs it in with your browser."),
+      ),
+    },
+  ] as const;
+  return RadioGroup.Root(h, {
+    key: "add-codex-account",
+    props: { value, items: options.map((option) => ({ value: option.value })) },
+    onEmit: ({ value: next }) =>
+      Msg.ChangedAddCodexAccount({ value: next === "chatgpt" ? "chatgpt" : "cli" }),
+    view: (radios) =>
+      radios
+        .root(h.div.class("grid grid-cols-1 gap-2 sm:grid-cols-2"))
+        .attr("aria-label", m(msg("How to run Codex")))
+        .children(
+          options.map((option) =>
+            radios
+              .radio({
+                element: h.button.class(
+                  "flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-left",
+                  value === option.value
+                    ? "border-primary bg-primary/8"
+                    : "border-border/60 bg-card/40",
+                ),
+                value: option.value,
+              })
+              .key(option.value)
+              .children(
+                h.span
+                  .class("min-w-0")
+                  .children(
+                    h.span
+                      .class("block text-sm font-medium text-foreground")
+                      .children(option.title),
+                    h.span
+                      .class("mt-0.5 block text-xs text-muted-foreground")
+                      .children(option.description),
+                  ),
+              ),
+          ),
+        ),
+  });
+};
+
 const PANEL_CLASS =
   "min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5";
 
@@ -541,6 +602,9 @@ export const AddProviderDialog = (
   const chatGptLocked = managedLocks(policy, "codex")?.configKeys.has("setupMode") === true;
   const driverLabel = definition?.label ?? model.addDriver;
   const identityKeys = identityKeydown(model);
+  // A policy that owns Codex's launch settings also rules out ChatGPT's own runtime.
+  const choosesCodexAccount = model.addDriver === "codex" && !chatGptLocked;
+  const usesChatGpt = choosesCodexAccount && model.addCodexAccount === "chatgpt";
   const body =
     created !== null
       ? SignInStep(h, m, model, environment, created)
@@ -565,16 +629,6 @@ export const AddProviderDialog = (
                             { labelledBy: "add-instance-driver-label" },
                             preparing,
                           ),
-                          MultipleAccountsNote(h, m, model.addDriver, environment),
-                          model.addDriver === "codex" && !chatGptLocked
-                            ? Button(h, {
-                                variant: "ghost-muted",
-                                size: "xs",
-                                onPress: Msg.PressedContinueWithChatGpt(),
-                              })
-                                .class("w-fit")
-                                .children(m(msg("Connect a ChatGPT account instead")))
-                            : null,
                         ),
                         more.length > 0 || acpAllowed
                           ? Collapsible.Root(h, {
@@ -654,86 +708,119 @@ export const AddProviderDialog = (
                             })
                           : null,
                       ]
-                    : step === 1
-                      ? [
-                          isAcp && model.addAcpMode === null && model.addAcpAgent !== null
-                            ? SelectedAgent(h, m, model.addAcpAgent)
-                            : null,
-                          h.div.children(
-                            Settings.Row(h, {
-                              title: m(msg({ context: "noun, display name" })`Label`),
-                              description: m(msg("Shown in the provider list.")),
-                              control: Input(h, {
-                                value: model.addLabel,
-                                onUpdate: (value) => Msg.ChangedAddLabel({ value }),
-                                size: "sm",
-                                width: inputWidth,
-                              })
-                                .attr("type", "text")
-                                .attr(
-                                  "aria-label",
-                                  m(msg({ context: "noun, display name" })`Label`),
-                                )
-                                .attr("placeholder", m(msg("e.g. Work")))
-                                .attr("dir", "auto")
-                                .on("keydown", identityKeys, { preventDefault: true }),
-                            }),
-                            Settings.Row(h, {
-                              title: m(msg("Instance ID")),
-                              description: m(msg("Letters, digits, '-', or '_'.")),
-                              status:
-                                instanceIdError === null
-                                  ? undefined
-                                  : h.span
-                                      .attr("role", "alert")
-                                      .class("text-destructive")
-                                      .children(instanceIdError),
-                              control: Input(h, {
-                                value: instanceId,
-                                onUpdate: (value) => Msg.ChangedAddInstanceId({ value }),
-                                size: "sm",
-                                width: inputWidth,
-                                invalid: instanceIdError !== null,
-                              })
-                                .attr("type", "text")
-                                .attr("aria-label", m(msg("Instance ID")))
-                                .attr("placeholder", `${model.addDriver}_work`)
-                                .on("keydown", identityKeys, { preventDefault: true }),
-                            }),
-                            Settings.Row(h, {
-                              title: m(msg("Accent color")),
-                              description: m(msg("Optional marker shown in the picker.")),
-                              controls: [
-                                AddAccentColorPicker(
-                                  h,
-                                  model.addLabel || driverLabel,
-                                  model.addAccentColor,
-                                ),
-                              ],
-                            }),
-                          ),
-                        ]
-                      : runtimeFields(definition, model.addConfig, m).length > 0
-                        ? h.div.children(
-                            AddConfigFields(
-                              h,
-                              m,
-                              definition,
-                              model.addConfig,
-                              policy,
-                              model.addAttempted,
-                              environment,
-                            ),
-                          )
-                        : h.p
-                            .class("text-sm text-muted-foreground")
-                            .children(
-                              m(
-                                msg(
-                                  "This driver has no required configuration. You can add the instance now.",
-                                ),
+                    : [
+                        isAcp && model.addAcpMode === null && model.addAcpAgent !== null
+                          ? SelectedAgent(h, m, model.addAcpAgent)
+                          : null,
+                        choosesCodexAccount
+                          ? CodexAccountChoice(h, m, model.addCodexAccount, environment)
+                          : null,
+                        MultipleAccountsNote(h, m, model.addDriver, environment),
+                        usesChatGpt
+                          ? null
+                          : h.div.class("grid gap-2").children(
+                              h.div.children(
+                                Settings.Row(h, {
+                                  title: m(msg({ context: "noun, display name" })`Name`),
+                                  control: Input(h, {
+                                    value: model.addLabel,
+                                    onUpdate: (value) => Msg.ChangedAddLabel({ value }),
+                                    size: "sm",
+                                    width: inputWidth,
+                                  })
+                                    .attr("type", "text")
+                                    .attr(
+                                      "aria-label",
+                                      m(msg({ context: "noun, display name" })`Name`),
+                                    )
+                                    .attr("placeholder", m(msg("e.g. Work")))
+                                    .attr("dir", "auto")
+                                    .on("keydown", identityKeys, { preventDefault: true }),
+                                }),
+                                Settings.Row(h, {
+                                  title: m(msg("Accent color")),
+                                  description: m(msg("Optional marker shown in the picker.")),
+                                  controls: [
+                                    AddAccentColorPicker(
+                                      h,
+                                      model.addLabel || driverLabel,
+                                      model.addAccentColor,
+                                    ),
+                                  ],
+                                }),
                               ),
+                              Collapsible.Root(h, {
+                                key: "add-advanced",
+                                props: { open: model.addAdvancedOpen },
+                                onEmit: Collapsible.events(h, {
+                                  onToggle: () => Msg.ToggledAddAdvanced(),
+                                }),
+                                view: (fold) =>
+                                  fold.root(h.div.attr("data-advanced", "")).children(
+                                    Button(h, {
+                                      variant: "ghost",
+                                      size: "sm",
+                                      element: fold.trigger(h.button),
+                                    })
+                                      .class("w-fit")
+                                      .children(
+                                        h.span
+                                          .attr("aria-hidden", "true")
+                                          .class(
+                                            "inline-flex transition-transform",
+                                            model.addAdvancedOpen ? "rotate-90" : "",
+                                          )
+                                          .children(LucideIcon(h, ChevronRight)),
+                                        m(
+                                          msg({
+                                            context: "section of optional provider settings",
+                                          })`Advanced`,
+                                        ),
+                                      ),
+                                    fold.panel(h.div.class("mt-2"))?.children(
+                                      Settings.Row(h, {
+                                        title: m(msg("Instance ID")),
+                                        description: m(
+                                          msg(
+                                            "How settings files refer to this provider. It can't be changed later.",
+                                          ),
+                                        ),
+                                        status:
+                                          instanceIdError === null
+                                            ? undefined
+                                            : h.span
+                                                .attr("role", "alert")
+                                                .class("text-destructive")
+                                                .children(instanceIdError),
+                                        control: Input(h, {
+                                          value: instanceId,
+                                          onUpdate: (value) => Msg.ChangedAddInstanceId({ value }),
+                                          size: "sm",
+                                          width: inputWidth,
+                                          invalid: instanceIdError !== null,
+                                        })
+                                          .attr("type", "text")
+                                          .attr("dir", "ltr")
+                                          .attr("aria-label", m(msg("Instance ID")))
+                                          .attr("placeholder", `${model.addDriver}_work`)
+                                          .on("keydown", identityKeys, { preventDefault: true }),
+                                      }),
+                                      isAcp
+                                        ? null
+                                        : AddConfigFields(
+                                            h,
+                                            m,
+                                            definition,
+                                            model.addConfig,
+                                            policy,
+                                            model.addAttempted,
+                                            environment,
+                                          ),
+                                    ) ?? null,
+                                  ),
+                              }),
                             ),
+                      ],
               }),
             ),
           Dialog.Footer(h, { variant: "bare" }).children(
@@ -743,35 +830,28 @@ export const AddProviderDialog = (
               disabled: model.addSaving || preparing,
               onPress: step === 0 ? Msg.PressedCancelAdd() : Msg.ChangedAddStep({ step: step - 1 }),
             }).children(step === 0 ? m(msg("Cancel")) : m(msg("Back"))),
-            step === 0 && model.addDriver === "codex"
-              ? [
-                  Button(h, {
-                    variant: "outline",
-                    size: "sm",
-                    onPress: Msg.ChangedAddStep({ step: 1 }),
-                  }).children(m(msg("Configure manually"))),
-                  Button(h, {
-                    size: "sm",
-                    disabled: model.addSaving || !canManage,
-                    onPress: Msg.PressedSignInToCodex(),
-                  }).children(model.addSaving ? m(msg("Adding...")) : m(msg("Sign in to Codex"))),
-                ]
-              : step < (isAcp ? 1 : 2)
+            step === 0
+              ? Button(h, {
+                  size: "sm",
+                  disabled: preparing,
+                  onPress: Msg.ChangedAddStep({ step: 1 }),
+                }).children(m(msg("Next")))
+              : usesChatGpt
                 ? Button(h, {
                     size: "sm",
-                    disabled: preparing,
-                    onPress: Msg.ChangedAddStep({ step: step + 1 }),
-                  }).children(m(msg("Next")))
+                    disabled: !canManage,
+                    onPress: Msg.PressedContinueWithChatGpt(),
+                  }).children(m(msg("Continue")))
                 : Button(h, {
                     size: "sm",
                     disabled: model.addSaving || !canManage,
                     onPress: Msg.PressedCreateProvider(),
                   }).children(
                     model.addSaving
-                      ? m(msg("Adding..."))
+                      ? m(msg("Adding…"))
                       : savesBeforeLastStep(model)
                         ? m(msg("Continue to sign-in"))
-                        : m(msg("Add instance")),
+                        : m(msg("Add provider")),
                   ),
           ),
         ];

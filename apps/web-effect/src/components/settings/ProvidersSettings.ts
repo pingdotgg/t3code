@@ -608,7 +608,7 @@ const planCreateProvider = (
   if (addDialogInstanceIdError(m, typed, environment) !== null) return { kind: "blocked", step: 1 };
   if (acpSelectionError(model, m) !== null) return { kind: "blocked", step: 0 };
   const definition = ADDABLE_DRIVERS.find((option) => option.driverKind === model.addDriver);
-  if (invalidDraftField(definition, model.addConfig) !== null) return { kind: "blocked", step: 2 };
+  if (invalidDraftField(definition, model.addConfig) !== null) return { kind: "blocked", step: 1 };
   // A picked registry agent's config is already what apps/web saves.
   const drafted =
     model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === null
@@ -638,6 +638,10 @@ const planCreateProvider = (
 };
 
 /** Typed secret config values never reach history.state; references are not secret. */
+/** The new provider's name: its label, or its driver's. */
+const addedName = (model: ProvidersSettingsModel) =>
+  model.addLabel.trim() || model.addAcpAgent?.name || driverLabelOf(model.addDriver);
+
 const withoutTypedSecrets = (driver: string, config: ProvidersSettingsModel["addConfig"]) => {
   const definition = ADDABLE_DRIVERS.find((option) => option.driverKind === driver);
   const secrets = new Set(
@@ -1676,8 +1680,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     addAcpMode: null,
     addAcpAgent: null,
     addSaving: false,
+    addAdvancedOpen: false,
+    addCodexAccount: "cli",
     addCreatedInstanceId: null,
-    addSignIn: false,
     addCommandArgs: [],
     addVariables: [],
     chatGptAccountName: null,
@@ -2413,8 +2418,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addAcpMode: null,
         addAcpAgent: null,
         addSaving: false,
+        addAdvancedOpen: false,
+        addCodexAccount: "cli",
         addCreatedInstanceId: null,
-        addSignIn: false,
         addCommandArgs: [],
         addVariables: [],
         chatGptAccountName: null,
@@ -2511,6 +2517,8 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     ChangedAddLabel: ($, { value }) => $.evolve({ addLabel: value }),
     ChangedAddInstanceId: ($, { value }) => $.evolve({ addInstanceId: value }),
     ToggledAddShowMore: ($) => $.evolve({ addShowMore: !$.model.addShowMore }),
+    ToggledAddAdvanced: ($) => $.evolve({ addAdvancedOpen: !$.model.addAdvancedOpen }),
+    ChangedAddCodexAccount: ($, { value }) => $.evolve({ addCodexAccount: value }),
     PressedContinueWithChatGpt: ($) =>
       $.evolve({
         chatGptAccountName: messagesFor($.reads.i18n.locale)(
@@ -2572,21 +2580,6 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ? $.evolve({ addStep: plan.step, addAttempted: true })
         : $.evolve({ addSaving: true, addAttempted: true }).run(createProvider(plan));
     },
-    // apps/web's Sign in to Codex: saves the instance, then moves on to its sign-in.
-    PressedSignInToCodex: ($) => {
-      const model = $.model;
-      if (model.addSaving || model.addCreatedInstanceId !== null) return model;
-      const plan = planCreateProvider(
-        model,
-        environmentOf($.queries),
-        messagesFor($.reads.i18n.locale),
-      );
-      return plan.kind === "blocked"
-        ? $.evolve({ addStep: plan.step, addAttempted: true })
-        : $.evolve({ addSaving: true, addAttempted: true, addSignIn: true }).run(
-            createProvider(plan),
-          );
-    },
     PressedCreateProvider: ($) => {
       const model = $.model;
       if (model.addSaving || model.addCreatedInstanceId !== null) return model;
@@ -2595,27 +2588,31 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         environmentOf($.queries),
         messagesFor($.reads.i18n.locale),
       );
+      // A problem in the Details step is in its Advanced fold: the instance ID or a launch setting.
       return plan.kind === "blocked"
-        ? $.evolve({ addStep: plan.step, addAttempted: true })
+        ? $.evolve({
+            addStep: plan.step,
+            addAttempted: true,
+            addAdvancedOpen: (open) => open || plan.step === 1,
+          })
         : $.evolve({ addSaving: true, addAttempted: true }).run(createProvider(plan));
     },
     CompletedCreateProvider: ($, { instanceId, error }) => {
       const m = messagesFor($.reads.i18n.locale);
       if (error !== null) {
-        return $.evolve({ addSaving: false, addSignIn: false }).send(
+        return $.evolve({ addSaving: false }).send(
           Toast.Owner,
           Toast.add({
             id: "provider-instance-add-failed",
             variant: "error",
-            title: m(msg("Could not add provider instance")),
+            title: m(msg`Could not add ${{ provider: addedName($.model) }}`),
             description: error,
           }),
         );
       }
-      if (savesBeforeLastStep($.model) || $.model.addSignIn) {
+      if (savesBeforeLastStep($.model)) {
         return $.evolve({
           addSaving: false,
-          addSignIn: false,
           addCreatedInstanceId: instanceId,
           addStep: 2,
           selectedInstanceId: instanceId,
@@ -2627,10 +2624,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         Toast.add({
           id: "provider-instance-added",
           variant: "success",
-          title: m(msg("Provider instance added")),
-          description: m(
-            msg`${{ provider: driverLabelOf($.model.addDriver) }} instance '${{ instanceId }}' was added.`,
-          ),
+          title: m(msg`${{ provider: addedName($.model) }} added`),
         }),
       );
     },

@@ -54,7 +54,7 @@ const providersApp = (url: string, primary: Omit<PlayHost, "environmentId"> = {}
   );
 
 it.effect(
-  "a provider turns off, Refresh reloads secrets too, and a new instance is added and removed",
+  "a provider turns off, Refresh reloads secrets too, and a new instance is added in two steps and removed, as apps/web (#65586)",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -76,10 +76,24 @@ it.effect(
       yield* play.click(Locator.text("Show more", { exact: false }));
       yield* play.expect(Locator.text("Or choose from ACP Registry", { exact: false })).toExist();
       yield* play.click(Locator.text("Show less", { exact: false }));
-      yield* play.click(Locator.text("Configure manually", { exact: false }));
-      yield* play.type(HtmlLocator.label("Label"), "Work");
+      // apps/web's two steps: Codex, then its Details, which ask how it runs.
       yield* play.click(Locator.text("Next", { exact: false }));
-      yield* play.click(Locator.text("Add instance", { exact: false }));
+      yield* play
+        .expect(HtmlLocator.role("radio", { name: /^Codex CLI/, checked: true }))
+        .toExist();
+      yield* play.expect(HtmlLocator.role("textbox", { name: "Instance ID" })).toHaveCount(0);
+      yield* play.type(HtmlLocator.role("textbox", { name: "Name" }), "Work");
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      yield* play
+        .expect(HtmlLocator.role("textbox", { name: "Instance ID" }))
+        .toHaveValue("codex_work");
+      yield* play.click(
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-footer"),
+          HtmlLocator.role("button", { name: "Add provider" }),
+        ),
+      );
+      yield* play.expect(Locator.text("Work added")).toExist();
       yield* play.expect(providerRow("Work")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "More actions for Work" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Remove provider" }));
