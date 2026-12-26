@@ -58,6 +58,11 @@ const replies = {
     "See /Users/me/x.ts[docs](https://x.dev/a).",
     "And /tmp/b.ts too.",
   ].join("\n\n"),
+  "links the app cannot open": [
+    "Open [Notes](obsidian://open), [# Empty]() and [docs](https://example.com/a).",
+    "- [Ready!](notion://page)[Read](README.md)\n- [/tmp/notes.md]()",
+    "$[0,1]()$ and [https://example.com/b]() end.",
+  ].join("\n\n"),
   "CRLF line endings": "One `src/a.ts`\r\n\r\ntwo https://example.com\r\n",
 };
 

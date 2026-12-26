@@ -16,6 +16,7 @@ import {
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
+  markdownWithoutFileLinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
   preparedMarkdown,
@@ -397,6 +398,8 @@ describe("a streaming reply", () => {
       "Look at <a title=x",
       'href="https://example.com/a">this</a> and https://example.com/b.',
     ].join("\n\n"),
+    "links the app cannot open":
+      "Open [Notes](obsidian://open) and [`src/a.ts`]().\n\nSee [docs](https://example.com/a).",
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
@@ -408,9 +411,8 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(text);
         const whole = markdownWithMultilineFileLinks(
-          nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+          markdownWithoutFileLinks(text, nativeAutolinks),
         );
         expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
         expect([...markdownLinkUrls(whole)]).toEqual([
