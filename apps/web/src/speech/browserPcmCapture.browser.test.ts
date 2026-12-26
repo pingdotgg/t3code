@@ -132,7 +132,8 @@ async function recordingMicrophone(
     onError,
     cancel: capture.cancelRecording,
     recorder: capture.recorder,
-    speak: (samples: number) => port!.onmessage?.({ data: new Float32Array(samples) }),
+    speak: (samples: number, amplitude = 0) =>
+      port!.onmessage?.({ data: new Float32Array(samples).fill(amplitude) }),
     [Symbol.dispose]: () => resources.dispose(),
   };
 }
@@ -164,6 +165,15 @@ it.each([
   expect(microphone.onError).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ code: "microphone-disconnected" }),
   );
+});
+
+it("keeps recording when a track flagged as muted still delivers audio", async () => {
+  using microphone = await recordingMicrophone({ muted: true });
+  for (let elapsed = 0; elapsed < 3_000; elapsed += 100) {
+    microphone.speak(1_600, 0.1);
+    vi.advanceTimersByTime(100);
+  }
+  expect(microphone.onError).not.toHaveBeenCalled();
 });
 
 it("keeps speech from both sides of a brief mute, and reports a track that ends at once", async () => {
