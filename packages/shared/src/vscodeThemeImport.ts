@@ -247,10 +247,10 @@ export function parseThemeImport(source: string, resolve: M = mSource): ThemeDef
     : parseThemeFile(JSON.parse(source), resolve);
 }
 
-function resolveAppearance(value: Record<string, unknown>, canvas: VsCodeRgb): ThemeAppearance {
-  const type = typeof value.type === "string" ? value.type.toLowerCase() : null;
-  if (type === "light" || type === "hc-light") return "light";
-  if (type === "dark" || type === "hc-black") return "dark";
+// VS Code takes light or dark from the manifest's uiTheme and never reads a theme file's "type".
+function resolveAppearance(uiTheme: unknown, canvas: VsCodeRgb): ThemeAppearance {
+  if (uiTheme === "vs" || uiTheme === "hc-light") return "light";
+  if (uiTheme === "vs-dark" || uiTheme === "hc-black") return "dark";
   return relativeLuminance(canvas) < 0.179 ? "dark" : "light";
 }
 
@@ -279,7 +279,11 @@ function resolveName(value: Record<string, unknown>, resolve: M): string {
   return resolve(msg("VS Code theme"));
 }
 
-export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): ThemeDefinition {
+export function parseVsCodeThemeFile(
+  value: unknown,
+  resolve: M = mSource,
+  uiTheme?: unknown,
+): ThemeDefinition {
   if (!isRecord(value))
     throw localizedError(resolve, msg("Theme files must contain a JSON object."));
   const colors = isRecord(value.colors) ? value.colors : {};
@@ -306,7 +310,7 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
     );
   }
   const canvas = { r: canvasColor.r, g: canvasColor.g, b: canvasColor.b };
-  const appearance = resolveAppearance(value, canvas);
+  const appearance = resolveAppearance(uiTheme, canvas);
 
   const canvasHex = toHex(canvas);
   const raisedSurfaceCandidateHex = solidOver(

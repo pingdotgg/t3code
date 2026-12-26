@@ -451,13 +451,6 @@ function normalizePackagePath(path: string, resolve: M, relativeTo = "extension/
   return segments.join("/");
 }
 
-function contributionType(uiTheme: unknown): string | null {
-  if (uiTheme === "vs") return "light";
-  if (uiTheme === "vs-dark") return "dark";
-  if (uiTheme === "hc-black" || uiTheme === "hc-light") return uiTheme;
-  return null;
-}
-
 type ZipEntrySizes = {
   uncompressedSize?: unknown;
 };
@@ -914,19 +907,14 @@ export async function importOpenVsxThemeExtension(
         new Set(),
         signal,
       );
-      const type = contributionType(contribution.uiTheme);
       const label =
         typeof contribution.label === "string" && contribution.label.trim()
           ? contribution.label.trim()
           : extension.name;
-      const decorated = {
-        ...themeValue,
-        displayName: label,
-        ...(type ? { type } : {}),
-      };
+      const decorated = { ...themeValue, displayName: label };
       if (!isVsCodeThemeFile(decorated)) throw new Error("not a VS Code color theme");
       parsed.push({
-        theme: parseVsCodeThemeFile(decorated, resolve),
+        theme: parseVsCodeThemeFile(decorated, resolve, contribution.uiTheme),
         sourceName: path.split("/").at(-1)!,
         sourcePath: path,
       });
