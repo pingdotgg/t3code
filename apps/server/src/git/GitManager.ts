@@ -457,6 +457,8 @@ interface BranchHeadContext {
   headRepositoryNameWithOwner: string | null;
   headRepositoryOwnerLogin: string | null;
   isCrossRepository: boolean;
+  /** Asks the host whether the head's own repository takes its pull requests, when not known yet. */
+  askTarget: Effect.Effect<boolean> | null;
 }
 
 export function pullRequestRepositoryKey(value: string): string | null {
@@ -640,6 +642,33 @@ export function matchesBranchHeadContext(
 
   return true;
 }
+
+/**
+ * `matchesBranchHeadContext`, or on GitHub a pull request inside the repository of the branch's
+ * remote when that is not origin. A branch with another name than its upstream may only have been
+ * cut from it.
+ */
+function isPullRequestOfHead(
+  provider: SourceControlProvider.SourceControlProvider["Service"],
+  pr: PullRequestInfo,
+  headContext: Parameters<typeof matchesBranchHeadContext>[1] &
+    Pick<BranchHeadContext, "localBranch" | "headRemoteUrlKey">,
+): boolean {
+  if (matchesBranchHeadContext(pr, headContext)) return true;
+  return (
+    provider.kind === "github" &&
+    pr.isCrossRepository === false &&
+    pr.headRefName === headContext.headBranch &&
+    headContext.localBranch === headContext.headBranch &&
+    headContext.headRemoteUrlKey !== null &&
+    headContext.headRemoteUrlKey === pullRequestRepositoryKey(pr.url)
+  );
+}
+
+/** A branch on no known remote is not origin's, so it leaves the choice of repository to the host. */
+const targetHeadSelectorOf = (
+  headContext: Pick<BranchHeadContext, "remoteName" | "preferredHeadSelector">,
+) => (headContext.remoteName === null ? undefined : headContext.preferredHeadSelector);
 
 function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
   return {
@@ -1843,6 +1872,16 @@ export const make = Effect.gen(function* () {
           }
           const latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
           if (latest !== null) yield* noteLookupState(latest);
+          if (latest === null && headContext.askTarget !== null) {
+            // Nearly every such checkout is an ordinary fork, whose answer stands. Status does not
+            // wait to learn otherwise; the next read then looks in the head's own repository.
+            yield* headContext.askTarget.pipe(
+              Effect.map((takesHead) => {
+                if (takesHead) prLookupEpochByCwd.set(cwd, prLookupEpoch(cwd) + 1);
+              }),
+              Effect.forkDetach,
+            );
+          }
           return { latest, headContext };
         }),
       );
@@ -2129,6 +2168,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     remoteName: string,
     remote: { readonly remoteUrl: string | null; readonly repositoryNameWithOwner: string | null },
+    wait: boolean,
   ) {
     const provider =
       remote.remoteUrl === null ? null : sourceControlDefinitions.recognizeRemote(remote.remoteUrl);
@@ -2139,11 +2179,12 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     const createsChangeRequestsIn = handle?.provider.createsChangeRequestsIn;
     if (createsChangeRequestsIn === undefined) return true;
-    return yield* createsChangeRequestsIn({
+    const answer = yield* createsChangeRequestsIn({
       cwd,
       context: handle?.context ?? context,
       repository: remote.repositoryNameWithOwner,
     });
+    return wait && typeof answer !== "boolean" ? yield* answer : answer;
   });
 
   const resolveHostingProvider = Effect.fn("resolveHostingProvider")(function* (
@@ -2297,6 +2338,8 @@ export const make = Effect.gen(function* () {
   const resolveBranchHeadContext = Effect.fn("resolveBranchHeadContext")(function* (
     cwd: string,
     details: { branch: string; upstreamRef: string | null; remoteName?: string },
+    /** Wait for the host to say where the head's pull requests go, instead of `askTarget`. */
+    waitForTarget = false,
   ) {
     const branchRemote =
       details.remoteName ??
@@ -2328,20 +2371,23 @@ export const make = Effect.gen(function* () {
         Effect.map((remotes) => remotes.length),
         Effect.orElseSucceed(() => 0),
       )) === 1 &&
-      (yield* targetsRemote(cwd, remoteName, remoteRepository));
+      (yield* targetsRemote(cwd, remoteName, remoteRepository, waitForTarget)) === true;
     const isForeignRemote = remoteName !== null && remoteName !== "origin" && !isOnlyRemote;
 
-    const isCrossRepository =
-      (remoteRepository.repositoryNameWithOwner !== null &&
+    const isOutsideOrigin =
+      remoteRepository.repositoryNameWithOwner !== null &&
       originRepository.repositoryNameWithOwner !== null
         ? remoteRepository.repositoryNameWithOwner.toLowerCase() !==
           originRepository.repositoryNameWithOwner.toLowerCase()
-        : isForeignRemote && remoteRepository.repositoryNameWithOwner !== null) ||
-      // A fork as origin, with the host targeting another remote such as upstream.
-      (remoteName !== null &&
-        !isOnlyRemote &&
-        remoteRepository.repositoryNameWithOwner !== null &&
-        !(yield* targetsRemote(cwd, remoteName, remoteRepository)));
+        : isForeignRemote && remoteRepository.repositoryNameWithOwner !== null;
+    // A fork as origin, with the host targeting another remote such as upstream.
+    const targeted =
+      isOutsideOrigin ||
+      remoteName === null ||
+      isOnlyRemote ||
+      remoteRepository.repositoryNameWithOwner === null ||
+      (yield* targetsRemote(cwd, remoteName, remoteRepository, waitForTarget));
+    const isCrossRepository = isOutsideOrigin || targeted !== true;
 
     const ownerHeadSelector =
       remoteRepository.ownerLogin && headBranch.length > 0
@@ -2385,6 +2431,7 @@ export const make = Effect.gen(function* () {
       headRepositoryNameWithOwner: remoteRepository.repositoryNameWithOwner,
       headRepositoryOwnerLogin: remoteRepository.ownerLogin,
       isCrossRepository,
+      askTarget: typeof targeted === "boolean" ? null : targeted,
     } satisfies BranchHeadContext;
   });
 
@@ -2636,8 +2683,11 @@ export const make = Effect.gen(function* () {
     cwd: string,
     headContext: Pick<
       BranchHeadContext,
+      | "localBranch"
       | "headBranch"
       | "headSelectors"
+      | "preferredHeadSelector"
+      | "headRemoteUrlKey"
       | "headRepositoryNameWithOwner"
       | "headRepositoryOwnerLogin"
       | "isCrossRepository"
@@ -2652,6 +2702,7 @@ export const make = Effect.gen(function* () {
       const pullRequests = yield* provider.listChangeRequests({
         cwd,
         headSelector,
+        targetHeadSelector: targetHeadSelectorOf(headContext),
         state: "open",
         // Filtering by base happens after the host's limit, so one result can hide the match.
         limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
@@ -2660,7 +2711,7 @@ export const make = Effect.gen(function* () {
 
       const firstPullRequest = normalizedPullRequests.find(
         (pullRequest) =>
-          matchesBranchHeadContext(pullRequest, headContext) &&
+          isPullRequestOfHead(provider, pullRequest, headContext) &&
           (baseBranch === undefined || pullRequest.baseRefName === baseBranch),
       );
       if (firstPullRequest) {
@@ -2732,6 +2783,7 @@ export const make = Effect.gen(function* () {
       const read = provider.listChangeRequests({
         cwd,
         headSelector,
+        targetHeadSelector: targetHeadSelectorOf(headContext),
         state: "all",
         limit: probe.limit,
       });
@@ -2739,7 +2791,7 @@ export const make = Effect.gen(function* () {
       pageWasFull ||= pullRequests.length >= probe.limit;
 
       for (const pr of pullRequests.map(toPullRequestInfo)) {
-        if (!matchesBranchHeadContext(pr, headContext)) {
+        if (!isPullRequestOfHead(provider, pr, headContext)) {
           continue;
         }
         parsedByNumber.set(pr.number, pr);
@@ -2864,7 +2916,8 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string,
     upstreamRef: string | null,
-    headContext: Pick<BranchHeadContext, "isCrossRepository" | "remoteName">,
+    headContext: Pick<BranchHeadContext, "isCrossRepository" | "remoteName"> &
+      Partial<Pick<BranchHeadContext, "preferredHeadSelector">>,
   ) {
     const configuredRef = yield* gitCore.readConfigValue(cwd, `branch.${branch}.t3-merge-base-ref`);
     if (configuredRef?.startsWith("refs/heads/") || configuredRef?.startsWith("refs/remotes/")) {
@@ -2908,7 +2961,14 @@ export const make = Effect.gen(function* () {
     }
 
     const defaultFromProvider = yield* sourceControlProvider(cwd).pipe(
-      Effect.flatMap((provider) => provider.getDefaultBranch({ cwd })),
+      Effect.flatMap((provider) =>
+        provider.getDefaultBranch({
+          cwd,
+          ...(headContext.preferredHeadSelector === undefined
+            ? {}
+            : { headSelector: headContext.preferredHeadSelector }),
+        }),
+      ),
       Effect.orElseSucceed(() => null),
     );
     if (defaultFromProvider) {
@@ -3144,11 +3204,15 @@ export const make = Effect.gen(function* () {
   ) {
     const target = yield* gitCore.resolvePushTarget(cwd, status);
     if (!target) return;
-    const headContext = yield* resolveBranchHeadContext(cwd, {
-      branch: status.branch,
-      upstreamRef: `${target.remoteName}/${target.branchName}`,
-      remoteName: target.remoteName,
-    });
+    const headContext = yield* resolveBranchHeadContext(
+      cwd,
+      {
+        branch: status.branch,
+        upstreamRef: `${target.remoteName}/${target.branchName}`,
+        remoteName: target.remoteName,
+      },
+      true,
+    );
     if (headContext.isCrossRepository) return;
     const { baseBranch } = yield* resolvePrBase(
       cwd,
@@ -3271,6 +3335,7 @@ export const make = Effect.gen(function* () {
     const headContext = yield* resolveBranchHeadContext(
       cwd,
       headRef ? { branch, ...headRef } : { branch, upstreamRef: details.upstreamRef },
+      true,
     );
 
     // Returning an existing PR needs no base lookup. Cancel the speculative read on early return.

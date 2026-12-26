@@ -179,13 +179,14 @@ export class SourceControlProvider extends Context.Service<
     /**
      * Whether `createChangeRequest` from `cwd` targets `repository`, the `owner/name` of the
      * context's remote, for a host whose tools let configuration outside the remotes name another
-     * repository. Absent means it does.
+     * repository. Absent means it does. An effect instead of an answer asks the host, for a
+     * caller that can wait; until then a caller treats it as false.
      */
     readonly createsChangeRequestsIn?: (input: {
       readonly cwd: string;
       readonly context: SourceControlProviderContext;
       readonly repository: string | null;
-    }) => Effect.Effect<boolean>;
+    }) => Effect.Effect<boolean | Effect.Effect<boolean>>;
     /**
      * Told when T3 records `baseBranch`, a branch name on the host, as the base `branch` was cut
      * from, for a host whose own tools keep that in git config of their own.
@@ -226,6 +227,11 @@ export class SourceControlProvider extends Context.Service<
        * host with `createsChangeRequestsIn` can target another repository, so others ignore it.
        */
       readonly repository?: string;
+      /**
+       * The head `createChangeRequest` would get, when the repository it targets depends on it.
+       * `headSelector` can differ: a probe drops or adds the owner.
+       */
+      readonly targetHeadSelector?: string | undefined;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
     readonly getChangeRequest: (input: {
       readonly cwd: string;
@@ -265,6 +271,8 @@ export class SourceControlProvider extends Context.Service<
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;
+      /** The head about to be opened, when the repository it goes to depends on it. */
+      readonly headSelector?: string;
     }) => Effect.Effect<string | null, SourceControlProviderError>;
     readonly checkoutChangeRequest: (input: {
       readonly cwd: string;

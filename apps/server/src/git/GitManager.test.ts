@@ -146,7 +146,7 @@ type FakeProviderCall =
       readonly force: boolean;
     }
   | { readonly operation: "getRepositoryCloneUrls"; readonly repository: string }
-  | { readonly operation: "getDefaultBranch" };
+  | { readonly operation: "getDefaultBranch"; readonly headSelector: string | undefined };
 
 const listed = (calls: ReadonlyArray<FakeProviderCall>) =>
   calls.flatMap((call) => (call.operation === "listChangeRequests" ? [call] : []));
@@ -515,7 +515,10 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
           ...(input.private === undefined ? {} : { private: input.private }),
         }),
       getDefaultBranch: (input) =>
-        record(input.cwd, { operation: "getDefaultBranch" }).pipe(
+        record(input.cwd, {
+          operation: "getDefaultBranch",
+          headSelector: input.headSelector,
+        }).pipe(
           Effect.map(() => {
             const value = (scenario.defaultBranch ?? "main").trim();
             return value.length > 0 ? value : null;
@@ -4178,7 +4181,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           draft: true,
         }),
       ).toMatchObject({ status: "created", number: 8, baseBranch: "develop" });
-      expect(otherBase.providerCalls).not.toContainEqual({ operation: "getDefaultBranch" });
+      expect(otherBase.providerCalls.map((call) => call.operation)).not.toContain(
+        "getDefaultBranch",
+      );
       expect(created(otherBase.providerCalls)).toMatchObject([{ baseRefName: "develop" }]);
       expect(otherBase.providerCalls).toContainEqual({
         operation: "listChangeRequests",
@@ -4970,6 +4975,116 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(created(calls)).toEqual([
         { baseRefName: "main", headSelector: "octocat:feature/fork-only" },
       ]);
+      // The host picks the repository by the head, so the base has to come from the same one.
+      expect(calls).toContainEqual({
+        operation: "getDefaultBranch",
+        headSelector: "octocat:feature/fork-only",
+      });
+    }),
+  );
+
+  it.effect("finds the PR a branch already has in upstream, but not its base's", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const upstreamDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", "git@github.com:octocat/web.git"]);
+      yield* runGit(repoDir, ["remote", "add", "upstream", upstreamDir]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/shared"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "shared.txt"), "shared\n");
+      yield* runGit(repoDir, ["add", "shared.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Shared commit"]);
+      yield* runGit(repoDir, ["push", "-u", "upstream", "feature/shared"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "upstream",
+        "git@github.com:acme/template.git",
+        upstreamDir,
+      );
+
+      const { service, calls } = createFakeSourceControlProvider({
+        prListOtherwise: [
+          {
+            number: 7,
+            title: "Shared",
+            url: "https://github.com/acme/template/pull/7",
+            baseRefName: "trunk",
+            headRefName: "feature/shared",
+            state: "open",
+            isCrossRepository: false,
+            headRepositoryNameWithOwner: "acme/template",
+            headRepositoryOwnerLogin: "acme",
+          },
+        ],
+      });
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...service,
+          // Each repository takes its own branches, so only the head tells where to look.
+          createsChangeRequestsIn: () => Effect.succeed(true),
+          listChangeRequests: (input) =>
+            input.targetHeadSelector === "acme:feature/shared"
+              ? service.listChangeRequests(input)
+              : Effect.succeed([]),
+        },
+      });
+
+      expect(
+        yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/shared" }),
+      ).toMatchObject({ number: 7 });
+      const existing = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+      expect(existing.pr).toMatchObject({ status: "opened_existing", number: 7 });
+      expect(created(calls)).toEqual([]);
+
+      yield* runGit(repoDir, ["checkout", "-b", "feature/next", "upstream/feature/shared"]);
+      expect(yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/next" })).toBeNull();
+      const next = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+      expect(next.pr.status).toBe("created");
+    }),
+  );
+
+  it.effect("finds origin's PR once the host says origin takes it, without waiting for that", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["remote", "add", "origin", "git@github.com:octocat/web.git"]);
+      yield* runGit(repoDir, ["remote", "add", "upstream", "git@github.com:acme/template.git"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/own"]);
+      yield* runGit(repoDir, ["update-ref", "refs/remotes/origin/feature/own", "HEAD"]);
+      yield* runGit(repoDir, ["branch", "--set-upstream-to=origin/feature/own"]);
+      const { service } = createFakeSourceControlProvider({
+        prListOtherwise: [
+          {
+            number: 8,
+            title: "Own",
+            url: "https://github.com/octocat/web/pull/8",
+            baseRefName: "main",
+            headRefName: "feature/own",
+            state: "open",
+            isCrossRepository: false,
+            headRepositoryNameWithOwner: "octocat/web",
+            headRepositoryOwnerLogin: "octocat",
+          },
+        ],
+      });
+      const answer = yield* Deferred.make<boolean>();
+      let known = false;
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...service,
+          createsChangeRequestsIn: () => Effect.sync(() => known || Deferred.await(answer)),
+          listChangeRequests: (input) =>
+            input.targetHeadSelector === "feature/own"
+              ? service.listChangeRequests(input)
+              : Effect.succeed([]),
+        },
+      });
+
+      const lookup = manager.branchPullRequest({ cwd: repoDir, branch: "feature/own" });
+      expect(yield* lookup).toBeNull();
+      known = true;
+      yield* Deferred.succeed(answer, true);
+      expect(yield* lookup).toMatchObject({ number: 8 });
     }),
   );
 

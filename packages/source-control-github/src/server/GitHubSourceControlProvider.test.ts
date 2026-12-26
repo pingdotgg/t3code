@@ -1044,25 +1044,74 @@ it.live.each(["git@code.example.test:team/project.git"])(
   },
 );
 
-it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected: "acme/web" }])(
-  "preserves repository precedence on $host: $resolved $envRepository",
-  ({ host, resolved, envRepository, expected }) => {
+it.effect.each([
+  { name: "a fork", headSelector: "feature", originIsFork: true, expected: "acme/web" },
+  // A project started from a template keeps it as `upstream`, where GitHub refuses its branches.
+  { name: "an unrelated upstream", headSelector: "feature", unrelated: true, expected: "me/web" },
+  {
+    name: "a branch pushed there",
+    headSelector: "acme:feature",
+    unrelated: true,
+    expected: "acme/web",
+  },
+  {
+    name: "gh's default",
+    headSelector: "feature",
+    resolved: "remote.upstream.gh-resolved base",
+    expected: "acme/web",
+  },
+  {
+    name: "an unrelated upstream beside a remote that is not on GitHub",
+    headSelector: "feature",
+    third: "https://git.heroku.com/web.git",
+    unrelated: true,
+    expected: "me/web",
+  },
+  {
+    name: "a third remote's fork of an unrelated upstream",
+    headSelector: "someone:feature",
+    third: "git@github.com:someone/web.git",
+    unrelated: true,
+    expected: "acme/web",
+  },
+])(
+  "preserves repository precedence for $name",
+  ({ resolved = "", headSelector, third, originIsFork = false, unrelated = false, expected }) => {
+    const host = "github.com";
     const targets: string[] = [];
+    const referenced: string[] = [];
+    let asked = 0;
+    let answers = true;
     const { layer } = harness({
       remotes: remotesOutput(
         ["origin", `git@${host}:me/web.git`],
         ["upstream", `git@${host}:acme/web.git`],
+        ...(third ? [["third", third] as const] : []),
       ),
       resolved,
+      graphql: (lookup) => {
+        referenced.push(`${String(lookup.owner)}/${String(lookup.name)}`);
+        const pullRequest = node(42, "feature");
+        return "number" in lookup ? { pullRequest } : { pullRequests: { nodes: [pullRequest] } };
+      },
       api: {
         rest: (input) =>
           Effect.sync(() => {
-            targets.push(`${input.host}/${input.path}`);
+            if (input.method === "POST" || input.path.includes("/pulls?")) {
+              targets.push(`${input.host}/${input.path.split("?")[0]}`);
+              if (input.method !== "POST") return restResponse([]);
+            } else if (!answers) return restResponse({});
+            const isOrigin = input.path.startsWith("repos/me/web");
+            const repository = isOrigin ? "me/web" : "acme/web";
+            asked += 1;
             return restResponse({
-              full_name: expected,
-              html_url: `https://${host}/${expected}`,
-              ssh_url: `git@${host}:${expected}.git`,
-              default_branch: "main",
+              id: isOrigin ? 1 : 2,
+              fork: isOrigin && originIsFork,
+              ...(isOrigin && originIsFork ? { source: { id: 2 } } : {}),
+              full_name: repository,
+              html_url: `https://${host}/${repository}`,
+              ssh_url: `git@${host}:${repository}.git`,
+              default_branch: `${repository}-main`,
             });
           }),
       },
@@ -1084,25 +1133,43 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
           remoteUrl: `git@${host}:me/web.git`,
         },
       };
-      yield* provider.getDefaultBranch(input);
+      const takesOrigin = provider.createsChangeRequestsIn!({ ...input, repository: "me/web" });
+      // Status must not wait for GitHub, so it gets the question back until the answer is known.
+      const first = yield* takesOrigin;
+      assert.strictEqual(asked, 0);
+      assert.strictEqual(typeof first === "boolean" ? first : yield* first, unrelated);
+      assert.strictEqual(yield* takesOrigin, unrelated);
+      assert.strictEqual(
+        yield* provider.getDefaultBranch({ ...input, headSelector }),
+        `${expected}-main`,
+      );
+      // The target must hold for the head already chosen, even if GitHub stops answering.
+      answers = false;
+      yield* TestClock.adjust("1 day");
       yield* provider.createChangeRequest({
         ...input,
         baseRefName: "main",
-        headSelector: "me:feature",
+        headSelector,
         title: "PR",
         bodyFile,
       });
+      // A lookup follows the head it is for. Its own selector can name an owner of both repositories.
+      const lookup = { ...input, headSelector: "acme:main", state: "open" } as const;
+      yield* provider.listChangeRequests({ ...lookup, targetHeadSelector: headSelector });
+      yield* provider.listChangeRequests(lookup);
       assert.deepStrictEqual(targets, [
-        `${host}/repos/${expected}`,
         `${host}/repos/${expected}/pulls`,
+        `${host}/repos/${expected}/pulls`,
+        `${host}/repos/acme/web/pulls`,
       ]);
-      assert.deepStrictEqual(
-        yield* provider.createsChangeRequestsIn!({ ...input, repository: "me/web" }),
-        expected === "me/web",
+      // Neither says which remote it is on, so both mean what they mean to gh.
+      yield* provider.getChangeRequest({ ...input, reference: "42" });
+      const byBranch = yield* Effect.forkChild(
+        provider.getChangeRequest({ ...input, reference: "feature" }),
       );
-    }).pipe(
-      Effect.provide(layer),
-      Effect.provideService(HostProcess.Environment, { GH_REPO: envRepository }),
-    );
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(byBranch);
+      assert.deepStrictEqual(referenced, ["acme/web", "acme/web"]);
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
   },
 );
