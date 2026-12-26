@@ -1674,6 +1674,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   >();
   const statusFetchProcesses = yield* Semaphore.make(4);
+  // Checkout paths for unpinned status reads. An entry is reused only while the nearest `.git`
+  // above cwd (and a gitfile's target) is the one it was read under, so a nested `git init`, a
+  // replaced linked worktree or a removed repository re-reads at once.
+  const STATUS_PATHS_CACHE_TTL_MS = 60_000;
+  const STATUS_PATHS_CACHE_CAPACITY = 512;
+  const statusPathsCache = new Map<
+    string,
+    {
+      readonly gitEntry: string;
+      readonly configStamp: string;
+      readonly index: string;
+      readonly commonDir: string;
+      readonly root: string;
+      readonly gitDir: string;
+      readonly expiresAt: number;
+    }
+  >();
   const remoteHeadRefreshedAt = new Map<string, number>();
   const fetchedObjectsRepackNotBefore = new Map<string, number>();
   const fetchedObjectsRepacks = yield* Semaphore.make(1);
@@ -5064,6 +5081,120 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
+  // Git names the global and system config files it reads (2.42+). Null means reuse cannot be
+  // validated because those files can supply layout settings such as core.worktree.
+  let statusConfigSources: ReadonlyArray<string> | null | undefined;
+  const readStatusConfigSources = Effect.fn("readStatusConfigSources")(function* (cwd: string) {
+    if (statusConfigSources !== undefined) return statusConfigSources;
+    const gitVar = (name: string) =>
+      executeGitWithStableDiagnostics(
+        "GitVcsDriver.statusDetails.configSources",
+        cwd,
+        ["var", name],
+        { allowNonZeroExit: true },
+      );
+    const [global, system] = yield* Effect.all([
+      gitVar("GIT_CONFIG_GLOBAL"),
+      gitVar("GIT_CONFIG_SYSTEM"),
+    ]);
+    const pathsOf = (result: GitVcsDriver.ExecuteGitResult) => {
+      if (result.exitCode !== 0) return null;
+      const paths = result.stdout.split(/\r?\n/u).filter(Boolean);
+      return paths.every((file) => path.isAbsolute(file)) ? paths : null;
+    };
+    const globalPaths = pathsOf(global);
+    const systemPaths =
+      system.exitCode === 0 ? pathsOf(system) : system.stderr.trim() === "" ? [] : null;
+    const sources =
+      globalPaths === null || systemPaths === null ? null : [...globalPaths, ...systemPaths];
+    statusConfigSources = sources;
+    return sources;
+  });
+
+  const hasIncludedConfig = (contents: string) =>
+    /^\uFEFF?[ \t]*\[[ \t]*include(?:if)?(?=[ \t"\]]|$)/imu.test(contents);
+
+  const readStatusConfigStamp = Effect.fn("readStatusConfigStamp")(function* (
+    cwd: string,
+    commonDir: string,
+    gitDir: string | null,
+  ) {
+    const sources = yield* readStatusConfigSources(cwd).pipe(Effect.orElseSucceed(() => null));
+    if (sources === null) return null;
+    const files = [
+      path.join(commonDir, "config"),
+      ...(gitDir !== null ? [path.join(gitDir, "config.worktree")] : []),
+      ...sources,
+    ];
+    const stamps = yield* Effect.forEach(
+      files,
+      (file) => {
+        const name = path.normalize(file);
+        return fileSystem.readFileString(file).pipe(
+          Effect.map((contents) => (hasIncludedConfig(contents) ? null : `${name}\0${contents}`)),
+          Effect.catchIf(
+            (error) => error.reason._tag === "NotFound",
+            () => Effect.succeed(`${name}\0missing`),
+          ),
+          Effect.orElseSucceed(() => null),
+        );
+      },
+      { concurrency: "unbounded" },
+    );
+    return stamps.some((stamp) => stamp === null) ? null : stamps.join("\0");
+  });
+
+  // A linked worktree's commondir file can be redirected without changing its gitfile or gitDir.
+  const readGitDirIdentity = Effect.fnUntraced(function* (gitDir: string) {
+    const commondir = yield* fileSystem
+      .readFileString(path.join(gitDir, "commondir"))
+      .pipe(Effect.option);
+    if (Option.isNone(commondir)) return "";
+    const declared = commondir.value.trim();
+    const resolved = path.resolve(gitDir, declared);
+    const real = yield* fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
+    return `\0${declared}\0${resolved}\0${real}`;
+  });
+
+  // A linked worktree replaced at the same path keeps its `.git` path but not its gitfile target.
+  // Untraced: a per-poll helper covered by the readStatusDetailsLocal span.
+  const findNearestGitEntry = Effect.fnUntraced(function* (cwd: string) {
+    let directory = yield* fileSystem.realPath(cwd);
+    while (true) {
+      const dotGit = path.join(directory, ".git");
+      const info = yield* fileSystem.stat(dotGit).pipe(Effect.option);
+      if (Option.isSome(info)) {
+        if (info.value.type === "File") {
+          const gitFile = yield* fileSystem.readFileString(dotGit);
+          const match = /^gitdir:\s*(.+)$/mu.exec(gitFile.trim());
+          const rawGitDir = match?.[1] ? path.resolve(directory, match[1].trim()) : null;
+          const gitDir =
+            rawGitDir === null
+              ? null
+              : yield* fileSystem.realPath(rawGitDir).pipe(Effect.orElseSucceed(() => rawGitDir));
+          const commondirKey = gitDir === null ? "" : yield* readGitDirIdentity(gitDir);
+          return {
+            key: `${directory}\0${gitFile}\0${gitDir ?? ""}${commondirKey}`,
+            directory,
+            gitDir,
+          };
+        }
+        const realGitDir = yield* fileSystem
+          .realPath(dotGit)
+          .pipe(Effect.orElseSucceed(() => dotGit));
+        const commondirKey = yield* readGitDirIdentity(realGitDir);
+        return {
+          key: `${directory}\0${realGitDir}${commondirKey}`,
+          directory,
+          gitDir: realGitDir,
+        };
+      }
+      const parent = path.dirname(directory);
+      if (parent === directory) return null;
+      directory = parent;
+    }
+  });
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -5090,34 +5221,76 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     for (const key of Object.keys(hostEnv)) {
       if (key.toUpperCase() === "GIT_CONFIG") configEnv[key] = undefined;
     }
-    const [configResult, paths] = yield* Effect.all(
+    const readStatusConfigResult = executeGit(
+      "GitVcsDriver.statusDetails.config",
+      cwd,
       [
-        executeGit(
-          "GitVcsDriver.statusDetails.config",
-          cwd,
-          [
-            "config",
-            "--null",
-            "--get-regexp",
-            "^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache))$",
-          ],
-          { allowNonZeroExit: true, env: configEnv },
-        ).pipe(Effect.orElseSucceed(() => null)),
-        readPaths(
-          "--path-format=absolute",
-          "--git-path",
-          "index",
-          "--git-common-dir",
-          "--show-toplevel",
-          "--absolute-git-dir",
-          ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
-        ),
+        "config",
+        "--null",
+        "--get-regexp",
+        "^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache|worktree))$",
+      ],
+      { allowNonZeroExit: true, env: configEnv },
+    ).pipe(Effect.orElseSucceed(() => null));
+
+    const readUncachedPaths = Effect.fnUntraced(function* () {
+      const paths = yield* readPaths(
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+        "--git-common-dir",
+        "--show-toplevel",
+        "--absolute-git-dir",
+        ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
+      );
+      if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
+        return null;
+      }
+      const fields = paths.stdout.replace(/\n$/, "").split("\n");
+      const pinnedHead =
+        pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
+          ? fields.pop()
+          : undefined;
+      // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
+      // --path-format, and paths can contain newlines, so keep the separate lookups.
+      const [index, commonDir, root, gitDir] =
+        (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
+        fields.length === 4 &&
+        fields.every(path.isAbsolute)
+          ? fields
+          : [];
+      const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
+      if (indexResult === null) return null;
+      const indexPath =
+        index ?? (indexResult?.exitCode === 0 ? indexResult.stdout.replace(/\n$/, "") : undefined);
+      return { index, indexPath, commonDir, root, gitDir, pinnedHead };
+    });
+    const nowMs = yield* Clock.currentTimeMillis;
+    const statusPathsKey = normalizeRepositoryPathsCacheKey(cwd);
+    const gitEntry = pinHead
+      ? null
+      : yield* findNearestGitEntry(cwd).pipe(Effect.orElseSucceed(() => null));
+    const cachedPaths = gitEntry === null ? undefined : statusPathsCache.get(statusPathsKey);
+    const reuseCachedPaths =
+      gitEntry !== null &&
+      cachedPaths !== undefined &&
+      cachedPaths.gitEntry === gitEntry.key &&
+      cachedPaths.expiresAt > nowMs &&
+      (yield* readStatusConfigStamp(cwd, cachedPaths.commonDir, gitEntry.gitDir)) ===
+        cachedPaths.configStamp;
+    const [configResult, uncachedPaths] = yield* Effect.all(
+      [
+        readStatusConfigResult,
+        reuseCachedPaths && cachedPaths !== undefined ? Effect.succeed(null) : readUncachedPaths(),
       ],
       { concurrency: "unbounded" },
     );
-    if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
-      return NON_REPOSITORY_STATUS_DETAILS;
-    }
+    const statusPaths =
+      reuseCachedPaths && cachedPaths !== undefined
+        ? { ...cachedPaths, indexPath: cachedPaths.index, pinnedHead: undefined }
+        : uncachedPaths;
+    if (statusPaths === null) return NON_REPOSITORY_STATUS_DETAILS;
+    const { index, indexPath, commonDir, root, gitDir, pinnedHead } = statusPaths;
     const configLookupOk =
       configResult !== null && (configResult.exitCode === 0 || configResult.exitCode === 1);
     const config = configResult?.exitCode === 0 ? configResult.stdout : "";
@@ -5144,23 +5317,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configLookupOk &&
       /^true$/i.test(configValues.get("core.trustctime")?.trim() ?? "true") &&
       /^default$/i.test(configValues.get("core.checkstat")?.trim() ?? "default");
-    const fields = paths.stdout.replace(/\n$/, "").split("\n");
-    const pinnedHead =
-      pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
-        ? fields.pop()
-        : undefined;
-    // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
-    // --path-format, and paths can contain newlines, so keep the separate lookups.
-    const [index, commonDir, root, gitDir] =
-      (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
-      fields.length === 4 &&
-      fields.every(path.isAbsolute)
-        ? fields
-        : [];
-    const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
-    if (indexResult === null) return NON_REPOSITORY_STATUS_DETAILS;
-    const indexPath =
-      index ?? (indexResult?.exitCode === 0 ? indexResult.stdout.replace(/\n$/, "") : undefined);
+    // Only a successful absolute path set is structural; errors and unborn branches stay fresh.
+    // A configured core.worktree can name a symlink that is later retargeted, so skip those.
+    if (
+      !reuseCachedPaths &&
+      configLookupOk &&
+      !configValues.has("core.worktree") &&
+      gitEntry !== null &&
+      index !== undefined &&
+      commonDir !== undefined &&
+      root !== undefined &&
+      gitDir !== undefined
+    ) {
+      statusPathsCache.delete(statusPathsKey);
+      // Git skips an empty nested `.git`, so that entry cannot vouch for the parent's paths.
+      const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => null));
+      const configStamp =
+        realRoot === gitEntry.directory
+          ? yield* readStatusConfigStamp(cwd, commonDir, gitEntry.gitDir)
+          : null;
+      if (configStamp !== null) {
+        statusPathsCache.set(statusPathsKey, {
+          gitEntry: gitEntry.key,
+          configStamp,
+          index,
+          commonDir,
+          root,
+          gitDir,
+          expiresAt: nowMs + STATUS_PATHS_CACHE_TTL_MS,
+        });
+        if (statusPathsCache.size > STATUS_PATHS_CACHE_CAPACITY) {
+          const oldest = statusPathsCache.keys().next().value;
+          if (oldest !== undefined) statusPathsCache.delete(oldest);
+        }
+      }
+    }
     if (indexPath) {
       const lockPath = `${path.resolve(cwd, indexPath)}.lock`;
       const lockError = new GitCommandError({
