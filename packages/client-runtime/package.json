@@ -155,6 +155,7 @@
     "./state/command-output": "./src/state/commandOutput.ts",
     "./state/guest-share": "./src/state/guestShare.ts",
     "./state/item-support": "./src/state/itemSupport.ts",
+    "./state/live-text": "./src/state/liveText.ts",
     "./state/models": "./src/state/models.ts",
     "./state/new-thread-project": "./src/state/newThreadProject.ts",
     "./state/orchestration": "./src/state/orchestration.ts",

@@ -83,7 +83,11 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  liveTextAtom,
+} from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
@@ -976,7 +980,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && itemId !== undefined
-      ? environmentThreadDetails.assistantMessageTextAtom(threadRef, itemId)
+      ? liveTextAtom(environmentThreadDetails.assistantMessageTextAtom(threadRef, itemId))
       : noStreamingText,
   );
   const onCite = useCiteSelection(message.id);
@@ -1253,8 +1257,12 @@ const ThinkingRow = memo(function ThinkingRow(props: {
   const liveText = useAtomValue(
     streamingSource !== undefined
       ? streamingSource.type === "reasoning"
-        ? environmentThreadDetails.reasoningTextAtom(threadRef, streamingSource.itemId)
-        : environmentThreadDetails.assistantMessageTextAtom(threadRef, streamingSource.itemId)
+        ? liveTextAtom(
+            environmentThreadDetails.reasoningTextAtom(threadRef, streamingSource.itemId),
+          )
+        : liveTextAtom(
+            environmentThreadDetails.assistantMessageTextAtom(threadRef, streamingSource.itemId),
+          )
       : noStreamingText,
   );
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
@@ -1288,7 +1296,9 @@ const WorkToggle = memo(function WorkToggle(props: {
   const { entry } = props;
   const liveReasoningText = useAtomValue(
     entry.streamingThoughtItemId !== undefined
-      ? environmentThreadDetails.reasoningTextAtom(threadRef, entry.streamingThoughtItemId)
+      ? liveTextAtom(
+          environmentThreadDetails.reasoningTextAtom(threadRef, entry.streamingThoughtItemId),
+        )
       : noStreamingText,
   );
   const thought =
@@ -1645,7 +1655,7 @@ const WorkRow = memo(function WorkRow(props: {
   const item = row.projectedItem.item;
   const liveReasoningText = useAtomValue(
     row.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
-      ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
+      ? liveTextAtom(environmentThreadDetails.reasoningTextAtom(threadRef, item.id))
       : noStreamingText,
   );
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);

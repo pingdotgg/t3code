@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { makeLiveTextAtomFamily } from "@t3tools/client-runtime/state/live-text";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import {
   createSteadyShellAtoms,
@@ -41,7 +42,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
+import { appSeemsActive, currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
@@ -102,6 +103,12 @@ export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId
   deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
 
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
+
+/** The streamed text of `source`, held while the app is not active. */
+export const liveTextAtom = makeLiveTextAtomFamily({
+  isActive: appSeemsActive,
+  subscribe: (onChange) => onAppStateChange((state) => onChange(state === "active")),
+});
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,

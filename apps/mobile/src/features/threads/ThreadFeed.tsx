@@ -405,6 +405,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { liveTextAtom } from "../../state/live-text";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -2242,7 +2243,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && detailRef !== null && itemId !== undefined
-      ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
+      ? liveTextAtom(environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId))
       : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
   );
   const renderedText = liveText ?? message.text;

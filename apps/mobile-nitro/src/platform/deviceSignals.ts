@@ -10,8 +10,19 @@ type Listener<A> = (value: A) => void;
 const appStateListeners = new Set<Listener<string>>();
 const networkPathListeners = new Set<Listener<NetworkPath>>();
 
+// The state native last reported, for readers that must not block on it.
+let reportedAppState: string | undefined;
+
 export function currentAppState(): string {
   return t3Platform().getAppState();
+}
+
+/**
+ * Whether the app is active, from the changes reported so far and without the native call (and
+ * its lock) that `currentAppState` makes. True until a change says otherwise.
+ */
+export function appSeemsActive(): boolean {
+  return reportedAppState === undefined || reportedAppState === "active";
 }
 
 export function lastBackgroundDurationMs(): number | undefined {
@@ -26,6 +37,7 @@ export function currentNetworkPath(): NetworkPath {
 export function onAppStateChange(listener: Listener<string>): () => void {
   if (appStateListeners.size === 0) {
     t3Platform().setAppStateListener((state) => {
+      reportedAppState = state;
       // Once per change, however many subscribers there are.
       if (state !== "inactive") markPerf(`app:${state}`);
       // Refreshing an atom can synchronously replace its listener during dispatch.
@@ -38,7 +50,10 @@ export function onAppStateChange(listener: Listener<string>): () => void {
   appStateListeners.add(listener);
   return () => {
     appStateListeners.delete(listener);
-    if (appStateListeners.size === 0) t3Platform().setAppStateListener(undefined);
+    if (appStateListeners.size === 0) {
+      t3Platform().setAppStateListener(undefined);
+      reportedAppState = undefined;
+    }
   };
 }
 
