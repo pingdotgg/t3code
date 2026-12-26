@@ -895,7 +895,7 @@ export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessa
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
-  /** Per-move account match for servers whose provider instance IDs differ. */
+  /** Per-move digests of the signed-in account; provider instance ids differ between servers. */
   providerAccount: Schema.optional(
     Schema.Struct({
       login: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),

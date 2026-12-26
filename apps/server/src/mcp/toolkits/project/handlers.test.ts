@@ -1,8 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as Digest from "effect/crypto/Digest";
-import { handoffAccount, matchHandoffProvider } from "../../../peer/handoff/providerAccount.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -11,6 +9,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -31,6 +30,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import { handoffAccount, matchHandoffProvider } from "../../../peer/handoff/providerAccount.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -1153,6 +1153,10 @@ it("matches managed and CLI logins without guessing between accounts", () => {
     match(login, { ...login, auth: { ...login.auth, workspaceId: "another" } }),
   ).toBeUndefined();
   expect(match({ ...login, auth: { ...login.auth, workspaceId: undefined } }, login)).toBe(login);
+  // An API key names no account: it stands in under the same id, but never beats a real match.
+  const apiKey: ServerProvider = { ...login, auth: { status: "authenticated", type: "apiKey" } };
+  expect(match(login, apiKey)).toBe(apiKey);
+  expect(match(login, apiKey, managed)).toBe(managed);
 });
 
 it.effect("a move maps the login once and a limited retry excludes the saved agent mode", () =>
@@ -1193,7 +1197,7 @@ it.effect("a move maps the login once and a limited retry excludes the saved age
     expect(captured).toEqual([modelSelection, { ...modelSelection, options: [ordinary] }]);
     expect(saved.options).toHaveLength(2);
     expect((yield* call("t3_thread_import", remote)).at(-1)?.result).toMatchObject({
-      code: "invalid_request",
+      code: "thread_not_found",
     });
     const denied = yield* call("t3_thread_import", { ...fresh, modelSelection: saved });
     expect(denied.at(-1)?.result).toMatchObject({ code: "runtime_mode_escalation_denied" });

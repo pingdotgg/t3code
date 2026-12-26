@@ -14,14 +14,11 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
-import * as Digest from "effect/crypto/Digest";
-import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import { matchHandoffProvider } from "../../../peer/handoff/providerAccount.ts";
-import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import type * as Tool from "effect/ai/Tool";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -32,6 +29,7 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -866,38 +864,19 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const cwd = worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         let providers = yield* registry.getProviders;
-        const crypto = yield* Digest.Digest;
         const threads = yield* ThreadManagement.ThreadManagementService;
-        const id = yield* ThreadImportService.importedThreadId(crypto, input.source);
-        const existing = yield* threads.getThreadShell(id).pipe(Effect.mapError(unavailable));
+        const importedId = yield* ThreadImportService.importedThreadId(
+          yield* Digest.Digest,
+          input.source,
+        );
+        const existing = yield* threads
+          .getThreadShell(importedId)
+          .pipe(Effect.mapError(unavailable));
         // Replay an accepted move with the selection it landed on, even after a sign-out.
-        let modelSelection = existing?.modelSelection ?? input.modelSelection;
-        if (!existing) {
-          const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
-            Effect.mapError(unavailable),
-          );
-          const candidates = providers.filter(
-            (p) =>
-              p.enabled &&
-              p.installed &&
-              isProviderAvailable(p) &&
-              p.auth.status !== "unauthenticated" &&
-              resolveProjectProviderInstanceEnabled(settings, projectId, p.instanceId),
-          );
-          const match = matchHandoffProvider(
-            input.source.handoffId,
-            input.modelSelection.instanceId,
-            input.providerAccount,
-            candidates,
-          );
-          if (!match)
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message:
-                "Could not match the thread’s provider on this machine. Enable the same account for this project or change providers before moving.",
-            });
-          modelSelection = { ...modelSelection, instanceId: match.instanceId };
-        }
+        let modelSelection = existing?.modelSelection ?? {
+          ...input.modelSelection,
+          instanceId: yield* handoffs.providerInstance(input, projectId, providers),
+        };
         const { instanceId, options } = modelSelection;
         const workspaceSnapshot = providers
           .find((candidate) => candidate.instanceId === instanceId)
@@ -918,8 +897,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             held: undefined,
           });
         } else if (runtimeMode !== "full-access" && options?.length) {
-          // A retry may be the first continuation to run. Never inherit a mode
-          // added by the destination user after import.
+          // This retry may start the first run, which must not inherit a mode the user here
+          // picked after the import.
           modelSelection = {
             ...modelSelection,
             options: withoutAgentModePicks(options, descriptors) ?? [],

@@ -10484,8 +10484,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
     const now = yield* DateTime.now;
-    // A move retry can omit agent modes the link cannot use. Those restrictions
-    // apply to this run, not the destination user's saved options.
+    // A retried move leaves out agent modes its link may not use. That limits this run,
+    // not the options saved on the thread.
     const moveContinuation =
       command.linkedSender !== undefined &&
       command.messageId === threadMoveMessageId(command.threadId);

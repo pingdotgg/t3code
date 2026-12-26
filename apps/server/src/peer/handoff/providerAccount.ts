@@ -1,5 +1,6 @@
 import type { OrchestratorMcpThreadImportInput } from "@t3tools/contracts/orchestratorMcp";
 import type { ServerProvider } from "@t3tools/contracts/server";
+
 import { linkedSnapshotHash } from "../linkedSnapshotHash.ts";
 
 // Instance IDs are local to a server. Compare the sign-in without putting a raw
@@ -28,8 +29,11 @@ export function matchHandoffProvider(
 
   const exact: ServerProvider[] = [];
   const partial: ServerProvider[] = [];
+  let unidentified: ServerProvider | undefined;
   for (const provider of candidates) {
     const local = handoffAccount(handoffId, provider);
+    // An API key or token reports no email, so it cannot contradict the account.
+    if (!local && provider.instanceId === requested) unidentified = provider;
     if (local?.login !== account.login) continue;
     if (account.profile && local.profile && local.profile !== account.profile) continue;
     if (account.workspace && local.workspace && local.workspace !== account.workspace) continue;
@@ -38,6 +42,7 @@ export function matchHandoffProvider(
     else partial.push(provider);
   }
   // A local ID alone cannot disambiguate workspaces on another machine.
+  if (!exact.length && !partial.length) return unidentified;
   if (!exact.length) return partial.length === 1 ? partial[0] : undefined;
   return (
     exact.find((p) => p.instanceId === requested) ?? (exact.length === 1 ? exact[0] : undefined)
