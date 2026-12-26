@@ -9,13 +9,14 @@ interface ActivityState {
   readonly listeners: Set<() => void>;
   snapshot: DocumentActivity;
   readonly handleEvent: () => void;
+  stopWatchingView?: () => void;
 }
 
 // One entry per window: a thread pop-out is its own window with its own focus.
 const states = new WeakMap<Window, ActivityState>();
 
 function readActivity(view: Window, previous: DocumentActivity): DocumentActivity {
-  const visible = view.document.visibilityState === "visible";
+  const visible = isWindowInView(view);
   const focused = view.document.hasFocus();
   return previous.visible === visible && previous.focused === focused
     ? previous
@@ -39,7 +40,7 @@ function activityState(view: Window): ActivityState {
   return state;
 }
 
-/** Whether the user is looking at `view`: the tab is visible and the window has focus. */
+/** Whether the user is looking at `view`: the window is in view and has focus. */
 export function getDocumentActivity(view?: Window): DocumentActivity {
   if (typeof document === "undefined") return ALWAYS_ACTIVE;
   const target = view ?? window;
@@ -49,21 +50,21 @@ export function getDocumentActivity(view?: Window): DocumentActivity {
   return state.snapshot;
 }
 
-/** One visibilitychange/focus/blur listener set per window, shared by every subscriber. */
+/** One visibility/focus/blur listener set per window, shared by every subscriber. */
 export function subscribeDocumentActivity(listener: () => void, view?: Window): () => void {
   if (typeof document === "undefined") return () => {};
   const target = view ?? window;
   const state = activityState(target);
   if (state.listeners.size === 0) {
     state.snapshot = readActivity(target, state.snapshot);
-    target.document.addEventListener("visibilitychange", state.handleEvent);
+    state.stopWatchingView = subscribeWindowInView(state.handleEvent, target);
     target.addEventListener("focus", state.handleEvent);
     target.addEventListener("blur", state.handleEvent);
   }
   state.listeners.add(listener);
   return () => {
     if (!state.listeners.delete(listener) || state.listeners.size > 0) return;
-    target.document.removeEventListener("visibilitychange", state.handleEvent);
+    state.stopWatchingView?.();
     target.removeEventListener("focus", state.handleEvent);
     target.removeEventListener("blur", state.handleEvent);
   };
@@ -77,6 +78,7 @@ if (typeof window !== "undefined") {
   const onHiddenChange = window.desktopBridge?.onWindowHiddenStateChange;
   if (typeof onHiddenChange === "function") {
     onHiddenChange((hidden) => {
+      if (hidden === desktopWindowHidden) return;
       desktopWindowHidden = hidden;
       for (const listener of desktopWindowHiddenListeners) listener();
     });
