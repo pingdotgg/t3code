@@ -151,10 +151,24 @@ function timeContext(
   );
 }
 
-/** In "10 to 20, 30 to 40", 30 starts another range. */
-function splitTimeContext(before: string, lead: string, ahead: ReadonlyArray<string>) {
-  if (RANGE_WORDS.includes(norm(ahead[0] ?? "")) && /^\d/.test(norm(ahead[1] ?? ""))) return false;
-  return timeContext(before, lead, ahead);
+/**
+ * In "10 to 20, 30 to 40", 30 starts another range, and in "10 to 20, 30 is too many" it starts
+ * another clause. Minutes end their clause or carry a zone or a meridiem.
+ */
+function splitTimeContext(
+  before: string,
+  lead: string,
+  minutes: string,
+  ahead: ReadonlyArray<string>,
+) {
+  const [next = "", following = ""] = ahead;
+  if (RANGE_WORDS.includes(norm(next)) && /^\d/.test(norm(following))) return false;
+  const endsRange =
+    next === "" ||
+    /[,.?!;:]$/.test(minutes) ||
+    twelveHour(norm(next)) ||
+    timeAnchor(next, following);
+  return endsRange && timeContext(before, lead, ahead);
 }
 
 function militaryTime(word: string, anchored: boolean) {
@@ -301,7 +315,7 @@ export function formatClockText(text: string, terms: ProtectedTerms): string {
       mm <= 55 &&
       mm % 5 === 0 &&
       !rawWords.slice(i, i + 4).some((word) => terms.contains(word)) &&
-      splitTimeContext(before, lead, clockLookahead(rawWords, i + 3))
+      splitTimeContext(before, lead, rawWords[i + 3]!, clockLookahead(rawWords, i + 3))
     ) {
       words[i] = `${first}:00`;
       words[i + 2] = `${second.slice(0, -1)}:${minute}${rawWords[i + 3]!.slice(minute.length)}`;
