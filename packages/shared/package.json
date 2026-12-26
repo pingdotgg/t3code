@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./wslRuntime": "./src/wslRuntime.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",
