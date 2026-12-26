@@ -1998,7 +1998,6 @@ function sessionsReleasedByFreshContext(
 
 const FRESH_CONTEXT_DETACH_REASON = "Started a fresh session.";
 
-/** Queue it behind the run's start: a replaced session closes only once its successor runs. */
 function releaseIfIdleEffect(input: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
@@ -4206,6 +4205,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ],
         [
+          ...(isHandoff
+            ? releasableSessions.map(({ id }) =>
+                releaseIfIdleEffect({ commandId, threadId, providerSessionId: id }),
+              )
+            : []),
           ...sessionsToDetach.map((session) => ({
             id: `effect:${commandId}:provider-session.detach:${session.id}`,
             commandId,
@@ -4226,11 +4230,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId,
             request: { type: "provider-turn.start", runId: queuedRun.id },
           },
-          ...(isHandoff
-            ? releasableSessions.map(({ id }) =>
-                releaseIfIdleEffect({ commandId, threadId, providerSessionId: id }),
-              )
-            : []),
         ],
       );
     },
@@ -6219,7 +6218,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .map((session) => session.id)
             : toolOverridesChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
-              : // A handoff's next message releases the old session once its own run starts.
+              : // A handoff's next message releases the old session; until then a switch back keeps it.
                 providerSwitchPlan?.transition.type === "create_with_handoff"
                 ? []
                 : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
@@ -12108,7 +12107,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies PendingOrchestrationEffectV2;
     yield* Ref.update(effects, (existing) => [
       ...existing,
-      pendingEffect,
       ...(isHandoff
         ? releasableSessions.map(({ id }) =>
             releaseIfIdleEffect({
@@ -12118,6 +12116,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
           )
         : []),
+      pendingEffect,
     ]);
   });
 

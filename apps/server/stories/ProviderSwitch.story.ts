@@ -2,10 +2,13 @@ import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as PortScanner from "../src/preview/PortScanner.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
   const codexModel = {
@@ -204,27 +207,27 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.emit(Provider.assistantMessage(t1, "Found leak in cache.ts")),
       Story.emit(Provider.turnCompleted(t1)),
 
-      // Switch Codex -> Claude: Claude receives the Codex handoff context, then Codex unloads.
+      // Switch Codex -> Claude: old Codex thread unloads, Claude receives the Codex handoff context.
       Story.when(Thread.switchProvider(t1, claudeModel)),
       Story.when(Thread.send(t1, "patch cache.ts")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
       Story.turnStarts(t1, /Found leak in cache\.ts[\s\S]*patch cache\.ts/, {
         provider: claude,
         model: "claude-sonnet-4-6",
       }),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
       Story.emit(Provider.assistantMessage(t1, "Patched cache.ts cleanly")),
       Story.emit(Provider.turnCompleted(t1)),
 
-      // Switch Claude -> Codex: Codex receives Claude's summary, then Claude unloads.
+      // Switch Claude -> Codex: Claude unloads, Codex receives Claude's summary.
       Story.when(Thread.switchProvider(t1, codexModel)),
       Story.when(Thread.send(t1, "verify patch")),
+      Story.call(claude.unloadThread, { threadId: t1 }),
+      Story.succeed(claude.unloadThread),
       Story.turnStarts(t1, /Patched cache\.ts cleanly[\s\S]*verify patch/, {
         provider: codex,
         model: "gpt-5.4",
       }),
-      Story.call(claude.unloadThread, { threadId: t1 }),
-      Story.succeed(claude.unloadThread),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "completed", "completed"]),
     );
@@ -248,9 +251,9 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.emit(Provider.turnCompleted(t)),
         Story.when(Thread.switchProvider(t, claudeModel)),
         Story.when(Thread.send(t, "fourth")),
-        Story.turnStarts(t, /fourth/, { provider: claude, model: "claude-sonnet-4-6" }),
         Story.call(codex.unloadThread, { threadId: t }),
         Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /fourth/, { provider: claude, model: "claude-sonnet-4-6" }),
         Story.emit(Provider.turnCompleted(t)),
         Story.projection(t, ({ runs, turnItems }) => {
           assert.deepEqual(
@@ -280,12 +283,12 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.emit(Provider.turnCompleted(t1)),
       Story.when(Thread.switchProvider(t1, claudeModel)),
       Story.when(Thread.send(t1, "summarize")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
       Story.turnStarts(t1, /run every step[\s\S]*step 299\n[\s\S]*All steps passed/, {
         provider: claude,
         model: "claude-sonnet-4-6",
       }),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
       Story.projection(t1, ({ contextHandoffs, runs }) => {
         const history = contextHandoffs.at(-1)?.history;
         assert.isDefined(history);
@@ -319,9 +322,9 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         // The restart keeps the run, so its handoff and the later steer share one run ID.
         Story.when(Thread.restart(t1, "continue on Claude", { modelSelection: claudeModel })),
         Story.turnInterrupts(t1),
-        Story.turnStarts(t1, /run every step[\s\S]*continue on Claude/, { provider: claude }),
         Story.call(codex.unloadThread, { threadId: t1 }),
         Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /run every step[\s\S]*continue on Claude/, { provider: claude }),
         Story.when(Thread.restart(t1, "SKIP_THE_LINTER", { modelSelection: claudeModel })),
         Story.turnInterrupts(t1, { provider: claude }),
         Story.call(claude.startTurn, { threadId: t1, text: /SKIP_THE_LINTER/ }),
@@ -355,13 +358,13 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.when(Thread.queue(t1, "continue on Claude", { modelSelection: claudeModel })),
         Story.when(Thread.promoteQueued(t1)),
         Story.turnInterrupts(t1),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
         Story.turnStarts(
           t1,
           /first reply[\s\S]*second reply[\s\S]*third reply[\s\S]*continue on Claude/,
           { provider: claude },
         ),
-        Story.call(codex.unloadThread, { threadId: t1 }),
-        Story.succeed(codex.unloadThread),
         Story.emit(Provider.turnCompleted(t1)),
       );
     },
@@ -388,14 +391,14 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
       Story.when(Thread.switchProvider(t1, claudeModel)),
       Story.when(Thread.send(t1, "continue")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
       Story.call(claude.startTurn, {
         threadId: t1,
         text: /continue$/,
         attachments: ["recording.wav"],
       }),
       Story.succeed(claude.startTurn),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
       Story.emit(Provider.turnRunning(t1)),
       // The provider drops the switched prompt, so the retry still owes the recording.
       Story.emit(Provider.turnInterrupted(t1, { promptDropped: true })),
@@ -433,10 +436,10 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
       Story.when(Thread.switchProvider(parent, claudeModel)),
       Story.when(Thread.send(parent, "continue")),
-      Story.call(claude.startTurn, { threadId: parent, attachments: ["recording.wav"] }),
-      Story.succeed(claude.startTurn),
       Story.call(codex.unloadThread, { threadId: parent }),
       Story.succeed(codex.unloadThread),
+      Story.call(claude.startTurn, { threadId: parent, attachments: ["recording.wav"] }),
+      Story.succeed(claude.startTurn),
       Story.emit(Provider.turnRunning(parent)),
       Story.emit(Provider.turnCompleted(parent)),
 
@@ -450,10 +453,10 @@ describe("Spec: Provider Switch & Context Handoff", () => {
 
       Story.when(Thread.switchProvider(parent, codexModel)),
       Story.when(Thread.send(parent, "text only")),
-      Story.call(codex.startTurn, { threadId: parent, attachments: [] }),
-      Story.succeed(codex.startTurn),
       Story.call(claude.unloadThread, { threadId: parent }),
       Story.succeed(claude.unloadThread),
+      Story.call(codex.startTurn, { threadId: parent, attachments: [] }),
+      Story.succeed(codex.startTurn),
       Story.emit(Provider.turnRunning(parent)),
       Story.emit(
         Provider.turnFailed(parent, { message: "429 Too Many Requests", class: "usage_limit" }),
@@ -462,14 +465,14 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.when(Thread.mergeBack(child, parent)),
       Story.when(Thread.switchProvider(parent, claudeModel)),
       Story.when(Thread.send(parent, "apply the fork findings")),
+      Story.call(codex.unloadThread, { threadId: parent }),
+      Story.succeed(codex.unloadThread),
       Story.call(claude.startTurn, {
         threadId: parent,
         text: /FORK_FINDINGS[\s\S]*apply the fork findings$/,
         attachments: [],
       }),
       Story.succeed(claude.startTurn),
-      Story.call(codex.unloadThread, { threadId: parent }),
-      Story.succeed(codex.unloadThread),
       Story.emit(Provider.turnRunning(parent)),
       Story.emit(Provider.turnCompleted(parent)),
     );
@@ -493,12 +496,12 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.emit(Provider.turnCompleted(t1)),
 
         // Only after Codex finishes both turns does Codex unload and hand full context to Claude.
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
         Story.turnStarts(t1, /codex answer 2[\s\S]*claude turn 3/, {
           provider: claude,
           model: "claude-sonnet-4-6",
         }),
-        Story.call(codex.unloadThread, { threadId: t1 }),
-        Story.succeed(codex.unloadThread),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "completed", "completed"]),
       );
@@ -562,11 +565,11 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         // Switching to Claude after freshContext unloads both Codex threads and hands only post-boundary context.
         Story.when(Thread.switchProvider(t1, claudeModel)),
         Story.when(Thread.send(t1, "continue after fresh")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
         Story.turnStarts(t1, /Fresh answer only[\s\S]*continue after fresh/, { provider: claude }),
-        Story.call(codex.unloadThread, { threadId: t1 }),
-        Story.succeed(codex.unloadThread),
-        Story.call(codex.unloadThread, { threadId: t1 }),
-        Story.succeed(codex.unloadThread),
         Story.emit(Provider.turnCompleted(t1)),
         Story.projection(t1, (p) => {
           const handoff = p.contextHandoffs.at(-1);
@@ -722,14 +725,14 @@ describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed"]),
 
-      // Switch thread to Claude: the next turn routes to Claude, then the old Codex thread unloads.
+      // Switch thread to Claude: old Codex thread unloads, then the next turn routes to Claude.
       Story.when(Thread.switchProvider(t1, claudeModel)),
       Story.when(Thread.send(t1, "continue on claude")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
 
       // Specifically assert Claude (and NOT Codex) receives the new turn with handoff context.
       Story.turnStarts(t1, /continue on claude/, { provider: claude, model: "claude-sonnet-4-6" }),
-      Story.call(codex.unloadThread, { threadId: t1 }),
-      Story.succeed(codex.unloadThread),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "completed"]),
     );
@@ -770,6 +773,8 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         Story.when(Thread.switchProvider(t1, claudeModel)),
         Story.when(Thread.send(t1, "fix xyz")),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
 
         // First Claude turn fails before the provider accepts the prompt.
         Story.call(claude.startTurn, { threadId: t1, text: /ROOT_CAUSE_XYZ[\s\S]*fix xyz/ }),
@@ -777,8 +782,6 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           claude.startTurn,
           Provider.startError("rate limit exceeded", { refusedBeforePrompt: true }),
         ),
-        Story.call(codex.unloadThread, { threadId: t1 }),
-        Story.succeed(codex.unloadThread),
         Story.runs(t1, ["completed", "failed"]),
 
         // Retry on Claude still receives the Codex handoff context.
@@ -818,9 +821,9 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         Story.when(Thread.switchProvider(t1, claudeModel)),
         Story.when(Thread.send(t1, "continue on claude")),
-        Story.turnStarts(t1, /CODEX_FIRST_ANSWER[\s\S]*continue on claude/, { provider: claude }),
         Story.call(codex.unloadThread, { threadId: t1 }),
         Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /CODEX_FIRST_ANSWER[\s\S]*continue on claude/, { provider: claude }),
         Story.emit(
           Provider.turnItem(t1, {
             id: "compaction-claude",
@@ -835,6 +838,8 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         // Codex's own session still holds what Claude compacted away, so it is not resumed.
         Story.when(Thread.switchProvider(t1, codexModel)),
         Story.when(Thread.send(t1, "back on codex")),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
         Story.turnStarts(
           t1,
           /CODEX_FIRST_ANSWER[\s\S]*CLAUDE_AFTER_COMPACTION[\s\S]*back on codex/,
@@ -842,8 +847,6 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
             provider: codex,
           },
         ),
-        Story.call(claude.unloadThread, { threadId: t1 }),
-        Story.succeed(claude.unloadThread),
         Story.emit(Provider.turnCompleted(t1)),
         Story.projection(t1, (p) => {
           const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
@@ -865,9 +868,9 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         Story.when(Thread.switchProvider(t1, claudeModel)),
         Story.when(Thread.send(t1, "continue on claude")),
-        Story.turnStarts(t1, /CODEX_FIRST_ANSWER[\s\S]*continue on claude/, { provider: claude }),
         Story.call(codex.unloadThread, { threadId: t1 }),
         Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /CODEX_FIRST_ANSWER[\s\S]*continue on claude/, { provider: claude }),
         Story.emit(Provider.assistantMessage(t1, "CLAUDE_ANSWER")),
         Story.emit(Provider.turnCompleted(t1)),
 
@@ -891,11 +894,11 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         Story.when(Thread.switchProvider(t1, codexModel)),
         Story.when(Thread.send(t1, "back on codex")),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
         Story.turnStarts(t1, /back on codex/, { provider: codex }),
-        Story.call(claude.unloadThread, { threadId: t1 }),
-        Story.succeed(claude.unloadThread),
-        Story.call(claude.unloadThread, { threadId: t1 }),
-        Story.succeed(claude.unloadThread),
         Story.emit(Provider.turnCompleted(t1)),
         Story.projection(t1, (p) => {
           const runs = p.runs.toSorted((left, right) => left.ordinal - right.ordinal);
@@ -916,9 +919,9 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
 
         Story.when(Thread.switchProvider(t1, claudeModel)),
         Story.when(Thread.send(t1, "long claude turn")),
-        Story.turnStarts(t1, /long claude turn/, { provider: claude }),
         Story.call(codex.unloadThread, { threadId: t1 }),
         Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /long claude turn/, { provider: claude }),
 
         // Reserved on Codex's old session, then Claude compacts, then a second Codex turn queues.
         Story.when(Thread.queue(t1, "remember code 7319", { modelSelection: codexModel })),
@@ -934,6 +937,8 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.emit(Provider.assistantMessage(t1, "CLAUDE_AFTER_COMPACTION")),
         Story.emit(Provider.turnCompleted(t1)),
 
+        Story.call(claude.unloadThread, { threadId: t1 }),
+        Story.succeed(claude.unloadThread),
         Story.turnStarts(
           t1,
           /CODEX_FIRST_ANSWER[\s\S]*CLAUDE_AFTER_COMPACTION[\s\S]*remember code 7319/,
@@ -941,8 +946,6 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
             provider: codex,
           },
         ),
-        Story.call(claude.unloadThread, { threadId: t1 }),
-        Story.succeed(claude.unloadThread),
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "what was the code", { provider: codex }),
         Story.emit(Provider.turnCompleted(t1)),
@@ -1011,11 +1014,11 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         // and hands over parent history, side chat turns, and framing on the first real prompt.
         Story.when(Thread.switchProvider(side, claudeModel)),
         Story.when(Thread.send(side, "/status")),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
         Story.turnStarts(side, "/status", { provider: claude }),
-        Story.call(codex.unloadThread, { threadId: side }),
-        Story.succeed(codex.unloadThread),
-        Story.call(codex.unloadThread, { threadId: side }),
-        Story.succeed(codex.unloadThread),
         Story.emit(Provider.turnCompleted(side)),
         Story.projection(side, (p) => {
           const manual = p.contextHandoffs.find((h) => h.strategy === "manual_context");
@@ -1098,13 +1101,13 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         // framing without replaying the rolled-back local turn.
         Story.when(Thread.switchProvider(side, claudeModel)),
         Story.when(Thread.send(side, "edited first question on claude")),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
         Story.turnStarts(
           side,
           /^(?![\s\S]*SIDE_ANSWER_ROLLED_BACK)[\s\S]*PARENT_DECISION_ALPHA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*edited first question on claude/,
           { provider: claude },
         ),
-        Story.call(codex.unloadThread, { threadId: side }),
-        Story.succeed(codex.unloadThread),
         Story.emit(Provider.turnCompleted(side)),
       );
     },
@@ -1147,13 +1150,13 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         // Starting the held explicit-model queued run must still hand over inherited parent history
         // and side-chat framing.
         Story.when(Thread.startQueued(side)),
+        Story.call(codex.unloadThread, { threadId: side }),
+        Story.succeed(codex.unloadThread),
         Story.turnStarts(
           side,
           /PARENT_DECISION_ALPHA[\s\S]*You are in a side chat beside the main thread\.[\s\S]*queued explicit claude question/,
           { provider: claude },
         ),
-        Story.call(codex.unloadThread, { threadId: side }),
-        Story.succeed(codex.unloadThread),
         Story.emit(Provider.turnCompleted(side)),
       );
     },
@@ -1290,4 +1293,75 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       }),
     );
   });
+
+  it.effect.each(["direct", "steer"] as const)(
+    "after a %s handoff, a late wake ends the replaced session instead of queueing a run",
+    (mode) =>
+      Effect.gen(function* () {
+        const wakes =
+          yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+        const agyModel = { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini" };
+        const wakeStory = Story.make({
+          name: `handoff-late-wake-${mode}`,
+          defaultModel: agyModel,
+          continuationRequests: Layer.succeed(
+            ProviderContinuationRequests.ProviderContinuationRequests,
+            {
+              offer: Effect.fn("Story.ignoreOffer")(() => Effect.void),
+              take: Queue.take(wakes).pipe(
+                Effect.map((request) => ({ request, release: () => {}, settle: () => {} })),
+              ),
+            },
+          ),
+          providers: {
+            antigravity: {
+              driver: "antigravity",
+              capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+              // Main already kept a direct handoff's session for work it still waits on.
+              ...(mode === "direct"
+                ? { hasRunningDetachedCommand: Effect.succeed(true) }
+                : { hasPendingBackgroundWork: Effect.succeed(true) }),
+            },
+            codex: { driver: "codex" },
+          },
+        });
+        const { codex } = wakeStory.providers;
+        const t1 = Thread.ref(`handoff-late-wake-${mode}`);
+        const onCodex = { modelSelection: codexModel };
+        const statusOf = (
+          sessions: ReadonlyArray<{ readonly providerInstanceId: string; readonly status: string }>,
+        ) => sessions.find((session) => session.providerInstanceId === "antigravity")?.status;
+        yield* wakeStory(
+          Story.runningTurn(t1, "run the long command"),
+          ...(mode === "direct"
+            ? [
+                Story.emit(Provider.turnCompleted(t1)),
+                Story.when(Thread.send(t1, "continue on codex", onCodex)),
+              ]
+            : [
+                Story.when(Thread.restart(t1, "continue on codex", onCodex)),
+                Story.turnInterrupts(t1),
+              ]),
+          Story.turnStarts(t1, /continue on codex/, { provider: codex }),
+          Story.projection(t1, (p) => {
+            assert.equal(statusOf(p.providerSessions), "ready");
+            const providerThread = p.providerThreads.find(
+              (thread) => thread.providerInstanceId === "antigravity",
+            )!;
+            Queue.offerUnsafe(wakes, {
+              threadId: p.thread.id,
+              providerThreadId: providerThread.id,
+              driver: providerThread.driver,
+              detail: null,
+            });
+          }),
+          Story.advance("1 second"),
+          Story.projection(t1, (p) => {
+            assert.include([undefined, "stopped"], statusOf(p.providerSessions));
+          }),
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.runs(t1, mode === "direct" ? ["completed", "completed"] : ["completed"]),
+        );
+      }),
+  );
 });

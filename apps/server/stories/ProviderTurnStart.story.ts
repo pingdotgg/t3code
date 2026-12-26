@@ -336,15 +336,15 @@ describe("Regressions: Provider turn startup", () => {
       Story.emit(Provider.turnCompleted(thread)),
       Story.when(Thread.switchProvider(thread, claudeModel)),
       Story.when(Thread.send(thread, "Second request")),
-      Story.turnStarts(thread, /Second request/, { provider: claude, model: claudeModel.model }),
       Story.call(codex.unloadThread, { threadId: thread }),
       Story.succeed(codex.unloadThread),
+      Story.turnStarts(thread, /Second request/, { provider: claude, model: claudeModel.model }),
       Story.emit(Provider.turnCompleted(thread)),
       Story.when(Thread.switchProvider(thread, codexModel)),
       Story.when(Thread.send(thread, "Third request")),
-      Story.turnStarts(thread, /Third request/, { provider: codex, model: codexModel.model }),
       Story.call(claude.unloadThread, { threadId: thread }),
       Story.succeed(claude.unloadThread),
+      Story.turnStarts(thread, /Third request/, { provider: codex, model: codexModel.model }),
       Story.projection(thread, ({ runs }) => {
         assert.equal(runs.at(-1)?.status, "running");
         // Only a start that loads every run can reuse the loaded context for its run records.

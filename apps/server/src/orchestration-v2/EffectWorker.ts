@@ -524,7 +524,13 @@ export const layerExecutor: Layer.Layer<
                   ? { replacementProviderSessionId: transition.replacementProviderSessionId }
                   : {}),
               });
-              if (transition?.type === "replace") {
+              if (transition?.type === "detach") {
+                yield* providerSessions.releaseIfIdle({
+                  providerSessionId: request.providerSessionId,
+                  threadId,
+                  endOnWake: true,
+                });
+              } else if (transition?.type === "replace") {
                 const handoff = transition.handoffProviderThread;
                 const released = yield* Effect.result(
                   providerSessions.detach({
@@ -542,12 +548,6 @@ export const layerExecutor: Layer.Layer<
               }
               // Failed interruption or detach must not report the old process stopped.
               yield* startRun(effect, request.runId, willRetry, options?.launchSlot);
-              if (transition?.type === "detach") {
-                yield* providerSessions.releaseIfIdle({
-                  providerSessionId: request.providerSessionId,
-                  threadId,
-                });
-              }
             }).pipe(
               Effect.mapError(
                 (cause) =>

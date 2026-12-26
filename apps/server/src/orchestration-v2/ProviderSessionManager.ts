@@ -347,7 +347,14 @@ export interface ProviderSessionManagerV2Shape {
   readonly releaseIfIdle: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly threadId: ThreadId;
+    /** Ends the session if its agent wakes by itself, even when it waits on background work. */
+    readonly endOnWake?: boolean;
   }) => Effect.Effect<void>;
+  /** The replaced session behind a wake that must end instead of getting a run on the thread. */
+  readonly sessionToEndOnWake: (input: {
+    readonly threadId: ThreadId;
+    readonly providerThreadId: ProviderThreadId;
+  }) => Effect.Effect<ProviderSessionId | undefined>;
   /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
    * its checkpoint baseline is not released as idle.
@@ -436,6 +443,11 @@ interface LiveSessionEntry {
   readonly internetAddressByThread: Map<ThreadId, string | undefined>;
   /** A server that already ran when its thread attached belongs to another session. */
   readonly attachedAtByThread: Map<ThreadId, number>;
+  /**
+   * Threads another provider took over, until they open this session again. An agent kept only for
+   * a server or a forgotten command must not work beside the new one, so its first wake ends it.
+   */
+  readonly replacedThreads: Map<ThreadId, { readonly endOnWake: boolean }>;
   /** Scopes of the starts and rollbacks using this session, which do not count as busy turns. */
   readonly openScopes: Set<Scope.Scope>;
 }
@@ -626,17 +638,13 @@ export const layerWithOptions = (
       const hasListeningAgentServerFor = Effect.fnUntraced(
         function* (entry: LiveSessionEntry, threadIds: ReadonlySet<ThreadId>) {
           if (Option.isNone(portDiscovery) || threadIds.size === 0) return false;
-          // Discovery knows a server's thread, not its session, so start times tell apart the
-          // sessions a thread keeps after a provider switch.
+          // Discovery knows a server's thread, not its session, so start times tell whether a
+          // replaced session can own it.
           const [threadId] = threadIds;
-          const sharesThread =
-            threadIds.size === 1 &&
-            [...(yield* Ref.get(sessions)).values()].some(
-              (other) => other.runtime !== entry.runtime && other.attachedThreadIds.has(threadId!),
-            );
+          const replaced = threadIds.size === 1 && entry.replacedThreads.has(threadId!);
           return yield* portDiscovery.value.hasAgentServerForThreads(
             threadIds,
-            sharesThread ? entry.attachedAtByThread.get(threadId!) : undefined,
+            replaced ? entry.attachedAtByThread.get(threadId!) : undefined,
           );
         },
         Effect.catchCause(() => Effect.succeed(false)),
@@ -2363,6 +2371,25 @@ export const layerWithOptions = (
         }
       });
 
+      const awaitsBackgroundWork = Effect.fnUntraced(function* (
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+      ) {
+        const { hasPendingBackgroundWork, hasPendingBackgroundWorkForThread: probeThread } =
+          entry.runtime;
+        const probes = !entry.supportsMultipleProviderThreads
+          ? [hasPendingBackgroundWork ?? Effect.succeed(false)]
+          : [...entry.idleThreadUnloads.values()].flatMap((pending) =>
+              pending.threadId === threadId && probeThread !== undefined
+                ? [probeThread(pending.providerThread)]
+                : [],
+            );
+        for (const probe of probes) {
+          if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
+        }
+        return false;
+      });
+
       const withActivityError = <A, E, R>(
         providerSessionId: ProviderSessionId,
         effect: Effect.Effect<A, E, R>,
@@ -2945,7 +2972,7 @@ export const layerWithOptions = (
                   ? false
                   : yield* entry.runtime
                       .hasPendingBackgroundWorkForThread(pending.providerThread, {
-                        includeSubagents: true,
+                        includeSubagents: entry.replacedThreads.has(input.threadId),
                       })
                       .pipe(Effect.catchCause(() => Effect.succeed(false)));
               if (
@@ -3030,6 +3057,7 @@ export const layerWithOptions = (
                     if (detach) attachedThreadIds.delete(input.threadId);
                     if (detach) latest.internetAddressByThread.delete(input.threadId);
                     if (detach) latest.attachedAtByThread.delete(input.threadId);
+                    if (detach) latest.replacedThreads.delete(input.threadId);
                     return [
                       detach,
                       new Map(current).set(key, {
@@ -4207,6 +4235,7 @@ export const layerWithOptions = (
               }
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
+                existing.replacedThreads.delete(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,
@@ -4374,6 +4403,7 @@ export const layerWithOptions = (
                 idleThreadUnloads: new Map(),
                 internetAddressByThread: new Map(),
                 attachedAtByThread: new Map([[input.threadId, yield* Clock.currentTimeMillis]]),
+                replacedThreads: new Map(),
                 openScopes: new Set(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
@@ -4586,11 +4616,42 @@ export const layerWithOptions = (
         releaseIfIdle: Effect.fn("ProviderSessionManager.releaseIfIdle")(function* (input) {
           const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
           if (entry === undefined) return;
-          // The listener scan can take seconds, and the thread's next effects wait for this one.
-          yield* dropIdleConnection(entry, input.threadId, { handedOff: true }).pipe(
-            Effect.forkIn(layerScope),
-          );
+          const endOnWake =
+            input.endOnWake ?? entry.replacedThreads.get(input.threadId)?.endOnWake ?? false;
+          const replaced = { endOnWake: true };
+          entry.replacedThreads.set(input.threadId, replaced);
+          // The listener scan can take seconds, and the new provider's start waits for this effect.
+          yield* Effect.gen(function* () {
+            if (
+              !endOnWake &&
+              (yield* awaitsBackgroundWork(entry, input.threadId)) &&
+              entry.replacedThreads.get(input.threadId) === replaced
+            ) {
+              entry.replacedThreads.set(input.threadId, { endOnWake: false });
+            }
+            yield* dropIdleConnection(entry, input.threadId, { handedOff: true });
+          }).pipe(Effect.forkIn(layerScope));
         }),
+        sessionToEndOnWake: Effect.fn("ProviderSessionManager.sessionToEndOnWake")(
+          function* (input) {
+            const live = yield* Ref.get(sessions);
+            const endsOnWake = (entry: LiveSessionEntry | undefined) =>
+              entry?.replacedThreads.get(input.threadId)?.endOnWake === true;
+            if (![...live.values()].some(endsOnWake)) return undefined;
+            const { providerThreads } = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["providerThreads"],
+              { providerThreadIds: [input.providerThreadId] },
+            );
+            const providerSessionId = providerThreads.find(
+              ({ id }) => id === input.providerThreadId,
+            )?.providerSessionId;
+            return providerSessionId != null && endsOnWake(live.get(sessionKey(providerSessionId)))
+              ? providerSessionId
+              : undefined;
+          },
+          Effect.orElseSucceed(() => undefined),
+        ),
         detach: Effect.fn("ProviderSessionManager.detach")(
           function* (input) {
             const key = sessionKey(input.providerSessionId);
@@ -4684,6 +4745,7 @@ export const layerWithOptions = (
               attachedThreadIds.delete(input.threadId);
               entry.internetAddressByThread.delete(input.threadId);
               entry.attachedAtByThread.delete(input.threadId);
+              entry.replacedThreads.delete(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
               );
