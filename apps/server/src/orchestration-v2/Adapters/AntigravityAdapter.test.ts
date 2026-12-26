@@ -1350,6 +1350,7 @@ describe("AntigravityAdapter workspace changes", () => {
 describe("AntigravityAdapter prompt outcomes", () => {
   it.effect("reports the native error once and keeps the same warning quoted in a reply", () =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
       const profile = yield* makeAgyProfile();
       const message = "Request contains an invalid argument.";
       const detail = `INVALID_ARGUMENT (code 400): ${message}`;
@@ -1362,6 +1363,8 @@ describe("AntigravityAdapter prompt outcomes", () => {
             yield* ctrl.emitSessionUpdate(u.msg(warning, "step-1"));
             yield* profile.appendStep(17, 3, `\u0012B${detail}\u001aGo stack`);
             yield* ctrl.emitSessionUpdate(u.msg(warning, "step-2"));
+            // Settlement can no longer reread the evidence used to suppress the second copy.
+            yield* fileSystem.remove(profile.dbPath).pipe(Effect.orDie);
             return { stopReason: "end_turn" as const };
           }),
         },
@@ -1370,7 +1373,12 @@ describe("AntigravityAdapter prompt outcomes", () => {
       const terminal = yield* turn.awaitTerminal();
       assert.equal(terminal.status, "failed");
       assert.equal(terminal.failure?.message, message);
-      assert.equal(agy.harness.assistantText(turn).trim(), warning.trim());
+      const replies = agy.harness
+        .turnItems(turn)
+        .filter((item) => item.type === "assistant_message");
+      assert.lengthOf(replies, 1);
+      assert.match(replies[0]?.nativeItemRef?.nativeId ?? "", /:step-1$/u);
+      assert.equal(replies[0]?.text, warning);
     }).pipe(Effect.provide(layerSession)),
   );
 

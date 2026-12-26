@@ -450,6 +450,7 @@ interface PromptBaseline {
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
   readonly readStep: Effect.Effect<LastStep | undefined>;
+  matchedError?: LastStep;
 }
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
@@ -478,13 +479,14 @@ export function antigravityPromptFailureCopy(
         return false;
       const payload = new TextDecoder().decode(step.payload);
       const native = API_ERROR.exec(payload) ?? statusError(payload);
-      return (
+      const matches =
         native !== null &&
         native[1] === detail[1] &&
         native[2]?.trim() === detail[2] &&
         // The protobuf length byte immediately before a status can itself be a letter.
-        (native[3] === detail[3] || native[0].slice(1) === warning)
-      );
+        (native[3] === detail[3] || native[0].slice(1) === warning);
+      if (matches) baseline.matchedError = step;
+      return matches;
     }),
   );
 }
@@ -577,7 +579,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     result: EffectAcpSchema.PromptResponse,
     options?: { readonly retired?: boolean },
   ) {
-    const step = yield* readStep;
+    // Prefer newer steps, but do not lose a suppressed warning if the log became unreadable.
+    const step = (yield* readStep) ?? promptBaselines.get(check)?.matchedError;
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
