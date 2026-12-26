@@ -131,7 +131,23 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   const minRow = layout === "stacked" ? stackedRow : layout === "wide" ? wideRow : compactRow;
   // Glance columns hold at most ten children, the overflow note included.
   const capacity = Math.max(1, Math.min(9, Math.floor(contentHeight / minRow)));
-  const shown = slots > capacity ? lines.slice(0, capacity - 1) : lines;
+  const shown = (() => {
+    if (slots <= capacity) return lines;
+    const maxLines = Math.max(1, capacity - 1);
+    const picked = new Set<number>();
+    const seenProviders = new Set<string>();
+    for (let index = 0; index < lines.length && picked.size < maxLines; index += 1) {
+      const line = lines[index]!;
+      if (line.type === "window" && !seenProviders.has(line.provider)) {
+        seenProviders.add(line.provider);
+        picked.add(index);
+      }
+    }
+    for (let index = 0; index < lines.length && picked.size < maxLines; index += 1) {
+      picked.add(index);
+    }
+    return lines.filter((_, index) => picked.has(index));
+  })();
   const hidden = lines.length - shown.length + dropped;
   const visibleSlots = Math.max(1, shown.length + (hidden > 0 ? 1 : 0));
   // Share spare height across rows and center short lists so tall widgets do not leave a bottom void.
