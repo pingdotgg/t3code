@@ -49,6 +49,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -105,6 +106,7 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { ToolActivityIconView, useMcpServerIcon } from "./ToolActivityIcon.tsx";
 import {
   inlineReferencedAttachmentIds,
   userMessageMarkdown,
@@ -1209,36 +1211,39 @@ function ShimmerWorkContent(props: {
   readonly icon: string;
   /** Sits in the work log's fixed-width icon column. */
   readonly iconSlot?: boolean;
+  /** The tool's own image, drawn in place of `icon` once it has loaded. */
+  readonly toolIcon?: ToolActivityIcon | undefined;
+  readonly environmentId?: EnvironmentId;
 }) {
   const theme = useTheme();
-  const copy = (highlighted: boolean) => (
-    <View layout={SHIMMER_CONTENT}>
-      {props.iconSlot ? (
-        <View layout={ICON_SLOT}>
-          <Icon
-            name={props.icon}
-            size={14}
-            color={highlighted ? theme.foreground : theme.iconSubtle}
-          />
-        </View>
-      ) : (
-        <Icon
-          name={props.icon}
-          size={14}
-          color={highlighted ? theme.foreground : theme.iconSubtle}
+  const copy = (highlighted: boolean) => {
+    const color = highlighted ? theme.foreground : theme.iconSubtle;
+    const icon =
+      props.toolIcon && props.environmentId ? (
+        <ToolActivityIconView
+          environmentId={props.environmentId}
+          icon={props.toolIcon}
+          fallback={props.icon}
+          color={color}
         />
-      )}
-      <Text
-        fontSize={14}
-        color={highlighted ? theme.foreground : theme.muted}
-        numberOfLines={1}
-        iosRenderer="label"
-        layout={SHRINK}
-      >
-        {props.label}
-      </Text>
-    </View>
-  );
+      ) : (
+        <Icon name={props.icon} size={14} color={color} />
+      );
+    return (
+      <View layout={SHIMMER_CONTENT}>
+        {props.iconSlot ? <View layout={ICON_SLOT}>{icon}</View> : icon}
+        <Text
+          fontSize={14}
+          color={highlighted ? theme.foreground : theme.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={SHRINK}
+        >
+          {props.label}
+        </Text>
+      </View>
+    );
+  };
   return (
     <View layout={SHIMMER_SLOT}>
       <Shimmer active={props.active} base={copy(false)} highlight={copy(true)} />
@@ -1297,6 +1302,10 @@ const WorkToggle = memo(function WorkToggle(props: {
     liveReasoningText !== null
       ? formatLiveThoughtPreview(liveReasoningText) || entry.thought
       : entry.thought;
+  const serverIcon = useMcpServerIcon(
+    threadRef.environmentId,
+    entry.toolIcon === undefined ? entry.toolSourceKey : undefined,
+  );
   const icon = entry.toolSurface
     ? (ACTIVITY_SYMBOL[entry.toolSurface as ThreadFeedActivity["icon"]] ??
       summarySymbol(entry.summaryKind))
@@ -1319,6 +1328,8 @@ const WorkToggle = memo(function WorkToggle(props: {
           label={entry.summary}
           icon={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
           iconSlot
+          toolIcon={entry.toolIcon ?? serverIcon}
+          environmentId={threadRef.environmentId}
         />
         <Chevron expanded={entry.expanded} collapsed="down" size={11} />
       </Pressable>
@@ -1658,6 +1669,13 @@ const WorkRow = memo(function WorkRow(props: {
   );
   const readTitle = readShellTitle || readTarget?.title;
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
+  const sourceIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
+  // The icon T3 found for the row's MCP server, when the provider sent none.
+  const serverIcon = useMcpServerIcon(
+    threadRef.environmentId,
+    sourceIcon === undefined ? row.workEntry.toolSource?.key : undefined,
+  );
+  const toolImage = sourceIcon ?? serverIcon;
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const workEntry =
@@ -1739,15 +1757,33 @@ const WorkRow = memo(function WorkRow(props: {
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
     >
       {row.live && !expanded ? (
-        <ShimmerWorkContent active label={label} icon={icon} iconSlot />
+        <ShimmerWorkContent
+          active
+          label={label}
+          icon={icon}
+          iconSlot
+          toolIcon={toolImage}
+          environmentId={threadRef.environmentId}
+        />
       ) : (
         <>
           <View layout={ICON_SLOT}>
-            <Icon
-              name={icon}
-              size={14}
-              color={tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle)}
-            />
+            {toolImage ? (
+              <ToolActivityIconView
+                environmentId={threadRef.environmentId}
+                icon={toolImage}
+                fallback={icon}
+                color={theme.iconSubtle}
+              />
+            ) : (
+              <Icon
+                name={icon}
+                size={14}
+                color={
+                  tone ?? (failed ? colorWithAlpha(theme.danger, 0x66 / 255) : theme.iconSubtle)
+                }
+              />
+            )}
           </View>
           {commandNotice ? (
             <View layout={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
