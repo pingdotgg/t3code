@@ -25,6 +25,12 @@ export interface PrefetchedHttpResponse {
   readonly contentType: string;
 }
 
+/** An entry of a cache directory. */
+export interface CacheFile {
+  readonly name: string;
+  readonly modifiedAtMs: number;
+}
+
 /** A home-screen quick action / launcher shortcut item. */
 export interface AppShortcutItem {
   readonly id: string;
@@ -134,6 +140,9 @@ export declare class T3Platform extends HybridObject {
 
   /** The total size in bytes of the cache file or directory at `path`; 0 when absent. */
   cacheFilesSize(path: string): Promise<number>;
+
+  /** The files in the cache directory at `path`; empty when absent. Off the main thread. */
+  listCacheFiles(path: string): Promise<CacheFile[]>;
 
   /** The installed binary's version and build, e.g. `1.0 (4)`. */
   appVersion(): string;

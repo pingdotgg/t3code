@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -142,6 +143,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly completionMarker?: boolean;
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
+  /** The save times of the stored pages, which outlive this harness. */
+  readonly savedPages?: Map<ThreadId, number>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
@@ -264,6 +267,11 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ),
     saveThread: (environmentId, thread) =>
       Ref.update(savedThreads, (current) => [...current, thread]).pipe(
+        Effect.tap(() =>
+          Effect.map(Clock.currentTimeMillis, (now) =>
+            options?.savedPages?.set(thread.projection.thread.id, now),
+          ),
+        ),
         Effect.andThen(options?.saveThread?.(environmentId, thread) ?? Effect.void),
       ),
     saveThreadIfNewer: (_environmentId, thread, wanted) =>
@@ -271,7 +279,13 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         ? Ref.update(backgroundSaves, (current) => [...current, thread]).pipe(Effect.as(true))
         : Effect.succeed(false),
     removeThread: (_environmentId, threadId) =>
-      Ref.update(removedThreads, (current) => [...current, threadId]),
+      Ref.update(removedThreads, (current) => [...current, threadId]).pipe(
+        Effect.tap(() => Effect.sync(() => options?.savedPages?.delete(threadId))),
+      ),
+    listThreads: () =>
+      Effect.sync(() =>
+        Array.from(options?.savedPages ?? [], ([threadId, savedAt]) => ({ threadId, savedAt })),
+      ),
     loadServerConfig: () => Effect.succeedNone,
     saveServerConfig: () => Effect.void,
     loadVcsRefs: () => Effect.succeedNone,
@@ -2294,6 +2308,55 @@ describe("EnvironmentThreads", () => {
       const unpagedLoads = yield* Ref.get(unpaged.loaderCalls);
       yield* unpaged.saveLatestThreadPage(() => true);
       expect(yield* Ref.get(unpaged.loaderCalls)).toBe(unpagedLoads);
+    }),
+  );
+
+  it.effect("a thread read for a moment in each run of the app keeps the saved pages at 200", () =>
+    Effect.gen(function* () {
+      const savedPages = new Map(
+        Array.from({ length: 200 }, (_, index) => [ThreadId.make(`earlier-${index}`), index]),
+      );
+      const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
+      const reading = new Set<ThreadId>();
+      const readers = {
+        hold: ({ threadId }: { readonly threadId: ThreadId }) =>
+          Effect.acquireRelease(
+            Effect.sync(() => void reading.add(threadId)),
+            () => Effect.sync(() => void reading.delete(threadId)),
+          ),
+        claim: () => Effect.succeed(true),
+      };
+      for (const run of [0, 1]) {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const harness = yield* makeHarness({
+              savedPages,
+              socketSnapshots: true,
+              httpSnapshot: {
+                _tag: "present",
+                snapshot: { snapshotSequence: 11, projection: BASE_PROJECTION },
+                history: { historyCursor: "opaque-cursor", hasMoreHistory: true },
+              },
+            });
+            const threads = yield* harness.threads.pipe(
+              Effect.provideService(Persistence.SavedThreadReaders, readers),
+            );
+            yield* threads.changes(ref).pipe(
+              Stream.filter((value) => value.status === "live"),
+              Stream.runHead,
+            );
+            // The app quits before the thread's resume time ends.
+            yield* TestClock.adjust("1 minute");
+            expect(savedPages.size).toBe(200);
+            expect(reading.has(THREAD_ID)).toBe(true);
+            expect(savedPages.has(THREAD_ID)).toBe(true);
+            expect(savedPages.has(ThreadId.make(`earlier-${run}`))).toBe(false);
+          }),
+        );
+        expect(reading.size).toBe(0);
+        savedPages.delete(THREAD_ID);
+        savedPages.set(ThreadId.make(`read-in-run-${run}`), 1_000);
+      }
     }),
   );
 

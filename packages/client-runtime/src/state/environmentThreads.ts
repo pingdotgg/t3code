@@ -67,6 +67,7 @@ import {
   recordProjectionArrayReplacement,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
+import { makeLimitedThreadCache } from "./savedThreadLimit.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -2023,10 +2024,27 @@ const make = Effect.gen(function* () {
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
-  const cache = yield* Persistence.EnvironmentCacheStore;
+  const readers = yield* Persistence.SavedThreadReaders;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
+  // A resume entry outlives its readers by the idle TTL, so it covers both.
+  const unheld = (ref: ScopedThreadRef) =>
+    activeResumes.get(ref.environmentId)?.has(threadKey(ref)) !== true &&
+    SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
+  // Made before `states`, whose readers save as they leave, so that it closes after them.
+  const cache = yield* makeLimitedThreadCache({
+    unheld,
+    connection: (environmentId) =>
+      registry.run(environmentId, EnvironmentSupervisor.EnvironmentSupervisor).pipe(
+        Effect.map(
+          ({ session }) =>
+            () =>
+              Option.isSome(SubscriptionRef.getUnsafe(session)),
+        ),
+        Effect.orElseSucceed(() => () => false),
+      ),
+  });
   const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
@@ -2051,7 +2069,7 @@ const make = Effect.gen(function* () {
             entries.delete(key);
             if (entries.size === 0) activeResumes.delete(environmentId);
           }),
-      ),
+      ).pipe(Effect.tap(() => readers.hold(parseThreadKey(key)))),
     idleTimeToLive: THREAD_SNAPSHOT_IDLE_TTL_MS,
   });
   // Clear idle resume snapshots on explicit removal when no live thread sync owns them;
@@ -2093,7 +2111,10 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume).pipe(
+            Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+            Effect.map(SubscriptionRef.changes),
+          ),
         ),
         {
           onRemoved: Stream.fromEffect(
@@ -2143,17 +2164,16 @@ const make = Effect.gen(function* () {
       yield* historyController.value.reconcilePendingWork(ref.environmentId, ref.threadId);
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
-      const key = threadKey(ref);
-      // A resume entry outlives its readers by the idle TTL, so it covers both.
-      const unheld = () =>
-        activeResumes.get(ref.environmentId)?.has(key) !== true &&
-        SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
       // Without the history controller a client cannot page past a saved bounded window.
-      if (Option.isNone(historyController) || !unheld()) return;
+      if (Option.isNone(historyController) || !unheld(ref)) return;
       yield* registry
         .run(
           ref.environmentId,
-          saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
+          saveLatestThreadPage(ref.threadId, () => unheld(ref), {
+            cache,
+            snapshotLoader,
+            historyGap,
+          }),
         )
         .pipe(
           Effect.catch((error) =>

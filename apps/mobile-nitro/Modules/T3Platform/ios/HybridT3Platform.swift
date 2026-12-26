@@ -227,6 +227,20 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     }
   }
 
+  func listCacheFiles(path: String) throws -> any Promise<[CacheFile]> {
+    return .async {
+      let url = try Self.cacheURL(path)
+      guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+      let files = try FileManager.default.contentsOfDirectory(
+        at: url, includingPropertiesForKeys: [.contentModificationDateKey])
+      return files.map { file in
+        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey])
+        let modified = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        return CacheFile(name: file.lastPathComponent, modifiedAtMs: modified * 1000)
+      }
+    }
+  }
+
   func appVersion() throws -> String {
     let info = Bundle.main.infoDictionary
     let version = info?["CFBundleShortVersionString"] as? String ?? "0.0.0"

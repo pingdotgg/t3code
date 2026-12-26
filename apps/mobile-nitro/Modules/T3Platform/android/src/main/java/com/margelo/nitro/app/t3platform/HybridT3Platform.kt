@@ -231,6 +231,17 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       if (!file.exists()) 0.0 else totalSize(file).toDouble()
     }
 
+  override fun listCacheFiles(path: String): Promise<Array<CacheFile>> =
+    Promise.async {
+      val folder = cacheFile(path)
+      val files =
+        if (!folder.exists()) emptyArray()
+        else folder.listFiles() ?: throw IOException("Cannot list $path")
+      files
+        .map { CacheFile(name = it.name, modifiedAtMs = it.lastModified().toDouble()) }
+        .toTypedArray()
+    }
+
   override fun uploadCacheFile(
     id: String,
     url: String,

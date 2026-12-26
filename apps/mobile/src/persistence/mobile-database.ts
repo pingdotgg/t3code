@@ -99,6 +99,13 @@ export class MobileDatabase extends Context.Service<
       kind: ClientCacheKind,
       cacheKey: string,
     ) => Effect.Effect<void, MobileDatabaseError>;
+    readonly listCacheEntries: (
+      environmentId: EnvironmentId,
+      kind: ClientCacheKind,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly key: string; readonly updatedAt: number }>,
+      MobileDatabaseError
+    >;
     readonly clearCacheKind: (
       environmentId: EnvironmentId,
       kind: ClientCacheKind,
@@ -302,6 +309,17 @@ const makeLazy = Effect.gen(function* () {
             cacheKey,
           ),
         ).pipe(Effect.asVoid),
+      ),
+      listCacheEntries: Effect.fn("MobileDatabase.listCacheEntries")((environmentId, kind) =>
+        withDatabase("list-cache", (database) =>
+          database.getAllAsync<{ readonly key: string; readonly updatedAt: number }>(
+            // This index holds both columns, so no payload is read.
+            `SELECT cache_key AS key, updated_at AS updatedAt FROM client_cache INDEXED BY client_cache_environment_updated
+             WHERE environment_id = ? AND kind = ?`,
+            environmentId,
+            kind,
+          ),
+        ),
       ),
       clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")((environmentId, kind) =>
         withDatabase("clear-cache-kind", (database) =>

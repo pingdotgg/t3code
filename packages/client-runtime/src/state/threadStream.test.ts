@@ -314,6 +314,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         saveThread: () => Effect.void,
         saveThreadIfNewer: () => Effect.succeed(false),
         removeThread: () => Effect.void,
+        listThreads: () => Effect.succeed([]),
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,
         loadVcsRefs: () => Effect.succeedNone,

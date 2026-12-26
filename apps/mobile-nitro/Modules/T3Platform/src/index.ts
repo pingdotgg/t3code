@@ -2,6 +2,7 @@ export {
   T3Platform,
   type AppBuild,
   type AppShortcutItem,
+  type CacheFile,
   type IncomingSharePayload,
   type NetworkPath,
   type PrefetchedHttpResponse,

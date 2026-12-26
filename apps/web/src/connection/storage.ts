@@ -53,6 +53,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
+import { makeBrowserSavedThreadReaders } from "./savedThreadReaders";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
@@ -317,11 +318,17 @@ function readDatabaseValueOnConnection(database: IDBDatabase, storeName: string,
   }).pipe(Effect.withSpan("web.connectionStorage.readDatabaseValue"));
 }
 
+interface SavedAt {
+  readonly key: IDBValidKey;
+  readonly time: number;
+}
+
 function writeDatabaseValueOnConnection(
   database: IDBDatabase,
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  savedAt?: SavedAt,
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
     try {
@@ -333,7 +340,9 @@ function writeDatabaseValueOnConnection(
       transaction.addEventListener("complete", () => {
         resume(Effect.void);
       });
-      transaction.objectStore(storeName).put(value, key);
+      const store = transaction.objectStore(storeName);
+      store.put(value, key);
+      if (savedAt !== undefined) store.put(savedAt.time, savedAt.key);
     } catch (cause) {
       resume(Effect.fail(catalogError("write", cause)));
     }
@@ -347,6 +356,7 @@ function replaceDatabaseValueOnConnection(
   key: IDBValidKey,
   value: unknown,
   replaces: (stored: unknown) => boolean,
+  savedAt: SavedAt,
 ) {
   return Effect.callback<boolean, ConnectionTransientError>((resume) => {
     try {
@@ -363,6 +373,7 @@ function replaceDatabaseValueOnConnection(
       read.addEventListener("success", () => {
         if (!replaces(read.result)) return;
         store.put(value, key);
+        store.put(savedAt.time, savedAt.key);
         wrote = true;
       });
     } catch (cause) {
@@ -374,7 +385,9 @@ function replaceDatabaseValueOnConnection(
 function removeDatabaseValueOnConnection(
   database: IDBDatabase,
   storeName: string,
-  key: IDBValidKey,
+  keys: ReadonlyArray<IDBValidKey>,
+  /** Removes nothing if another tab has changed this value. */
+  unlessChanged?: { readonly key: IDBValidKey; readonly value: unknown },
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
     try {
@@ -385,7 +398,18 @@ function removeDatabaseValueOnConnection(
       transaction.addEventListener("complete", () => {
         resume(Effect.void);
       });
-      transaction.objectStore(storeName).delete(key);
+      const store = transaction.objectStore(storeName);
+      const remove = () => {
+        for (const key of keys) store.delete(key);
+      };
+      if (unlessChanged === undefined) {
+        remove();
+        return;
+      }
+      const stored = store.get(unlessChanged.key);
+      stored.addEventListener("success", () => {
+        if (stored.result === unlessChanged.value) remove();
+      });
     } catch (cause) {
       resume(Effect.fail(catalogError("remove", cause)));
     }
@@ -426,6 +450,43 @@ function removeDatabaseValuesInRangeOnConnection(
       resume(Effect.fail(catalogError("remove", cause)));
     }
   }).pipe(Effect.withSpan("web.connectionStorage.removeDatabaseValuesInRange"));
+}
+
+function listThreadsOnConnection(database: IDBDatabase, environmentId: EnvironmentId) {
+  return Effect.callback<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly savedAt: number | undefined }>,
+    ConnectionTransientError
+  >((resume) => {
+    try {
+      const transaction = database.transaction(THREAD_STORE_NAME);
+      const store = transaction.objectStore(THREAD_STORE_NAME);
+      const pages = store.getAllKeys(threadCacheRange(environmentId));
+      const savedKeys = store.getAllKeys(threadSavedAtRange(environmentId));
+      const savedTimes = store.getAll(threadSavedAtRange(environmentId));
+      transaction.addEventListener("abort", () => {
+        resume(catalogFailure("read", transaction.error, msg("Unknown IndexedDB read error")));
+      });
+      transaction.addEventListener("complete", () => {
+        const savedAt = new Map(
+          savedKeys.result.map((key, index) => [
+            (key as [string, string])[1],
+            savedTimes.result[index] as number,
+          ]),
+        );
+        const prefix = threadCacheKey(environmentId, "");
+        resume(
+          Effect.succeed(
+            pages.result.map((key) => {
+              const threadId = ThreadId.make(String(key).slice(prefix.length));
+              return { threadId, savedAt: savedAt.get(threadId) };
+            }),
+          ),
+        );
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("read", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.listThreads"));
 }
 
 // Mirrors mobile's pull-request cache bounds, per environment.
@@ -504,15 +565,20 @@ function writeDatabaseValue(
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  savedAt?: SavedAt,
 ) {
   return withDatabase(database, (opened) =>
-    writeDatabaseValueOnConnection(opened, storeName, key, value),
+    writeDatabaseValueOnConnection(opened, storeName, key, value, savedAt),
   );
 }
 
-function removeDatabaseValue(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
+function removeDatabaseValue(
+  database: DatabaseHandle,
+  storeName: string,
+  ...keys: ReadonlyArray<IDBValidKey>
+) {
   return withDatabase(database, (opened) =>
-    removeDatabaseValueOnConnection(opened, storeName, key),
+    removeDatabaseValueOnConnection(opened, storeName, keys),
   );
 }
 
@@ -550,8 +616,22 @@ const packThread = Effect.fn("web.connectionStorage.packThread")(function* (text
   };
 });
 
-function threadCacheKey(environmentId: EnvironmentId, threadId: ThreadId) {
+function threadCacheKey(environmentId: EnvironmentId, threadId: string) {
   return `${environmentId}:${threadId}`;
+}
+
+function threadCacheRange(environmentId: EnvironmentId) {
+  return IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`);
+}
+
+// Save times sit beside the pages, so listing them reads no page. An array never equals a page's
+// key, and a build without them ignores them.
+function threadSavedAtKey(environmentId: EnvironmentId, threadId: ThreadId) {
+  return [environmentId, threadId];
+}
+
+function threadSavedAtRange(environmentId: EnvironmentId) {
+  return IDBKeyRange.bound([environmentId], [environmentId, []]);
 }
 
 function queryCacheKey(environmentId: EnvironmentId, key: string) {
@@ -1115,11 +1195,17 @@ export const layer = Layer.effectContext(
                 threadId,
                 snapshot,
               }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+              const time = yield* Clock.currentTimeMillis;
               if (!isLatest()) return;
+              const savedAtKey = threadSavedAtKey(environmentId, threadId);
               // An older copy of a thread now too large to keep would paint stale on reopen.
               yield* Option.match(encoded, {
-                onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-                onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+                onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key, savedAtKey),
+                onSome: (payload) =>
+                  writeDatabaseValue(database, THREAD_STORE_NAME, key, payload, {
+                    key: savedAtKey,
+                    time,
+                  }),
               });
             }),
           );
@@ -1140,6 +1226,7 @@ export const layer = Layer.effectContext(
             snapshot,
           }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
           if (Option.isNone(encoded)) return false;
+          const time = yield* Clock.currentTimeMillis;
           return yield* withDatabase(database, (opened) =>
             replaceDatabaseValueOnConnection(
               opened,
@@ -1149,6 +1236,7 @@ export const layer = Layer.effectContext(
               (stored) =>
                 wanted() &&
                 storedThreadIsOlderThan(isPackedThread(stored) ? stored.head : stored, snapshot),
+              { key: threadSavedAtKey(environmentId, threadId), time },
             ),
           );
         },
@@ -1226,13 +1314,24 @@ export const layer = Layer.effectContext(
         },
       ),
       removeThread: Effect.fn("Persistence.EnvironmentCacheStore.removeThread")(
-        function (environmentId, threadId) {
+        function (environmentId, threadId, listed) {
           threadWriteOrder.removeThread(environmentId, threadId);
-          return removeDatabaseValue(
-            database,
-            THREAD_STORE_NAME,
-            threadCacheKey(environmentId, threadId),
+          const savedAtKey = threadSavedAtKey(environmentId, threadId);
+          return withDatabase(database, (opened) =>
+            removeDatabaseValueOnConnection(
+              opened,
+              THREAD_STORE_NAME,
+              [threadCacheKey(environmentId, threadId), savedAtKey],
+              listed && { key: savedAtKey, value: listed.savedAt },
+            ),
           ).pipe(Effect.mapError((cause) => persistenceError("remove-thread", cause)));
+        },
+      ),
+      listThreads: Effect.fn("Persistence.EnvironmentCacheStore.listThreads")(
+        function (environmentId) {
+          return withDatabase(database, (opened) =>
+            listThreadsOnConnection(opened, environmentId),
+          ).pipe(Effect.mapError((cause) => persistenceError("load-thread", cause)));
         },
       ),
       clear: Effect.fn("Persistence.EnvironmentCacheStore.clear")(function (environmentId) {
@@ -1245,7 +1344,12 @@ export const layer = Layer.effectContext(
             removeDatabaseValuesInRange(
               database,
               THREAD_STORE_NAME,
-              IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`),
+              threadCacheRange(environmentId),
+            ),
+            removeDatabaseValuesInRange(
+              database,
+              THREAD_STORE_NAME,
+              threadSavedAtRange(environmentId),
             ),
             removeDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId),
             removeDatabaseValuesInRange(
@@ -1299,6 +1403,7 @@ export const layer = Layer.effectContext(
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),
       Context.add(TokenStore.RemoteDpopAccessTokenStore, remoteTokenStore),
       Context.add(Persistence.EnvironmentCacheStore, cacheStore),
+      Context.add(Persistence.SavedThreadReaders, makeBrowserSavedThreadReaders()),
       Context.add(ThreadTriageOutboxStore, browserThreadTriageOutboxStore),
       Context.add(EnvironmentQueryStore, queryStore),
     );

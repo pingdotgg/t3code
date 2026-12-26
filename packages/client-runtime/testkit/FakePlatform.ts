@@ -449,6 +449,12 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               counters.threadRemoves += 1;
               threadCache.delete(threadKey(environmentId, threadId));
             }),
+          listThreads: (environmentId) =>
+            Effect.sync(() =>
+              Array.from(threadCache.values(), ({ projection }) => projection.thread.id)
+                .filter((threadId) => threadCache.has(threadKey(environmentId, threadId)))
+                .map((threadId) => ({ threadId, savedAt: undefined })),
+            ),
           loadServerConfig: (environmentId) =>
             Effect.sync(() => Option.fromNullishOr(serverConfigCache.get(environmentId))),
           saveServerConfig: (environmentId, config) =>
