@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
+  createDownloadTask: vi.fn(),
+  move: vi.fn(),
+  app: { active: true, listeners: new Set<() => void>() },
 }));
 
 vi.mock("expo-file-system", () => {
@@ -47,14 +50,27 @@ vi.mock("expo-file-system", () => {
 
   class File {
     static downloadFileAsync = mocks.download;
+    static createDownloadTask = mocks.createDownloadTask;
     readonly uri: string;
 
     constructor(source: Directory | string, name?: string) {
       this.uri = typeof source === "string" ? source : `${source.uri}/${encodeURIComponent(name!)}`;
     }
 
+    get parentDirectory(): Directory {
+      return new Directory(this.uri.slice(0, this.uri.lastIndexOf("/")));
+    }
+
     async copy(destination: File): Promise<void> {
       await mocks.copy(this.uri, destination.uri);
+    }
+
+    delete(): void {
+      mocks.deleted(this.uri);
+    }
+
+    async move(destination: File): Promise<void> {
+      await mocks.move(this.uri, destination.uri);
     }
   }
 
@@ -62,15 +78,24 @@ vi.mock("expo-file-system", () => {
 });
 
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
   shareAsync: mocks.share,
 }));
 
+vi.mock("./appState", () => ({
+  isAppActive: () => mocks.app.active,
+  subscribeAppState: (onChange: () => void) => {
+    mocks.app.listeners.add(onChange);
+    return () => mocks.app.listeners.delete(onChange);
+  },
+}));
 vi.mock("./uuid", () => ({ uuidv4: mocks.uuid }));
 vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSource }));
 
+import { Platform } from "react-native";
 import {
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
@@ -95,6 +120,10 @@ beforeEach(() => {
   mocks.shareFromSource.mockReset();
   mocks.available.mockReset();
   mocks.uuid.mockReset();
+  mocks.createDownloadTask.mockReset();
+  mocks.move.mockReset();
+  mocks.app.active = true;
+  mocks.app.listeners.clear();
   mocks.download.mockImplementation(async (_url: string, file: { uri: string }) => file);
   mocks.copy.mockResolvedValue(undefined);
   mocks.share.mockResolvedValue(undefined);
@@ -175,5 +204,111 @@ describe("attachment preview files", () => {
     expect(mocks.share).toHaveBeenCalledWith(mocks.copy.mock.calls[0]![1], expect.any(Object));
     expect(mocks.download).not.toHaveBeenCalled();
     expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+});
+
+describe("video saves on iOS", () => {
+  it.each([
+    ["saved", "stays open", ["normal done"], ["normal"]],
+    ["failed", "stays open but goes offline", ["normal lost"], ["normal"]],
+    ["saved", "stays away", ["leave", "normal lost", "background done"], ["normal", "background"]],
+    [
+      "saved",
+      "returns before iOS reports what it cut off",
+      ["leave", "return", "background lost", "normal lost", "normal done"],
+      ["normal", "background", "normal"],
+    ],
+    [
+      "saved",
+      "returns after both were cut off",
+      ["leave", "background lost", "normal lost", "return", "normal done"],
+      ["normal", "background", "normal"],
+    ],
+    [
+      "saved",
+      "returns offline",
+      ["leave", "normal lost", "return", "normal lost", "background done"],
+      ["normal", "background", "normal"],
+    ],
+    [
+      "failed",
+      "returns to a dead server",
+      ["leave", "background lost", "normal lost", "return", "normal lost"],
+      ["normal", "background", "normal"],
+    ],
+    [
+      "cancelled",
+      "closes the chat while away",
+      ["leave", "background lost", "normal lost", "close"],
+      ["normal", "background"],
+    ],
+    [
+      "cancelled",
+      "closes the chat as the download finishes",
+      ["leave", "normal lost", "close", "background done"],
+      ["normal", "background"],
+    ],
+    [
+      "saved",
+      "finishes both downloads at once",
+      ["leave", "normal done", "background done"],
+      ["normal", "background"],
+    ],
+  ])("%s when the app %s", async (outcome, _app, steps, downloads) => {
+    vi.spyOn(Platform, "OS", "get").mockReturnValue("ios");
+    const started: Array<PromiseWithResolvers<void> & { name: string; signal: AbortSignal }> = [];
+    const acknowledge = vi.fn(async () => {});
+    const start = (name: string, signal: AbortSignal) => {
+      const download = { ...Promise.withResolvers<void>(), name, signal };
+      started.push(download);
+      return download.promise;
+    };
+    mocks.download.mockImplementation((_url, _file, options) => start("normal", options.signal));
+    mocks.createDownloadTask.mockImplementation((_url, _file, options) => ({
+      downloadAsync: () => start("background", options.signal),
+      acknowledgeBackgroundCompletionAsync: acknowledge,
+    }));
+    const chat = new AbortController();
+    let dispose = () => {};
+    const result = downloadAttachmentForPreview({
+      url: input.url,
+      attachment: { name: "clip.mp4", mimeType: "video/mp4" },
+      signal: chat.signal,
+      background: true,
+    }).then(
+      (file) => {
+        if (!file) return "cancelled";
+        dispose = file.dispose;
+        return "saved";
+      },
+      () => "failed",
+    );
+    await vi.waitFor(() => expect(started).toHaveLength(1));
+
+    for (const step of steps) {
+      const download = started.findLast(({ name }) => step.startsWith(name));
+      if (download) {
+        if (step.endsWith("done")) download.resolve();
+        else download.reject(new Error("The network connection was lost."));
+        await download.promise.catch(() => {});
+      } else if (step === "close") {
+        chat.abort();
+      } else {
+        mocks.app.active = step === "return";
+        // iOS reports leaving twice: "inactive", then "background".
+        for (const onChange of [...mocks.app.listeners, ...mocks.app.listeners]) onChange();
+      }
+    }
+
+    expect(await result).toBe(outcome);
+    expect(started.map(({ name }) => name)).toEqual(downloads);
+    expect(started.every(({ signal }) => signal.aborted)).toBe(true);
+    expect(mocks.app.listeners.size).toBe(0);
+
+    // Acknowledging lets iOS suspend the app: only after the caller is done, but then every time.
+    if (outcome === "saved") expect(acknowledge).not.toHaveBeenCalled();
+    dispose();
+    const finished = steps.filter((step) => step === "background done").length;
+    await vi.waitFor(() => expect(acknowledge).toHaveBeenCalledTimes(finished));
   });
 });

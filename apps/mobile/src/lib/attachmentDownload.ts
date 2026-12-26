@@ -3,7 +3,9 @@ import * as Schema from "effect/Schema";
 import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
+import { Platform } from "react-native";
 
+import { isAppActive, subscribeAppState } from "./appState";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 
@@ -276,19 +278,96 @@ export async function openAttachmentInViewer(input: {
   }
 }
 
+/**
+ * iOS cuts a normal download off soon after the app leaves the screen. A background one goes on, but
+ * can be many times slower. So the normal one runs while the app is open, the background one joins
+ * when it leaves, and the first to finish wins.
+ */
+async function downloadThroughSuspension(
+  url: string,
+  file: ExpoFile,
+  userSignal: AbortSignal,
+): Promise<() => void> {
+  const { File } = await import("expo-file-system");
+  const finished = new AbortController();
+  const signal = AbortSignal.any([userSignal, finished.signal]);
+  const disposed = Promise.withResolvers<void>();
+
+  const inApp = () => File.downloadFileAsync(url, file, { signal });
+  const inBackground = async () => {
+    const copy = new File(file.parentDirectory, uuidv4());
+    const task = File.createDownloadTask(url, copy, {
+      signal,
+      deferBackgroundSessionCompletion: true,
+    });
+    await task.downloadAsync();
+    // Lets iOS suspend the app again once nobody needs the file.
+    void disposed.promise.then(() => task.acknowledgeBackgroundCompletionAsync()).catch(() => {});
+    // It can finish before the cancel reaches iOS.
+    if (signal.aborted) return copy.delete();
+    await copy.move(file);
+  };
+
+  let unsubscribe = () => {};
+  try {
+    await new Promise<unknown>((resolve, reject) => {
+      const running = new Set<() => Promise<unknown>>();
+      let left = false;
+      const start = (download: () => Promise<unknown>) => {
+        if (running.has(download)) return;
+        running.add(download);
+        if (download === inApp) left = false;
+        download().then(resolve, (error) => {
+          running.delete(download);
+          if (signal.aborted) return reject(error);
+          // Away from the screen, the save goes on when the app returns.
+          if (!isAppActive()) return;
+          // iOS may report a download it cut off only after the app is back.
+          if (left) start(inApp);
+          else if (running.size === 0) reject(error);
+        });
+      };
+      const onAppState = () => {
+        left ||= !isAppActive();
+        start(isAppActive() ? inApp : inBackground);
+      };
+      signal.addEventListener("abort", reject);
+      unsubscribe = subscribeAppState(onAppState);
+      onAppState();
+    });
+  } catch (error) {
+    disposed.resolve();
+    throw error;
+  } finally {
+    unsubscribe();
+    finished.abort();
+  }
+  return disposed.resolve;
+}
+
 /** The caller owns this cached file until disposal, unless it has been shared with another app. */
 export async function downloadAttachmentForPreview(input: {
   readonly url: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly allowInlineImage?: boolean;
+  /** Keeps the download going after the app leaves the screen, until the file is disposed. */
+  readonly background?: boolean;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
   const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);
+  let endBackground = () => {};
+  const preview: AttachmentPreviewFile = {
+    ...cached.preview,
+    dispose: () => {
+      cached.preview.dispose();
+      endBackground();
+    },
+  };
   try {
     if (input.signal.aborted) {
-      cached.preview.dispose();
+      preview.dispose();
       return null;
     }
     const inline = input.allowInlineImage && /^data:image\/([^,]+),([^#]*)/i.exec(input.url);
@@ -308,17 +387,19 @@ export async function downloadAttachmentForPreview(input: {
           );
         await cached.file.write(Uint8Array.from(bytes));
       }
+    } else if (input.background && Platform.OS === "ios") {
+      endBackground = await downloadThroughSuspension(input.url, cached.file, input.signal);
     } else {
       await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
     }
     if (input.signal.aborted) {
-      cached.preview.dispose();
+      preview.dispose();
       return null;
     }
-    return cached.preview;
+    return preview;
   } catch (cause) {
     // Android may leave a partial file after a failed or interrupted request.
-    cached.preview.dispose();
+    preview.dispose();
     if (input.signal.aborted) return null;
     throw new Error(
       (await getMessages())(
