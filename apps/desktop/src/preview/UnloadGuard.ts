@@ -4,24 +4,21 @@ const holdsText = (field: HTMLElement) =>
   field.isConnected &&
   ("value" in field ? String(field.value) : (field.textContent ?? "")).trim() !== "";
 
+/** Audio can pause between tracks, when Chromium no longer calls the page audible. */
 const playsMedia = () =>
   [...document.querySelectorAll<HTMLMediaElement>("video, audio")].some(
-    (media) =>
-      !media.paused &&
-      !media.ended &&
-      (media.srcObject !== null || (!media.muted && media.volume > 0)),
+    (media) => !media.paused && !media.muted,
   );
 
-/** Asks the page's own unsaved-changes guard, which Chromium heeds only after a person used the page. */
+/** Asks the page's own unsaved-changes guard. Chromium destroys a webview's page even when it objects. */
 const guardsUnload = () => {
-  if (!navigator.userActivation.hasBeenActive) return false;
   const event = document.createEvent("BeforeUnloadEvent") as BeforeUnloadEvent;
   event.initEvent("beforeunload", false, true);
   window.dispatchEvent(event);
   return event.defaultPrevented || event.returnValue !== "";
 };
 
-/** Reports whether unloading the page would lose something its saved history cannot bring back. */
+/** Reports whether unloading a page someone used would lose what its saved history cannot bring back. */
 export function installUnloadGuard(): void {
   const edited = new Set<HTMLElement>();
   window.addEventListener(

@@ -1091,18 +1091,15 @@ export const make = Effect.gen(function* () {
 
   const isBusy = (key: DesktopBrowserTabKey) => {
     const tab = tabs.get(keyOf(key));
+    if (tab === undefined) return false;
+    const { webContents } = tab.debuggee;
     return (
-      tab !== undefined &&
-      (tab.agentUsed ||
-        tab.leave?.state === "blocked" ||
-        tab.focusPending.size > 0 ||
-        tab.screencasts.size > 0 ||
-        tab.streamingOwners.size > 0 ||
-        tab.capturing.size > 0 ||
-        tab.waitingScreenshots.length > 0 ||
-        // Closing a guest during a copy can crash the app; see `takeScreenshot`.
-        (nativeCaptures.get(tab.debuggee.webContents) ?? 0) > 0 ||
-        (activeDownloads.get(tab.debuggee.webContents)?.size ?? 0) > 0)
+      tab.agentUsed ||
+      tab.streamingOwners.size > 0 ||
+      // Closing a guest during a copy can crash the app; see `takeScreenshot`.
+      tab.screenshotTurn !== null ||
+      (nativeCaptures.get(webContents) ?? 0) > 0 ||
+      (activeDownloads.get(webContents)?.size ?? 0) > 0
     );
   };
 

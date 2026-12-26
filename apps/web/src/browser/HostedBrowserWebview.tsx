@@ -100,8 +100,6 @@ export function HostedBrowserWebview(props: {
   const tabLeaseRef = useRef<AcquiredDesktopTab | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<ElectronWebview | null>(null);
-  /** Its guest is being destroyed on purpose, which must not look like a lost page. */
-  const unloadingWebviewRef = useRef<ElectronWebview | null>(null);
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
   /** Page of a destroyed guest, until another one registers. */
   const lostUrlRef = useRef<string | null>(null);
@@ -178,16 +176,11 @@ export function HostedBrowserWebview(props: {
     setWebviewGeneration((generation) => generation + 1);
   });
 
-  const currentPageUrl = useEffectEvent(() => initialUrl ?? initialSrc);
   const unloadPage = useEffectEvent(async () => {
-    unloadingWebviewRef.current = webviewRef.current;
     const restoreSrc = await (
       previewBridge?.unloadTab?.(runtimeTabId) ?? Promise.resolve(null)
     ).catch(() => null);
-    if (restoreSrc === null) {
-      unloadingWebviewRef.current = null;
-      return;
-    }
+    if (restoreSrc === null) return;
     setRecoverySrc(restoreSrc);
     setWebviewGeneration((generation) => generation + 1);
     setUnloadedAt(updatedAt);
@@ -231,7 +224,7 @@ export function HostedBrowserWebview(props: {
       })();
     };
     const recoverGuest = () => {
-      if (disposed || unloadingWebviewRef.current === webview || recoveryTimeout !== null) return;
+      if (disposed || recoveryTimeout !== null) return;
       const recovery = planWebviewCrashRecovery(crashRecoveryRef.current, Date.now());
       if (!recovery) return;
       crashRecoveryRef.current = recovery.state;
@@ -256,12 +249,8 @@ export function HostedBrowserWebview(props: {
     };
     // A guest that dies before the desktop registers it gets no state event.
     const guestDestroyed = () => {
-      if (registeredWebviewRef.current === webview || unloadingWebviewRef.current === webview)
-        return;
-      // A blank source can be one that restores an unloaded page, which works only once.
-      lostUrlRef.current =
-        lostUrlRef.current ??
-        (webview.src.startsWith("about:blank") ? currentPageUrl() : webview.src);
+      if (registeredWebviewRef.current === webview) return;
+      lostUrlRef.current = lostUrlRef.current ?? webview.src;
       recoverGuest();
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
@@ -276,7 +265,6 @@ export function HostedBrowserWebview(props: {
       }
       if (registeredWebviewRef.current !== webview) return;
       registeredWebviewRef.current = null;
-      if (unloadingWebviewRef.current === webview) return;
       lostUrlRef.current = state.navStatus.kind === "Idle" ? "about:blank" : state.navStatus.url;
       recoverGuest();
     });

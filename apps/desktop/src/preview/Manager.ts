@@ -143,19 +143,16 @@ const UNLOADED_TAB_SRC = "about:blank#t3-unloaded-tab=";
  * The preload runs only in the main frame, so an embedded editor is asked directly. Chromium cannot
  * say whether its text is new, so any text in a frame a person used keeps the page.
  */
-const FRAME_KEEPS_PAGE_LOADED = `[...document.querySelectorAll("video, audio")].some(
-  (media) => !media.paused && !media.ended && media.srcObject !== null,
-) || (navigator.userActivation.hasBeenActive &&
-  (document.designMode === "on" ||
-    [...document.querySelectorAll(${JSON.stringify(`${TEXT_FIELD_SELECTOR}, [contenteditable]`)})].some(
-      (field) => (field.isContentEditable ? field.textContent : field.value ?? "").trim() !== "",
-    ) ||
+const FRAME_KEEPS_PAGE_LOADED = `navigator.userActivation.hasBeenActive &&
+  ([...document.querySelectorAll(${JSON.stringify(`${TEXT_FIELD_SELECTOR}, [contenteditable], body`)})].some(
+    (field) => (field.isContentEditable ? field.textContent : field.value ?? "").trim() !== "",
+  ) ||
     (() => {
       const event = document.createEvent("BeforeUnloadEvent");
       event.initEvent("beforeunload", false, true);
       window.dispatchEvent(event);
       return event.defaultPrevented || event.returnValue !== "";
-    })()))`;
+    })())`;
 /** The world Electron runs an isolated preload in. */
 const PRELOAD_WORLD_ID = 999;
 const PICTURE_IN_PICTURE_INITIAL_WIDTH = 480;
@@ -670,7 +667,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const tabLifecycleGenerations = new Map<string, number>();
   // A guest can fail its first load before registerWebview installs its tab listeners.
   const guestLoadFailures = new Map<number, PreviewAutomationLoadError>();
-  /** History of tabs whose page was unloaded, until their next guest takes it. */
+  /** By tab, kept until it closes since a guest that dies while it restores needs the history again. */
   const unloadedHistories = new Map<string, Electron.RestoreOptions>();
   const guestHistories = new WeakMap<Electron.WebContents, Electron.RestoreOptions>();
 
@@ -2196,7 +2193,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const tabId = decodeURIComponent(src.slice(UNLOADED_TAB_SRC.length));
     const history = unloadedHistories.get(tabId);
     if (!history) return;
-    unloadedHistories.delete(tabId);
     params["src"] = "";
     // Electron creates the guest as soon as this event returns.
     app.once("web-contents-created", (_event, guest) => guestHistories.set(guest, history));
@@ -2209,48 +2205,47 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       Effect.gen(function* () {
         const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
         const wc = tab?.webContentsId == null ? undefined : webContents.fromId(tab.webContentsId);
-        if (!tab || !wc || wc.isDestroyed()) return null;
+        if (!tab || !wc) return null;
         const { serverTab } = tab;
         const inUse = () =>
           wc.isDestroyed() ||
           wc.isCurrentlyAudible() ||
-          browserSession.usesCaptureDevice(wc) ||
           wc.isDevToolsOpened() ||
+          browserSession.usesCaptureDevice(wc) ||
           Ref.getUnsafe(pickSessionsRef).has(tabId) ||
-          SynchronizedRef.getUnsafe(frameCaptureSessionsRef).has(tabId) ||
-          (serverTab !== undefined && browserHost.isShown(serverTab)) ||
           (serverTab !== undefined && browserHost.isBusy(serverTab));
         if (inUse()) return null;
         const context = { operation: "unloadTab", tabId, webContentsId: wc.id };
-        // A page that does not answer may be showing a dialog, so it stays too.
+        const askPage = (code: string): Promise<unknown> =>
+          wc.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [{ code }]);
         const keepsPage = yield* attemptPromise(context, async () => {
-          const frames = wc.mainFrame.framesInSubtree.filter((frame) => frame !== wc.mainFrame);
+          // Using an embedded frame also counts as using the page around it.
+          if (!(await askPage("navigator.userActivation.hasBeenActive"))) return false;
+          const embedded = wc.mainFrame.framesInSubtree.filter((frame) => frame !== wc.mainFrame);
           const held = await Promise.all(
-            frames.map((frame) =>
-              frame.executeJavaScript(FRAME_KEEPS_PAGE_LOADED).catch(() => false),
-            ),
+            embedded.map((frame) => frame.executeJavaScript(FRAME_KEEPS_PAGE_LOADED)),
           );
           // Asked last: the page may react to its unsaved-changes guard as if it were leaving.
-          return (
-            held.includes(true) ||
-            wc.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [
-              { code: `globalThis.${KEEPS_PAGE_LOADED_GLOBAL}?.() ?? false` },
-            ])
-          );
+          return held.includes(true) || askPage(`globalThis.${KEEPS_PAGE_LOADED_GLOBAL}?.()`);
         }).pipe(
           Effect.timeoutOption(BUSY_PAGE_PROBE_MS),
           Effect.map(Option.getOrElse(() => true)),
+          // A frame that cannot run scripts may still hold an edited draft, so no answer keeps the page.
           Effect.orElseSucceed(() => true),
         );
-        if (keepsPage !== false || inUse()) return null;
+        if (keepsPage || inUse()) return null;
         const entries = yield* attempt(context, () => wc.navigationHistory.getAllEntries());
         if (entries.length === 0) return null;
-        unloadedHistories.set(tabId, { entries, index: wc.navigationHistory.getActiveIndex() });
+        const history = { entries, index: wc.navigationHistory.getActiveIndex() };
         // Removing the webview would skip the page's `pagehide`, where sites save drafts.
-        yield* Effect.callback<void>((resume) => {
-          wc.once("destroyed", () => resume(Effect.void));
+        const destroyed = yield* Effect.callback<void>((resume) => {
+          const onDestroyed = () => resume(Effect.void);
+          wc.once("destroyed", onDestroyed);
           wc.close({ waitForBeforeUnload: true });
+          return Effect.sync(() => wc.off("destroyed", onDestroyed));
         }).pipe(Effect.timeoutOption(PAGE_UNLOAD_TIMEOUT_MS));
+        if (Option.isNone(destroyed)) return null;
+        unloadedHistories.set(tabId, history);
         return `${UNLOADED_TAB_SRC}${encodeURIComponent(tabId)}`;
       }),
     );
