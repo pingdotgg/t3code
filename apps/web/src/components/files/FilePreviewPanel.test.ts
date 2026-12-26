@@ -154,7 +154,7 @@ describe("document preview contents", () => {
   it("decodes rich text formatting and Unicode without showing hidden destinations", () => {
     const result = openRtf(
       bytes(
-        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
+        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\bkmkstart AAAC}{\bkmkend AAAC}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
       ),
     );
     expect(result.type).toBe("document");
@@ -395,19 +395,6 @@ describe("document preview contents", () => {
     // A damaged length in the cached result is reported, as it is outside a drop-down field.
     expect(() => html(field(String.raw`\ffres0{\*\ffl Red}`, String.raw`\bin-6 `))).toThrow(
       expect.objectContaining({ code: "rtf-binary-data" }),
-    );
-  });
-
-  it("hides RTF bookmark names written without the optional destination marker", () => {
-    // Doxygen writes each section's bookmark this way.
-    const result = openRtf(
-      bytes(
-        String.raw`{\rtf1\ansi{\pard\plain Thing Class Reference\par}{\bkmkstart AAAAAAAAAC}{\bkmkend AAAAAAAAAC}{\pard\plain {\b add}{\*\bkmkstart AAAAAAAAAD}{\*\bkmkend AAAAAAAAAD} (int a)}}`,
-      ),
-    );
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe(
-      "<p data-rtf-whitespace>Thing Class Reference<br><strong>add</strong> (int a)</p>",
     );
   });
 
