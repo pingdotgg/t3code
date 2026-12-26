@@ -153,33 +153,34 @@ const verifyServer = (client: OpenCodeClient, environment?: NodeJS.ProcessEnv) =
  * OpenCode answers server info even after its startup lost the shared database lock, then fails
  * every other request until it exits. Other failures pass: they may belong to one project.
  */
-const rejectLockedStartup = (
-  client: OpenCodeClient,
-  directory: string,
-  environment: NodeJS.ProcessEnv,
-) =>
-  client.provider.list({ location: { directory } }).pipe(
-    Effect.catch((cause) =>
-      Effect.gen(function* () {
-        const response = httpFailureOf(cause)?.response;
-        if (response?.status !== 500) return;
-        const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
-        if (!body.includes(STORAGE_IN_USE)) return;
-        return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
-          operation: "server.startup",
-          detail: "The OpenCode server could not start because its database is locked.",
-          reason: "databaseLocked",
-          cause,
-        });
+const rejectLockedStartup = Effect.fn("OpenCode2Server.rejectLockedStartup")(
+  function* (client: OpenCodeClient, directory: string, _environment: NodeJS.ProcessEnv) {
+    yield* client.provider.list({ location: { directory } }).pipe(
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          const response = httpFailureOf(cause)?.response;
+          if (response?.status !== 500) return;
+          const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+          if (!body.includes(STORAGE_IN_USE)) return;
+          return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
+            operation: "server.startup",
+            detail: "The OpenCode server could not start because its database is locked.",
+            reason: "databaseLocked",
+            cause,
+          });
+        }),
+      ),
+    );
+  },
+  // Covers the error body too, which is still being read after the response arrives.
+  (probe, _client, _directory, environment) =>
+    probe.pipe(
+      Effect.timeoutOrElse({
+        duration: resolveProviderProbeTimeoutMs("opencode", STARTUP_TIMEOUT_MS, environment),
+        orElse: () => Effect.void,
       }),
     ),
-    // Covers the error body too, which is still being read after the response arrives.
-    Effect.timeoutOrElse({
-      duration: resolveProviderProbeTimeoutMs("opencode", STARTUP_TIMEOUT_MS, environment),
-      orElse: () => Effect.void,
-    }),
-    Effect.asVoid,
-  );
+);
 
 export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   readonly binaryPath: string;
