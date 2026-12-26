@@ -79,6 +79,8 @@ const PURGE_BATCH_SIZE = 50;
 // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
 // holds the newest legacy thread receipt a pass left, and later passes read no further.
 const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
+// Stands in for EVENT_LOG_PRUNE_MARK while that one is dated in the future.
+const EVENT_LOG_INTERIM_PRUNE_MARK = "event-log-interim-prune-mark";
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -849,13 +851,21 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT projection_name, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
-            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
-            ${LEGACY_RECEIPTS_THROUGH}
+            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_INTERIM_PRUNE_MARK},
+            ${EVENT_LOG_PRUNED_THROUGH}, ${LEGACY_RECEIPTS_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
         const projected = read("thread-projections")?.last_sequence ?? 0;
-        const mark = read(EVENT_LOG_PRUNE_MARK);
+        const markAgeMs = (row: MetadataRow | undefined) =>
+          row === undefined ? 0 : DateTime.toEpochMillis(now) - Date.parse(row.updated_at);
+        // A future mark means the clock was ahead then or is behind now, and nothing tells which.
+        // Keep it: if the clock is behind, it is the right mark again once the clock is corrected.
+        const markName =
+          markAgeMs(read(EVENT_LOG_PRUNE_MARK)) < 0
+            ? EVENT_LOG_INTERIM_PRUNE_MARK
+            : EVENT_LOG_PRUNE_MARK;
+        const mark = read(markName);
         const prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
         // Fixed bounds: foreground commits during the pass wait for the next one.
         const bounds = yield* sql<{ readonly sequence: number; readonly receipt_row_id: number }>`
@@ -866,10 +876,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const head = bounds[0]?.sequence ?? 0;
 
         let deletedEventCount = 0;
-        const markIsDue =
-          mark !== undefined &&
-          DateTime.toEpochMillis(now) - Date.parse(mark.updated_at) >=
-            Duration.toMillis(RETAINED_EVENT_HISTORY);
+        const markIsDue = markAgeMs(mark) >= Duration.toMillis(RETAINED_EVENT_HISTORY);
         if (mark !== undefined && markIsDue) {
           const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
           if (throughSequence > prunedThrough) {
@@ -880,7 +887,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             ? yield* pruneEventsOffline(throughSequence, head)
             : yield* pruneEvents(throughSequence, head, betweenPages);
         }
-        if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
+        if (mark === undefined || markAgeMs(mark) < 0 || markIsDue) {
+          yield* writeMetadata(markName, head, now);
+        }
 
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
