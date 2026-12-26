@@ -216,12 +216,26 @@ const KiroModelList = Schema.fromJsonString(
       Schema.Struct({
         model_id: Schema.String,
         model_name: Schema.optional(Schema.String),
+        // Unknown so a malformed window drops only that window, not the whole list.
+        context_window_tokens: Schema.optional(Schema.Unknown),
       }),
     ),
     default_model: Schema.optional(Schema.String),
   }),
 );
 const decodeKiroModelList = Schema.decodeUnknownOption(KiroModelList);
+
+/**
+ * The context windows Kiro's model list reported, by Kiro model id, and the id
+ * "Kiro default" runs. Kiro CLI 3.14 lists `context_window_tokens`; 2.27 did not.
+ */
+export interface KiroListedContextWindows {
+  readonly defaultModelId: string;
+  readonly byModelId: ReadonlyMap<string, number>;
+}
+
+const listedContextWindow = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
 
 /**
  * Reads `kiro-cli chat --list-models --format json`, the account's models. The
@@ -231,7 +245,12 @@ const decodeKiroModelList = Schema.decodeUnknownOption(KiroModelList);
  */
 function kiroModelsFromList(
   output: { readonly code: number; readonly stdout: string } | undefined,
-): ReadonlyArray<ServerProviderModel> | undefined {
+):
+  | {
+      readonly models: ReadonlyArray<ServerProviderModel>;
+      readonly contextWindows: KiroListedContextWindows;
+    }
+  | undefined {
   if (output === undefined || output.code !== 0) return undefined;
   const list = Option.getOrUndefined(decodeKiroModelList(output.stdout.trim()));
   if (list === undefined || list.models.length === 0) return undefined;
@@ -258,8 +277,16 @@ function kiroModelsFromList(
           capabilities: kiroModelCapabilities(model.model_id),
         },
   );
-  // New threads select "default", so it is listed even when Kiro's list leaves its default out.
-  return models.includes(defaultModel) ? models : [defaultModel, ...models];
+  const byModelId = new Map<string, number>();
+  for (const model of list.models) {
+    const window = listedContextWindow(model.context_window_tokens);
+    if (window !== undefined) byModelId.set(model.model_id, window);
+  }
+  return {
+    // New threads select "default", so it is listed even when Kiro's list leaves its default out.
+    models: models.includes(defaultModel) ? models : [defaultModel, ...models],
+    contextWindows: { defaultModelId: defaultId, byModelId },
+  };
 }
 
 /**
@@ -352,9 +379,11 @@ const probeKiroAgents = Effect.fn("KiroProvider.probeKiroAgents")(function* (
   return kiroAgentDescriptor(yield* runtime.request("_kiro/config/template", {}));
 }, Effect.scoped);
 
+/** `onContextWindows` receives the windows of a signed-in check's model list, undefined if it failed. */
 export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(function* (
   settings: KiroSettings,
   environment: NodeJS.ProcessEnv,
+  onContextWindows?: (windows: KiroListedContextWindows | undefined) => Effect.Effect<void>,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   if (!settings.enabled) {
@@ -449,6 +478,7 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
           { concurrency: "unbounded" },
         )
       : [undefined, undefined];
+  if (onContextWindows !== undefined) yield* onContextWindows(listed?.contextWindows);
   return snapshot(
     settings,
     checkedAt,
@@ -461,7 +491,7 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
         ? {}
         : { message: "Could not confirm the Kiro sign-in. Run `kiro-cli whoami` to check." }),
     },
-    listed,
+    listed?.models,
     agents,
   );
 });
