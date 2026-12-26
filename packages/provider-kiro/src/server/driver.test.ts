@@ -1,5 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { parsePermissionRequest } from "@t3tools/provider-acp/server/runtimeModel";
+import {
+  parsePermissionRequest,
+  withTrackedPermissionToolCall,
+} from "@t3tools/provider-acp/server/runtimeModel";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { KiroSettings } from "../settings.ts";
@@ -209,5 +212,62 @@ describe("KiroDriver", () => {
       "git status --short",
     );
     assert.isUndefined(commandSubjectPresentation);
+  });
+
+  // Kiro 3.14.0 sends the arguments on the tool_call only; the request names the tool by id.
+  it("shows the server, tool and arguments of an MCP tool approval", () => {
+    const mcpRequest = (rawInput?: unknown) => ({
+      sessionId: "sess-1",
+      toolCall: {
+        toolCallId: "tool-mcp",
+        status: "pending" as const,
+        title: "@rigecho/echo_args",
+        ...(rawInput === undefined ? {} : { rawInput }),
+      },
+      options: [{ optionId: "accept", name: "Allow", kind: "allow_once" as const }],
+      _meta: {
+        kiro: {
+          toolId: "mcp_rigecho_echo_args",
+          consent: { capability: "mcp", resource: "rigecho/echo_args" },
+        },
+      },
+    });
+    const tracked = (rawInput: unknown) => ({
+      toolCallId: "tool-mcp",
+      kind: "other",
+      data: { rawInput, _meta: { kiro: { serverName: "rigecho" } } },
+    });
+    const prompt = (request: Parameters<typeof kiroApprovalPresentation>[0]) =>
+      kiroApprovalPresentation(request, parsePermissionRequest(request));
+
+    const fromToolCall = withTrackedPermissionToolCall(
+      mcpRequest(),
+      tracked({ text: "<b>hi</b>", count: 7 }),
+    );
+    assert.deepEqual(prompt(fromToolCall), {
+      requestKind: "mcp-elicitation",
+      prompt: 'rigecho/echo_args\n{\n  "text": "<b>hi</b>",\n  "count": 7\n}',
+    });
+
+    const ownAndTracked = withTrackedPermissionToolCall(
+      mcpRequest({ text: "from-request" }),
+      tracked({ text: "from-tool-call" }),
+    );
+    assert.equal(
+      prompt(ownAndTracked)?.prompt,
+      'rigecho/echo_args\n{\n  "text": "from-request"\n}',
+    );
+    assert.equal(
+      prompt(mcpRequest({ text: "own" }))?.prompt,
+      'rigecho/echo_args\n{\n  "text": "own"\n}',
+    );
+
+    assert.equal(prompt(mcpRequest())?.prompt, "rigecho/echo_args\nArguments were not reported.");
+    assert.equal(prompt(mcpRequest({}))?.prompt, "rigecho/echo_args\nNo arguments.");
+
+    const long = prompt(mcpRequest({ text: "x".repeat(9_000) }))?.prompt ?? "";
+    assert.isTrue(long.startsWith('rigecho/echo_args\n{\n  "text": "xxx'));
+    assert.equal(long.length, "rigecho/echo_args\n".length + 8_000 + 57);
+    assert.isTrue(long.endsWith("xx\n[Arguments cut: the last 1,016 characters are not shown]"));
   });
 });
