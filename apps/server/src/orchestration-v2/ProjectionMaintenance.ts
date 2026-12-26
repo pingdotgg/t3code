@@ -1,6 +1,7 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -838,6 +839,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         ),
       );
 
+    // When this process wrote the interim mark, by a clock no wall-clock change moves.
+    let interimMarkWritten: { readonly updatedAt: string; readonly monotonicNanos: bigint } | null =
+      null;
+
     // A pass prunes through the mark the previous pass left once that mark is a day old, so
     // at least RETAINED_EVENT_HISTORY of events always remains. Receipts stay for idempotency.
     const pruneEventStore = Effect.fn("ProjectionMaintenance.pruneEventStore")(
@@ -847,6 +852,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       ) {
         const offline = options?.offline === true;
         const now = yield* DateTime.now;
+        const monotonicNanos = yield* Clock.monotonicTimeNanos;
         const metadata = yield* sql<MetadataRow>`
           SELECT projection_name, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
@@ -877,8 +883,20 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const head = bounds[0]?.sequence ?? 0;
 
         let deletedEventCount = 0;
+        // The interim mark is dated by a clock known to be unreliable, and a clock set forward
+        // between two passes makes it look a day old. While the process that wrote it runs, the
+        // time it has really waited is known. After a restart only its date is left.
+        const interimWaitedNanos =
+          useInterim &&
+          interimMarkWritten !== null &&
+          interimMarkWritten.updatedAt === mark?.updated_at
+            ? monotonicNanos - interimMarkWritten.monotonicNanos
+            : null;
         const markIsDue =
-          mark !== undefined && ageMs(mark) >= Duration.toMillis(RETAINED_EVENT_HISTORY);
+          mark !== undefined &&
+          ageMs(mark) >= Duration.toMillis(RETAINED_EVENT_HISTORY) &&
+          (interimWaitedNanos === null ||
+            interimWaitedNanos >= Duration.toNanosUnsafe(RETAINED_EVENT_HISTORY));
         if (mark !== undefined && markIsDue) {
           const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
           if (throughSequence > prunedThrough) {
@@ -892,6 +910,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // An interim mark from the future starts over, or it would stall the same way.
         if (mark === undefined || markIsDue || ageMs(mark) < 0) {
           yield* writeMetadata(markName, head, now);
+          if (useInterim) {
+            interimMarkWritten = { updatedAt: DateTime.formatIso(now), monotonicNanos };
+          }
         }
         if (!useInterim && interimMark !== undefined) {
           // Dated by a clock that has since changed: the next wrong clock could read it as a day

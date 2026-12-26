@@ -22,6 +22,7 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1580,26 +1581,56 @@ it.effect("pruning resumes a day after a clock that was ahead is set right", () 
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a clock that is behind twice does not get recent events pruned", () =>
+// Each pass: the real hour, the hour the clock reads, and the events the pass deletes.
+it.effect.each([
+  {
+    name: "set right for one pass, then a day slow",
+    passes: [
+      { real: 6, reads: 6 - 48, deleted: 0 },
+      { real: 12, reads: 12, deleted: 0 },
+      { real: 18, reads: 18 - 24, deleted: 0 },
+      { real: 24, reads: 24, deleted: 0 },
+      { real: 48, reads: 48, deleted: 1 },
+    ],
+  },
+  {
+    name: "set right and a day slow again between two passes",
+    passes: [
+      { real: 6, reads: 6 - 48, deleted: 0 },
+      { real: 12, reads: 12 - 24, deleted: 0 },
+    ],
+  },
+])("a clock two days slow does not get recent events pruned: $name", ({ passes }) =>
   Effect.gen(function* () {
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const clock = yield* Clock.Clock;
     const threadId = ThreadId.make("thread:clock-behind");
     const now = yield* DateTime.now;
-    const passReading = (hour: number) =>
-      TestClock.setTime(DateTime.toEpochMillis(now) + hour * 3_600_000).pipe(
-        Effect.andThen(maintenance.pruneEventStore()),
+    const start = DateTime.toEpochMillis(now);
+    const passAt = (realHour: number, readHour: number) => {
+      const millis = () => start + readHour * 3_600_000;
+      const nanos = () => BigInt(millis()) * 1_000_000n;
+      const monotonic = () => BigInt(realHour) * 3_600_000_000_000n;
+      return maintenance.pruneEventStore().pipe(
+        Effect.provideService(Clock.Clock, {
+          currentTimeMillisUnsafe: millis,
+          currentTimeMillis: Effect.sync(millis),
+          currentTimeNanosUnsafe: nanos,
+          currentTimeNanos: Effect.sync(nanos),
+          monotonicTimeNanosUnsafe: monotonic,
+          monotonicTimeNanos: Effect.sync(monotonic),
+          sleep: (duration) => clock.sleep(duration),
+        }),
         Effect.map((result) => result.deletedEventCount),
       );
+    };
     yield* ingest([threadCreated(makeThread(threadId, now), now)]);
-    yield* passReading(0);
+    yield* passAt(0, 0);
     yield* ingest([itemEvent(threadId, now, itemSpecs[0], 0)]);
     yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
 
-    // Real hours 6, 12 and 18: two days slow, right, then one day slow.
-    assert.equal(yield* passReading(6 - 48), 0);
-    assert.equal(yield* passReading(12), 0);
-    assert.equal(yield* passReading(18 - 24), 0);
-    assert.equal(yield* passReading(24), 0);
-    assert.equal(yield* passReading(48), 1);
+    for (const { real, reads, deleted } of passes) {
+      assert.equal(yield* passAt(real, reads), deleted, `real hour ${real}`);
+    }
   }).pipe(Effect.provide(layerTest)),
 );
