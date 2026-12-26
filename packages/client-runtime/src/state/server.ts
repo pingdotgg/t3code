@@ -1896,8 +1896,11 @@ export function createServerEnvironmentAtoms<R, E>(
         const old = Option.getOrNull(saved);
         const refreshNames =
           old !== null &&
-          (old.modelNamesVersion ?? 0) < WRAPPED_MODEL_NAMES_VERSION &&
-          old.prompts.some(({ m, f }) => m === undefined && (f === "opencode" || f === "other"));
+          (old.namesRetired !== 1 ||
+            ((old.modelNamesVersion ?? 0) < WRAPPED_MODEL_NAMES_VERSION &&
+              old.prompts.some(
+                ({ m, f }) => m === undefined && (f === "opencode" || f === "other"),
+              )));
         if (old !== null && !refreshNames && old.fromThreads !== 1 && hasCompleteWrappedSpend(old))
           return Effect.succeed(old);
         const read = request(WS_METHODS.serverGetWrappedHistory, input).pipe(
@@ -1906,7 +1909,7 @@ export function createServerEnvironmentAtoms<R, E>(
             (cause) =>
               old !== null && (!refreshNames || old.fromThreads !== 1)
                 ? Effect.succeed(old)
-                : readWrappedThreadHistory({ refreshing: old !== null }).pipe(
+                : readWrappedThreadHistory().pipe(
                     Effect.mapError((error) =>
                       isEnvironmentRpcUnavailable(error)
                         ? error
@@ -1915,6 +1918,9 @@ export function createServerEnvironmentAtoms<R, E>(
                     Effect.filterOrElse(
                       (history) => history !== null,
                       () => (old === null ? Effect.failCause(cause) : Effect.succeed(old)),
+                    ),
+                    Effect.map((history) =>
+                      old === null || history.namesRetired === 1 ? history : old,
                     ),
                   ),
           ),
@@ -1925,9 +1931,13 @@ export function createServerEnvironmentAtoms<R, E>(
         );
         if (!refreshNames) return read;
         return read.pipe(
-          // Spend indexes the original threads and models. Keep the whole year until rates return.
+          // An older server may lack retired names. Spend indexes the original threads and models,
+          // so keep the whole year if rates are missing too.
           Effect.map((next) =>
-            old.spend !== undefined && !hasCompleteWrappedSpend(next) ? old : next,
+            (old.namesRetired === 1 && next.namesRetired !== 1) ||
+            (old.spend !== undefined && !hasCompleteWrappedSpend(next))
+              ? old
+              : next,
           ),
           Effect.orElseSucceed(() => old),
         );

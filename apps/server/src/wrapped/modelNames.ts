@@ -1,6 +1,7 @@
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { EVERYONE } from "@t3tools/shared/wrappedEveryone";
 import {
+  retiredVendorName,
   WRAPPED_OPENCODE_GO_MODELS,
   WRAPPED_VENDOR_NAMES,
   wrappedModelName,
@@ -34,13 +35,13 @@ const PUBLIC_MODELS = byId([
 
 /**
  * Names a stored model id from the user's own aliases or public listings. A model only its vendor
- * lists goes by the provider's name, and any other id has none: people share Wrapped, and it can be
- * private or unreleased.
+ * lists, or a retired driver ran, goes by the provider's name, and any other id has none: people
+ * share Wrapped, and it can be private or unreleased.
  */
 export function makeModelResolver(
   aliases: ReadonlyMap<string, string>,
   providers: ReadonlyArray<ServerProvider>,
-): (id: string) => NamedModel | null {
+): (id: string, ranBy?: string | null) => NamedModel | null {
   const listed = byId(
     providers.filter(listsVendorModels).flatMap(({ driver, models }) => {
       const vendor = WRAPPED_VENDOR_NAMES[driver];
@@ -52,8 +53,12 @@ export function makeModelResolver(
       });
     }),
   );
+  // Runs store the provider instance, which has another name than its driver when the user added it.
+  const drivers = new Map<string, string>(
+    providers.map(({ instanceId, driver }) => [instanceId, driver]),
+  );
   const resolved = new Map<string, NamedModel | null>();
-  return (id) => {
+  const resolve = (id: string) => {
     const known = resolved.get(id);
     if (known !== undefined) return known;
     const candidates = modelIdCandidates(aliases.get(id) ?? id);
@@ -63,5 +68,13 @@ export function makeModelResolver(
     const model = found ? { slug: found.slug, name: wrappedModelName(found.name) } : null;
     resolved.set(id, model);
     return model;
+  };
+  return (id, ranBy) => {
+    const model = resolve(id);
+    if (model || !ranBy) return model;
+    const driver = drivers.get(ranBy) ?? ranBy;
+    const name = retiredVendorName(driver);
+    // The slug picks the logo, and a custom id can hold another lab's name.
+    return name === undefined ? null : { slug: driver, name };
   };
 }

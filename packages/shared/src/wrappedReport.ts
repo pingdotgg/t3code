@@ -19,6 +19,7 @@ const DRIVER_FAMILY: Readonly<Record<string, WrappedFamily>> = {
   codex: "codex",
   antigravity: "gemini",
   cursor: "cursor",
+  grok: "cursor",
   opencode: "opencode",
   kiro: "kiro",
   muse: "muse",
@@ -45,6 +46,10 @@ export const WRAPPED_OPENCODE_GO_MODELS: ReadonlyMap<string, string> = new Map([
   ["opencode-go/deepseek-v4.1-flash-fast", "DeepSeek V4.1 Flash"],
   ["opencode-go/deepseek-v4-pro", "DeepSeek V4 Pro"],
 ]);
+
+/** The retired Grok driver lists no models, so everything it ran goes by its vendor's name. */
+export const retiredVendorName = (driver: string | null) =>
+  driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
 
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";
