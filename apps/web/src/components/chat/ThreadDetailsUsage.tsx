@@ -120,6 +120,7 @@ export function ThreadDetailsUsage({
       window,
       accountKey: undefined,
       accountLabel: undefined,
+      qualifier: undefined,
       driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
     })),
     ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
@@ -192,7 +193,7 @@ export function ThreadDetailsUsage({
           />
         ) : null}
         {groups.map(({ key, labelKey, group, limits, weeklyLimits }) => {
-          const { driver, accountLabel, window: first } = group[0];
+          const { driver, accountLabel, qualifier, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
@@ -219,7 +220,10 @@ export function ThreadDetailsUsage({
                   />
                 ) : null}
                 <span className="flex min-w-0 items-baseline gap-1.5">
-                  <span className="truncate">{label}</span>
+                  <span className="truncate">
+                    {qualifier ? <span className="sr-only">{label} </span> : null}
+                    {qualifier ?? label}
+                  </span>
                   {weekly ? (
                     <span className="truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:hidden">
                       {weekly.reading.window.label}
@@ -278,7 +282,14 @@ export function ThreadDetailsUsage({
                 <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
                   {limits.flatMap(({ key, reading }) => {
                     const { weeklyMembers } = reading;
-                    const props = { anchor: limitsRef, now, showUsed, accountLabel };
+                    const props = {
+                      anchor: limitsRef,
+                      now,
+                      showUsed,
+                      accountLabel: qualifier
+                        ? `${label} · ${qualifier} · ${accountLabel}`
+                        : accountLabel,
+                    };
                     if (!weeklyMembers) {
                       return <LimitRow key={key} {...props} reading={reading} />;
                     }
