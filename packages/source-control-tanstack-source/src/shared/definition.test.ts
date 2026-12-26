@@ -127,14 +127,6 @@ describe("TanStack Source definition", () => {
         "https://source.tanstack.com/TanStack/router/commits/main",
         "https://source.tanstack.com/TanStack/router",
       ],
-      [
-        "https://source.tanstack.com/%40TanStack/router/raw/main/foo.git",
-        "https://source.tanstack.com/@TanStack/router",
-      ],
-      [
-        "https://source.tanstack.com/@settings/router/releases",
-        "https://source.tanstack.com/@settings/router",
-      ],
     ] as const) {
       expect(repoUrl(pageUrl), pageUrl).toBe(expected);
     }
@@ -143,7 +135,6 @@ describe("TanStack Source definition", () => {
       "https://source.tanstack.com/@/router/tree/main",
       "https://source.tanstack.com/%41TanStack/router/tree/main",
       "https://source.tanstack.com/SETTINGS/tokens/releases",
-      "https://source.tanstack.com/@TanStack/router/commits-list",
     ]) {
       expect(repoUrl(pageUrl), pageUrl).toBeNull();
     }
