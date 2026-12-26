@@ -1563,6 +1563,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
         const pt = thread.currentProviderThread();
         assert.equal(yield* session.hasPendingBackgroundWorkForThread!(pt), failure === "remove");
+        const isTaskRunning = yield* session.backgroundTaskProbeAfterStop!(pt);
+        assert.equal(isTaskRunning(ids[0]), failure === "remove");
+        assert.isFalse(isTaskRunning(ids[1]));
         if (failure === "remove") yield* session.stopTask!({ providerThread: pt, taskId: ids[0] });
         assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
       }),
@@ -1588,7 +1591,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             sentMessage: childResult.message,
           });
         yield* turn.interrupt(userStop ? { requestRuntimeRestart: true } : {});
-        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "interrupted");
+        assert.equal(terminal.childTurnsContinue === true, !userStop);
         assert.equal(yield* session.hasPendingBackgroundWork!, !userStop);
         if (!userStop)
           assert.deepEqual(yield* mcp.takeToolResult(threadId, "send_to_user", childResult), {
@@ -1730,7 +1735,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("stops a foreground subagent's background subagent after the turn ended", () =>
     Effect.gen(function* () {
-      const offered = yield* Deferred.make<void>();
+      const offered = yield* Deferred.make<string | null>();
       const { harness, thread, session } = yield* openResumed([
         ...promptSeq(),
         execStart(),
@@ -1758,8 +1763,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         execStart(MIDDLE),
         ...interruptSeq(MIDDLE),
         execInt(MIDDLE),
+        subagentReport("msg_middle_report", "Subagent cancelled", {
+          child: MIDDLE,
+          desc: "Middle",
+          state: "cancelled",
+        }),
         execStart(),
-      ]).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
+        ...interruptSeq(),
+        execInt(),
+        // The next unrelated wake still reaches T3.
+        execStart(),
+      ]).pipe(
+        offerLayer((request) => Deferred.succeed(offered, request.detail).pipe(Effect.asVoid)),
+      );
       const { turn, terminal } = yield* thread.turn("hi");
       assert.equal(terminal.status, "completed");
       assert.equal(harness.subagents().find((s) => s.title === "Deep")?.status, "running");
@@ -1767,7 +1783,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
       );
       yield* turn.interrupt({ requestRuntimeRestart: true });
-      yield* Deferred.await(offered);
+      assert.isNull(yield* Deferred.await(offered));
       assert.equal(harness.subagents().find((s) => s.title === "Deep")?.status, "interrupted");
       assert.deepEqual(
         harness
@@ -1804,7 +1820,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   ])("tells a stopped subagent's old report from its next run when it comes $when", (row) =>
     Effect.gen(function* () {
       const offered = yield* Deferred.make<string | null>();
-      const { harness, thread } = yield* openResumed([
+      const { harness, thread, session } = yield* openResumed([
         ...launchedAndRunning,
         ...interruptSeq(CHILD),
         // Interrupting the agent also drops the wake this report asked for.
@@ -1813,14 +1829,24 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         execInt(),
         ...promptSeq(),
         execStart(),
+        delivered(turnNativeId(2, yield* DateTime.now)),
         ...row.next,
       ]).pipe(
         offerLayer((request) => Deferred.succeed(offered, request.detail).pipe(Effect.asVoid)),
       );
       const turn = yield* thread.startTurn("hi");
-      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.childThreadId !== null);
+      const { subagent } = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.childThreadId !== null,
+      );
       yield* turn.interrupt({ requestRuntimeRestart: true });
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      // The child's end or cancellation report can still be in flight when Stop settles.
+      const isTaskRunning = yield* session.backgroundTaskProbeAfterStop!(
+        thread.currentProviderThread(),
+      );
+      assert.isFalse(isTaskRunning(subagent.nativeTaskRef!.nativeId!));
+      if (row.afterStop.length > 0) assert.isFalse(yield* session.hasPendingBackgroundWork!);
       yield* thread.turn("go ahead");
       const detail = yield* Deferred.await(offered);
       if (row.again.includes("completed")) assert.include(detail, "AGAIN_OK");
@@ -1830,6 +1856,51 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ["interrupted", ...row.again],
       );
     }),
+  );
+
+  it.effect.each(["shared", "separate", "interrupted"] as const)(
+    "keeps a late cancellation report separate from the next prompt (%s execution)",
+    (execution) =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const prompt = turnNativeId(2, now);
+        const { harness, thread } = yield* openResumed([
+          ...launchedAndRunning,
+          execOk(),
+          ...interruptSeq(CHILD),
+          execInt(CHILD),
+          ...promptSeq(),
+          stoppedReport,
+          execStart(),
+          delivered("msg_report"),
+          ...(execution === "interrupted"
+            ? [
+                ...interruptSeq(),
+                execInt(),
+                ...req("session.inbox.cancel", { sessionID: SESSION, inboxID: prompt }),
+                ...promptSeq(),
+                execStart(),
+              ]
+            : execution === "separate"
+              ? [textEnded("msg_ack", "Cancelled"), execOk(), execStart()]
+              : []),
+          delivered(execution === "interrupted" ? turnNativeId(3, now) : prompt),
+          textEnded("msg_answer", "Back to work"),
+          execOk(),
+        ]);
+        const { turn } = yield* thread.turn("hi");
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        if (execution === "interrupted") {
+          const next = yield* thread.startTurn("cancel this too");
+          yield* next.interrupt({ requestRuntimeRestart: true });
+          const stopped = yield* next.awaitTerminal();
+          assert.equal(stopped.status, "interrupted");
+          assert.isTrue(stopped.promptDropped);
+        }
+        const { terminal } = yield* thread.turn("go ahead");
+        assert.equal(terminal.status, "completed");
+        assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["Back to work"]);
+      }),
   );
 
   it.effect("reports unanswered Stop as timeout and ignores its late end on the next turn", () =>
@@ -2428,6 +2499,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const unresolved = thread.currentProviderThread();
       yield* session.unloadThread!({ providerThread: unresolved });
       assert.isTrue(yield* session.hasPendingBackgroundWorkForThread!(unresolved));
+      const isTaskRunning = yield* session.backgroundTaskProbeAfterStop!({
+        ...unresolved,
+        pendingBackgroundTasks: [
+          { taskId: "cm_running", kind: "background_task" },
+          { taskId: "stopped", kind: "subagent" },
+        ],
+      });
+      assert.isTrue(isTaskRunning("cm_running"));
+      assert.isFalse(isTaskRunning("stopped"));
       const providerThread = yield* session.resumeThread({ providerThread: unresolved });
       assert.deepEqual(
         providerThread.pendingBackgroundTasks?.map((t) => t.taskId),
@@ -3293,7 +3373,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           message: "<string>",
         }),
       ];
-      const harness = yield* openHarness([
+      const entries: ReadonlyArray<ProviderReplayEntry> = [
         ...opening,
         ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
         ...openRequests(),
@@ -3332,18 +3412,40 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             cursor: {},
           },
         ),
-      ]);
+      ];
+      const [reading, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const harness = yield* openHarness(entries, {
+        beforeResponse: (path) =>
+          path === `/api/session/${CHILD}/message`
+            ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+            : Effect.void,
+      });
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
-      const outcome = yield* harness.session.subagentOutcome!({
-        providerThread: thread.currentProviderThread(),
-        subagentId: NodeId.make("node:leftover"),
+      const providerThread = thread.currentProviderThread();
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const subagentId = ids.derive.nodeFromProviderItem({
+        driver: providerThread.driver,
+        nativeItemId: "leftover",
+      });
+      const checking = yield* harness.session.subagentOutcome!({
+        providerThread,
+        subagentId,
         nativeThreadId: CHILD,
         startedAt: DateTime.makeUnsafe(1),
-      });
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(reading);
+      const isTaskRunning = yield* harness.session.backgroundTaskProbeAfterStop!(providerThread);
+      assert.isTrue(isTaskRunning("leftover"));
+      assert.isFalse(isTaskRunning("another"));
+      yield* Deferred.succeed(resume, undefined);
+      const outcome = yield* Fiber.join(checking);
       assert.deepInclude(outcome, { status: "completed", result: "CHILD_OK" });
+      assert.isFalse(
+        (yield* harness.session.backgroundTaskProbeAfterStop!(providerThread))("leftover"),
+      );
     }),
   );
 
