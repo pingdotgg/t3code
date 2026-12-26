@@ -9,8 +9,9 @@ import {
 } from "@t3tools/client-runtime/grouped-row-drag";
 import {
   describeModelCapabilities,
+  droppedModelIndex,
   type ListedModel,
-  type listProviderModels,
+  type ProviderModelListing,
 } from "@t3tools/client-runtime/provider-models";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
@@ -96,7 +97,7 @@ function edgeScroller() {
 export function ProviderModelList(props: {
   readonly query: string;
   readonly onQuery: (query: string) => void;
-  readonly listing: ReturnType<typeof listProviderModels>;
+  readonly listing: ProviderModelListing;
   readonly counts: string;
   readonly note: string;
   readonly canHide: boolean;
@@ -111,7 +112,14 @@ export function ProviderModelList(props: {
   readonly onStar: (row: ListedModel) => void;
 }) {
   const gt = useGT();
-  const { listing, canHide, canStar, customModels } = props;
+  const { canHide, canStar, customModels } = props;
+  const [drag, setDrag] = useState<{
+    readonly slug: string;
+    readonly to: number;
+    readonly listing: ProviderModelListing;
+  } | null>(null);
+  // Rows keep their places under the held one, so a change to the list waits for the drop.
+  const listing = drag?.listing ?? props.listing;
   const { shown, filtering, favoriteCount, builtIn, allBuiltInHidden } = listing;
   const search = listing.filterable
     ? {
@@ -129,7 +137,6 @@ export function ProviderModelList(props: {
 
   const container = useRef<ViewInstance | null>(null);
   const [scroller] = useState(edgeScroller);
-  const [drag, setDrag] = useState<{ readonly slug: string; readonly to: number } | null>(null);
   /** Where the row was when it was lifted, in the container, and how the finger moved since. */
   const lift = useRef({ top: 0, offset: 0, height: 0, from: 0, translation: 0 });
   const lifted = useRef<string | null>(null);
@@ -167,7 +174,9 @@ export function ProviderModelList(props: {
     );
     const to = landing(place);
     const { slug } = place.row.model;
-    setDrag((current) => (current?.slug === slug && current.to === to ? current : { slug, to }));
+    setDrag((current) =>
+      current?.slug === slug && current.to === to ? current : { slug, to, listing },
+    );
   };
   const start = (place: Place, view: ViewInstance, translation: number) => {
     const { slug } = place.row.model;
@@ -205,7 +214,10 @@ export function ProviderModelList(props: {
     lift.current.translation = translation;
     const to = landing(place);
     setDrag(null);
-    if (!cancelled && to !== place.index) props.onMove(place.row.model.slug, to);
+    if (cancelled || to === place.index) return;
+    const { slug } = place.row.model;
+    const target = droppedModelIndex(listing.rows, props.listing.rows, slug, to);
+    if (target !== null) props.onMove(slug, target);
   };
 
   // The lifted row is the same one, so that nothing in it moves when it is picked up.
@@ -234,7 +246,16 @@ export function ProviderModelList(props: {
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{ paddingTop: 16, paddingBottom }}
           data={items}
-          extraData={{ listing, canHide, canStar, customModels, drag, dragged, rowHeight }}
+          // The live listing, so that a drop during a change is saved against the current models.
+          extraData={{
+            listing: props.listing,
+            canHide,
+            canStar,
+            customModels,
+            drag,
+            dragged,
+            rowHeight,
+          }}
           estimatedItemSize={rowHeight}
           getItemType={(item) => item.kind}
           keyExtractor={(item) => item.key}
