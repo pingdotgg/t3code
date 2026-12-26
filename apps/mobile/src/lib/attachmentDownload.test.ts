@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
+  platform: { OS: "android" },
+  createTask: vi.fn(),
 }));
 
 vi.mock("expo-file-system", () => {
@@ -47,6 +49,7 @@ vi.mock("expo-file-system", () => {
 
   class File {
     static downloadFileAsync = mocks.download;
+    static createDownloadTask = mocks.createTask;
     readonly uri: string;
 
     constructor(source: Directory | string, name?: string) {
@@ -62,6 +65,7 @@ vi.mock("expo-file-system", () => {
 });
 
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+vi.mock("react-native", () => ({ Platform: mocks.platform }));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
@@ -175,5 +179,38 @@ describe("attachment preview files", () => {
     expect(mocks.share).toHaveBeenCalledWith(mocks.copy.mock.calls[0]![1], expect.any(Object));
     expect(mocks.download).not.toHaveBeenCalled();
     expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+});
+
+describe("background video downloads on iOS", () => {
+  afterEach(() => {
+    mocks.platform.OS = "android";
+  });
+
+  it("downloads in a background session and releases it when the file is disposed", async () => {
+    mocks.platform.OS = "ios";
+    mocks.uuid.mockReturnValue("00000000-0000-4000-8000-000000000000");
+    const task = {
+      downloadAsync: vi.fn().mockResolvedValue(undefined),
+      acknowledgeBackgroundCompletionAsync: vi.fn().mockResolvedValue(undefined),
+    };
+    mocks.createTask.mockReturnValue(task);
+
+    const file = await downloadAttachmentForPreview({
+      url: "https://host.test/clip.mp4",
+      attachment: { name: "clip.mp4", mimeType: "video/mp4" },
+      signal: new AbortController().signal,
+      background: true,
+    });
+
+    expect(mocks.createTask).toHaveBeenCalledWith(
+      "https://host.test/clip.mp4",
+      expect.anything(),
+      expect.objectContaining({ deferBackgroundSessionCompletion: true }),
+    );
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(task.acknowledgeBackgroundCompletionAsync).not.toHaveBeenCalled();
+    file!.dispose();
+    expect(task.acknowledgeBackgroundCompletionAsync).toHaveBeenCalledOnce();
   });
 });

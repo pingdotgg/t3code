@@ -5,6 +5,7 @@ import { Platform } from "react-native";
  * Android cuts the app's network seconds after it leaves the screen. From Android 14 a
  * user-initiated job keeps it, with a notification, until the returned function ends it.
  * Call this before the first network wait: Android only accepts the job while the app is on screen.
+ * iOS needs no such hold: its video saves download in a background session instead.
  */
 export async function beginBackgroundTransfer(title: string): Promise<() => void> {
   if (Platform.OS !== "android") return () => {};
