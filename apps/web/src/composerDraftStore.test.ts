@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import { makeThreadProjectionFixture } from "./test-fixtures";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -85,6 +86,7 @@ import {
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
+  PersistedComposerDraftStoreStorage,
   queuedRunEditDraftId,
   useComposerDraftStore,
   DraftId,
@@ -559,6 +561,86 @@ describe("composerDraftStore terminal contexts", () => {
     expect(mergedState.draftsByThreadKey[threadKeyFor(threadId)]).toBeUndefined();
     expect(mergedState.draftThreadsByThreadKey).toEqual({});
     expect(mergedState.logicalProjectDraftThreadKeyByLogicalProjectKey).toEqual({});
+  });
+});
+
+const decodeStoredDrafts = Schema.decodeUnknownSync(PersistedComposerDraftStoreStorage);
+
+describe("composerDraftStore drafts web-effect saved", () => {
+  beforeEach(resetComposerDraftStore);
+
+  it("decodes a web-effect draft whole and keeps its slots through an edit here", () => {
+    const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("web-effect-thread"));
+    const draftId = "web-effect-draft";
+    // Uploaded already, so web-effect keeps it by its upload beside the bytes this app reads.
+    const image = {
+      id: "upload-1",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 1,
+      dataUrl: "data:image/png;base64,AA==",
+      attachmentId: "upload-1",
+      environmentId: TEST_ENVIRONMENT_ID,
+    };
+    const slots = {
+      uploadedImages: [{ id: "upload-2", name: "old.png", mimeType: "image/png", sizeBytes: 2 }],
+      previews: { "upload-1": "data:image/webp;base64,AA==" },
+      contextRecords: [{ version: 1, kind: "a-newer-kind" }],
+    };
+    const extraModels = [{ instanceId: CODEX_INSTANCE, model: "gpt-5.4" }];
+    const saved = {
+      draftsByThreadKey: {
+        [scopedThreadKey(threadRef)]: {
+          ...slots,
+          prompt: "Compare ![shot.png](t3-context://v1/image/image_upload-1) ",
+          attachments: [image],
+          runtimeMode: "full-access",
+        },
+        [draftId]: { prompt: "a new thread", attachments: [] },
+      },
+      draftThreadsByThreadKey: {
+        [draftId]: {
+          threadId: ThreadId.make("web-effect-draft-thread"),
+          environmentId: TEST_ENVIRONMENT_ID,
+          projectId: ProjectId.make("project-web-effect"),
+          createdAt: "2026-12-22T00:00:00.000Z",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          envMode: "local",
+          startFromOrigin: false,
+          extraModels,
+        },
+      },
+      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+    };
+    // The strict read this app's image recovery does over the whole file.
+    expect(() => decodeStoredDrafts({ version: 9, state: saved })).not.toThrow();
+
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    useComposerDraftStore.setState(
+      merge(JSON.parse(JSON.stringify(saved)), useComposerDraftStore.getInitialState()),
+    );
+    const edited = "Compare ![shot.png](t3-context://v1/image/image_upload-1) with the mockup";
+    useComposerDraftStore.getState().setPrompt(threadRef, edited);
+    const written = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+
+    expect(written.draftsByThreadKey[scopedThreadKey(threadRef)]).toEqual({
+      ...slots,
+      prompt: edited,
+      attachments: [image],
+      runtimeMode: "full-access",
+    });
+    expect(written.draftThreadsByThreadKey[draftId]?.extraModels).toEqual(extraModels);
+
+    // The slots are the draft's content: a send that clears it clears them too.
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    expect(
+      partializeComposerDraftStoreState(useComposerDraftStore.getState()).draftsByThreadKey[
+        scopedThreadKey(threadRef)
+      ],
+    ).toEqual({ prompt: "", attachments: [], runtimeMode: "full-access" });
   });
 });
 

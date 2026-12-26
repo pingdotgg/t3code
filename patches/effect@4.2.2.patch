@@ -1,5 +1,18 @@
+diff --git a/dist/Schema.js b/dist/Schema.js
+index 8674590..5460998 100644
+--- a/dist/Schema.js
++++ b/dist/Schema.js
+@@ -8714,6 +8714,8 @@ const CryptoJsonWebKey = /*#__PURE__*/Struct({
+   dp: CryptoJsonWebKeyMember,
+   dq: CryptoJsonWebKeyMember,
+   qi: CryptoJsonWebKeyMember,
++  pub: CryptoJsonWebKeyMember,
++  priv: CryptoJsonWebKeyMember,
+   oth: /*#__PURE__*/optionalKey(/*#__PURE__*/ArraySchema(/*#__PURE__*/Struct({
+     r: CryptoJsonWebKeyMember,
+     d: CryptoJsonWebKeyMember,
 diff --git a/dist/ai/McpSchema.d.ts b/dist/ai/McpSchema.d.ts
-index dd71126..82587bf 100644
+index 6c5fbbc..5490f61 100644
 --- a/dist/ai/McpSchema.d.ts
 +++ b/dist/ai/McpSchema.d.ts
 @@ -941,6 +941,52 @@ export declare const HEADER_MISMATCH_ERROR_CODE: -32020;
@@ -205,7 +218,7 @@ index dd71126..82587bf 100644
      /**
       * The name of the argument.
 diff --git a/dist/ai/McpSchema.js b/dist/ai/McpSchema.js
-index 1683844..3817cca 100644
+index e4517dd..50b120f 100644
 --- a/dist/ai/McpSchema.js
 +++ b/dist/ai/McpSchema.js
 @@ -586,6 +586,52 @@ export const HEADER_MISMATCH_ERROR_CODE = -32020;
@@ -1897,8 +1910,1637 @@ index 0000000..4e2871a
 +  grantTtl,
 +  make
 +};
+diff --git a/dist/crypto/KeyFormat.d.ts b/dist/crypto/KeyFormat.d.ts
+index 5eb4570..78a7ffb 100644
+--- a/dist/crypto/KeyFormat.d.ts
++++ b/dist/crypto/KeyFormat.d.ts
+@@ -33,13 +33,14 @@
+  *   uncompressed points.
+  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
+  *   `d` alone, and other runtimes reject it.
+- * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
+- *   expanded key, as OpenSSL writes by default, is reduced to the seed without
+- *   checking the expanded key. One without the seed fails with an
++ * - ML-DSA JWKs are `AKP` keys (RFC 9964), whose required `alg` names the
++ *   parameter set and whose `priv` is the seed. A PKCS#8 key holding both the
++ *   seed and the expanded key, as OpenSSL writes by default, is reduced to the
++ *   seed without checking the expanded key. One without the seed fails with an
+  *   `Unsupported` reason.
+  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
+  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
+- *   material.
++ *   material, or `kty`, `alg`, and the key material for `AKP` keys.
+  * - Callers parse and serialize JSON themselves.
+  *
+  * @stability unstable
+@@ -70,8 +71,9 @@ export type Role = "public" | "private" | "secret";
+  */
+ export type Direction = "decode" | "encode";
+ /**
+- * A JSON Web Key (RFC 7517) with the native Web Crypto field types and
+- * mutability, usable without DOM declarations.
++ * A JSON Web Key (RFC 7517), including the RFC 9964 `AKP` members, with the
++ * native Web Crypto field types and mutability, usable without DOM
++ * declarations.
+  *
+  * @stability unstable
+  * @category models
+@@ -95,6 +97,8 @@ export interface JsonWebKey {
+         t?: string;
+     }>;
+     p?: string;
++    priv?: string;
++    pub?: string;
+     q?: string;
+     qi?: string;
+     use?: string;
+@@ -144,9 +148,11 @@ export declare const pkcs8: Format<"private", Direction, Uint8Array>;
+  *
+  * **Details**
+  *
+- * `decodePublic` rejects a JWK with `d`, and `decodePrivate` requires it.
+- * `kty`, `crv`, and `alg` must match the algorithm when present. Written JWKs
+- * contain only `kty`, `crv`, and the key material.
++ * `decodePublic` rejects a JWK with `d` or `priv`, and `decodePrivate`
++ * requires `d`, or `priv` for ML-DSA. `kty`, `crv`, and `alg` must match the
++ * algorithm when present, and ML-DSA keys require `alg`. Written JWKs contain
++ * only `kty`, `crv`, and the key material, with `alg` instead of `crv` for
++ * ML-DSA.
+  *
+  * Ed25519 and X25519 private JWKs need a correct `x`: Bun and Deno accept `d`
+  * alone, but other runtimes reject it.
+@@ -256,7 +262,7 @@ export type RoleOf<K extends Key> = K extends PublicKey ? "public" : K extends P
+  * The format must hold public keys: {@link spki}, {@link jwk}, or
+  * `pem(spki)`. The key is imported on the `WebCrypto` reference and stored as
+  * bytes. Malformed data, a key of another algorithm or curve, or a JWK with
+- * `d` fails with an `InvalidKey` reason.
++ * `d` or `priv` fails with an `InvalidKey` reason.
+  *
+  * **Example** (Reading a PEM public key)
+  *
+@@ -282,7 +288,8 @@ export declare const decodePublic: <A extends AsymmetricAlgorithm, Data>(format:
+  * The format must hold private keys: {@link pkcs8}, {@link jwk},
+  * {@link pkcs1}, {@link sec1}, or their PEM forms. PKCS#1 and SEC1 are
+  * converted to PKCS#8 before the import. Malformed data, a key of another
+- * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
++ * algorithm or curve, or a JWK without `d` (`priv` for ML-DSA) fails with an
++ * `InvalidKey` reason.
+  * An EC private key without its public point fails with an `Unsupported`
+  * reason on every runtime, because Safari and Firefox before 132 cannot import
+  * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
+@@ -318,8 +325,8 @@ export declare const decodeSecret: <A extends SecretAlgorithm, Data>(format: For
+  * and the PEM forms of SPKI and PKCS#8. PKCS#1 and SEC1 cannot be written.
+  *
+  * PEM output uses 64-column lines. JWK output contains only `kty`, `crv`, and
+- * the key material. A non-extractable `CryptoKey`-backed key fails with a
+- * `NotExtractable` reason.
++ * the key material, with `alg` instead of `crv` for ML-DSA. A
++ * non-extractable `CryptoKey`-backed key fails with a `NotExtractable` reason.
+  *
+  * **Example** (Writing a public key as JWK)
+  *
+diff --git a/dist/crypto/KeyFormat.js b/dist/crypto/KeyFormat.js
+index ee28a91..4fcf71d 100644
+--- a/dist/crypto/KeyFormat.js
++++ b/dist/crypto/KeyFormat.js
+@@ -33,13 +33,14 @@
+  *   uncompressed points.
+  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
+  *   `d` alone, and other runtimes reject it.
+- * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
+- *   expanded key, as OpenSSL writes by default, is reduced to the seed without
+- *   checking the expanded key. One without the seed fails with an
++ * - ML-DSA JWKs are `AKP` keys (RFC 9964), whose required `alg` names the
++ *   parameter set and whose `priv` is the seed. A PKCS#8 key holding both the
++ *   seed and the expanded key, as OpenSSL writes by default, is reduced to the
++ *   seed without checking the expanded key. One without the seed fails with an
+  *   `Unsupported` reason.
+  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
+  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
+- *   material.
++ *   material, or `kty`, `alg`, and the key material for `AKP` keys.
+  * - Callers parse and serialize JSON themselves.
+  *
+  * @stability unstable
+@@ -85,9 +86,11 @@ export const pkcs8 = {
+  *
+  * **Details**
+  *
+- * `decodePublic` rejects a JWK with `d`, and `decodePrivate` requires it.
+- * `kty`, `crv`, and `alg` must match the algorithm when present. Written JWKs
+- * contain only `kty`, `crv`, and the key material.
++ * `decodePublic` rejects a JWK with `d` or `priv`, and `decodePrivate`
++ * requires `d`, or `priv` for ML-DSA. `kty`, `crv`, and `alg` must match the
++ * algorithm when present, and ML-DSA keys require `alg`. Written JWKs contain
++ * only `kty`, `crv`, and the key material, with `alg` instead of `crv` for
++ * ML-DSA.
+  *
+  * Ed25519 and X25519 private JWKs need a correct `x`: Bun and Deno accept `d`
+  * alone, but other runtimes reject it.
+@@ -148,7 +151,6 @@ const invalidKey = (method, description) => internal.invalidKey("KeyFormat", met
+ const unsupported = (method, description) => internal.fail("KeyFormat", method, new CryptoError.Unsupported({
+   description
+ }));
+-const mlDsaJwk = "ML-DSA keys are not read or written as JWK";
+ const familyOf = algorithm => {
+   switch ("_tag" in algorithm ? algorithm._tag : undefined) {
+     case "Ed25519":
+@@ -368,10 +370,21 @@ const joseOf = algorithm => {
+         crv: undefined,
+         algs: [algorithm.hash.name === "SHA-1" ? "RSA-OAEP" : `RSA-OAEP-${hashBits(algorithm.hash)}`]
+       };
++    case "MlDsa":
++      return {
++        kty: "AKP",
++        crv: undefined,
++        algs: [`ML-DSA-${algorithm.parameterSet}`]
++      };
+   }
+ };
+ const publicMembers = ["kty", "crv", "x", "y", "n", "e"];
+ const privateMembers = [...publicMembers, "d", "p", "q", "dp", "dq", "qi"];
++// RFC 9964: an `AKP` key's required `alg` names its parameter set, as `crv`
++// names a curve.
++const akpPublicMembers = ["kty", "alg", "pub"];
++const akpPrivateMembers = [...akpPublicMembers, "priv"];
++const membersOf = (kty, role) => kty === "AKP" ? role === "public" ? akpPublicMembers : akpPrivateMembers : role === "public" ? publicMembers : privateMembers;
+ const pick = (jwk, members) => {
+   const out = {};
+   for (const member of members) {
+@@ -391,22 +404,25 @@ const checkJwk = (data, algorithm, role) => {
+   if (data.crv !== undefined && data.crv !== expected.crv) {
+     return expected.crv === undefined ? `Expected a JWK without crv, not ${String(data.crv)}` : `Expected a JWK with crv ${expected.crv}, not ${String(data.crv)}`;
+   }
+-  if (data.alg !== undefined && !expected.algs.includes(data.alg)) {
++  if (expected.kty === "AKP" ? data.alg !== expected.algs[0] : data.alg !== undefined && !expected.algs.includes(data.alg)) {
+     return `Expected a JWK with alg ${expected.algs.join(" or ")}, not ${String(data.alg)}`;
+   }
+   switch (role) {
+     case "public":
+-      if (data.d !== undefined) return "A public JWK cannot contain d";
++      if (data.d !== undefined || data.priv !== undefined) return "A public JWK cannot contain d or priv";
+       return pick({
+         ...data,
+         kty: expected.kty
+-      }, publicMembers);
++      }, membersOf(expected.kty, role));
+     case "private":
+-      if (typeof data.d !== "string") return "A private JWK must contain d";
+-      return pick({
+-        ...data,
+-        kty: expected.kty
+-      }, privateMembers);
++      {
++        const member = expected.kty === "AKP" ? "priv" : "d";
++        if (typeof data[member] !== "string") return `A private JWK must contain ${member}`;
++        return pick({
++          ...data,
++          kty: expected.kty
++        }, membersOf(expected.kty, role));
++      }
+     case "secret":
+       if (typeof data.k !== "string") return "A secret JWK must contain k";
+       return {
+@@ -421,7 +437,6 @@ const decodeAsymmetric = (method, role, format, algorithm, data) => Effect.suspe
+   const spec = family.specOf(algorithm);
+   let input;
+   if (format._tag === "jwk") {
+-    if (algorithm._tag === "MlDsa") return unsupported(method, mlDsaJwk);
+     const checked = checkJwk(data, algorithm, role);
+     if (typeof checked === "string") return invalidKey(method, checked);
+     input = {
+@@ -477,7 +492,7 @@ const decodeAsymmetric = (method, role, format, algorithm, data) => Effect.suspe
+  * The format must hold public keys: {@link spki}, {@link jwk}, or
+  * `pem(spki)`. The key is imported on the `WebCrypto` reference and stored as
+  * bytes. Malformed data, a key of another algorithm or curve, or a JWK with
+- * `d` fails with an `InvalidKey` reason.
++ * `d` or `priv` fails with an `InvalidKey` reason.
+  *
+  * **Example** (Reading a PEM public key)
+  *
+@@ -503,7 +518,8 @@ export const decodePublic = (format, algorithm, data) => decodeAsymmetric("decod
+  * The format must hold private keys: {@link pkcs8}, {@link jwk},
+  * {@link pkcs1}, {@link sec1}, or their PEM forms. PKCS#1 and SEC1 are
+  * converted to PKCS#8 before the import. Malformed data, a key of another
+- * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
++ * algorithm or curve, or a JWK without `d` (`priv` for ML-DSA) fails with an
++ * `InvalidKey` reason.
+  * An EC private key without its public point fails with an `Unsupported`
+  * reason on every runtime, because Safari and Firefox before 132 cannot import
+  * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
+@@ -544,7 +560,6 @@ const encodeAsymmetric = (format, key, family) => Effect.suspend(() => {
+     return internal.notExtractable("KeyFormat", "encode");
+   }
+   const target = format._tag === "jwk" ? "jwk" : format._tag === "spki" ? "spki" : "pkcs8";
+-  if (target === "jwk" && key.algorithm._tag === "MlDsa") return unsupported("encode", mlDsaJwk);
+   if (stored._tag === "Bytes") {
+     // Stored keys are PKCS#8 or SPKI after the spec's prefix, if any.
+     if (target === "pkcs8" && role === "private") {
+@@ -557,7 +572,8 @@ const encodeAsymmetric = (format, key, family) => Effect.suspend(() => {
+   return internal.runWithReference("KeyFormat", "encode", key.algorithm.name, async subtle => {
+     const cryptoKey = stored._tag === "CryptoKey" ? stored.cryptoKey : role === "private" ? await Asymmetric.importPrivate(subtle, stored.bytes, spec, true) : await Asymmetric.importPublic(subtle, stored.bytes, spec);
+     if (target === "jwk") {
+-      return pick(await subtle.exportKey("jwk", cryptoKey), role === "private" ? privateMembers : publicMembers);
++      const exported = await subtle.exportKey("jwk", cryptoKey);
++      return pick(exported, membersOf(exported.kty, role));
+     }
+     return new Uint8Array(await subtle.exportKey(target, cryptoKey));
+   });
+@@ -572,8 +588,8 @@ const encodeAsymmetric = (format, key, family) => Effect.suspend(() => {
+  * and the PEM forms of SPKI and PKCS#8. PKCS#1 and SEC1 cannot be written.
+  *
+  * PEM output uses 64-column lines. JWK output contains only `kty`, `crv`, and
+- * the key material. A non-extractable `CryptoKey`-backed key fails with a
+- * `NotExtractable` reason.
++ * the key material, with `alg` instead of `crv` for ML-DSA. A
++ * non-extractable `CryptoKey`-backed key fails with a `NotExtractable` reason.
+  *
+  * **Example** (Writing a public key as JWK)
+  *
+diff --git a/dist/jose/Jwk.d.ts b/dist/jose/Jwk.d.ts
+index de5008e..a6fd534 100644
+--- a/dist/jose/Jwk.d.ts
++++ b/dist/jose/Jwk.d.ts
+@@ -24,13 +24,14 @@ import * as Schema from "../Schema.ts";
+ import type { JoseError } from "./JoseError.ts";
+ /**
+  * Schema for RSA, RSA-PSS, and ECDSA signatures with SHA-256, SHA-384, or
+- * SHA-512, and EdDSA signatures with Ed25519.
++ * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, and
++ * ML-DSA-87 signatures.
+  *
+  * @stability unstable
+  * @category schemas
+  * @since 4.1.1
+  */
+-export declare const AsymmetricAlgorithm: Schema.Literals<readonly ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]>;
++export declare const AsymmetricAlgorithm: Schema.Literals<readonly ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
+ /**
+  * An asymmetric signature algorithm.
+  *
+@@ -47,7 +48,7 @@ export type AsymmetricAlgorithm = typeof AsymmetricAlgorithm.Type;
+  * @category schemas
+  * @since 4.1.1
+  */
+-export declare const Algorithm: Schema.Literals<readonly ["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]>;
++export declare const Algorithm: Schema.Literals<readonly ["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
+ /**
+  * A JWS algorithm.
+  *
+@@ -74,8 +75,8 @@ export type HmacAlgorithm = "HS256" | "HS384" | "HS512";
+  */
+ export type SecretAlgorithm = HmacAlgorithm | "dir";
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 public JWK. Private and symmetric
+- * members, including RSA factors, are rejected.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
++ * Private and symmetric members, including RSA factors, are rejected.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -90,6 +91,7 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly qi: Schema.optionalKey<Schema.Never>;
+     readonly oth: Schema.optionalKey<Schema.Never>;
+     readonly k: Schema.optionalKey<Schema.Never>;
++    readonly priv: Schema.optionalKey<Schema.Never>;
+     readonly kid: Schema.optionalKey<Schema.String>;
+     readonly alg: Schema.optionalKey<Schema.String>;
+     readonly use: Schema.optionalKey<Schema.String>;
+@@ -106,6 +108,7 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly qi: Schema.optionalKey<Schema.Never>;
+     readonly oth: Schema.optionalKey<Schema.Never>;
+     readonly k: Schema.optionalKey<Schema.Never>;
++    readonly priv: Schema.optionalKey<Schema.Never>;
+     readonly kid: Schema.optionalKey<Schema.String>;
+     readonly alg: Schema.optionalKey<Schema.String>;
+     readonly use: Schema.optionalKey<Schema.String>;
+@@ -123,6 +126,7 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly qi: Schema.optionalKey<Schema.Never>;
+     readonly oth: Schema.optionalKey<Schema.Never>;
+     readonly k: Schema.optionalKey<Schema.Never>;
++    readonly priv: Schema.optionalKey<Schema.Never>;
+     readonly kid: Schema.optionalKey<Schema.String>;
+     readonly alg: Schema.optionalKey<Schema.String>;
+     readonly use: Schema.optionalKey<Schema.String>;
+@@ -130,9 +134,25 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly kty: Schema.Literal<"OKP">;
+     readonly crv: Schema.Literal<"Ed25519">;
+     readonly x: Schema.String;
++}>, Schema.Struct<{
++    readonly d: Schema.optionalKey<Schema.Never>;
++    readonly p: Schema.optionalKey<Schema.Never>;
++    readonly q: Schema.optionalKey<Schema.Never>;
++    readonly dp: Schema.optionalKey<Schema.Never>;
++    readonly dq: Schema.optionalKey<Schema.Never>;
++    readonly qi: Schema.optionalKey<Schema.Never>;
++    readonly oth: Schema.optionalKey<Schema.Never>;
++    readonly k: Schema.optionalKey<Schema.Never>;
++    readonly priv: Schema.optionalKey<Schema.Never>;
++    readonly kid: Schema.optionalKey<Schema.String>;
++    readonly use: Schema.optionalKey<Schema.String>;
++    readonly key_ops: Schema.optionalKey<Schema.$Array<Schema.String>>;
++    readonly kty: Schema.Literal<"AKP">;
++    readonly alg: Schema.Literals<readonly ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
++    readonly pub: Schema.String;
+ }>]>;
+ /**
+- * An RSA, P-256, P-384, P-521, or Ed25519 public JWK.
++ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
+  *
+  * @stability unstable
+  * @category models
+@@ -140,8 +160,8 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+  */
+ export type PublicJwk = typeof PublicJwk.Type;
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 private JWK. RSA keys need their CRT
+- * members and cannot have more than two primes.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK. RSA
++ * keys need their CRT members and cannot have more than two primes.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -181,9 +201,17 @@ export declare const PrivateJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly crv: Schema.Literal<"Ed25519">;
+     readonly x: Schema.String;
+     readonly d: Schema.String;
++}>, Schema.Struct<{
++    readonly kid: Schema.optionalKey<Schema.String>;
++    readonly use: Schema.optionalKey<Schema.String>;
++    readonly key_ops: Schema.optionalKey<Schema.$Array<Schema.String>>;
++    readonly kty: Schema.Literal<"AKP">;
++    readonly alg: Schema.Literals<readonly ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
++    readonly pub: Schema.String;
++    readonly priv: Schema.String;
+ }>]>;
+ /**
+- * An RSA, P-256, P-384, P-521, or Ed25519 private JWK.
++ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK.
+  *
+  * @stability unstable
+  * @category models
+@@ -351,6 +379,7 @@ export declare const importPublic: (jwk: {
+     readonly qi?: never;
+     readonly oth?: never;
+     readonly k?: never;
++    readonly priv?: never;
+     readonly kid?: string;
+     readonly alg?: string;
+     readonly use?: string;
+@@ -367,6 +396,7 @@ export declare const importPublic: (jwk: {
+     readonly qi?: never;
+     readonly oth?: never;
+     readonly k?: never;
++    readonly priv?: never;
+     readonly kid?: string;
+     readonly alg?: string;
+     readonly use?: string;
+@@ -384,6 +414,7 @@ export declare const importPublic: (jwk: {
+     readonly qi?: never;
+     readonly oth?: never;
+     readonly k?: never;
++    readonly priv?: never;
+     readonly kid?: string;
+     readonly alg?: string;
+     readonly use?: string;
+@@ -391,7 +422,23 @@ export declare const importPublic: (jwk: {
+     readonly kty: "OKP";
+     readonly crv: "Ed25519";
+     readonly x: string;
+-}, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PublicKey, JoseError, never>;
++} | {
++    readonly d?: never;
++    readonly p?: never;
++    readonly q?: never;
++    readonly dp?: never;
++    readonly dq?: never;
++    readonly qi?: never;
++    readonly oth?: never;
++    readonly k?: never;
++    readonly priv?: never;
++    readonly kid?: string;
++    readonly use?: string;
++    readonly key_ops?: readonly string[];
++    readonly kty: "AKP";
++    readonly alg: "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
++    readonly pub: string;
++}, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PublicKey, JoseError, never>;
+ /**
+  * Imports a private JWK for an asymmetric algorithm.
+  *
+@@ -436,7 +483,15 @@ export declare const importPrivate: (input: Redacted.Redacted<{
+     readonly crv: "Ed25519";
+     readonly x: string;
+     readonly d: string;
+-}>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PrivateKey, JoseError, never>;
++} | {
++    readonly kid?: string;
++    readonly use?: string;
++    readonly key_ops?: readonly string[];
++    readonly kty: "AKP";
++    readonly alg: "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
++    readonly pub: string;
++    readonly priv: string;
++}>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PrivateKey, JoseError, never>;
+ /**
+  * Imports an SPKI public key from DER bytes or PEM text for an asymmetric algorithm.
+  *
+@@ -447,7 +502,7 @@ export declare const importPrivate: (input: Redacted.Redacted<{
+  * @category constructors
+  * @since 4.1.1
+  */
+-export declare const importSpki: (input: string | Uint8Array<ArrayBufferLike>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
++export declare const importSpki: (input: string | Uint8Array<ArrayBufferLike>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
+     readonly kid?: string | undefined;
+ } | undefined) => Effect.Effect<PublicKey, JoseError, never>;
+ /**
+@@ -460,7 +515,7 @@ export declare const importSpki: (input: string | Uint8Array<ArrayBufferLike>, a
+  * @category constructors
+  * @since 4.1.1
+  */
+-export declare const importPkcs8: (input: Redacted.Redacted<string | Uint8Array<ArrayBufferLike>>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
++export declare const importPkcs8: (input: Redacted.Redacted<string | Uint8Array<ArrayBufferLike>>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
+     readonly kid?: string | undefined;
+ } | undefined) => Effect.Effect<PrivateKey, JoseError, never>;
+ /**
+diff --git a/dist/jose/Jwk.js b/dist/jose/Jwk.js
+index 4431db1..99cde0a 100644
+--- a/dist/jose/Jwk.js
++++ b/dist/jose/Jwk.js
+@@ -26,13 +26,14 @@ import * as Schema from "../Schema.js";
+ import { cryptoFailure, decodeSegment, hasPrivateMembers, invalidArgument, invalidKey, isCanonicalSegment, noPrivateMembers, publicKeyFailure, utf8 } from "./internal/compact.js";
+ /**
+  * Schema for RSA, RSA-PSS, and ECDSA signatures with SHA-256, SHA-384, or
+- * SHA-512, and EdDSA signatures with Ed25519.
++ * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, and
++ * ML-DSA-87 signatures.
+  *
+  * @stability unstable
+  * @category schemas
+  * @since 4.1.1
+  */
+-export const AsymmetricAlgorithm = /*#__PURE__*/Schema.Literals(["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]);
++export const AsymmetricAlgorithm = /*#__PURE__*/Schema.Literals(["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
+ /**
+  * Schema for the JWS algorithms: HS256, HS384, HS512, and the asymmetric
+  * algorithms.
+@@ -41,7 +42,7 @@ export const AsymmetricAlgorithm = /*#__PURE__*/Schema.Literals(["RS256", "RS384
+  * @category schemas
+  * @since 4.1.1
+  */
+-export const Algorithm = /*#__PURE__*/Schema.Literals(["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]);
++export const Algorithm = /*#__PURE__*/Schema.Literals(["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
+ const metadata = {
+   kid: /*#__PURE__*/Schema.optionalKey(Schema.String),
+   alg: /*#__PURE__*/Schema.optionalKey(Schema.String),
+@@ -70,9 +71,16 @@ const okp = {
+   crv: /*#__PURE__*/Schema.Literal("Ed25519"),
+   x: base64url
+ };
++// RFC 9964: `alg` is required and names the parameter set.
++const akp = {
++  ...metadata,
++  kty: /*#__PURE__*/Schema.Literal("AKP"),
++  alg: /*#__PURE__*/Schema.Literals(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]),
++  pub: base64url
++};
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 public JWK. Private and symmetric
+- * members, including RSA factors, are rejected.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
++ * Private and symmetric members, including RSA factors, are rejected.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -87,10 +95,13 @@ export const PublicJwk = /*#__PURE__*/Schema.Union([/*#__PURE__*/Schema.Struct({
+ }), /*#__PURE__*/Schema.Struct({
+   ...okp,
+   ...noPrivateMembers
++}), /*#__PURE__*/Schema.Struct({
++  ...akp,
++  ...noPrivateMembers
+ })]);
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 private JWK. RSA keys need their CRT
+- * members and cannot have more than two primes.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK. RSA
++ * keys need their CRT members and cannot have more than two primes.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -111,6 +122,9 @@ export const PrivateJwk = /*#__PURE__*/Schema.Union([/*#__PURE__*/Schema.Struct(
+ }), /*#__PURE__*/Schema.Struct({
+   ...okp,
+   d: base64url
++}), /*#__PURE__*/Schema.Struct({
++  ...akp,
++  priv: base64url
+ })]);
+ /**
+  * Schema for an octet-sequence JWK.
+@@ -164,6 +178,12 @@ const signatureAlgorithm = (algorithm, modulusLength = 2048) => {
+       return Signature.ecdsaP521;
+     case "EdDSA":
+       return Signature.ed25519;
++    case "ML-DSA-44":
++      return Signature.mlDsa44;
++    case "ML-DSA-65":
++      return Signature.mlDsa65;
++    case "ML-DSA-87":
++      return Signature.mlDsa87;
+   }
+ };
+ const hmacAlgorithms = {
+@@ -475,6 +495,13 @@ export const thumbprint = /*#__PURE__*/Effect.fnUntraced(function* (input, hash
+         x: jwk.x
+       };
+       break;
++    case "AKP":
++      required = {
++        alg: jwk.alg,
++        kty: jwk.kty,
++        pub: jwk.pub
++      };
++      break;
+     case "oct":
+       required = {
+         k: jwk.k,
+diff --git a/dist/jose/Jwks.d.ts b/dist/jose/Jwks.d.ts
+index 7192022..6e06a07 100644
+--- a/dist/jose/Jwks.d.ts
++++ b/dist/jose/Jwks.d.ts
+@@ -13,8 +13,8 @@ import type * as Jws from "./Jws.ts";
+  *
+  * **Details**
+  *
+- * Keys of other families or curves are kept but never selected. Private or
+- * symmetric members anywhere in the set fail decoding.
++ * Keys of other families, curves, or `AKP` algorithms are kept but never
++ * selected. Private or symmetric members anywhere in the set fail decoding.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -30,6 +30,7 @@ export declare const KeySet: Schema.Struct<{
+         readonly qi: Schema.optionalKey<Schema.Never>;
+         readonly oth: Schema.optionalKey<Schema.Never>;
+         readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
+         readonly kid: Schema.optionalKey<Schema.String>;
+         readonly alg: Schema.optionalKey<Schema.String>;
+         readonly use: Schema.optionalKey<Schema.String>;
+@@ -46,6 +47,7 @@ export declare const KeySet: Schema.Struct<{
+         readonly qi: Schema.optionalKey<Schema.Never>;
+         readonly oth: Schema.optionalKey<Schema.Never>;
+         readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
+         readonly kid: Schema.optionalKey<Schema.String>;
+         readonly alg: Schema.optionalKey<Schema.String>;
+         readonly use: Schema.optionalKey<Schema.String>;
+@@ -63,6 +65,7 @@ export declare const KeySet: Schema.Struct<{
+         readonly qi: Schema.optionalKey<Schema.Never>;
+         readonly oth: Schema.optionalKey<Schema.Never>;
+         readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
+         readonly kid: Schema.optionalKey<Schema.String>;
+         readonly alg: Schema.optionalKey<Schema.String>;
+         readonly use: Schema.optionalKey<Schema.String>;
+@@ -70,6 +73,22 @@ export declare const KeySet: Schema.Struct<{
+         readonly kty: Schema.Literal<"OKP">;
+         readonly crv: Schema.Literal<"Ed25519">;
+         readonly x: Schema.String;
++    }>, Schema.Struct<{
++        readonly d: Schema.optionalKey<Schema.Never>;
++        readonly p: Schema.optionalKey<Schema.Never>;
++        readonly q: Schema.optionalKey<Schema.Never>;
++        readonly dp: Schema.optionalKey<Schema.Never>;
++        readonly dq: Schema.optionalKey<Schema.Never>;
++        readonly qi: Schema.optionalKey<Schema.Never>;
++        readonly oth: Schema.optionalKey<Schema.Never>;
++        readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
++        readonly kid: Schema.optionalKey<Schema.String>;
++        readonly use: Schema.optionalKey<Schema.String>;
++        readonly key_ops: Schema.optionalKey<Schema.$Array<Schema.String>>;
++        readonly kty: Schema.Literal<"AKP">;
++        readonly alg: Schema.Literals<readonly ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
++        readonly pub: Schema.String;
+     }>]>, Schema.StructWithRest<Schema.Struct<{
+         readonly d: Schema.optionalKey<Schema.Never>;
+         readonly p: Schema.optionalKey<Schema.Never>;
+@@ -79,6 +98,7 @@ export declare const KeySet: Schema.Struct<{
+         readonly qi: Schema.optionalKey<Schema.Never>;
+         readonly oth: Schema.optionalKey<Schema.Never>;
+         readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
+         readonly kty: Schema.String;
+         readonly crv: Schema.optionalKey<Schema.String>;
+     }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>]>>;
+diff --git a/dist/jose/Jwks.js b/dist/jose/Jwks.js
+index 711dfc8..ef793b8 100644
+--- a/dist/jose/Jwks.js
++++ b/dist/jose/Jwks.js
+@@ -27,20 +27,20 @@ import * as Stream from "../Stream.js";
+ import { fail, invalidArgument, millis, noPrivateMembers, parseJsonObject } from "./internal/compact.js";
+ import * as JoseError from "./JoseError.js";
+ import { importPublic, PublicJwk } from "./Jwk.js";
+-// Any other key family or curve, with any other members. Private and
+-// symmetric members, including RSA factors, are still rejected.
++// Any other key family, curve, or `AKP` algorithm, with any other members.
++// Private and symmetric members, including RSA factors, are still rejected.
+ const UnsupportedJwk = /*#__PURE__*/Schema.StructWithRest(Schema.Struct({
+   kty: Schema.String,
+   crv: Schema.optionalKey(Schema.String),
+   ...noPrivateMembers
+-}), [Schema.Record(Schema.String, Schema.Unknown)]).check(/*#__PURE__*/Schema.makeFilter(jwk => jwk.kty !== "oct" && jwk.kty !== "RSA" && (jwk.kty !== "EC" || jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521") && (jwk.kty !== "OKP" || jwk.crv !== undefined && jwk.crv !== "Ed25519")));
++}), [Schema.Record(Schema.String, Schema.Unknown)]).check(/*#__PURE__*/Schema.makeFilter(jwk => jwk.kty !== "oct" && jwk.kty !== "RSA" && (jwk.kty !== "EC" || jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521") && (jwk.kty !== "OKP" || jwk.crv !== undefined && jwk.crv !== "Ed25519") && (jwk.kty !== "AKP" || typeof jwk.alg === "string" && jwk.alg !== "ML-DSA-44" && jwk.alg !== "ML-DSA-65" && jwk.alg !== "ML-DSA-87")));
+ /**
+  * Schema for a set of public JWKs.
+  *
+  * **Details**
+  *
+- * Keys of other families or curves are kept but never selected. Private or
+- * symmetric members anywhere in the set fail decoding.
++ * Keys of other families, curves, or `AKP` algorithms are kept but never
++ * selected. Private or symmetric members anywhere in the set fail decoding.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -92,6 +92,15 @@ const keyTypes = {
+   EdDSA: {
+     kty: "OKP",
+     crv: "Ed25519"
++  },
++  "ML-DSA-44": {
++    kty: "AKP"
++  },
++  "ML-DSA-65": {
++    kty: "AKP"
++  },
++  "ML-DSA-87": {
++    kty: "AKP"
+   }
+ };
+ // The keys that can ever be selected, computed once per key set rather than
+diff --git a/dist/jose/index.d.ts b/dist/jose/index.d.ts
+index 973315c..cb99c77 100644
+--- a/dist/jose/index.d.ts
++++ b/dist/jose/index.d.ts
+@@ -6,8 +6,10 @@
+  * Encryption, and JSON Web Tokens respectively.
+  *
+  * The supported profile is compact serialization with HS256/384/512,
+- * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), and EdDSA
+- * (Ed25519) signatures, and `dir`/A256GCM encryption.
++ * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), EdDSA
++ * (Ed25519), and ML-DSA-44/65/87 signatures, and `dir`/A256GCM encryption.
++ * ML-DSA signatures add about 3 to 6 KB to a token, which can exceed cookie
++ * and header size limits.
+  * Other algorithms and JSON serializations are outside this profile.
+  * `Jwk` also generates symmetric keys, computes JWK thumbprints, and imports
+  * and exports SPKI and PKCS#8 keys in DER or PEM form.
+diff --git a/dist/jose/index.js b/dist/jose/index.js
+index 78f3bb1..5b4174e 100644
+--- a/dist/jose/index.js
++++ b/dist/jose/index.js
+@@ -6,8 +6,10 @@
+  * Encryption, and JSON Web Tokens respectively.
+  *
+  * The supported profile is compact serialization with HS256/384/512,
+- * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), and EdDSA
+- * (Ed25519) signatures, and `dir`/A256GCM encryption.
++ * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), EdDSA
++ * (Ed25519), and ML-DSA-44/65/87 signatures, and `dir`/A256GCM encryption.
++ * ML-DSA signatures add about 3 to 6 KB to a token, which can exceed cookie
++ * and header size limits.
+  * Other algorithms and JSON serializations are outside this profile.
+  * `Jwk` also generates symmetric keys, computes JWK thumbprints, and imports
+  * and exports SPKI and PKCS#8 keys in DER or PEM form.
+diff --git a/dist/jose/internal/compact.js b/dist/jose/internal/compact.js
+index e2ccdca..c8f2671 100644
+--- a/dist/jose/internal/compact.js
++++ b/dist/jose/internal/compact.js
+@@ -67,7 +67,8 @@ export const noPrivateMembers = {
+   dq: /*#__PURE__*/Schema.optionalKey(Schema.Never),
+   qi: /*#__PURE__*/Schema.optionalKey(Schema.Never),
+   oth: /*#__PURE__*/Schema.optionalKey(Schema.Never),
+-  k: /*#__PURE__*/Schema.optionalKey(Schema.Never)
++  k: /*#__PURE__*/Schema.optionalKey(Schema.Never),
++  priv: /*#__PURE__*/Schema.optionalKey(Schema.Never)
+ };
+ /** @internal */
+ export const hasPrivateMembers = jwk => Object.keys(noPrivateMembers).some(name => Object.hasOwn(jwk, name));
+diff --git a/dist/ui/Virtualizer.js b/dist/ui/Virtualizer.js
+index 6311e46..d81830e 100644
+--- a/dist/ui/Virtualizer.js
++++ b/dist/ui/Virtualizer.js
+@@ -614,9 +614,23 @@ const windowOf = (model, props, layout, band, request) => {
+     start: band.start + Math.min(0, lead),
+     end: band.end + Math.max(0, lead)
+   });
++  const initial = props.initialCount === undefined ? overscan + 1 : Math.ceil(props.initialCount / layout.lanes);
+   let startRow = 0;
+-  let endRow = ahead === null ? props.initialCount === undefined ? overscan + 1 : Math.ceil(props.initialCount / layout.lanes) : ahead[1] + overscan + 1;
+-  if (ahead !== null) startRow = Math.max(0, ahead[0] - overscan);
++  let endRow = initial;
++  if (ahead !== null) {
++    startRow = Math.max(0, ahead[0] - overscan);
++    endRow = ahead[1] + overscan + 1;
++  } else if (props.scrollTo?.target._tag === "End") {
++    startRow = Math.max(0, layout.rows - initial);
++    endRow = layout.rows;
++  } else if (props.scrollTo?.target._tag === "Key") {
++    const targetIndex = props.keys.indexOf(props.scrollTo.target.key);
++    if (targetIndex >= 0) {
++      const targetRow = rowOf(layout, targetIndex);
++      startRow = Math.max(0, Math.min(layout.rows - initial, targetRow - Math.floor(initial / 2)));
++      endRow = startRow + initial;
++    }
++  }
+   endRow = Math.min(layout.rows, endRow);
+   startRow = Math.min(startRow, endRow);
+   const rows = [[startRow, endRow]];
+diff --git a/dist/ui/html/Html.d.ts b/dist/ui/html/Html.d.ts
+index 64e2ce7..3b2acd7 100644
+--- a/dist/ui/html/Html.d.ts
++++ b/dist/ui/html/Html.d.ts
+@@ -317,6 +317,10 @@ export interface ClickPayload extends PointerPayload {
+  *
+  * `repeat` is true while a key is held down and firing auto-repeats.
+  *
++ * `altGraph` is true while AltGr is held, as `getModifierState("AltGraph")`
++ * reports. Off macOS the browser also sets `ctrl` and `alt` for AltGr, so a
++ * handler tells typed AltGr text from a Ctrl+Alt shortcut with it.
++ *
+  * `editable` is true when the event's innermost target (through open shadow
+  * roots) takes typed characters: a `textarea`, a `select`, an `input` other
+  * than `button`, `checkbox`, `color`, `file`, `image`, `radio`, `range`,
+@@ -340,6 +344,7 @@ export interface KeyPayload extends SelectionPayload {
+     readonly meta: boolean;
+     readonly composing: boolean;
+     readonly repeat: boolean;
++    readonly altGraph: boolean;
+     readonly editable: boolean;
+ }
+ /**
+diff --git a/dist/ui/html/HtmlScheduler.js b/dist/ui/html/HtmlScheduler.js
+index bca6d54..fa6bf75 100644
+--- a/dist/ui/html/HtmlScheduler.js
++++ b/dist/ui/html/HtmlScheduler.js
+@@ -178,23 +178,28 @@ class HtmlScheduler {
+   };
+   drain(deadline, lowest = 1) {
+     const outer = this.active;
+-    const batch = this.queue;
+-    this.queue = [];
+     this.deadline = deadline;
++    let batch = [];
+     let b = 0;
+     let i = 0;
+     try {
+-      for (; b < batch.length; b++, i = 0) {
+-        if (Math.sign(batch[b].priority) > lowest) return;
+-        const tasks = batch[b].tasks;
+-        while (i < tasks.length) {
+-          const task = tasks[i];
+-          if (task.priority > 0 && this.queue.length > 0 && this.queue[0].priority <= 0) return;
+-          this.active = task;
+-          i++;
+-          task.run();
+-          if (now() >= deadline) return;
++      while (this.queue.length > 0 && Math.sign(this.queue[0].priority) <= lowest) {
++        batch = this.queue;
++        this.queue = [];
++        for (b = 0; b < batch.length; b++, i = 0) {
++          if (Math.sign(batch[b].priority) > lowest) return;
++          const tasks = batch[b].tasks;
++          while (i < tasks.length) {
++            const task = tasks[i];
++            if (task.priority > 0 && this.queue.length > 0 && this.queue[0].priority <= 0) return;
++            this.active = task;
++            i++;
++            task.run();
++            if (now() >= deadline) return;
++          }
+         }
++        batch = [];
++        if (now() >= deadline) return;
+       }
+     } finally {
+       this.active = outer;
+diff --git a/dist/ui/html/internal/defaults.js b/dist/ui/html/internal/defaults.js
+index fa46f63..9794fb6 100644
+--- a/dist/ui/html/internal/defaults.js
++++ b/dist/ui/html/internal/defaults.js
+@@ -381,6 +381,7 @@ export const keyPayload = (key, details, path = []) => ({
+   meta: details?.meta === true,
+   composing: details?.composing === true,
+   repeat: details?.repeat === true,
++  altGraph: details?.altGraph === true,
+   editable: details?.editable ?? isEditable(path),
+   selectionStart: details?.selectionStart ?? null,
+   selectionEnd: details?.selectionEnd ?? null
+diff --git a/dist/ui/html/internal/payload.js b/dist/ui/html/internal/payload.js
+index 631d0b6..95cfd84 100644
+--- a/dist/ui/html/internal/payload.js
++++ b/dist/ui/html/internal/payload.js
+@@ -219,6 +219,7 @@ export const payloadOf = (name, event, target, element, pointer) => {
+           ...modifiers(event),
+           composing: isComposingKey(e) || composingKeyups.has(event),
+           repeat: e.repeat === true,
++          altGraph: e.getModifierState?.("AltGraph") === true,
+           editable: isEditable(event.composedPath()[0] ?? target),
+           ...selectionOf(target)
+         };
+diff --git a/dist/ui/kit/Switch.d.ts b/dist/ui/kit/Switch.d.ts
+index 904e558..579bd8f 100644
+--- a/dist/ui/kit/Switch.d.ts
++++ b/dist/ui/kit/Switch.d.ts
+@@ -37,6 +37,7 @@
+  * On `root` and `thumb`, each present with an empty value or absent:
+  *
+  * - `data-checked` / `data-unchecked`
++ * - `data-mixed`
+  * - `data-disabled`
+  * - `data-readonly`
+  * - `data-required`
+@@ -103,6 +104,8 @@ import * as View from "../View.ts";
+  * **Details**
+  *
+  * - `checked`: whether the switch is on. Required: the consumer owns it.
++ * - `mixed`: the setting it stands for differs across what it covers, so
++ *   `aria-checked` is `"mixed"`. A click asks for the opposite of `checked`.
+  * - `disabled`: sets the native `disabled` attribute, so the switch is
+  *   skipped by Tab and ignores clicks.
+  * - `readOnly`: ignores clicks but stays focusable, and sets
+@@ -120,6 +123,7 @@ import * as View from "../View.ts";
+  */
+ export interface SwitchProps {
+     readonly checked: boolean;
++    readonly mixed?: boolean | undefined;
+     readonly disabled?: boolean | undefined;
+     readonly readOnly?: boolean | undefined;
+     readonly required?: boolean | undefined;
+@@ -165,6 +169,7 @@ export type SwitchSpan<Msg, R = never> = Html.Element<Msg, R, Html.EventsOf<"spa
+  */
+ export interface SwitchParts<Msg> {
+     readonly checked: boolean;
++    readonly mixed: boolean;
+     readonly disabled: boolean;
+     readonly readOnly: boolean;
+     readonly required: boolean;
+@@ -193,7 +198,8 @@ export interface SwitchParts<Msg> {
+  *
+  * The switch's own attributes win over the ones the consumer set on the
+  * builders, before the part or after it: `type`, `role`, the ARIA state
+- * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
++ * (`aria-checked`, `"mixed"` for a mixed switch, `aria-disabled`,
++ * `aria-readonly`, `aria-required`),
+  * the thumb's `aria-hidden="true"`, which keeps its content out of the
+  * switch's name, and the data attributes. That includes the ones a state
+  * leaves absent. The `disabled` prop replaces a `disabled` set before the
+diff --git a/dist/ui/kit/Switch.js b/dist/ui/kit/Switch.js
+index 5057034..e334610 100644
+--- a/dist/ui/kit/Switch.js
++++ b/dist/ui/kit/Switch.js
+@@ -7,6 +7,7 @@ import { field, validated, withoutField } from "./internal/field.js";
+ const state = (builder, props) => builder.attrs({
+   "data-checked": flag(props.checked),
+   "data-unchecked": flag(!props.checked),
++  "data-mixed": flag(props.mixed),
+   "data-disabled": flag(props.disabled),
+   "data-readonly": flag(props.readOnly),
+   "data-required": flag(props.required)
+@@ -28,7 +29,8 @@ const state = (builder, props) => builder.attrs({
+  *
+  * The switch's own attributes win over the ones the consumer set on the
+  * builders, before the part or after it: `type`, `role`, the ARIA state
+- * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
++ * (`aria-checked`, `"mixed"` for a mixed switch, `aria-disabled`,
++ * `aria-readonly`, `aria-required`),
+  * the thumb's `aria-hidden="true"`, which keeps its content out of the
+  * switch's name, and the data attributes. That includes the ones a state
+  * leaves absent. The `disabled` prop replaces a `disabled` set before the
+@@ -48,6 +50,7 @@ export const Switch = (_h, options) => {
+   const hidden = field(props);
+   return options.view({
+     checked: props.checked,
++    mixed: props.mixed === true,
+     disabled: props.disabled === true,
+     readOnly: props.readOnly === true,
+     required: props.required === true,
+@@ -67,7 +70,7 @@ export const Switch = (_h, options) => {
+         // Inside a form a button submits by default.
+         type: "button",
+         role: "switch",
+-        "aria-checked": `${props.checked}`,
++        "aria-checked": props.mixed === true ? "mixed" : `${props.checked}`,
+         "aria-readonly": props.readOnly === true ? "true" : undefined,
+         "aria-required": props.required === true ? "true" : undefined,
+         // Never set: the native `disabled` reports it.
+diff --git a/dist/ui/kit/Toast.d.ts b/dist/ui/kit/Toast.d.ts
+index f047a61..ab1ea7d 100644
+--- a/dist/ui/kit/Toast.d.ts
++++ b/dist/ui/kit/Toast.d.ts
+@@ -21,6 +21,9 @@ import * as View from "../View.ts";
+  * - `priority`: `"high"` announces the toast at once, in an assertive
+  *   live region, and makes the root an `alertdialog`. `"low"`, the
+  *   default, waits for the screen reader to be idle.
++ * - `data`: anything else the consumer draws the toast with, such as which
++ *   icon or layout it takes. The provider passes it through untouched; the
++ *   consumer reads it back from the toast, decoding it with its own Schema.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -34,6 +37,7 @@ export declare const ToastData: Schema.Struct<{
+     readonly timeout: Schema.optional<Schema.Number>;
+     readonly dismissible: Schema.optional<Schema.Boolean>;
+     readonly priority: Schema.optional<Schema.Literals<readonly ["low", "high"]>>;
++    readonly data: Schema.optional<Schema.Unknown>;
+ }>;
+ /**
+  * The content of a toast, as a sender posts it in `RequestedAdd`.
+@@ -84,6 +88,9 @@ export interface ToastItem extends ToastData {
+  * - `swipeResistance`: `{ stiffness, limit }` curve
+  *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
+  *   square-root damping.
++ * - `pauseWhenHidden`: `false` keeps the timers running while the page is
++ *   hidden and the window still has focus, so only window blur pauses
++ *   them, as in Base UI. `true` when left out.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -102,6 +109,7 @@ export declare const ToastProviderProps: Schema.Struct<{
+         readonly stiffness: Schema.Number;
+         readonly limit: Schema.Number;
+     }>>;
++    readonly pauseWhenHidden: Schema.optional<Schema.Boolean>;
+ }>;
+ /**
+  * The props of a `ToastProvider`.
+@@ -148,8 +156,11 @@ export type ToastProviderEvents = typeof ToastProviderEvents.Type;
+  * inside the closure.
+  *
+  * The parts also return `toasts`, newest first, closing toasts included,
+- * and `expanded`. Draw every toast in `toasts`, limited and closing
+- * ones too: a toast leaves the list once its root's exit transition ends.
++ * `expanded`, and `swiping`, `true` while a toast is being dragged. Both
++ * pause the timers, so an app that times toasts it doesn't draw right now
++ * pauses them on either. Draw every toast in `toasts`, limited and closing
++ * ones too: a toast leaves the list once its root's exit transition ends,
++ * or at once when it's closed with `instant`.
+  * A message an action button sends goes to the component whose closure
+  * draws it, and the toast's `id` says which toast it was.
+  *
+@@ -184,12 +195,14 @@ export declare const ToastProvider: Component.Headless<{
+         readonly stiffness: number;
+         readonly limit: number;
+     } | undefined;
++    readonly pauseWhenHidden?: boolean | undefined;
+ }, {
+     readonly _tag: "Dismissed";
+     readonly id: string;
+ }, {
+     toasts: readonly ToastItem[];
+     expanded: boolean;
++    swiping: boolean;
+     viewport: View.Part<"div", [], never>;
+     root: (<B extends View.PartTarget<"div"> & {
+         readonly key: (key: string) => View.PartTarget<"div">;
+@@ -227,10 +240,13 @@ export declare const ToastProvider: Component.Headless<{
+         readonly timeout?: number | undefined;
+         readonly dismissible?: boolean | undefined;
+         readonly priority?: "high" | "low" | undefined;
++        readonly data?: unknown;
+     };
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedClose";
+     readonly id: string;
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedUpdate";
+     readonly id: string;
+@@ -240,6 +256,7 @@ export declare const ToastProvider: Component.Headless<{
+     readonly timeout?: number | undefined;
+     readonly dismissible?: boolean | undefined;
+     readonly priority?: "high" | "low" | undefined;
++    readonly data?: unknown;
+ }, Component.Shared<"ToastProvider">, {}, never, never, {
+     readonly toasts: readonly {
+         readonly id: string;
+@@ -249,8 +266,11 @@ export declare const ToastProvider: Component.Headless<{
+         readonly timeout?: number | undefined;
+         readonly dismissible?: boolean | undefined;
+         readonly priority?: "high" | "low" | undefined;
++        readonly data?: unknown;
+         readonly transition: "ending" | "shown" | "starting";
+         readonly height: number;
++        readonly remaining: number;
++        readonly since: number | null;
+     }[];
+     readonly hovering: boolean;
+     readonly focused: boolean;
+@@ -294,6 +314,9 @@ export declare const ToastProvider: Component.Headless<{
+     readonly _tag: "MeasuredToast";
+     readonly id: string;
+     readonly height: number;
++} | {
++    readonly _tag: "PausedTimers";
++    readonly at: number;
+ } | {
+     readonly _tag: "PressedEscape";
+     readonly id: string;
+@@ -309,10 +332,13 @@ export declare const ToastProvider: Component.Headless<{
+         readonly timeout?: number | undefined;
+         readonly dismissible?: boolean | undefined;
+         readonly priority?: "high" | "low" | undefined;
++        readonly data?: unknown;
+     };
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedClose";
+     readonly id: string;
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedUpdate";
+     readonly id: string;
+@@ -322,9 +348,14 @@ export declare const ToastProvider: Component.Headless<{
+     readonly timeout?: number | undefined;
+     readonly dismissible?: boolean | undefined;
+     readonly priority?: "high" | "low" | undefined;
++    readonly data?: unknown;
+ } | {
+     readonly _tag: "StartedSwipe";
+     readonly id: string;
++} | {
++    readonly _tag: "StartedWaitBeforeDismissal";
++    readonly id: string;
++    readonly at: number;
+ } | {
+     readonly _tag: "TappedViewport";
+     readonly id: string | null;
+diff --git a/dist/ui/kit/Toast.js b/dist/ui/kit/Toast.js
+index e14f1c9..0ca3d47 100644
+--- a/dist/ui/kit/Toast.js
++++ b/dist/ui/kit/Toast.js
+@@ -18,6 +18,13 @@
+  *   on a toast that shows. A toast that has closed stays closed.
+  * - `{ _tag: "RequestedClose", id }` closes a toast.
+  *
++ * `instant: true` on `RequestedAdd` or `RequestedClose` skips the
++ * transition: the toast is drawn without `data-starting-style`, or leaves
++ * the list at once without `data-ending-style`. It's for a toast the app
++ * stops drawing for a while and draws again, such as one that belongs to a
++ * page the user left and came back to, where sliding in and out again would
++ * read as a new toast.
++ *
+  * When the user closes a toast, with the close part, Escape, a swipe or its
+  * timeout, the provider emits `Dismissed` with its `id`.
+  *
+@@ -90,7 +97,8 @@
+  * `swipeVelocityType`). Any other release, or a cancelled drag, puts it
+  * back. Buttons, links, form controls and anything with `data-swipe-ignore`,
+  * the root included, never start a drag. A drag pauses the timers, as
+- * hovering does.
++ * hovering does. The parts' `swiping` is `true` while one is under way, so
++ * the app can pause its own timers with them.
+  *
+  * While dragging, the root has `data-swiping`, inline `transition: none`,
+  * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
+@@ -118,9 +126,13 @@
+  *
+  * A toast closes after its `timeout`, or the provider's, 5000 ms by
+  * default. `0` and `type: "loading"` turn it off. Every timer pauses
+- * while the stack is expanded, the window doesn't have focus or the page is
+- * hidden, and starts again from the full timeout when it resumes. A toast
+- * added while paused waits for the resume.
++ * while the stack is expanded, a toast is being swiped, the window doesn't
++ * have focus or the page is hidden, and resumes with the time it had left.
++ * With `pauseWhenHidden: false` a hidden page alone doesn't pause them, as
++ * Base UI's toasts, which pause on window blur only.
++ * A toast added while paused waits for the resume with its full timeout.
++ * Adding a toast again, or an update that sets `timeout`, starts its timer
++ * over.
+  *
+  * **Layering**
+  *
+@@ -211,6 +223,7 @@
+  * @stability experimental
+  * @since 4.2.0
+  */
++import * as Clock from "../../Clock.js";
+ import * as Effect from "../../Effect.js";
+ import * as Queue from "../../Queue.js";
+ import * as Schema from "../../Schema.js";
+@@ -249,6 +262,9 @@ import { frameOf, whenFinished } from "./internal/transition.js";
+  * - `priority`: `"high"` announces the toast at once, in an assertive
+  *   live region, and makes the root an `alertdialog`. `"low"`, the
+  *   default, waits for the screen reader to be idle.
++ * - `data`: anything else the consumer draws the toast with, such as which
++ *   icon or layout it takes. The provider passes it through untouched; the
++ *   consumer reads it back from the toast, decoding it with its own Schema.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -261,7 +277,8 @@ export const ToastData = /*#__PURE__*/Schema.Struct({
+   type: /*#__PURE__*/Schema.optional(Schema.String),
+   timeout: /*#__PURE__*/Schema.optional(Schema.Number),
+   dismissible: /*#__PURE__*/Schema.optional(Schema.Boolean),
+-  priority: /*#__PURE__*/Schema.optional(/*#__PURE__*/Schema.Literals(["low", "high"]))
++  priority: /*#__PURE__*/Schema.optional(/*#__PURE__*/Schema.Literals(["low", "high"])),
++  data: /*#__PURE__*/Schema.optional(Schema.Unknown)
+ });
+ /**
+  * The props of a `ToastProvider`.
+@@ -280,6 +297,9 @@ export const ToastData = /*#__PURE__*/Schema.Struct({
+  * - `swipeDistance`: dismissal distance in px, 40 by default.
+  * - `swipeVelocity`: dismissal speed threshold in px/ms, 0.5 by default.
+  * - `swipeLock`: axis-lock distance in px, 6 by default.
++ * - `pauseWhenHidden`: `false` keeps the timers running while the page is
++ *   hidden and the window still has focus, so only window blur pauses
++ *   them, as in Base UI. `true` when left out.
+  * - `swipeVelocityType`: `"release"` (default, release speed after 10px) or
+  *   `"average"` (distance over drag duration, floored at 50ms, at any distance).
+  * - `swipeResistance`: `{ stiffness, limit }` curve
+@@ -299,7 +319,8 @@ export const ToastProviderProps = /*#__PURE__*/Schema.Struct({
+   swipeVelocity: /*#__PURE__*/Schema.optional(Schema.Number),
+   swipeLock: /*#__PURE__*/Schema.optional(Schema.Number),
+   swipeVelocityType: /*#__PURE__*/Schema.optional(SwipeVelocityType),
+-  swipeResistance: /*#__PURE__*/Schema.optional(SwipeResistance)
++  swipeResistance: /*#__PURE__*/Schema.optional(SwipeResistance),
++  pauseWhenHidden: /*#__PURE__*/Schema.optional(Schema.Boolean)
+ });
+ /**
+  * `Dismissed` reports that the user closed the toast `id`, with its close
+@@ -319,12 +340,14 @@ export const ToastProviderEvents = /*#__PURE__*/UiSchema.TaggedEnum({
+ // the viewport's and the toasts' mounts, and the timers.
+ const ToastProviderMessage = /*#__PURE__*/UiSchema.TaggedEnum({
+   RequestedAdd: {
+-    toast: ToastData
++    toast: ToastData,
++    instant: /*#__PURE__*/Schema.optional(Schema.Boolean)
+   },
+   // Every field but `id` is optional, so a toast's fields are also a change's.
+   RequestedUpdate: ToastData.fields,
+   RequestedClose: {
+-    id: Schema.String
++    id: Schema.String,
++    instant: /*#__PURE__*/Schema.optional(Schema.Boolean)
+   },
+   ClickedClose: {
+     id: Schema.String
+@@ -360,16 +383,26 @@ const ToastProviderMessage = /*#__PURE__*/UiSchema.TaggedEnum({
+     id: Schema.String,
+     dismissed: Schema.Boolean
+   },
++  StartedWaitBeforeDismissal: {
++    id: Schema.String,
++    at: Schema.Number
++  },
++  PausedTimers: {
++    at: Schema.Number
++  },
+   CompletedWaitBeforeDismissal: {
+     id: Schema.String
+   }
+ });
+-// A toast in the Model: its content, where it is in its life, and its
+-// natural height, 0 until measured and once it closes.
++// A toast in the Model: its content, where it is in its life, its natural
++// height, 0 until measured and once it closes, what its timer has left, and
++// when that last started running, null while it isn't.
+ const Entry = /*#__PURE__*/Schema.Struct({
+   ...ToastData.fields,
+   transition: /*#__PURE__*/Schema.Literals(["starting", "shown", "ending"]),
+-  height: Schema.Number
++  height: Schema.Number,
++  remaining: Schema.Number,
++  since: /*#__PURE__*/Schema.NullOr(Schema.Number)
+ });
+ // Toasts are newest first. `focused` tracks keyboard focus in the viewport;
+ // `tapped` holds tap expansion on a stack or a lone toast; `swiping` contains
+@@ -386,19 +419,28 @@ const ToastProviderModel = /*#__PURE__*/Schema.Struct({
+   swiping: /*#__PURE__*/Schema.Array(Schema.String)
+ });
+ // One run per toast: a new run for a toast replaces its running one, and a
+-// pause interrupts them all, so a cut wait sends nothing.
++// pause interrupts them all, so a cut wait sends nothing more. It first
++// reports when it started, so a pause can keep what is left.
+ const WaitBeforeDismissal = /*#__PURE__*/Command.make("WaitBeforeDismissal", {
+   args: {
+     id: Schema.String,
+     timeout: Schema.Number
+   },
++  stream: true,
+   mode: "switch",
+   group: ["id"]
+ }, ({
+   id,
+   timeout
+-}) => Effect.as(sleep(timeout), ToastProviderMessage.CompletedWaitBeforeDismissal({
++}) => Stream.concat(Stream.fromEffect(Effect.map(Clock.currentTimeMillis, at => ToastProviderMessage.StartedWaitBeforeDismissal({
++  id,
++  at
++}))), Stream.fromEffect(Effect.as(sleep(timeout), ToastProviderMessage.CompletedWaitBeforeDismissal({
+   id
++})))));
++// When the timers paused, so each keeps what it had left.
++const StampPause = /*#__PURE__*/Command.make("StampPause", {}, () => Effect.map(Clock.currentTimeMillis, at => ToastProviderMessage.PausedTimers({
++  at
+ })));
+ // A toast's natural height, again whenever its width or content changes.
+ const measure = (node, report) => {
+@@ -639,7 +681,8 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+       lone
+     };
+   };
+-  const onClick = () => {
++  const onClick = event => {
++    if (!event.composedPath().includes(node)) return;
+     if (press && !press.outside && !tapped) {
+       Queue.offerUnsafe(queue, ToastProviderMessage.TappedViewport({
+         id: press.lone
+@@ -726,8 +769,11 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+       capture: true,
+       signal
+     });
+-    // Count taps even when an action stops click propagation.
+-    node.addEventListener("click", onClick, {
++    // Delegated, as Chromium exposes an element with its own click
++    // listener as clickable, and NVDA reads the empty viewport as a
++    // blank line. Captured, so taps count even when an action stops
++    // the click's propagation.
++    listenTrees(node, "click", onClick, {
+       capture: true,
+       signal
+     });
+@@ -758,20 +804,26 @@ const TrackViewport = /*#__PURE__*/Mount.makeStream("TrackViewport", {
+     }
+   })).pipe(Effect.forkScoped);
+ })));
+-// Pause timers while blurred or hidden; iframe focus blurs the window with `within: true`.
++// Pause timers while blurred or, unless the provider's `pauseWhenHidden` is
++// false, hidden; iframe focus blurs the window with `within: true`.
+ const attention = [/*#__PURE__*/HtmlSubscription.onWindow("focus", /*#__PURE__*/ToastProviderMessage.FocusedWindow()), /*#__PURE__*/HtmlSubscription.onWindow("blur", ({
+   within
+ }) => within ? ToastProviderMessage.FocusedWindow() : ToastProviderMessage.BlurredWindow()), /*#__PURE__*/HtmlSubscription.onVisibility(visible => ToastProviderMessage.ChangedVisibility({
+   visible
+ }))];
+ const expandedBy = model => model.hovering || model.focused || model.tapped !== "none";
+-const pausedBy = model => expandedBy(model) || !model.windowFocused || !model.visible || model.swiping.length > 0;
++const pausedBy = (model, props) => expandedBy(model) || !model.windowFocused || !model.visible && props.pauseWhenHidden !== false || model.swiping.length > 0;
+ const timeoutOf = (toast, props) => toast.timeout ?? props.timeout ?? 5000;
+ // A toast that should be counting down, paused or not.
+ const timed = (entry, props) => entry.transition !== "ending" && entry.type !== "loading" && timeoutOf(entry, props) > 0;
+-const wait = (entry, props) => WaitBeforeDismissal.make({
++const wait = entry => WaitBeforeDismissal.make({
+   id: entry.id,
+-  timeout: timeoutOf(entry, props)
++  timeout: entry.remaining
++});
++// The toast with its timer at the start: its full timeout left, not running.
++const restarted = (entry, props) => UiStruct.evolve(entry, {
++  remaining: Math.max(0, timeoutOf(entry, props)),
++  since: null
+ });
+ const stop = id => Command.interrupt(WaitBeforeDismissal, {
+   id
+@@ -822,32 +874,39 @@ const changedLimit = /*#__PURE__*/Subscription.make("changedLimit", /*#__PURE__*
+ // The toast `id` while it shows. A closing one only waits for its exit.
+ const shown = (model, id) => model.toasts.find(toast => toast.id === id && toast.transition !== "ending");
+ const replace = (model, entry) => model.toasts.map(toast => toast.id === entry.id ? entry : toast);
+-// Start a toast's timer, unless the timers are paused, or stop it.
+-const timer = ($, entry) => timed(entry, $.props) ? pausedBy($.model) ? [] : [wait(entry, $.props)] : [stop(entry.id)];
+-// Reconcile tap expansion, then pause or restart the timers when the
+-// combined pause state changes.
++// Start a toast's timer with what it has left, unless the timers are
++// paused, or stop it.
++const timer = ($, entry) => timed(entry, $.props) ? pausedBy($.model, $.props) ? [] : [wait(entry)] : [stop(entry.id)];
++// Reconcile tap expansion, then pause or resume the timers when the combined
++// pause state changes. A pause stamps the time, so each timer keeps what it
++// had left for the resume.
+ const settle = ($, model) => {
+   const tapped = holdOf(model, $.props);
+   const next = tapped === model.tapped ? model : UiStruct.evolve(model, {
+     tapped
+   });
+   const step = $.set(next);
+-  const paused = pausedBy($.model);
+-  if (!paused && pausedBy(next)) {
+-    return step.run(Command.interrupt(WaitBeforeDismissal));
++  const paused = pausedBy($.model, $.props);
++  if (!paused && pausedBy(next, $.props)) {
++    return step.run(Command.interrupt(WaitBeforeDismissal), StampPause.make());
+   }
+-  if (paused && !pausedBy(next)) {
+-    return step.run(...next.toasts.filter(toast => timed(toast, $.props)).map(toast => wait(toast, $.props)));
++  if (paused && !pausedBy(next, $.props)) {
++    return step.run(...next.toasts.filter(toast => timed(toast, $.props)).map(wait));
+   }
+   return step;
+ };
+ // `settle` releases the tap hold when the close leaves one toast or none.
+ // A direct tap on the survivor can still pause it. An empty viewport sends
+-// no pointerleave.
+-const close = ($, id, user) => {
++// no pointerleave. An instant close takes the toast out of the list at once,
++// closing or not.
++const close = ($, id, user, instant = false) => {
+   const entry = shown($.model, id);
+-  if (entry === undefined) return $.model;
+-  const toasts = replace($.model, UiStruct.evolve(entry, {
++  if (entry === undefined) {
++    return instant && $.model.toasts.some(toast => toast.id === id) ? $.evolve({
++      toasts: $.model.toasts.filter(toast => toast.id !== id)
++    }) : $.model;
++  }
++  const toasts = instant ? $.model.toasts.filter(toast => toast.id !== id) : replace($.model, UiStruct.evolve(entry, {
+     transition: "ending",
+     height: 0
+   }));
+@@ -886,8 +945,11 @@ const withToast = part => View.wrapPart(part, ({
+  * inside the closure.
+  *
+  * The parts also return `toasts`, newest first, closing toasts included,
+- * and `expanded`. Draw every toast in `toasts`, limited and closing
+- * ones too: a toast leaves the list once its root's exit transition ends.
++ * `expanded`, and `swiping`, `true` while a toast is being dragged. Both
++ * pause the timers, so an app that times toasts it doesn't draw right now
++ * pauses them on either. Draw every toast in `toasts`, limited and closing
++ * ones too: a toast leaves the list once its root's exit transition ends,
++ * or at once when it's closed with `instant`.
+  * A message an action button sends goes to the component whose closure
+  * draws it, and the toast's `id` says which toast it was.
+  *
+@@ -933,24 +995,27 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+   }),
+   update: {
+     // A toast that shows is replaced in place. One that is closing is added
+-    // again, as new.
++    // again, as new, and an instant one skips its starting style.
+     RequestedAdd: ($, {
+-      toast
++      toast,
++      instant
+     }) => {
+       const existing = shown($.model, toast.id);
+-      const entry = {
++      const entry = restarted({
+         ...toast,
+-        transition: existing?.transition ?? "starting",
+-        height: existing?.height ?? 0
+-      };
++        transition: existing?.transition ?? (instant === true ? "shown" : "starting"),
++        height: existing?.height ?? 0,
++        remaining: 0,
++        since: null
++      }, $.props);
+       const toasts = existing === undefined ? [entry, ...$.model.toasts.filter(other => other.id !== toast.id)] : replace($.model, entry);
+       return settle($, UiStruct.evolve($.model, {
+         toasts
+       })).run(...timer($, entry));
+     },
+-    // A running timer goes on, unless the update sets a timeout. One starts
+-    // when the update makes the toast timed, as when a loading toast gets
+-    // its result.
++    // A running timer goes on with what it has left, unless the update sets
++    // a timeout. One starts when the update makes the toast timed, as when a
++    // loading toast gets its result.
+     RequestedUpdate: ($, {
+       _tag,
+       id,
+@@ -958,22 +1023,45 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+     }) => {
+       const entry = shown($.model, id);
+       if (entry === undefined) return $.model;
+-      const next = {
++      const updated = {
+         ...entry,
+         ...changes
+       };
++      const running = timed(entry, $.props) && timed(updated, $.props) && changes.timeout === undefined;
++      const next = running ? updated : restarted(updated, $.props);
+       const step = $.evolve({
+         toasts: replace($.model, next)
+       });
+-      const running = timed(entry, $.props) && timed(next, $.props) && changes.timeout === undefined;
+       return running ? step : step.run(...timer($, next));
+     },
+     RequestedClose: ($, {
+-      id
+-    }) => close($, id, false),
++      id,
++      instant
++    }) => close($, id, false, instant),
+     ClickedClose: dismiss,
+     PressedEscape: dismiss,
+-    CompletedWaitBeforeDismissal: ($, message) => pausedBy($.model) ? $.model : dismiss($, message),
++    StartedWaitBeforeDismissal: ($, {
++      id,
++      at
++    }) => {
++      const entry = shown($.model, id);
++      return entry === undefined ? $.model : $.evolve({
++        toasts: replace($.model, UiStruct.evolve(entry, {
++          since: at
++        }))
++      });
++    },
++    // Each timer that ran keeps what it had left. A timer that started again
++    // after this pause keeps running.
++    PausedTimers: ($, {
++      at
++    }) => $.evolve({
++      toasts: $.model.toasts.map(toast => toast.since === null || toast.since > at ? toast : UiStruct.evolve(toast, {
++        remaining: Math.max(0, toast.remaining - (at - toast.since)),
++        since: null
++      }))
++    }),
++    CompletedWaitBeforeDismissal: ($, message) => pausedBy($.model, $.props) ? $.model : dismiss($, message),
+     EnteredViewport: $ => settle($, UiStruct.evolve($.model, {
+       hovering: true
+     })),
+@@ -1054,6 +1142,8 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+     } = stackOf(model.toasts, p.props.limit ?? 3);
+     const toasts = model.toasts.map(({
+       height: _,
++      remaining: _remaining,
++      since: _since,
+       transition,
+       ...data
+     }) => ({
+@@ -1168,6 +1258,7 @@ export const ToastProvider = /*#__PURE__*/Html.component({
+     return {
+       toasts,
+       expanded,
++      swiping: model.swiping.length > 0,
+       viewport,
+       root,
+       content: withToast(contentPart),
+diff --git a/dist/ui/kit/Toaster.d.ts b/dist/ui/kit/Toaster.d.ts
+index 7b9f2f1..3039ad3 100644
+--- a/dist/ui/kit/Toaster.d.ts
++++ b/dist/ui/kit/Toaster.d.ts
+@@ -69,10 +69,21 @@ import { type ToastData, ToastProvider } from "./Toast.ts";
+  * @since 4.2.0
+  */
+ export type ToastRequest = Component.Shared.Receives<typeof ToastProvider>;
++/**
++ * How a `Toaster`'s `add` or `close` draws the change: `instant: true`
++ * skips the starting or ending transition.
++ *
++ * @stability unstable
++ * @category models
++ * @since 4.2.0
++ */
++export interface ToastTransitionOptions {
++    readonly instant?: boolean | undefined;
++}
+ declare const Toaster_base: Context.ServiceClass<Toaster, "effect/ui/kit/Toaster", {
+-    readonly add: (toast: ToastData) => Effect.Effect<void>;
++    readonly add: (toast: ToastData, options?: ToastTransitionOptions) => Effect.Effect<void>;
+     readonly update: (changes: ToastData) => Effect.Effect<void>;
+-    readonly close: (id: string) => Effect.Effect<void>;
++    readonly close: (id: string, options?: ToastTransitionOptions) => Effect.Effect<void>;
+     readonly requests: Stream.Stream<ToastRequest>;
+ }>;
+ /**
+@@ -83,6 +94,8 @@ declare const Toaster_base: Context.ServiceClass<Toaster, "effect/ui/kit/Toaster
+  * - `add` shows a toast, or replaces the one with the same `id`.
+  * - `update` changes the fields it names on the toast `id`.
+  * - `close` closes the toast `id`.
++ * - `add` and `close` take `{ instant: true }` to skip the toast's starting
++ *   or ending transition, as `RequestedAdd` and `RequestedClose` do.
+  * - `requests` streams the posted requests, in order. Each goes to one
+  *   reader, so render one relay per Toaster.
+  *
+@@ -121,10 +134,13 @@ export declare const ToasterRelay: Component.Component<"ToasterRelay", {}, null,
+         readonly timeout?: number | undefined;
+         readonly dismissible?: boolean | undefined;
+         readonly priority?: "high" | "low" | undefined;
++        readonly data?: unknown;
+     };
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedClose";
+     readonly id: string;
++    readonly instant?: boolean | undefined;
+ } | {
+     readonly _tag: "RequestedUpdate";
+     readonly id: string;
+@@ -134,6 +150,7 @@ export declare const ToasterRelay: Component.Component<"ToasterRelay", {}, null,
+     readonly timeout?: number | undefined;
+     readonly dismissible?: boolean | undefined;
+     readonly priority?: "high" | "low" | undefined;
++    readonly data?: unknown;
+ }, never, Component.Shared<"ToastProvider"> | Toaster, Html.Elements, {}, never>;
+ export {};
+ //# sourceMappingURL=Toaster.d.ts.map
+\ No newline at end of file
+diff --git a/dist/ui/kit/Toaster.js b/dist/ui/kit/Toaster.js
+index 427da02..38221c9 100644
+--- a/dist/ui/kit/Toaster.js
++++ b/dist/ui/kit/Toaster.js
+@@ -71,6 +71,8 @@ import { ToastProvider } from "./Toast.js";
+  * - `add` shows a toast, or replaces the one with the same `id`.
+  * - `update` changes the fields it names on the toast `id`.
+  * - `close` closes the toast `id`.
++ * - `add` and `close` take `{ instant: true }` to skip the toast's starting
++ *   or ending transition, as `RequestedAdd` and `RequestedClose` do.
+  * - `requests` streams the posted requests, in order. Each goes to one
+  *   reader, so render one relay per Toaster.
+  *
+@@ -92,7 +94,8 @@ export class Toaster extends /*#__PURE__*/Context.Service()("effect/ui/kit/Toast
+   static layer = /*#__PURE__*/Layer.effect(this, /*#__PURE__*/Effect.map(/*#__PURE__*/Queue.sliding(16), queue => {
+     const post = request => Effect.asVoid(Queue.offer(queue, request));
+     return Toaster.of({
+-      add: toast => post({
++      add: (toast, options) => post({
++        ...options,
+         _tag: "RequestedAdd",
+         toast
+       }),
+@@ -100,7 +103,8 @@ export class Toaster extends /*#__PURE__*/Context.Service()("effect/ui/kit/Toast
+         ...changes,
+         _tag: "RequestedUpdate"
+       }),
+-      close: id => post({
++      close: (id, options) => post({
++        ...options,
+         _tag: "RequestedClose",
+         id
+       }),
+diff --git a/dist/ui/kit/VirtualList.d.ts b/dist/ui/kit/VirtualList.d.ts
+index 6d99238..78ee97b 100644
+--- a/dist/ui/kit/VirtualList.d.ts
++++ b/dist/ui/kit/VirtualList.d.ts
+@@ -164,7 +164,8 @@
+  *   horizontal.
+  * - The mount watches content before the list for size changes and changes
+  *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+- *   Inside the list's `viewport` part, it also watches content after the list.
++ *   Inside the list's `viewport` part, it also watches content after the list,
++ *   and it measures again when a transition or animation around it ends.
+  *   Other layout changes, such as a stylesheet loading, take effect at the
+  *   next scroll or resize.
+  * - On the server, and on a host that doesn't run mounts, the first
+diff --git a/dist/ui/kit/VirtualList.js b/dist/ui/kit/VirtualList.js
+index dae68b1..25a5655 100644
+--- a/dist/ui/kit/VirtualList.js
++++ b/dist/ui/kit/VirtualList.js
+@@ -164,7 +164,8 @@
+  *   horizontal.
+  * - The mount watches content before the list for size changes and changes
+  *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+- *   Inside the list's `viewport` part, it also watches content after the list.
++ *   Inside the list's `viewport` part, it also watches content after the list,
++ *   and it measures again when a transition or animation around it ends.
+  *   Other layout changes, such as a stylesheet loading, take effect at the
+  *   next scroll or resize.
+  * - On the server, and on a host that doesn't run mounts, the first
+@@ -476,6 +477,7 @@ const TrackVirtualList = /*#__PURE__*/Mount.makeStream("TrackVirtualList", {
+     return user;
+   };
+   const interrupted = () => {
++    if (hidden()) return false;
+     const user = moved();
+     look();
+     if (user) {
+@@ -992,6 +994,19 @@ const TrackVirtualList = /*#__PURE__*/Mount.makeStream("TrackVirtualList", {
+   list.addEventListener("focusin", onFocus, {
+     signal: own.signal
+   });
++  // A transition on an ancestor, such as a popup scaling in, moves and
++  // resizes rows without a change the observers see, so measure and
++  // scroll again once it ends.
++  const settled = event => {
++    if (event.target instanceof Node && event.target.contains(list)) sync();
++  };
++  for (const type of ["transitionend", "animationend"]) {
++    document.addEventListener(type, settled, {
++      capture: true,
++      passive: true,
++      signal: own.signal
++    });
++  }
+   // The focus leaves one element before it reaches the next, so the item it goes to is known a moment later.
+   list.addEventListener("focusout", () => {
+     clearTimeout(focusTimer);
+diff --git a/src/Schema.ts b/src/Schema.ts
+index 9a87c71..e9a2d8a 100644
+--- a/src/Schema.ts
++++ b/src/Schema.ts
+@@ -14496,6 +14496,8 @@ const CryptoJsonWebKey = Struct({
+   dp: CryptoJsonWebKeyMember,
+   dq: CryptoJsonWebKeyMember,
+   qi: CryptoJsonWebKeyMember,
++  pub: CryptoJsonWebKeyMember,
++  priv: CryptoJsonWebKeyMember,
+   oth: optionalKey(ArraySchema(Struct({
+     r: CryptoJsonWebKeyMember,
+     d: CryptoJsonWebKeyMember,
 diff --git a/src/ai/McpSchema.ts b/src/ai/McpSchema.ts
-index 79f496c..d550485 100644
+index e3dacb2..e7f4fa7 100644
 --- a/src/ai/McpSchema.ts
 +++ b/src/ai/McpSchema.ts
 @@ -740,6 +740,57 @@ export const HEADER_MISMATCH_ERROR_CODE = -32020 as const
@@ -3114,6 +4756,18 @@ index 0000000..54b2ca8
 +    }
 +  }
 +}, Effect.scoped)
+diff --git a/src/ai/internal/mcpProtocol.ts b/src/ai/internal/mcpProtocol.ts
+index e0689ee..166f59d 100644
+--- a/src/ai/internal/mcpProtocol.ts
++++ b/src/ai/internal/mcpProtocol.ts
+@@ -525,6 +525,7 @@ export interface HandlerInstallationContext {
+     readonly resources: boolean
+     readonly prompts: boolean
+     readonly skills: boolean
++    readonly events: boolean
+   }>
+ }
+ 
 diff --git a/src/ai/internal/mcpProtocol/v2026_07_28.ts b/src/ai/internal/mcpProtocol/v2026_07_28.ts
 index 71c736d..ed953f1 100644
 --- a/src/ai/internal/mcpProtocol/v2026_07_28.ts
@@ -3332,18 +4986,6 @@ index 71c736d..ed953f1 100644
    handlerRpcs,
    makeHandlers,
    toReverseClient: () => ({
-diff --git a/src/ai/internal/mcpProtocol.ts b/src/ai/internal/mcpProtocol.ts
-index e0689ee..166f59d 100644
---- a/src/ai/internal/mcpProtocol.ts
-+++ b/src/ai/internal/mcpProtocol.ts
-@@ -525,6 +525,7 @@ export interface HandlerInstallationContext {
-     readonly resources: boolean
-     readonly prompts: boolean
-     readonly skills: boolean
-+    readonly events: boolean
-   }>
- }
- 
 diff --git a/src/ai/internal/mcpRuntime.ts b/src/ai/internal/mcpRuntime.ts
 index e5b70d6..217339f 100644
 --- a/src/ai/internal/mcpRuntime.ts
@@ -4083,751 +5725,6 @@ index 0000000..5b53d08
 +    size: Effect.sync(() => subscriptions.size)
 +  } satisfies Webhooks
 +})
-diff --git a/dist/Schema.js b/dist/Schema.js
-index 8674590..5460998 100644
---- a/dist/Schema.js
-+++ b/dist/Schema.js
-@@ -8714,6 +8714,8 @@ const CryptoJsonWebKey = /*#__PURE__*/Struct({
-   dp: CryptoJsonWebKeyMember,
-   dq: CryptoJsonWebKeyMember,
-   qi: CryptoJsonWebKeyMember,
-+  pub: CryptoJsonWebKeyMember,
-+  priv: CryptoJsonWebKeyMember,
-   oth: /*#__PURE__*/optionalKey(/*#__PURE__*/ArraySchema(/*#__PURE__*/Struct({
-     r: CryptoJsonWebKeyMember,
-     d: CryptoJsonWebKeyMember,
-diff --git a/dist/crypto/KeyFormat.d.ts b/dist/crypto/KeyFormat.d.ts
-index 5eb4570..78a7ffb 100644
---- a/dist/crypto/KeyFormat.d.ts
-+++ b/dist/crypto/KeyFormat.d.ts
-@@ -33,13 +33,14 @@
-  *   uncompressed points.
-  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
-  *   `d` alone, and other runtimes reject it.
-- * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
-- *   expanded key, as OpenSSL writes by default, is reduced to the seed without
-- *   checking the expanded key. One without the seed fails with an
-+ * - ML-DSA JWKs are `AKP` keys (RFC 9964), whose required `alg` names the
-+ *   parameter set and whose `priv` is the seed. A PKCS#8 key holding both the
-+ *   seed and the expanded key, as OpenSSL writes by default, is reduced to the
-+ *   seed without checking the expanded key. One without the seed fails with an
-  *   `Unsupported` reason.
-  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
-  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
-- *   material.
-+ *   material, or `kty`, `alg`, and the key material for `AKP` keys.
-  * - Callers parse and serialize JSON themselves.
-  *
-  * @stability unstable
-@@ -70,8 +71,9 @@ export type Role = "public" | "private" | "secret";
-  */
- export type Direction = "decode" | "encode";
- /**
-- * A JSON Web Key (RFC 7517) with the native Web Crypto field types and
-- * mutability, usable without DOM declarations.
-+ * A JSON Web Key (RFC 7517), including the RFC 9964 `AKP` members, with the
-+ * native Web Crypto field types and mutability, usable without DOM
-+ * declarations.
-  *
-  * @stability unstable
-  * @category models
-@@ -95,6 +97,8 @@ export interface JsonWebKey {
-         t?: string;
-     }>;
-     p?: string;
-+    priv?: string;
-+    pub?: string;
-     q?: string;
-     qi?: string;
-     use?: string;
-@@ -144,9 +148,11 @@ export declare const pkcs8: Format<"private", Direction, Uint8Array>;
-  *
-  * **Details**
-  *
-- * `decodePublic` rejects a JWK with `d`, and `decodePrivate` requires it.
-- * `kty`, `crv`, and `alg` must match the algorithm when present. Written JWKs
-- * contain only `kty`, `crv`, and the key material.
-+ * `decodePublic` rejects a JWK with `d` or `priv`, and `decodePrivate`
-+ * requires `d`, or `priv` for ML-DSA. `kty`, `crv`, and `alg` must match the
-+ * algorithm when present, and ML-DSA keys require `alg`. Written JWKs contain
-+ * only `kty`, `crv`, and the key material, with `alg` instead of `crv` for
-+ * ML-DSA.
-  *
-  * Ed25519 and X25519 private JWKs need a correct `x`: Bun and Deno accept `d`
-  * alone, but other runtimes reject it.
-@@ -256,7 +262,7 @@ export type RoleOf<K extends Key> = K extends PublicKey ? "public" : K extends P
-  * The format must hold public keys: {@link spki}, {@link jwk}, or
-  * `pem(spki)`. The key is imported on the `WebCrypto` reference and stored as
-  * bytes. Malformed data, a key of another algorithm or curve, or a JWK with
-- * `d` fails with an `InvalidKey` reason.
-+ * `d` or `priv` fails with an `InvalidKey` reason.
-  *
-  * **Example** (Reading a PEM public key)
-  *
-@@ -282,7 +288,8 @@ export declare const decodePublic: <A extends AsymmetricAlgorithm, Data>(format:
-  * The format must hold private keys: {@link pkcs8}, {@link jwk},
-  * {@link pkcs1}, {@link sec1}, or their PEM forms. PKCS#1 and SEC1 are
-  * converted to PKCS#8 before the import. Malformed data, a key of another
-- * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
-+ * algorithm or curve, or a JWK without `d` (`priv` for ML-DSA) fails with an
-+ * `InvalidKey` reason.
-  * An EC private key without its public point fails with an `Unsupported`
-  * reason on every runtime, because Safari and Firefox before 132 cannot import
-  * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
-@@ -318,8 +325,8 @@ export declare const decodeSecret: <A extends SecretAlgorithm, Data>(format: For
-  * and the PEM forms of SPKI and PKCS#8. PKCS#1 and SEC1 cannot be written.
-  *
-  * PEM output uses 64-column lines. JWK output contains only `kty`, `crv`, and
-- * the key material. A non-extractable `CryptoKey`-backed key fails with a
-- * `NotExtractable` reason.
-+ * the key material, with `alg` instead of `crv` for ML-DSA. A
-+ * non-extractable `CryptoKey`-backed key fails with a `NotExtractable` reason.
-  *
-  * **Example** (Writing a public key as JWK)
-  *
-diff --git a/dist/crypto/KeyFormat.js b/dist/crypto/KeyFormat.js
-index ee28a91..4fcf71d 100644
---- a/dist/crypto/KeyFormat.js
-+++ b/dist/crypto/KeyFormat.js
-@@ -33,13 +33,14 @@
-  *   uncompressed points.
-  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
-  *   `d` alone, and other runtimes reject it.
-- * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
-- *   expanded key, as OpenSSL writes by default, is reduced to the seed without
-- *   checking the expanded key. One without the seed fails with an
-+ * - ML-DSA JWKs are `AKP` keys (RFC 9964), whose required `alg` names the
-+ *   parameter set and whose `priv` is the seed. A PKCS#8 key holding both the
-+ *   seed and the expanded key, as OpenSSL writes by default, is reduced to the
-+ *   seed without checking the expanded key. One without the seed fails with an
-  *   `Unsupported` reason.
-  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
-  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
-- *   material.
-+ *   material, or `kty`, `alg`, and the key material for `AKP` keys.
-  * - Callers parse and serialize JSON themselves.
-  *
-  * @stability unstable
-@@ -85,9 +86,11 @@ export const pkcs8 = {
-  *
-  * **Details**
-  *
-- * `decodePublic` rejects a JWK with `d`, and `decodePrivate` requires it.
-- * `kty`, `crv`, and `alg` must match the algorithm when present. Written JWKs
-- * contain only `kty`, `crv`, and the key material.
-+ * `decodePublic` rejects a JWK with `d` or `priv`, and `decodePrivate`
-+ * requires `d`, or `priv` for ML-DSA. `kty`, `crv`, and `alg` must match the
-+ * algorithm when present, and ML-DSA keys require `alg`. Written JWKs contain
-+ * only `kty`, `crv`, and the key material, with `alg` instead of `crv` for
-+ * ML-DSA.
-  *
-  * Ed25519 and X25519 private JWKs need a correct `x`: Bun and Deno accept `d`
-  * alone, but other runtimes reject it.
-@@ -148,7 +151,6 @@ const invalidKey = (method, description) => internal.invalidKey("KeyFormat", met
- const unsupported = (method, description) => internal.fail("KeyFormat", method, new CryptoError.Unsupported({
-   description
- }));
--const mlDsaJwk = "ML-DSA keys are not read or written as JWK";
- const familyOf = algorithm => {
-   switch ("_tag" in algorithm ? algorithm._tag : undefined) {
-     case "Ed25519":
-@@ -368,10 +370,21 @@ const joseOf = algorithm => {
-         crv: undefined,
-         algs: [algorithm.hash.name === "SHA-1" ? "RSA-OAEP" : `RSA-OAEP-${hashBits(algorithm.hash)}`]
-       };
-+    case "MlDsa":
-+      return {
-+        kty: "AKP",
-+        crv: undefined,
-+        algs: [`ML-DSA-${algorithm.parameterSet}`]
-+      };
-   }
- };
- const publicMembers = ["kty", "crv", "x", "y", "n", "e"];
- const privateMembers = [...publicMembers, "d", "p", "q", "dp", "dq", "qi"];
-+// RFC 9964: an `AKP` key's required `alg` names its parameter set, as `crv`
-+// names a curve.
-+const akpPublicMembers = ["kty", "alg", "pub"];
-+const akpPrivateMembers = [...akpPublicMembers, "priv"];
-+const membersOf = (kty, role) => kty === "AKP" ? role === "public" ? akpPublicMembers : akpPrivateMembers : role === "public" ? publicMembers : privateMembers;
- const pick = (jwk, members) => {
-   const out = {};
-   for (const member of members) {
-@@ -391,22 +404,25 @@ const checkJwk = (data, algorithm, role) => {
-   if (data.crv !== undefined && data.crv !== expected.crv) {
-     return expected.crv === undefined ? `Expected a JWK without crv, not ${String(data.crv)}` : `Expected a JWK with crv ${expected.crv}, not ${String(data.crv)}`;
-   }
--  if (data.alg !== undefined && !expected.algs.includes(data.alg)) {
-+  if (expected.kty === "AKP" ? data.alg !== expected.algs[0] : data.alg !== undefined && !expected.algs.includes(data.alg)) {
-     return `Expected a JWK with alg ${expected.algs.join(" or ")}, not ${String(data.alg)}`;
-   }
-   switch (role) {
-     case "public":
--      if (data.d !== undefined) return "A public JWK cannot contain d";
-+      if (data.d !== undefined || data.priv !== undefined) return "A public JWK cannot contain d or priv";
-       return pick({
-         ...data,
-         kty: expected.kty
--      }, publicMembers);
-+      }, membersOf(expected.kty, role));
-     case "private":
--      if (typeof data.d !== "string") return "A private JWK must contain d";
--      return pick({
--        ...data,
--        kty: expected.kty
--      }, privateMembers);
-+      {
-+        const member = expected.kty === "AKP" ? "priv" : "d";
-+        if (typeof data[member] !== "string") return `A private JWK must contain ${member}`;
-+        return pick({
-+          ...data,
-+          kty: expected.kty
-+        }, membersOf(expected.kty, role));
-+      }
-     case "secret":
-       if (typeof data.k !== "string") return "A secret JWK must contain k";
-       return {
-@@ -421,7 +437,6 @@ const decodeAsymmetric = (method, role, format, algorithm, data) => Effect.suspe
-   const spec = family.specOf(algorithm);
-   let input;
-   if (format._tag === "jwk") {
--    if (algorithm._tag === "MlDsa") return unsupported(method, mlDsaJwk);
-     const checked = checkJwk(data, algorithm, role);
-     if (typeof checked === "string") return invalidKey(method, checked);
-     input = {
-@@ -477,7 +492,7 @@ const decodeAsymmetric = (method, role, format, algorithm, data) => Effect.suspe
-  * The format must hold public keys: {@link spki}, {@link jwk}, or
-  * `pem(spki)`. The key is imported on the `WebCrypto` reference and stored as
-  * bytes. Malformed data, a key of another algorithm or curve, or a JWK with
-- * `d` fails with an `InvalidKey` reason.
-+ * `d` or `priv` fails with an `InvalidKey` reason.
-  *
-  * **Example** (Reading a PEM public key)
-  *
-@@ -503,7 +518,8 @@ export const decodePublic = (format, algorithm, data) => decodeAsymmetric("decod
-  * The format must hold private keys: {@link pkcs8}, {@link jwk},
-  * {@link pkcs1}, {@link sec1}, or their PEM forms. PKCS#1 and SEC1 are
-  * converted to PKCS#8 before the import. Malformed data, a key of another
-- * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
-+ * algorithm or curve, or a JWK without `d` (`priv` for ML-DSA) fails with an
-+ * `InvalidKey` reason.
-  * An EC private key without its public point fails with an `Unsupported`
-  * reason on every runtime, because Safari and Firefox before 132 cannot import
-  * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
-@@ -544,7 +560,6 @@ const encodeAsymmetric = (format, key, family) => Effect.suspend(() => {
-     return internal.notExtractable("KeyFormat", "encode");
-   }
-   const target = format._tag === "jwk" ? "jwk" : format._tag === "spki" ? "spki" : "pkcs8";
--  if (target === "jwk" && key.algorithm._tag === "MlDsa") return unsupported("encode", mlDsaJwk);
-   if (stored._tag === "Bytes") {
-     // Stored keys are PKCS#8 or SPKI after the spec's prefix, if any.
-     if (target === "pkcs8" && role === "private") {
-@@ -557,7 +572,8 @@ const encodeAsymmetric = (format, key, family) => Effect.suspend(() => {
-   return internal.runWithReference("KeyFormat", "encode", key.algorithm.name, async subtle => {
-     const cryptoKey = stored._tag === "CryptoKey" ? stored.cryptoKey : role === "private" ? await Asymmetric.importPrivate(subtle, stored.bytes, spec, true) : await Asymmetric.importPublic(subtle, stored.bytes, spec);
-     if (target === "jwk") {
--      return pick(await subtle.exportKey("jwk", cryptoKey), role === "private" ? privateMembers : publicMembers);
-+      const exported = await subtle.exportKey("jwk", cryptoKey);
-+      return pick(exported, membersOf(exported.kty, role));
-     }
-     return new Uint8Array(await subtle.exportKey(target, cryptoKey));
-   });
-@@ -572,8 +588,8 @@ const encodeAsymmetric = (format, key, family) => Effect.suspend(() => {
-  * and the PEM forms of SPKI and PKCS#8. PKCS#1 and SEC1 cannot be written.
-  *
-  * PEM output uses 64-column lines. JWK output contains only `kty`, `crv`, and
-- * the key material. A non-extractable `CryptoKey`-backed key fails with a
-- * `NotExtractable` reason.
-+ * the key material, with `alg` instead of `crv` for ML-DSA. A
-+ * non-extractable `CryptoKey`-backed key fails with a `NotExtractable` reason.
-  *
-  * **Example** (Writing a public key as JWK)
-  *
-diff --git a/dist/jose/Jwk.d.ts b/dist/jose/Jwk.d.ts
-index de5008e..a6fd534 100644
---- a/dist/jose/Jwk.d.ts
-+++ b/dist/jose/Jwk.d.ts
-@@ -24,13 +24,14 @@ import * as Schema from "../Schema.ts";
- import type { JoseError } from "./JoseError.ts";
- /**
-  * Schema for RSA, RSA-PSS, and ECDSA signatures with SHA-256, SHA-384, or
-- * SHA-512, and EdDSA signatures with Ed25519.
-+ * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, and
-+ * ML-DSA-87 signatures.
-  *
-  * @stability unstable
-  * @category schemas
-  * @since 4.1.1
-  */
--export declare const AsymmetricAlgorithm: Schema.Literals<readonly ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]>;
-+export declare const AsymmetricAlgorithm: Schema.Literals<readonly ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
- /**
-  * An asymmetric signature algorithm.
-  *
-@@ -47,7 +48,7 @@ export type AsymmetricAlgorithm = typeof AsymmetricAlgorithm.Type;
-  * @category schemas
-  * @since 4.1.1
-  */
--export declare const Algorithm: Schema.Literals<readonly ["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]>;
-+export declare const Algorithm: Schema.Literals<readonly ["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
- /**
-  * A JWS algorithm.
-  *
-@@ -74,8 +75,8 @@ export type HmacAlgorithm = "HS256" | "HS384" | "HS512";
-  */
- export type SecretAlgorithm = HmacAlgorithm | "dir";
- /**
-- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 public JWK. Private and symmetric
-- * members, including RSA factors, are rejected.
-+ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
-+ * Private and symmetric members, including RSA factors, are rejected.
-  *
-  * @stability unstable
-  * @category schemas
-@@ -90,6 +91,7 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
-     readonly qi: Schema.optionalKey<Schema.Never>;
-     readonly oth: Schema.optionalKey<Schema.Never>;
-     readonly k: Schema.optionalKey<Schema.Never>;
-+    readonly priv: Schema.optionalKey<Schema.Never>;
-     readonly kid: Schema.optionalKey<Schema.String>;
-     readonly alg: Schema.optionalKey<Schema.String>;
-     readonly use: Schema.optionalKey<Schema.String>;
-@@ -106,6 +108,7 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
-     readonly qi: Schema.optionalKey<Schema.Never>;
-     readonly oth: Schema.optionalKey<Schema.Never>;
-     readonly k: Schema.optionalKey<Schema.Never>;
-+    readonly priv: Schema.optionalKey<Schema.Never>;
-     readonly kid: Schema.optionalKey<Schema.String>;
-     readonly alg: Schema.optionalKey<Schema.String>;
-     readonly use: Schema.optionalKey<Schema.String>;
-@@ -123,6 +126,7 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
-     readonly qi: Schema.optionalKey<Schema.Never>;
-     readonly oth: Schema.optionalKey<Schema.Never>;
-     readonly k: Schema.optionalKey<Schema.Never>;
-+    readonly priv: Schema.optionalKey<Schema.Never>;
-     readonly kid: Schema.optionalKey<Schema.String>;
-     readonly alg: Schema.optionalKey<Schema.String>;
-     readonly use: Schema.optionalKey<Schema.String>;
-@@ -130,9 +134,25 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
-     readonly kty: Schema.Literal<"OKP">;
-     readonly crv: Schema.Literal<"Ed25519">;
-     readonly x: Schema.String;
-+}>, Schema.Struct<{
-+    readonly d: Schema.optionalKey<Schema.Never>;
-+    readonly p: Schema.optionalKey<Schema.Never>;
-+    readonly q: Schema.optionalKey<Schema.Never>;
-+    readonly dp: Schema.optionalKey<Schema.Never>;
-+    readonly dq: Schema.optionalKey<Schema.Never>;
-+    readonly qi: Schema.optionalKey<Schema.Never>;
-+    readonly oth: Schema.optionalKey<Schema.Never>;
-+    readonly k: Schema.optionalKey<Schema.Never>;
-+    readonly priv: Schema.optionalKey<Schema.Never>;
-+    readonly kid: Schema.optionalKey<Schema.String>;
-+    readonly use: Schema.optionalKey<Schema.String>;
-+    readonly key_ops: Schema.optionalKey<Schema.$Array<Schema.String>>;
-+    readonly kty: Schema.Literal<"AKP">;
-+    readonly alg: Schema.Literals<readonly ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
-+    readonly pub: Schema.String;
- }>]>;
- /**
-- * An RSA, P-256, P-384, P-521, or Ed25519 public JWK.
-+ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
-  *
-  * @stability unstable
-  * @category models
-@@ -140,8 +160,8 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
-  */
- export type PublicJwk = typeof PublicJwk.Type;
- /**
-- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 private JWK. RSA keys need their CRT
-- * members and cannot have more than two primes.
-+ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK. RSA
-+ * keys need their CRT members and cannot have more than two primes.
-  *
-  * @stability unstable
-  * @category schemas
-@@ -181,9 +201,17 @@ export declare const PrivateJwk: Schema.Union<readonly [Schema.Struct<{
-     readonly crv: Schema.Literal<"Ed25519">;
-     readonly x: Schema.String;
-     readonly d: Schema.String;
-+}>, Schema.Struct<{
-+    readonly kid: Schema.optionalKey<Schema.String>;
-+    readonly use: Schema.optionalKey<Schema.String>;
-+    readonly key_ops: Schema.optionalKey<Schema.$Array<Schema.String>>;
-+    readonly kty: Schema.Literal<"AKP">;
-+    readonly alg: Schema.Literals<readonly ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
-+    readonly pub: Schema.String;
-+    readonly priv: Schema.String;
- }>]>;
- /**
-- * An RSA, P-256, P-384, P-521, or Ed25519 private JWK.
-+ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK.
-  *
-  * @stability unstable
-  * @category models
-@@ -351,6 +379,7 @@ export declare const importPublic: (jwk: {
-     readonly qi?: never;
-     readonly oth?: never;
-     readonly k?: never;
-+    readonly priv?: never;
-     readonly kid?: string;
-     readonly alg?: string;
-     readonly use?: string;
-@@ -367,6 +396,7 @@ export declare const importPublic: (jwk: {
-     readonly qi?: never;
-     readonly oth?: never;
-     readonly k?: never;
-+    readonly priv?: never;
-     readonly kid?: string;
-     readonly alg?: string;
-     readonly use?: string;
-@@ -384,6 +414,7 @@ export declare const importPublic: (jwk: {
-     readonly qi?: never;
-     readonly oth?: never;
-     readonly k?: never;
-+    readonly priv?: never;
-     readonly kid?: string;
-     readonly alg?: string;
-     readonly use?: string;
-@@ -391,7 +422,23 @@ export declare const importPublic: (jwk: {
-     readonly kty: "OKP";
-     readonly crv: "Ed25519";
-     readonly x: string;
--}, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PublicKey, JoseError, never>;
-+} | {
-+    readonly d?: never;
-+    readonly p?: never;
-+    readonly q?: never;
-+    readonly dp?: never;
-+    readonly dq?: never;
-+    readonly qi?: never;
-+    readonly oth?: never;
-+    readonly k?: never;
-+    readonly priv?: never;
-+    readonly kid?: string;
-+    readonly use?: string;
-+    readonly key_ops?: readonly string[];
-+    readonly kty: "AKP";
-+    readonly alg: "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
-+    readonly pub: string;
-+}, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PublicKey, JoseError, never>;
- /**
-  * Imports a private JWK for an asymmetric algorithm.
-  *
-@@ -436,7 +483,15 @@ export declare const importPrivate: (input: Redacted.Redacted<{
-     readonly crv: "Ed25519";
-     readonly x: string;
-     readonly d: string;
--}>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PrivateKey, JoseError, never>;
-+} | {
-+    readonly kid?: string;
-+    readonly use?: string;
-+    readonly key_ops?: readonly string[];
-+    readonly kty: "AKP";
-+    readonly alg: "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
-+    readonly pub: string;
-+    readonly priv: string;
-+}>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PrivateKey, JoseError, never>;
- /**
-  * Imports an SPKI public key from DER bytes or PEM text for an asymmetric algorithm.
-  *
-@@ -447,7 +502,7 @@ export declare const importPrivate: (input: Redacted.Redacted<{
-  * @category constructors
-  * @since 4.1.1
-  */
--export declare const importSpki: (input: string | Uint8Array<ArrayBufferLike>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
-+export declare const importSpki: (input: string | Uint8Array<ArrayBufferLike>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
-     readonly kid?: string | undefined;
- } | undefined) => Effect.Effect<PublicKey, JoseError, never>;
- /**
-@@ -460,7 +515,7 @@ export declare const importSpki: (input: string | Uint8Array<ArrayBufferLike>, a
-  * @category constructors
-  * @since 4.1.1
-  */
--export declare const importPkcs8: (input: Redacted.Redacted<string | Uint8Array<ArrayBufferLike>>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
-+export declare const importPkcs8: (input: Redacted.Redacted<string | Uint8Array<ArrayBufferLike>>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
-     readonly kid?: string | undefined;
- } | undefined) => Effect.Effect<PrivateKey, JoseError, never>;
- /**
-diff --git a/dist/jose/Jwk.js b/dist/jose/Jwk.js
-index bbb1274..7468d00 100644
---- a/dist/jose/Jwk.js
-+++ b/dist/jose/Jwk.js
-@@ -26,13 +26,14 @@ import * as Schema from "../Schema.js";
- import { cryptoFailure, decodeSegment, hasPrivateMembers, invalidArgument, invalidKey, isCanonicalSegment, noPrivateMembers, publicKeyFailure, utf8 } from "./internal/compact.js";
- /**
-  * Schema for RSA, RSA-PSS, and ECDSA signatures with SHA-256, SHA-384, or
-- * SHA-512, and EdDSA signatures with Ed25519.
-+ * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, and
-+ * ML-DSA-87 signatures.
-  *
-  * @stability unstable
-  * @category schemas
-  * @since 4.1.1
-  */
--export const AsymmetricAlgorithm = /*#__PURE__*/Schema.Literals(["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]);
-+export const AsymmetricAlgorithm = /*#__PURE__*/Schema.Literals(["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
- /**
-  * Schema for the JWS algorithms: HS256, HS384, HS512, and the asymmetric
-  * algorithms.
-@@ -41,7 +42,7 @@ export const AsymmetricAlgorithm = /*#__PURE__*/Schema.Literals(["RS256", "RS384
-  * @category schemas
-  * @since 4.1.1
-  */
--export const Algorithm = /*#__PURE__*/Schema.Literals(["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]);
-+export const Algorithm = /*#__PURE__*/Schema.Literals(["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
- const metadata = {
-   kid: /*#__PURE__*/Schema.optionalKey(Schema.String),
-   alg: /*#__PURE__*/Schema.optionalKey(Schema.String),
-@@ -70,9 +71,16 @@ const okp = {
-   crv: /*#__PURE__*/Schema.Literal("Ed25519"),
-   x: base64url
- };
-+// RFC 9964: `alg` is required and names the parameter set.
-+const akp = {
-+  ...metadata,
-+  kty: /*#__PURE__*/Schema.Literal("AKP"),
-+  alg: /*#__PURE__*/Schema.Literals(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]),
-+  pub: base64url
-+};
- /**
-- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 public JWK. Private and symmetric
-- * members, including RSA factors, are rejected.
-+ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
-+ * Private and symmetric members, including RSA factors, are rejected.
-  *
-  * @stability unstable
-  * @category schemas
-@@ -87,10 +95,13 @@ export const PublicJwk = /*#__PURE__*/Schema.Union([/*#__PURE__*/Schema.Struct({
- }), /*#__PURE__*/Schema.Struct({
-   ...okp,
-   ...noPrivateMembers
-+}), /*#__PURE__*/Schema.Struct({
-+  ...akp,
-+  ...noPrivateMembers
- })]);
- /**
-- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 private JWK. RSA keys need their CRT
-- * members and cannot have more than two primes.
-+ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK. RSA
-+ * keys need their CRT members and cannot have more than two primes.
-  *
-  * @stability unstable
-  * @category schemas
-@@ -111,6 +122,9 @@ export const PrivateJwk = /*#__PURE__*/Schema.Union([/*#__PURE__*/Schema.Struct(
- }), /*#__PURE__*/Schema.Struct({
-   ...okp,
-   d: base64url
-+}), /*#__PURE__*/Schema.Struct({
-+  ...akp,
-+  priv: base64url
- })]);
- /**
-  * Schema for an octet-sequence JWK.
-@@ -164,6 +178,12 @@ const signatureAlgorithm = (algorithm, modulusLength = 2048) => {
-       return Signature.ecdsaP521;
-     case "EdDSA":
-       return Signature.ed25519;
-+    case "ML-DSA-44":
-+      return Signature.mlDsa44;
-+    case "ML-DSA-65":
-+      return Signature.mlDsa65;
-+    case "ML-DSA-87":
-+      return Signature.mlDsa87;
-   }
- };
- const hmacAlgorithms = {
-@@ -475,6 +495,13 @@ export const thumbprint = /*#__PURE__*/Effect.fnUntraced(function* (input, hash
-         x: jwk.x
-       };
-       break;
-+    case "AKP":
-+      required = {
-+        alg: jwk.alg,
-+        kty: jwk.kty,
-+        pub: jwk.pub
-+      };
-+      break;
-     case "oct":
-       required = {
-         k: jwk.k,
-diff --git a/dist/jose/Jwks.d.ts b/dist/jose/Jwks.d.ts
-index 7192022..6e06a07 100644
---- a/dist/jose/Jwks.d.ts
-+++ b/dist/jose/Jwks.d.ts
-@@ -13,8 +13,8 @@ import type * as Jws from "./Jws.ts";
-  *
-  * **Details**
-  *
-- * Keys of other families or curves are kept but never selected. Private or
-- * symmetric members anywhere in the set fail decoding.
-+ * Keys of other families, curves, or `AKP` algorithms are kept but never
-+ * selected. Private or symmetric members anywhere in the set fail decoding.
-  *
-  * @stability unstable
-  * @category schemas
-@@ -30,6 +30,7 @@ export declare const KeySet: Schema.Struct<{
-         readonly qi: Schema.optionalKey<Schema.Never>;
-         readonly oth: Schema.optionalKey<Schema.Never>;
-         readonly k: Schema.optionalKey<Schema.Never>;
-+        readonly priv: Schema.optionalKey<Schema.Never>;
-         readonly kid: Schema.optionalKey<Schema.String>;
-         readonly alg: Schema.optionalKey<Schema.String>;
-         readonly use: Schema.optionalKey<Schema.String>;
-@@ -46,6 +47,7 @@ export declare const KeySet: Schema.Struct<{
-         readonly qi: Schema.optionalKey<Schema.Never>;
-         readonly oth: Schema.optionalKey<Schema.Never>;
-         readonly k: Schema.optionalKey<Schema.Never>;
-+        readonly priv: Schema.optionalKey<Schema.Never>;
-         readonly kid: Schema.optionalKey<Schema.String>;
-         readonly alg: Schema.optionalKey<Schema.String>;
-         readonly use: Schema.optionalKey<Schema.String>;
-@@ -63,6 +65,7 @@ export declare const KeySet: Schema.Struct<{
-         readonly qi: Schema.optionalKey<Schema.Never>;
-         readonly oth: Schema.optionalKey<Schema.Never>;
-         readonly k: Schema.optionalKey<Schema.Never>;
-+        readonly priv: Schema.optionalKey<Schema.Never>;
-         readonly kid: Schema.optionalKey<Schema.String>;
-         readonly alg: Schema.optionalKey<Schema.String>;
-         readonly use: Schema.optionalKey<Schema.String>;
-@@ -70,6 +73,22 @@ export declare const KeySet: Schema.Struct<{
-         readonly kty: Schema.Literal<"OKP">;
-         readonly crv: Schema.Literal<"Ed25519">;
-         readonly x: Schema.String;
-+    }>, Schema.Struct<{
-+        readonly d: Schema.optionalKey<Schema.Never>;
-+        readonly p: Schema.optionalKey<Schema.Never>;
-+        readonly q: Schema.optionalKey<Schema.Never>;
-+        readonly dp: Schema.optionalKey<Schema.Never>;
-+        readonly dq: Schema.optionalKey<Schema.Never>;
-+        readonly qi: Schema.optionalKey<Schema.Never>;
-+        readonly oth: Schema.optionalKey<Schema.Never>;
-+        readonly k: Schema.optionalKey<Schema.Never>;
-+        readonly priv: Schema.optionalKey<Schema.Never>;
-+        readonly kid: Schema.optionalKey<Schema.String>;
-+        readonly use: Schema.optionalKey<Schema.String>;
-+        readonly key_ops: Schema.optionalKey<Schema.$Array<Schema.String>>;
-+        readonly kty: Schema.Literal<"AKP">;
-+        readonly alg: Schema.Literals<readonly ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
-+        readonly pub: Schema.String;
-     }>]>, Schema.StructWithRest<Schema.Struct<{
-         readonly d: Schema.optionalKey<Schema.Never>;
-         readonly p: Schema.optionalKey<Schema.Never>;
-@@ -79,6 +98,7 @@ export declare const KeySet: Schema.Struct<{
-         readonly qi: Schema.optionalKey<Schema.Never>;
-         readonly oth: Schema.optionalKey<Schema.Never>;
-         readonly k: Schema.optionalKey<Schema.Never>;
-+        readonly priv: Schema.optionalKey<Schema.Never>;
-         readonly kty: Schema.String;
-         readonly crv: Schema.optionalKey<Schema.String>;
-     }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>]>>;
-diff --git a/dist/jose/Jwks.js b/dist/jose/Jwks.js
-index 711dfc8..ef793b8 100644
---- a/dist/jose/Jwks.js
-+++ b/dist/jose/Jwks.js
-@@ -27,20 +27,20 @@ import * as Stream from "../Stream.js";
- import { fail, invalidArgument, millis, noPrivateMembers, parseJsonObject } from "./internal/compact.js";
- import * as JoseError from "./JoseError.js";
- import { importPublic, PublicJwk } from "./Jwk.js";
--// Any other key family or curve, with any other members. Private and
--// symmetric members, including RSA factors, are still rejected.
-+// Any other key family, curve, or `AKP` algorithm, with any other members.
-+// Private and symmetric members, including RSA factors, are still rejected.
- const UnsupportedJwk = /*#__PURE__*/Schema.StructWithRest(Schema.Struct({
-   kty: Schema.String,
-   crv: Schema.optionalKey(Schema.String),
-   ...noPrivateMembers
--}), [Schema.Record(Schema.String, Schema.Unknown)]).check(/*#__PURE__*/Schema.makeFilter(jwk => jwk.kty !== "oct" && jwk.kty !== "RSA" && (jwk.kty !== "EC" || jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521") && (jwk.kty !== "OKP" || jwk.crv !== undefined && jwk.crv !== "Ed25519")));
-+}), [Schema.Record(Schema.String, Schema.Unknown)]).check(/*#__PURE__*/Schema.makeFilter(jwk => jwk.kty !== "oct" && jwk.kty !== "RSA" && (jwk.kty !== "EC" || jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521") && (jwk.kty !== "OKP" || jwk.crv !== undefined && jwk.crv !== "Ed25519") && (jwk.kty !== "AKP" || typeof jwk.alg === "string" && jwk.alg !== "ML-DSA-44" && jwk.alg !== "ML-DSA-65" && jwk.alg !== "ML-DSA-87")));
- /**
-  * Schema for a set of public JWKs.
-  *
-  * **Details**
-  *
-- * Keys of other families or curves are kept but never selected. Private or
-- * symmetric members anywhere in the set fail decoding.
-+ * Keys of other families, curves, or `AKP` algorithms are kept but never
-+ * selected. Private or symmetric members anywhere in the set fail decoding.
-  *
-  * @stability unstable
-  * @category schemas
-@@ -92,6 +92,15 @@ const keyTypes = {
-   EdDSA: {
-     kty: "OKP",
-     crv: "Ed25519"
-+  },
-+  "ML-DSA-44": {
-+    kty: "AKP"
-+  },
-+  "ML-DSA-65": {
-+    kty: "AKP"
-+  },
-+  "ML-DSA-87": {
-+    kty: "AKP"
-   }
- };
- // The keys that can ever be selected, computed once per key set rather than
-diff --git a/dist/jose/index.d.ts b/dist/jose/index.d.ts
-index 973315c..cb99c77 100644
---- a/dist/jose/index.d.ts
-+++ b/dist/jose/index.d.ts
-@@ -6,8 +6,10 @@
-  * Encryption, and JSON Web Tokens respectively.
-  *
-  * The supported profile is compact serialization with HS256/384/512,
-- * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), and EdDSA
-- * (Ed25519) signatures, and `dir`/A256GCM encryption.
-+ * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), EdDSA
-+ * (Ed25519), and ML-DSA-44/65/87 signatures, and `dir`/A256GCM encryption.
-+ * ML-DSA signatures add about 3 to 6 KB to a token, which can exceed cookie
-+ * and header size limits.
-  * Other algorithms and JSON serializations are outside this profile.
-  * `Jwk` also generates symmetric keys, computes JWK thumbprints, and imports
-  * and exports SPKI and PKCS#8 keys in DER or PEM form.
-diff --git a/dist/jose/index.js b/dist/jose/index.js
-index 78f3bb1..5b4174e 100644
---- a/dist/jose/index.js
-+++ b/dist/jose/index.js
-@@ -6,8 +6,10 @@
-  * Encryption, and JSON Web Tokens respectively.
-  *
-  * The supported profile is compact serialization with HS256/384/512,
-- * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), and EdDSA
-- * (Ed25519) signatures, and `dir`/A256GCM encryption.
-+ * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), EdDSA
-+ * (Ed25519), and ML-DSA-44/65/87 signatures, and `dir`/A256GCM encryption.
-+ * ML-DSA signatures add about 3 to 6 KB to a token, which can exceed cookie
-+ * and header size limits.
-  * Other algorithms and JSON serializations are outside this profile.
-  * `Jwk` also generates symmetric keys, computes JWK thumbprints, and imports
-  * and exports SPKI and PKCS#8 keys in DER or PEM form.
-diff --git a/dist/jose/internal/compact.js b/dist/jose/internal/compact.js
-index e2ccdca..c8f2671 100644
---- a/dist/jose/internal/compact.js
-+++ b/dist/jose/internal/compact.js
-@@ -67,7 +67,8 @@ export const noPrivateMembers = {
-   dq: /*#__PURE__*/Schema.optionalKey(Schema.Never),
-   qi: /*#__PURE__*/Schema.optionalKey(Schema.Never),
-   oth: /*#__PURE__*/Schema.optionalKey(Schema.Never),
--  k: /*#__PURE__*/Schema.optionalKey(Schema.Never)
-+  k: /*#__PURE__*/Schema.optionalKey(Schema.Never),
-+  priv: /*#__PURE__*/Schema.optionalKey(Schema.Never)
- };
- /** @internal */
- export const hasPrivateMembers = jwk => Object.keys(noPrivateMembers).some(name => Object.hasOwn(jwk, name));
-diff --git a/src/Schema.ts b/src/Schema.ts
-index 9a87c71..e9a2d8a 100644
---- a/src/Schema.ts
-+++ b/src/Schema.ts
-@@ -14496,6 +14496,8 @@ const CryptoJsonWebKey = Struct({
-   dp: CryptoJsonWebKeyMember,
-   dq: CryptoJsonWebKeyMember,
-   qi: CryptoJsonWebKeyMember,
-+  pub: CryptoJsonWebKeyMember,
-+  priv: CryptoJsonWebKeyMember,
-   oth: optionalKey(ArraySchema(Struct({
-     r: CryptoJsonWebKeyMember,
-     d: CryptoJsonWebKeyMember,
 diff --git a/src/crypto/KeyFormat.ts b/src/crypto/KeyFormat.ts
 index ab4bc64..f0b3e70 100644
 --- a/src/crypto/KeyFormat.ts
@@ -5016,7 +5913,7 @@ index ab4bc64..f0b3e70 100644
   * **Example** (Writing a public key as JWK)
   *
 diff --git a/src/jose/Jwk.ts b/src/jose/Jwk.ts
-index 4501992..a4cf6c2 100644
+index b4c2b1c..75610a0 100644
 --- a/src/jose/Jwk.ts
 +++ b/src/jose/Jwk.ts
 @@ -38,7 +38,8 @@ import type { JoseError } from "./JoseError.ts"
@@ -5217,3 +6114,711 @@ index 46c2d90..409437b 100644
  }
  
  /** @internal */
+diff --git a/src/ui/Virtualizer.ts b/src/ui/Virtualizer.ts
+index a998962..32b434b 100644
+--- a/src/ui/Virtualizer.ts
++++ b/src/ui/Virtualizer.ts
+@@ -855,13 +855,25 @@ const windowOf = (
+     start: band.start + Math.min(0, lead),
+     end: band.end + Math.max(0, lead)
+   })
++  const initial = props.initialCount === undefined
++    ? overscan + 1
++    : Math.ceil(props.initialCount / layout.lanes)
+   let startRow = 0
+-  let endRow = ahead === null
+-    ? props.initialCount === undefined
+-      ? overscan + 1
+-      : Math.ceil(props.initialCount / layout.lanes)
+-    : ahead[1] + overscan + 1
+-  if (ahead !== null) startRow = Math.max(0, ahead[0] - overscan)
++  let endRow = initial
++  if (ahead !== null) {
++    startRow = Math.max(0, ahead[0] - overscan)
++    endRow = ahead[1] + overscan + 1
++  } else if (props.scrollTo?.target._tag === "End") {
++    startRow = Math.max(0, layout.rows - initial)
++    endRow = layout.rows
++  } else if (props.scrollTo?.target._tag === "Key") {
++    const targetIndex = props.keys.indexOf(props.scrollTo.target.key)
++    if (targetIndex >= 0) {
++      const targetRow = rowOf(layout, targetIndex)
++      startRow = Math.max(0, Math.min(layout.rows - initial, targetRow - Math.floor(initial / 2)))
++      endRow = startRow + initial
++    }
++  }
+   endRow = Math.min(layout.rows, endRow)
+   startRow = Math.min(startRow, endRow)
+ 
+diff --git a/src/ui/html/Html.ts b/src/ui/html/Html.ts
+index ff0b595..88bbcbf 100644
+--- a/src/ui/html/Html.ts
++++ b/src/ui/html/Html.ts
+@@ -342,6 +342,10 @@ export interface ClickPayload extends PointerPayload {
+  *
+  * `repeat` is true while a key is held down and firing auto-repeats.
+  *
++ * `altGraph` is true while AltGr is held, as `getModifierState("AltGraph")`
++ * reports. Off macOS the browser also sets `ctrl` and `alt` for AltGr, so a
++ * handler tells typed AltGr text from a Ctrl+Alt shortcut with it.
++ *
+  * `editable` is true when the event's innermost target (through open shadow
+  * roots) takes typed characters: a `textarea`, a `select`, an `input` other
+  * than `button`, `checkbox`, `color`, `file`, `image`, `radio`, `range`,
+@@ -365,6 +369,7 @@ export interface KeyPayload extends SelectionPayload {
+   readonly meta: boolean
+   readonly composing: boolean
+   readonly repeat: boolean
++  readonly altGraph: boolean
+   readonly editable: boolean
+ }
+ 
+diff --git a/src/ui/html/HtmlScheduler.ts b/src/ui/html/HtmlScheduler.ts
+index 3e5afb8..1a2f2d2 100644
+--- a/src/ui/html/HtmlScheduler.ts
++++ b/src/ui/html/HtmlScheduler.ts
+@@ -243,26 +243,31 @@ class HtmlScheduler implements Scheduler.Scheduler, Scheduler.SchedulerDispatche
+ 
+   private drain(deadline: number, lowest = 1): void {
+     const outer = this.active
+-    const batch = this.queue
+-    this.queue = []
+     this.deadline = deadline
++    let batch: Array<Bucket> = []
+     let b = 0
+     let i = 0
+     try {
+-      for (; b < batch.length; b++, i = 0) {
+-        if (Math.sign(batch[b]!.priority) > lowest) return
+-        const tasks = batch[b]!.tasks
+-        while (i < tasks.length) {
+-          const task = tasks[i]!
+-          if (
+-            task.priority > 0 && this.queue.length > 0 &&
+-            this.queue[0]!.priority <= 0
+-          ) return
+-          this.active = task
+-          i++
+-          task.run()
+-          if (now() >= deadline) return
++      while (this.queue.length > 0 && Math.sign(this.queue[0]!.priority) <= lowest) {
++        batch = this.queue
++        this.queue = []
++        for (b = 0; b < batch.length; b++, i = 0) {
++          if (Math.sign(batch[b]!.priority) > lowest) return
++          const tasks = batch[b]!.tasks
++          while (i < tasks.length) {
++            const task = tasks[i]!
++            if (
++              task.priority > 0 && this.queue.length > 0 &&
++              this.queue[0]!.priority <= 0
++            ) return
++            this.active = task
++            i++
++            task.run()
++            if (now() >= deadline) return
++          }
+         }
++        batch = []
++        if (now() >= deadline) return
+       }
+     } finally {
+       this.active = outer
+diff --git a/src/ui/html/internal/defaults.ts b/src/ui/html/internal/defaults.ts
+index 2758089..97fbc67 100644
+--- a/src/ui/html/internal/defaults.ts
++++ b/src/ui/html/internal/defaults.ts
+@@ -574,6 +574,7 @@ export const keyPayload = (
+   meta: details?.meta === true,
+   composing: details?.composing === true,
+   repeat: details?.repeat === true,
++  altGraph: details?.altGraph === true,
+   editable: details?.editable ?? isEditable(path),
+   selectionStart: details?.selectionStart ?? null,
+   selectionEnd: details?.selectionEnd ?? null
+diff --git a/src/ui/html/internal/payload.ts b/src/ui/html/internal/payload.ts
+index 56602da..46ef096 100644
+--- a/src/ui/html/internal/payload.ts
++++ b/src/ui/html/internal/payload.ts
+@@ -247,6 +247,7 @@ export const payloadOf = (
+         ...modifiers(event),
+         composing: isComposingKey(e) || composingKeyups.has(event),
+         repeat: e.repeat === true,
++        altGraph: e.getModifierState?.("AltGraph") === true,
+         editable: isEditable(event.composedPath()[0] ?? target),
+         ...selectionOf(target)
+       }
+diff --git a/src/ui/kit/Switch.ts b/src/ui/kit/Switch.ts
+index 980d1d0..669f6b4 100644
+--- a/src/ui/kit/Switch.ts
++++ b/src/ui/kit/Switch.ts
+@@ -37,6 +37,7 @@
+  * On `root` and `thumb`, each present with an empty value or absent:
+  *
+  * - `data-checked` / `data-unchecked`
++ * - `data-mixed`
+  * - `data-disabled`
+  * - `data-readonly`
+  * - `data-required`
+@@ -106,6 +107,8 @@ import { field, validated, withoutField } from "./internal/field.ts"
+  * **Details**
+  *
+  * - `checked`: whether the switch is on. Required: the consumer owns it.
++ * - `mixed`: the setting it stands for differs across what it covers, so
++ *   `aria-checked` is `"mixed"`. A click asks for the opposite of `checked`.
+  * - `disabled`: sets the native `disabled` attribute, so the switch is
+  *   skipped by Tab and ignores clicks.
+  * - `readOnly`: ignores clicks but stays focusable, and sets
+@@ -123,6 +126,7 @@ import { field, validated, withoutField } from "./internal/field.ts"
+  */
+ export interface SwitchProps {
+   readonly checked: boolean
++  readonly mixed?: boolean | undefined
+   readonly disabled?: boolean | undefined
+   readonly readOnly?: boolean | undefined
+   readonly required?: boolean | undefined
+@@ -183,6 +187,7 @@ export type SwitchSpan<Msg, R = never> = Html.Element<
+  */
+ export interface SwitchParts<Msg> {
+   readonly checked: boolean
++  readonly mixed: boolean
+   readonly disabled: boolean
+   readonly readOnly: boolean
+   readonly required: boolean
+@@ -208,6 +213,7 @@ const state = <B extends Attributed<B>>(
+     .attrs({
+       "data-checked": flag(props.checked),
+       "data-unchecked": flag(!props.checked),
++      "data-mixed": flag(props.mixed),
+       "data-disabled": flag(props.disabled),
+       "data-readonly": flag(props.readOnly),
+       "data-required": flag(props.required)
+@@ -230,7 +236,8 @@ const state = <B extends Attributed<B>>(
+  *
+  * The switch's own attributes win over the ones the consumer set on the
+  * builders, before the part or after it: `type`, `role`, the ARIA state
+- * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
++ * (`aria-checked`, `"mixed"` for a mixed switch, `aria-disabled`,
++ * `aria-readonly`, `aria-required`),
+  * the thumb's `aria-hidden="true"`, which keeps its content out of the
+  * switch's name, and the data attributes. That includes the ones a state
+  * leaves absent. The `disabled` prop replaces a `disabled` set before the
+@@ -258,6 +265,7 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
+   const hidden = field(props)
+   return options.view({
+     checked: props.checked,
++    mixed: props.mixed === true,
+     disabled: props.disabled === true,
+     readOnly: props.readOnly === true,
+     required: props.required === true,
+@@ -278,7 +286,7 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
+             // Inside a form a button submits by default.
+             type: "button",
+             role: "switch",
+-            "aria-checked": `${props.checked}`,
++            "aria-checked": props.mixed === true ? "mixed" : `${props.checked}`,
+             "aria-readonly": props.readOnly === true ? "true" : undefined,
+             "aria-required": props.required === true ? "true" : undefined,
+             // Never set: the native `disabled` reports it.
+diff --git a/src/ui/kit/Toast.ts b/src/ui/kit/Toast.ts
+index e4a6536..1a2a326 100644
+--- a/src/ui/kit/Toast.ts
++++ b/src/ui/kit/Toast.ts
+@@ -18,6 +18,13 @@
+  *   on a toast that shows. A toast that has closed stays closed.
+  * - `{ _tag: "RequestedClose", id }` closes a toast.
+  *
++ * `instant: true` on `RequestedAdd` or `RequestedClose` skips the
++ * transition: the toast is drawn without `data-starting-style`, or leaves
++ * the list at once without `data-ending-style`. It's for a toast the app
++ * stops drawing for a while and draws again, such as one that belongs to a
++ * page the user left and came back to, where sliding in and out again would
++ * read as a new toast.
++ *
+  * When the user closes a toast, with the close part, Escape, a swipe or its
+  * timeout, the provider emits `Dismissed` with its `id`.
+  *
+@@ -90,7 +97,8 @@
+  * `swipeVelocityType`). Any other release, or a cancelled drag, puts it
+  * back. Buttons, links, form controls and anything with `data-swipe-ignore`,
+  * the root included, never start a drag. A drag pauses the timers, as
+- * hovering does.
++ * hovering does. The parts' `swiping` is `true` while one is under way, so
++ * the app can pause its own timers with them.
+  *
+  * While dragging, the root has `data-swiping`, inline `transition: none`,
+  * and `--toast-swipe-movement-x` or `--toast-swipe-movement-y` in px, for
+@@ -118,9 +126,13 @@
+  *
+  * A toast closes after its `timeout`, or the provider's, 5000 ms by
+  * default. `0` and `type: "loading"` turn it off. Every timer pauses
+- * while the stack is expanded, the window doesn't have focus or the page is
+- * hidden, and starts again from the full timeout when it resumes. A toast
+- * added while paused waits for the resume.
++ * while the stack is expanded, a toast is being swiped, the window doesn't
++ * have focus or the page is hidden, and resumes with the time it had left.
++ * With `pauseWhenHidden: false` a hidden page alone doesn't pause them, as
++ * Base UI's toasts, which pause on window blur only.
++ * A toast added while paused waits for the resume with its full timeout.
++ * Adding a toast again, or an update that sets `timeout`, starts its timer
++ * over.
+  *
+  * **Layering**
+  *
+@@ -211,6 +223,7 @@
+  * @stability experimental
+  * @since 4.2.0
+  */
++import * as Clock from "../../Clock.ts"
+ import * as Effect from "../../Effect.ts"
+ import * as Queue from "../../Queue.ts"
+ import * as Schema from "../../Schema.ts"
+@@ -259,6 +272,9 @@ import { frameOf, whenFinished } from "./internal/transition.ts"
+  * - `priority`: `"high"` announces the toast at once, in an assertive
+  *   live region, and makes the root an `alertdialog`. `"low"`, the
+  *   default, waits for the screen reader to be idle.
++ * - `data`: anything else the consumer draws the toast with, such as which
++ *   icon or layout it takes. The provider passes it through untouched; the
++ *   consumer reads it back from the toast, decoding it with its own Schema.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -271,7 +287,8 @@ export const ToastData = Schema.Struct({
+   type: Schema.optional(Schema.String),
+   timeout: Schema.optional(Schema.Number),
+   dismissible: Schema.optional(Schema.Boolean),
+-  priority: Schema.optional(Schema.Literals(["low", "high"]))
++  priority: Schema.optional(Schema.Literals(["low", "high"])),
++  data: Schema.optional(Schema.Unknown)
+ })
+ 
+ /**
+@@ -325,6 +342,9 @@ export interface ToastItem extends ToastData {
+  * - `swipeResistance`: `{ stiffness, limit }` curve
+  *   `d / (stiffness + |d| / limit)` against allowed directions; defaults to
+  *   square-root damping.
++ * - `pauseWhenHidden`: `false` keeps the timers running while the page is
++ *   hidden and the window still has focus, so only window blur pauses
++ *   them, as in Base UI. `true` when left out.
+  *
+  * @stability experimental
+  * @category schemas
+@@ -339,7 +359,8 @@ export const ToastProviderProps = Schema.Struct({
+   swipeVelocity: Schema.optional(Schema.Number),
+   swipeLock: Schema.optional(Schema.Number),
+   swipeVelocityType: Schema.optional(SwipeVelocityType),
+-  swipeResistance: Schema.optional(SwipeResistance)
++  swipeResistance: Schema.optional(SwipeResistance),
++  pauseWhenHidden: Schema.optional(Schema.Boolean)
+ })
+ 
+ /**
+@@ -376,10 +397,10 @@ export type ToastProviderEvents = typeof ToastProviderEvents.Type
+ // The first three are what senders post. The rest are facts from the parts,
+ // the viewport's and the toasts' mounts, and the timers.
+ const ToastProviderMessage = UiSchema.TaggedEnum({
+-  RequestedAdd: { toast: ToastData },
++  RequestedAdd: { toast: ToastData, instant: Schema.optional(Schema.Boolean) },
+   // Every field but `id` is optional, so a toast's fields are also a change's.
+   RequestedUpdate: ToastData.fields,
+-  RequestedClose: { id: Schema.String },
++  RequestedClose: { id: Schema.String, instant: Schema.optional(Schema.Boolean) },
+   ClickedClose: { id: Schema.String },
+   PressedEscape: { id: Schema.String },
+   EnteredViewport: {},
+@@ -396,17 +417,22 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
+   FinishedExit: { id: Schema.String },
+   StartedSwipe: { id: Schema.String },
+   EndedSwipe: { id: Schema.String, dismissed: Schema.Boolean },
++  StartedWaitBeforeDismissal: { id: Schema.String, at: Schema.Number },
++  PausedTimers: { at: Schema.Number },
+   CompletedWaitBeforeDismissal: { id: Schema.String }
+ })
+ 
+ type ToastProviderMessage = typeof ToastProviderMessage.Type
+ 
+-// A toast in the Model: its content, where it is in its life, and its
+-// natural height, 0 until measured and once it closes.
++// A toast in the Model: its content, where it is in its life, its natural
++// height, 0 until measured and once it closes, what its timer has left, and
++// when that last started running, null while it isn't.
+ const Entry = Schema.Struct({
+   ...ToastData.fields,
+   transition: Schema.Literals(["starting", "shown", "ending"]),
+-  height: Schema.Number
++  height: Schema.Number,
++  remaining: Schema.Number,
++  since: Schema.NullOr(Schema.Number)
+ })
+ 
+ type Entry = typeof Entry.Type
+@@ -427,21 +453,37 @@ const ToastProviderModel = Schema.Struct({
+ type ToastProviderModel = typeof ToastProviderModel.Type
+ 
+ // One run per toast: a new run for a toast replaces its running one, and a
+-// pause interrupts them all, so a cut wait sends nothing.
++// pause interrupts them all, so a cut wait sends nothing more. It first
++// reports when it started, so a pause can keep what is left.
+ const WaitBeforeDismissal = Command.make(
+   "WaitBeforeDismissal",
+   {
+     args: { id: Schema.String, timeout: Schema.Number },
++    stream: true,
+     mode: "switch",
+     group: ["id"]
+   },
+   ({ id, timeout }) =>
+-    Effect.as(
+-      sleep(timeout),
+-      ToastProviderMessage.CompletedWaitBeforeDismissal({ id })
++    Stream.concat(
++      Stream.fromEffect(
++        Effect.map(Clock.currentTimeMillis, (at) => ToastProviderMessage.StartedWaitBeforeDismissal({ id, at }))
++      ),
++      Stream.fromEffect(
++        Effect.as(
++          sleep(timeout),
++          ToastProviderMessage.CompletedWaitBeforeDismissal({ id })
++        )
++      )
+     )
+ )
+ 
++// When the timers paused, so each keeps what it had left.
++const StampPause = Command.make(
++  "StampPause",
++  {},
++  () => Effect.map(Clock.currentTimeMillis, (at) => ToastProviderMessage.PausedTimers({ at }))
++)
++
+ // What a toast's mount reports, as the message it becomes without its `id`.
+ type Tracked =
+   | { readonly _tag: "MeasuredToast"; readonly height: number }
+@@ -704,7 +746,8 @@ const TrackViewport = Mount.makeStream(
+           }
+           press = outside && !tapped ? undefined : { down: event, outside, lone }
+         }
+-        const onClick = () => {
++        const onClick = (event: MouseEvent) => {
++          if (!event.composedPath().includes(node)) return
+           if (press && !press.outside && !tapped) {
+             Queue.offerUnsafe(queue, ToastProviderMessage.TappedViewport({ id: press.lone }))
+           }
+@@ -782,8 +825,11 @@ const TrackViewport = Mount.makeStream(
+             document.addEventListener("pointermove", checkMovement, { capture: true, signal })
+             document.addEventListener("pointercancel", onPointerCancel, { capture: true, signal })
+             document.addEventListener("pointerup", onPointerUp, { capture: true, signal })
+-            // Count taps even when an action stops click propagation.
+-            node.addEventListener("click", onClick, { capture: true, signal })
++            // Delegated, as Chromium exposes an element with its own click
++            // listener as clickable, and NVDA reads the empty viewport as a
++            // blank line. Captured, so taps count even when an action stops
++            // the click's propagation.
++            listenTrees(node, "click", onClick, { capture: true, signal })
+             node.addEventListener("focusin", onFocusIn, { signal })
+             node.addEventListener("focusout", onFocusOut, { signal })
+             document.addEventListener("visibilitychange", onVisibilityChange, { signal })
+@@ -811,7 +857,8 @@ const TrackViewport = Mount.makeStream(
+     )
+ )
+ 
+-// Pause timers while blurred or hidden; iframe focus blurs the window with `within: true`.
++// Pause timers while blurred or, unless the provider's `pauseWhenHidden` is
++// false, hidden; iframe focus blurs the window with `within: true`.
+ const attention = [
+   HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
+   HtmlSubscription.onWindow(
+@@ -823,8 +870,9 @@ const attention = [
+ 
+ const expandedBy = (model: ToastProviderModel): boolean => model.hovering || model.focused || model.tapped !== "none"
+ 
+-const pausedBy = (model: ToastProviderModel): boolean =>
+-  expandedBy(model) || !model.windowFocused || !model.visible ||
++const pausedBy = (model: ToastProviderModel, props: ToastProviderProps): boolean =>
++  expandedBy(model) || !model.windowFocused ||
++  (!model.visible && props.pauseWhenHidden !== false) ||
+   model.swiping.length > 0
+ 
+ const timeoutOf = (toast: ToastData, props: ToastProviderProps): number => toast.timeout ?? props.timeout ?? 5000
+@@ -834,8 +882,11 @@ const timed = (entry: Entry, props: ToastProviderProps): boolean =>
+   entry.transition !== "ending" && entry.type !== "loading" &&
+   timeoutOf(entry, props) > 0
+ 
+-const wait = (entry: Entry, props: ToastProviderProps) =>
+-  WaitBeforeDismissal.make({ id: entry.id, timeout: timeoutOf(entry, props) })
++const wait = (entry: Entry) => WaitBeforeDismissal.make({ id: entry.id, timeout: entry.remaining })
++
++// The toast with its timer at the start: its full timeout left, not running.
++const restarted = (entry: Entry, props: ToastProviderProps): Entry =>
++  UiStruct.evolve(entry, { remaining: Math.max(0, timeoutOf(entry, props)), since: null })
+ 
+ const stop = (id: string) => Command.interrupt(WaitBeforeDismissal, { id })
+ 
+@@ -903,25 +954,27 @@ const shown = (model: ToastProviderModel, id: string) =>
+ const replace = (model: ToastProviderModel, entry: Entry) =>
+   model.toasts.map((toast) => (toast.id === entry.id ? entry : toast))
+ 
+-// Start a toast's timer, unless the timers are paused, or stop it.
++// Start a toast's timer with what it has left, unless the timers are
++// paused, or stop it.
+ const timer = ($: ProviderUpdate, entry: Entry) =>
+   timed(entry, $.props)
+-    ? (pausedBy($.model) ? [] : [wait(entry, $.props)])
++    ? (pausedBy($.model, $.props) ? [] : [wait(entry)])
+     : [stop(entry.id)]
+ 
+-// Reconcile tap expansion, then pause or restart the timers when the
+-// combined pause state changes.
++// Reconcile tap expansion, then pause or resume the timers when the combined
++// pause state changes. A pause stamps the time, so each timer keeps what it
++// had left for the resume.
+ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
+   const tapped = holdOf(model, $.props)
+   const next = tapped === model.tapped ? model : UiStruct.evolve(model, { tapped })
+   const step = $.set(next)
+-  const paused = pausedBy($.model)
+-  if (!paused && pausedBy(next)) {
+-    return step.run(Command.interrupt(WaitBeforeDismissal))
++  const paused = pausedBy($.model, $.props)
++  if (!paused && pausedBy(next, $.props)) {
++    return step.run(Command.interrupt(WaitBeforeDismissal), StampPause.make())
+   }
+-  if (paused && !pausedBy(next)) {
++  if (paused && !pausedBy(next, $.props)) {
+     return step.run(
+-      ...next.toasts.filter((toast) => timed(toast, $.props)).map((toast) => wait(toast, $.props))
++      ...next.toasts.filter((toast) => timed(toast, $.props)).map(wait)
+     )
+   }
+   return step
+@@ -929,14 +982,21 @@ const settle = ($: ProviderUpdate, model: ToastProviderModel) => {
+ 
+ // `settle` releases the tap hold when the close leaves one toast or none.
+ // A direct tap on the survivor can still pause it. An empty viewport sends
+-// no pointerleave.
+-const close = ($: ProviderUpdate, id: string, user: boolean) => {
++// no pointerleave. An instant close takes the toast out of the list at once,
++// closing or not.
++const close = ($: ProviderUpdate, id: string, user: boolean, instant = false) => {
+   const entry = shown($.model, id)
+-  if (entry === undefined) return $.model
+-  const toasts = replace(
+-    $.model,
+-    UiStruct.evolve(entry, { transition: "ending", height: 0 })
+-  )
++  if (entry === undefined) {
++    return instant && $.model.toasts.some((toast) => toast.id === id)
++      ? $.evolve({ toasts: $.model.toasts.filter((toast) => toast.id !== id) })
++      : $.model
++  }
++  const toasts = instant
++    ? $.model.toasts.filter((toast) => toast.id !== id)
++    : replace(
++      $.model,
++      UiStruct.evolve(entry, { transition: "ending", height: 0 })
++    )
+   const showing = toasts.some((toast) => toast.transition !== "ending")
+   const step = settle(
+     $,
+@@ -979,8 +1039,11 @@ const withToast = <Tag extends string, R>(
+  * inside the closure.
+  *
+  * The parts also return `toasts`, newest first, closing toasts included,
+- * and `expanded`. Draw every toast in `toasts`, limited and closing
+- * ones too: a toast leaves the list once its root's exit transition ends.
++ * `expanded`, and `swiping`, `true` while a toast is being dragged. Both
++ * pause the timers, so an app that times toasts it doesn't draw right now
++ * pauses them on either. Draw every toast in `toasts`, limited and closing
++ * ones too: a toast leaves the list once its root's exit transition ends,
++ * or at once when it's closed with `instant`.
+  * A message an action button sends goes to the component whose closure
+  * draws it, and the toast's `id` says which toast it was.
+  *
+@@ -1026,38 +1089,58 @@ export const ToastProvider = Html.component({
+   }),
+   update: {
+     // A toast that shows is replaced in place. One that is closing is added
+-    // again, as new.
+-    RequestedAdd: ($, { toast }) => {
++    // again, as new, and an instant one skips its starting style.
++    RequestedAdd: ($, { toast, instant }) => {
+       const existing = shown($.model, toast.id)
+-      const entry: Entry = {
++      const entry = restarted({
+         ...toast,
+-        transition: existing?.transition ?? "starting",
+-        height: existing?.height ?? 0
+-      }
++        transition: existing?.transition ?? (instant === true ? "shown" : "starting"),
++        height: existing?.height ?? 0,
++        remaining: 0,
++        since: null
++      }, $.props)
+       const toasts = existing === undefined
+         ? [entry, ...$.model.toasts.filter((other) => other.id !== toast.id)]
+         : replace($.model, entry)
+       return settle($, UiStruct.evolve($.model, { toasts })).run(...timer($, entry))
+     },
+-    // A running timer goes on, unless the update sets a timeout. One starts
+-    // when the update makes the toast timed, as when a loading toast gets
+-    // its result.
++    // A running timer goes on with what it has left, unless the update sets
++    // a timeout. One starts when the update makes the toast timed, as when a
++    // loading toast gets its result.
+     RequestedUpdate: ($, { _tag, id, ...changes }) => {
+       const entry = shown($.model, id)
+       if (entry === undefined) return $.model
+-      const next: Entry = { ...entry, ...changes }
+-      const step = $.evolve({ toasts: replace($.model, next) })
+-      const running = timed(entry, $.props) && timed(next, $.props) &&
++      const updated: Entry = { ...entry, ...changes }
++      const running = timed(entry, $.props) && timed(updated, $.props) &&
+         changes.timeout === undefined
++      const next = running ? updated : restarted(updated, $.props)
++      const step = $.evolve({ toasts: replace($.model, next) })
+       return running ? step : step.run(...timer($, next))
+     },
+-    RequestedClose: ($, { id }) => close($, id, false),
++    RequestedClose: ($, { id, instant }) => close($, id, false, instant),
+     ClickedClose: dismiss,
+     PressedEscape: dismiss,
++    StartedWaitBeforeDismissal: ($, { id, at }) => {
++      const entry = shown($.model, id)
++      return entry === undefined ? $.model : $.evolve({
++        toasts: replace($.model, UiStruct.evolve(entry, { since: at }))
++      })
++    },
++    // Each timer that ran keeps what it had left. A timer that started again
++    // after this pause keeps running.
++    PausedTimers: ($, { at }) =>
++      $.evolve({
++        toasts: $.model.toasts.map((toast) =>
++          toast.since === null || toast.since > at ? toast : UiStruct.evolve(toast, {
++            remaining: Math.max(0, toast.remaining - (at - toast.since)),
++            since: null
++          })
++        )
++      }),
+     CompletedWaitBeforeDismissal: (
+       $,
+       message
+-    ) => (pausedBy($.model) ? $.model : dismiss($, message)),
++    ) => (pausedBy($.model, $.props) ? $.model : dismiss($, message)),
+     EnteredViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: true })),
+     LeftViewport: ($) => settle($, UiStruct.evolve($.model, { hovering: false })),
+     FocusedViewport: ($) => settle($, UiStruct.evolve($.model, { focused: true })),
+@@ -1109,7 +1192,7 @@ export const ToastProvider = Html.component({
+     const expanded = expandedBy(model)
+     const { stack, count, lone } = stackOf(model.toasts, p.props.limit ?? 3)
+     const toasts: ReadonlyArray<ToastItem> = model.toasts.map((
+-      { height: _, transition, ...data }
++      { height: _, remaining: _remaining, since: _since, transition, ...data }
+     ) => ({
+       ...data,
+       transitionStatus: transition === "shown" ? undefined : transition,
+@@ -1292,6 +1375,7 @@ export const ToastProvider = Html.component({
+     return {
+       toasts,
+       expanded,
++      swiping: model.swiping.length > 0,
+       viewport,
+       root,
+       content: withToast(contentPart),
+diff --git a/src/ui/kit/Toaster.ts b/src/ui/kit/Toaster.ts
+index 49622fb..d5455f3 100644
+--- a/src/ui/kit/Toaster.ts
++++ b/src/ui/kit/Toaster.ts
+@@ -75,6 +75,18 @@ import { type ToastData, ToastProvider } from "./Toast.ts"
+  */
+ export type ToastRequest = Component.Shared.Receives<typeof ToastProvider>
+ 
++/**
++ * How a `Toaster`'s `add` or `close` draws the change: `instant: true`
++ * skips the starting or ending transition.
++ *
++ * @stability unstable
++ * @category models
++ * @since 4.2.0
++ */
++export interface ToastTransitionOptions {
++  readonly instant?: boolean | undefined
++}
++
+ /**
+  * Posts toasts to the `ToastProvider` above the app's `ToasterRelay`.
+  *
+@@ -83,6 +95,8 @@ export type ToastRequest = Component.Shared.Receives<typeof ToastProvider>
+  * - `add` shows a toast, or replaces the one with the same `id`.
+  * - `update` changes the fields it names on the toast `id`.
+  * - `close` closes the toast `id`.
++ * - `add` and `close` take `{ instant: true }` to skip the toast's starting
++ *   or ending transition, as `RequestedAdd` and `RequestedClose` do.
+  * - `requests` streams the posted requests, in order. Each goes to one
+  *   reader, so render one relay per Toaster.
+  *
+@@ -95,9 +109,9 @@ export type ToastRequest = Component.Shared.Receives<typeof ToastProvider>
+  * @since 4.2.0
+  */
+ export class Toaster extends Context.Service<Toaster, {
+-  readonly add: (toast: ToastData) => Effect.Effect<void>
++  readonly add: (toast: ToastData, options?: ToastTransitionOptions) => Effect.Effect<void>
+   readonly update: (changes: ToastData) => Effect.Effect<void>
+-  readonly close: (id: string) => Effect.Effect<void>
++  readonly close: (id: string, options?: ToastTransitionOptions) => Effect.Effect<void>
+   readonly requests: Stream.Stream<ToastRequest>
+ }>()("effect/ui/kit/Toaster") {
+   /**
+@@ -111,9 +125,9 @@ export class Toaster extends Context.Service<Toaster, {
+     Effect.map(Queue.sliding<ToastRequest>(16), (queue) => {
+       const post = (request: ToastRequest) => Effect.asVoid(Queue.offer(queue, request))
+       return Toaster.of({
+-        add: (toast) => post({ _tag: "RequestedAdd", toast }),
++        add: (toast, options) => post({ ...options, _tag: "RequestedAdd", toast }),
+         update: (changes) => post({ ...changes, _tag: "RequestedUpdate" }),
+-        close: (id) => post({ _tag: "RequestedClose", id }),
++        close: (id, options) => post({ ...options, _tag: "RequestedClose", id }),
+         requests: Stream.fromQueue(queue)
+       })
+     })
+diff --git a/src/ui/kit/VirtualList.ts b/src/ui/kit/VirtualList.ts
+index 5f67b61..0ec14e5 100644
+--- a/src/ui/kit/VirtualList.ts
++++ b/src/ui/kit/VirtualList.ts
+@@ -164,7 +164,8 @@
+  *   horizontal.
+  * - The mount watches content before the list for size changes and changes
+  *   to `class`, `style`, `hidden` and `open`, and ancestors for child changes.
+- *   Inside the list's `viewport` part, it also watches content after the list.
++ *   Inside the list's `viewport` part, it also watches content after the list,
++ *   and it measures again when a transition or animation around it ends.
+  *   Other layout changes, such as a stylesheet loading, take effect at the
+  *   next scroll or resize.
+  * - On the server, and on a host that doesn't run mounts, the first
+@@ -594,6 +595,7 @@ const TrackVirtualList = Mount.makeStream(
+           return user
+         }
+         const interrupted = () => {
++          if (hidden()) return false
+           const user = moved()
+           look()
+           if (user) {
+@@ -1204,6 +1206,19 @@ const TrackVirtualList = Mount.makeStream(
+ 
+         const own = new AbortController()
+         list.addEventListener("focusin", onFocus, { signal: own.signal })
++        // A transition on an ancestor, such as a popup scaling in, moves and
++        // resizes rows without a change the observers see, so measure and
++        // scroll again once it ends.
++        const settled = (event: Event) => {
++          if (event.target instanceof Node && event.target.contains(list)) sync()
++        }
++        for (const type of ["transitionend", "animationend"]) {
++          document.addEventListener(type, settled, {
++            capture: true,
++            passive: true,
++            signal: own.signal
++          })
++        }
+         // The focus leaves one element before it reaches the next, so the item it goes to is known a moment later.
+         list.addEventListener("focusout", () => {
+           clearTimeout(focusTimer)

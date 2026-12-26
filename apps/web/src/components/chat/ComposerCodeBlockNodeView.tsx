@@ -5,7 +5,10 @@ import {
   type NodeViewProps,
 } from "@tiptap/react";
 
-import { languageOfInfoString, withInfoStringLanguage } from "~/composer-code-languages";
+import {
+  languageOfInfoString,
+  withInfoStringLanguage,
+} from "@t3tools/client-runtime/composer-editor/code-languages";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { MarkdownCodeBlockFrame } from "./MarkdownCodeBlock";

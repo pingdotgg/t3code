@@ -269,3 +269,13 @@ export function sourceControlInstallHintText(hint: string, resolve: M = mSource)
   const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);
   return known === undefined ? hint : resolve(known);
 }
+
+/** What usage-data notices say when the policy turns product analytics off. */
+export function managedTelemetryOffMessage(
+  policy: Pick<ManagedPolicySummary, "organization" | "limits"> | undefined,
+  resolve: M = mSource,
+): string | undefined {
+  return policy?.limits?.telemetry === false
+    ? resolve(msg`${{ organization: policy.organization }} turned off product usage data.`)
+    : undefined;
+}

@@ -519,7 +519,6 @@ export function createAccessSettingWriter(app: {
         throughTunnel: id === "tunnel" && !on && current.connection.throughTunnel,
       },
       {
-        resolve,
         hasScope,
         canConfigureRelay: () => hasScope(AuthRelayConfigureScope),
         readState: () =>

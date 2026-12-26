@@ -1,5 +1,12 @@
 /* oxlint-disable shadcn/no-unknown-classes -- the story's own stylesheet is in styles.ts */
 
+import {
+  ENDING,
+  LOOKS,
+  type SlideId,
+  type SlideLook,
+  slidesOf,
+} from "@t3tools/client-runtime/state/wrapped-slides";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import { part, plural, T, useGT, useLocale } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, RotateCwIcon } from "lucide-react";
@@ -10,25 +17,24 @@ import { observeResize } from "~/lib/observeResize";
 
 import { Button } from "../ui/button";
 import * as format from "./format";
-import { type CardFrame, ensureWrappedFonts } from "./scene";
-import { buildShareCard, exportShareCard, type ShareCardCopy } from "./shareCard";
+import { type CardFrame, ensureWrappedFonts } from "@t3tools/client-runtime/state/wrapped-scene";
+import {
+  buildShareCard,
+  exportShareCard,
+  type ShareCardCopy,
+} from "@t3tools/client-runtime/state/wrapped-share-card";
 import {
   AgentsSlide,
   AwaySlide,
-  ENDING,
   FamiliesSlide,
   HandoffsSlide,
   HoursSlide,
   LaunchesSlide,
   LongestThreadSlide,
-  LOOKS,
   MachinesSlide,
   MainModelSlide,
   PromptsPerDaySlide,
   RankingSlide,
-  type SlideId,
-  type SlideLook,
-  slidesOf,
   SpendSlide,
   StartSlide,
   TitleSlide,
@@ -36,16 +42,16 @@ import {
 } from "./slides";
 
 import {
-  CardStage,
   clamp,
-  cssVars,
   finaleLayout,
   metrics,
   prefersReducedMotion,
-  type ShareCardImage,
   type Vp,
-} from "./stage";
-import { WRAPPED_CSS } from "./styles";
+} from "@t3tools/client-runtime/state/wrapped-stage";
+import { isElectron } from "~/env";
+
+import { CardStage, cssVars, type ShareCardImage } from "./stage";
+import { WRAPPED_CSS } from "@t3tools/client-runtime/state/wrapped-styles";
 
 const lookOf = (id: SlideId): SlideLook => (id === "finale" ? ENDING : LOOKS[id]);
 
@@ -124,7 +130,7 @@ export function WrappedStory({
   const gt = useGT();
   const locale = useLocale();
   const canvasRef = useRef<HTMLDivElement>(null);
-  const [vp, setVp] = useState(() => metrics(window.innerWidth, window.innerHeight));
+  const [vp, setVp] = useState(() => metrics(window.innerWidth, window.innerHeight, isElectron));
   const [at, setAt] = useState(() => ({ index: 0, run: 1 }));
   const shareCopy = useShareCopy(report);
   const slides = slidesOf(report);
@@ -163,7 +169,7 @@ export function WrappedStory({
   useEffect(() => {
     const element = canvasRef.current;
     if (!element) return;
-    const read = () => setVp(metrics(element.clientWidth, element.clientHeight));
+    const read = () => setVp(metrics(element.clientWidth, element.clientHeight, isElectron));
     read();
     return observeResize(element, read);
   }, []);

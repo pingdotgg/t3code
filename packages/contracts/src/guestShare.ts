@@ -134,6 +134,10 @@ export const GUEST_ITEM_ROUTE = `${GUEST_ROUTE_PREFIX}/item`;
  * `?share=<share id>&cursor=<history cursor>`.
  */
 export const GUEST_HISTORY_ROUTE = `${GUEST_ROUTE_PREFIX}/history`;
+
+/** A guest route's refusal: why, and a message the guest page shows as it is. */
+export const GuestRouteErrorBody = Schema.Struct({ reason: Schema.String, message: Schema.String });
+export type GuestRouteErrorBody = typeof GuestRouteErrorBody.Type;
 /** Server-sent output frames of one command in the shared thread: `?share=<share id>&item=<id>`. */
 export const GUEST_COMMAND_OUTPUT_ROUTE = `${GUEST_ROUTE_PREFIX}/command-output`;
 /**

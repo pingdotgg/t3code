@@ -210,6 +210,47 @@ describe("promptStashStore", () => {
     }
   });
 
+  it("keeps an entry web-effect stashed, with its slots, when this app stashes another", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const { usePromptStashStore } = await import("./promptStashStore");
+      const fromWebEffect = {
+        id: "web-effect",
+        createdAt: "2026-12-22T00:00:00.000Z",
+        prompt: "Compare ![shot.png](t3-context://v1/image/image_upload-1) ",
+        attachments: [
+          {
+            id: "upload-1",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+            dataUrl: "data:image/png;base64,AA==",
+            attachmentId: "upload-1",
+          },
+        ],
+        droppedImageNames: [],
+        uploadedImages: [{ id: "upload-2", name: "old.png", mimeType: "image/png", sizeBytes: 2 }],
+        previews: { "upload-1": "data:image/webp;base64,AA==" },
+      };
+      sharedStorage.setItem(
+        PROMPT_STASH_STORAGE_KEY,
+        JSON.stringify({ version: 2, state: { entries: [fromWebEffect] } }),
+      );
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+
+      usePromptStashStore.getState().stashEntry(makeEntry({ id: "this-app" }));
+
+      const saved = JSON.parse(sharedStorage.getItem(PROMPT_STASH_STORAGE_KEY) as string);
+      expect(saved.state.entries[1]).toEqual(fromWebEffect);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("drops entries another tab cleared from storage but keeps them when storage cannot be read", async () => {
     const sharedStorage = createMemoryStorage();
     vi.stubGlobal("localStorage", sharedStorage);

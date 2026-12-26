@@ -10,7 +10,7 @@ import {
   TIERS,
   type TelemetryChangeResult,
   type TelemetryHost,
-} from "~/lib/telemetryFleet.logic";
+} from "@t3tools/client-runtime/telemetry-fleet";
 import type { TelemetryTier } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { useState, useSyncExternalStore } from "react";

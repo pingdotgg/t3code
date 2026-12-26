@@ -1,7 +1,12 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  defaultInstanceIdForDriver,
+  type ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
 import type {
   UsageLimitsReport,
   ProviderConsumeResetCreditInput,
@@ -17,8 +22,10 @@ import {
   isProviderAvailable,
 } from "@t3tools/contracts/server";
 import {
-  type ServerSettings,
+  providerInstanceConfigEnabledFlag,
   resolveProjectProviderInstanceEnabled,
+  resolveProviderInstanceEnabled,
+  type ServerSettings,
 } from "@t3tools/contracts/settings";
 
 import * as DateTime from "effect/DateTime";
@@ -1344,3 +1351,47 @@ export function collectProviderUsageLimits(
   }
   return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };
 }
+
+// The retired Grok driver always resolves as disabled, so its usage follows the saved flags instead.
+const grokInstanceEnabled = (instance: Pick<ProviderInstanceConfig, "enabled" | "config">) => {
+  const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
+  return (
+    instance.enabled !== false &&
+    configEnabled !== false &&
+    (instance.enabled === true || configEnabled === true)
+  );
+};
+
+/** apps/server UsageService: whether an instance's usage counts. */
+export const usageInstanceEnabled = (
+  instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
+): boolean =>
+  instance.driver === "grok"
+    ? grokInstanceEnabled(instance)
+    : resolveProviderInstanceEnabled(instance);
+
+/**
+ * apps/server UsageService: a usage driver's enabled instances, its default one included when the
+ * driver has one and settings don't name it, whose usage access is `allowed` or not yet asked.
+ */
+export const usageInstanceEntries = (
+  driverKind: ProviderDriverKind,
+  hasDefaultInstance: boolean,
+  providerInstances: Readonly<Record<string, ProviderInstanceConfig>>,
+  access: "allowed" | "unasked",
+): ReadonlyArray<readonly [string, ProviderInstanceConfig]> => {
+  const entries: Array<readonly [string, ProviderInstanceConfig]> = Object.entries(
+    providerInstances,
+  ).filter(([, instance]) => instance.driver === driverKind);
+  const defaultId = defaultInstanceIdForDriver(driverKind);
+  if (hasDefaultInstance && !Object.hasOwn(providerInstances, defaultId)) {
+    entries.push([defaultId, { driver: driverKind }]);
+  }
+  return entries.filter(
+    ([, instance]) =>
+      usageInstanceEnabled(instance) &&
+      (access === "allowed"
+        ? instance.usageAccess === "allowed"
+        : instance.usageAccess === undefined),
+  );
+};

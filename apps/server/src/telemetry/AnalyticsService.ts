@@ -3,6 +3,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveTelemetryStatus } from "@t3tools/shared/otelEnvironment";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import { scrubErrorTag, scrubModelId } from "@t3tools/shared/telemetryScrub";
+import { telemetryTierWrite } from "@t3tools/shared/telemetryTierWrite";
 import type { ClientOs } from "@t3tools/contracts/baseSchemas";
 import {
   sendingTelemetryTier,
@@ -544,31 +545,20 @@ export const make = Effect.gen(function* () {
         });
       }
       const saved = Option.isSome(settings) ? yield* settings.value.getSettings : undefined;
-      const fleetSync = input.source === "fleet_sync";
-      // A choice older than the one saved here is stale. Device clocks differ, so a tie or an
-      // unreadable time is not stale, and a stale choice made on this host can still lower.
-      const given = input.updatedAt ?? DateTime.formatIso(yield* DateTime.now);
-      const stale = Date.parse(given) < Date.parse(saved?.telemetryTierUpdatedAt ?? "");
       // The saved level can be newer than the status: a settings push may still be queued.
-      const current = saved?.telemetryTier ?? before.configuredTier;
-      const lowers = isTelemetryTierBelow(input.tier, current);
-      // Another device's choice only lowers, and only when it has the time the user made it: a
-      // default is not a choice. Any write raises only when the user reviewed this host for it,
-      // so a reduction that arrives after a lower choice cannot undo that choice.
-      const timed = Number.isFinite(Date.parse(input.updatedAt ?? ""));
-      const raises = isTelemetryTierBelow(current, input.tier);
-      if (fleetSync ? stale || !lowers || !timed : raises && (stale || input.raise !== true)) {
-        return before;
-      }
-      // The saved time never moves back, so a raise older than it stays stale. A stale reduction
-      // and one with no time on a host whose clock is behind both keep the saved time.
-      const savedAt = saved?.telemetryTierUpdatedAt;
-      const updatedAt =
-        savedAt != null && Date.parse(given) < Date.parse(savedAt) ? savedAt : given;
+      const write = telemetryTierWrite(
+        input,
+        {
+          tier: saved?.telemetryTier ?? before.configuredTier,
+          updatedAt: saved?.telemetryTierUpdatedAt,
+        },
+        DateTime.formatIso(yield* DateTime.now),
+      );
+      if (write === undefined) return before;
       if (Option.isSome(settings)) {
         yield* settings.value.updateSettings({
-          telemetryTier: input.tier,
-          telemetryTierUpdatedAt: updatedAt,
+          telemetryTier: write.tier,
+          telemetryTierUpdatedAt: write.updatedAt,
         });
       }
       return yield* applyStatus(input.tier);

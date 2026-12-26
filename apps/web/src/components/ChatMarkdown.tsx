@@ -263,12 +263,12 @@ import { hastHasText, hastPlainTextDeep, hastUrls, plainHastText } from "./chat/
 import {
   extractCodeBlock,
   extractFenceLanguage,
-  extractFenceTitle,
   extractPreCodeMeta,
   isClosedCodeFence,
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
+import { extractFenceTitle } from "@t3tools/shared/markdownFenceTitle";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 

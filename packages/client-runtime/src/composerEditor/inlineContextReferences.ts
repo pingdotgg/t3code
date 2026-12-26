@@ -35,6 +35,19 @@ export function collectInlineContextIds(prompt: string): string[] {
   );
 }
 
+/**
+ * The reply leads the message, so its card sits above the text it is about. Text that already
+ * points at that response, from a pasted card, keeps its one reference.
+ */
+export function withReplyReference(
+  prompt: string,
+  replyTo: { readonly contextId: string; readonly label: string } | null,
+): string {
+  return replyTo && !collectInlineContextIds(prompt).includes(replyTo.contextId)
+    ? `${formatInlineContextReference({ kind: "response", ...replyTo })} ${prompt}`
+    : prompt;
+}
+
 export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
 }

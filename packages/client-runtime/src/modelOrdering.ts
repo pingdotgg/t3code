@@ -84,3 +84,29 @@ export function sortProviderModelItems<T extends ProviderModelItem>(
 
   return Arr.sort(items, Order.combineAll(orders));
 }
+
+/**
+ * A provider instance's models for a picker: the ones Settings hides are left out, except custom
+ * models and `keptSlug` (a started thread's or saved task's model, hidden after it was picked),
+ * in the saved order.
+ */
+export function visibleModelsForProviderInstance<
+  T extends ModelSlugItem & { readonly isCustom?: boolean | undefined },
+>(
+  models: ReadonlyArray<T>,
+  preferences:
+    | {
+        readonly hiddenModels?: ReadonlyArray<string> | undefined;
+        readonly modelOrder?: ReadonlyArray<string> | undefined;
+      }
+    | undefined,
+  keptSlug?: string | null,
+): T[] {
+  const hidden = new Set(preferences?.hiddenModels);
+  return sortModelsForProviderInstance(
+    models.filter(
+      (model) => model.isCustom === true || !hidden.has(model.slug) || model.slug === keptSlug,
+    ),
+    { modelOrder: preferences?.modelOrder ?? [] },
+  );
+}

@@ -9,9 +9,9 @@ import {
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-  sideChatContextThreadId,
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
+import { forkedThreadRecord } from "@t3tools/shared/orchestrationV2ThreadRecord";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -102,74 +102,17 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           cause: forkableSourceRunStatusError(sourceRun),
         });
       }
-      // The remote parent delegated the source thread, and an agent launched it, not its forks.
-      // Nor is a fork a step of the run its source was one of, or part of its move.
-      const {
-        delegatedFrom: _delegatedFrom,
-        launchedFrom: _launchedFrom,
-        workflowRun: _workflowRun,
-        handoff: _handoff,
-        movedSubagentBranches: _movedSubagentBranches,
-        // The source's rewind is not the fork's to wait on.
-        rollbackRequestId: _rollbackRequestId,
-        // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
-        group: _group,
-        ...inherited
-      } = input.sourceProjection.thread;
-      const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
-      const targetThread: OrchestrationV2AppThread = {
-        ...inherited,
-        ...(input.group === undefined ? {} : { group: input.group }),
-        // PR context follows the conversation; watches and review ownership stay with the source.
-        pullRequests: input.sourceProjection.thread.pullRequests?.map(
-          ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) =>
-            link,
-        ),
+      const targetThread = forkedThreadRecord({
+        source: input.sourceProjection.thread,
+        sourceRunId: sourceRun?.id ?? null,
+        targetThreadId: input.targetThreadId,
+        title: input.title,
+        sideChat: input.sideChat,
+        group: input.group,
         createdBy: input.createdBy,
         creationSource: input.creationSource,
-        id: input.targetThreadId,
-        title: input.title ?? `${input.sourceProjection.thread.title} fork`,
-        // The source's title job and rename stay with the source thread.
-        titleRegeneration: null,
-        lastTitleRegeneration: null,
-        titleRenamed: false,
-        activeProviderThreadId: null,
-        lineage: {
-          parentThreadId: input.sourceProjection.thread.id,
-          relationshipToParent: "fork",
-          rootThreadId: sourceLineage.rootThreadId,
-          ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
-          ...(input.sideChat ? { sideChat: true } : {}),
-        },
-        forkedFrom:
-          sourceRun === null
-            ? null
-            : { type: "run", threadId: input.sourceProjection.thread.id, runId: sourceRun.id },
         createdAt: input.createdAt,
-        updatedAt: input.createdAt,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        unsettledAt: null,
-        snoozedUntil: null,
-        snoozedAt: null,
-        lastSnoozeWakeAt: null,
-        limitRecovery: null,
-        rollbackFailure: null,
-        rollbackUnrestored: null,
-        pinnedAt: null,
-        pinOrderKey: null,
-        activeOrderKey: null,
-        activeOrderAt: null,
-        autoSettleDisabledAt: null,
-        // A guest link belongs to the thread it was made for.
-        guestShare: null,
-        lastResultAt: null,
-        lastVisitedAt: null,
-        // A fork is a new thread; it does not inherit how often the source was opened.
-        opens: null,
-        deletedAt: null,
-      };
+      });
       const transfer: OrchestrationV2ContextTransfer = {
         id: input.transferId,
         type: "fork",

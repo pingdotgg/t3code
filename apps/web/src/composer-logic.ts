@@ -37,12 +37,7 @@ export type ComposerSlashCommand =
   | "wrapped";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
-/** Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys. */
-export function isComposerMenuShown(trigger: ComposerTrigger | null, itemCount: number): boolean {
-  return (
-    trigger !== null && (itemCount > 0 || trigger.kind !== "path" || !/\s/u.test(trigger.query))
-  );
-}
+export { isComposerMenuShown } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 
 export function isPathSuggestionCurrent(
   searchTarget: ComposerPathSearchTarget,

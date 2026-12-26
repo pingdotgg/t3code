@@ -13,6 +13,7 @@ import {
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
 } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -75,6 +76,7 @@ const isRpcRequest = Schema.is(RpcRequest);
 const isRpcAck = Schema.is(RpcAck);
 const isRpcInterrupt = Schema.is(RpcInterrupt);
 const isRpcPing = Schema.is(RpcPing);
+const isLimitSourcesOptIn = Schema.is(Schema.Struct({ usageLimitSources: Schema.Literal(true) }));
 
 export class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -227,6 +229,8 @@ export interface RecordedHostHttpRequest {
   readonly pathname: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string | null;
+  /** The body as sent, for binary payloads that `body`'s text decoding would garble. */
+  readonly bytes: Uint8Array | null;
   readonly aborted: boolean;
 }
 
@@ -235,6 +239,7 @@ export type HostHttpHandler = (request: {
   readonly method: string;
   readonly headers: Headers;
   readonly body: string | null;
+  readonly bytes: Uint8Array | null;
   readonly signal: AbortSignal | undefined;
 }) => Effect.Effect<Response, FakeHostNetworkError>;
 
@@ -284,6 +289,12 @@ const defaultEndpointBehavior = (): HostEndpointBehavior => ({
   abortedHttpCount: 0,
 });
 
+/** A handler that died while answering `request`. */
+export interface FakeHostFault {
+  readonly request: string;
+  readonly defect: string;
+}
+
 export interface FakeHostOptions {
   readonly environmentId: EnvironmentId;
   readonly label?: string;
@@ -323,6 +334,20 @@ export interface FakeHost {
   readonly sockets: Array<FakeWebSocket>;
   readonly activityReports: Array<ClientActivityReportInput>;
   readonly revokedPairingLinks: Array<string>;
+  /** Requests no handler answered, in arrival order; a test reads them to find a missing answer. */
+  readonly unansweredRequests: Array<FakeRpcRequestFrame>;
+  /** HTTP requests no route or handler served; they got a 404. */
+  readonly unhandledHttpRequests: Array<{
+    readonly method: string;
+    readonly pathname: string;
+    readonly search: string;
+    readonly body: string | null;
+  }>;
+  /**
+   * Handlers that died instead of answering, in arrival order. The request was answered as a
+   * crashed server answers it (a defect, or a 500) so the client does not wait forever.
+   */
+  readonly faults: Array<FakeHostFault>;
   descriptor: ExecutionEnvironmentDescriptor;
   serverConfig: ServerConfigType;
   readonly endpointBehavior: (origin?: string) => HostEndpointBehavior;
@@ -394,6 +419,14 @@ export interface FakeHost {
   /** Wait for at least `count` sockets to have been created on this host. */
   awaitSocket: (index?: number) => Effect.Effect<FakeWebSocket>;
 }
+
+const readFetchBytes = (body: BodyInit | null | undefined): Uint8Array | null => {
+  if (body === null || body === undefined) return null;
+  if (typeof body === "string") return new TextEncoder().encode(body);
+  if (body instanceof Uint8Array) return body;
+  if (body instanceof ArrayBuffer) return new Uint8Array(body);
+  return null;
+};
 
 const readFetchBody = (body: BodyInit | null | undefined): string | null => {
   if (body === null || body === undefined) return null;
@@ -549,6 +582,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   const socketChanges = yield* Queue.unbounded<void>();
   const activityReports: Array<ClientActivityReportInput> = [];
   const revokedPairingLinks: Array<string> = [];
+  const unansweredRequests: Array<FakeRpcRequestFrame> = [];
+  const unhandledHttpRequests: FakeHost["unhandledHttpRequests"] = [];
+  const faults: Array<FakeHostFault> = [];
   const customHttpHandlers = new Map<string, HostHttpHandler>();
   const customHttpPatternHandlers = new Map<
     string,
@@ -556,6 +592,23 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   >();
   const customRpcHandlers = new Map<string, HostRpcHandler>();
   const activeConfigStreams = new Map<FakeWebSocket, Set<string | number>>();
+  // As the server: usage-limit sources never ride the snapshot; an opted-in subscriber gets them
+  // as the event that follows it.
+  const sendConfigSnapshot = (socket: FakeWebSocket, id: string | number, payload: unknown) => {
+    const { usageLimitSources: sources, ...config } = serverConfig;
+    socket.sendChunk(id, [
+      { version: 1, type: "snapshot", config: encodeServerConfig(config) },
+      ...(sources !== undefined && isLimitSourcesOptIn(payload)
+        ? [
+            encodeServerConfigStreamEvent({
+              version: 1,
+              type: "usageLimitSourcesUpdated",
+              payload: { sources },
+            }),
+          ]
+        : []),
+    ]);
+  };
   const activeRpcRequests = new Map<
     FakeWebSocket,
     Map<
@@ -612,6 +665,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     method: string,
     headers: Headers,
     body: string | null,
+    bytes: Uint8Array | null,
     behavior: HostEndpointBehavior,
   ): Effect.Effect<Response, FakeHostNetworkError> =>
     Effect.gen(function* () {
@@ -625,14 +679,25 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         return yield* new FakeHostNetworkError({ message: "Failed to fetch" });
       }
 
-      const custom = customHttpHandlers.get(url.pathname);
+      const custom =
+        customHttpHandlers.get(url.pathname) ??
+        [...customHttpPatternHandlers.values()].find((entry) => entry.match(url.pathname))?.handler;
       if (custom !== undefined) {
-        return yield* custom({ url, method, headers, body, signal: undefined });
-      }
-      for (const entry of customHttpPatternHandlers.values()) {
-        if (entry.match(url.pathname)) {
-          return yield* entry.handler({ url, method, headers, body, signal: undefined });
-        }
+        // Suspended, so a handler that throws while building its reply is recorded too.
+        return yield* Effect.suspend(() =>
+          custom({ url, method, headers, body, bytes, signal: undefined }),
+        ).pipe(
+          Effect.catchCause((cause) => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+            faults.push({
+              request: `HTTP ${method} ${url.pathname}${url.search}`,
+              defect: Cause.pretty(cause),
+            });
+            return Effect.succeed(
+              new Response(`the fake handler for ${url.pathname} died`, { status: 500 }),
+            );
+          }),
+        );
       }
 
       if (url.pathname === "/.well-known/t3/environment") {
@@ -781,6 +846,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         return Response.json({ revoked: true });
       }
 
+      unhandledHttpRequests.push({ method, pathname: url.pathname, search: url.search, body });
       return new Response(`Unhandled FakeHost path: ${url.pathname}`, { status: 404 });
     });
 
@@ -792,6 +858,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       headerRecord[key] = value;
     });
     const body = readFetchBody(init.body);
+    const bytes = readFetchBytes(init.body);
     const record = {
       cache: init.cache,
       method: (init.method ?? "GET").toUpperCase(),
@@ -799,13 +866,14 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       pathname: url.pathname,
       headers: headerRecord,
       body,
+      bytes,
       aborted: false,
     };
     httpRequests.push(record);
     return runAbortable(
       services,
       scope,
-      defaultHttpEffect(url, record.method, headers, body, behavior),
+      defaultHttpEffect(url, record.method, headers, body, bytes, behavior),
       init.signal ?? undefined,
       () => {
         record.aborted = true;
@@ -867,7 +935,17 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       };
       socketMap.set(reqKey, entry);
       const outer = Effect.runForkWith(services)(
-        custom({ socket, request: frame, interrupted }).pipe(
+        Effect.suspend(() => custom({ socket, request: frame, interrupted })).pipe(
+          Effect.catchCause((cause) => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+            faults.push({
+              request: `RPC ${frame.tag} ${JSON.stringify(frame.payload)}`,
+              defect: Cause.pretty(cause),
+            });
+            return Effect.sync(() =>
+              socket.sendExitDie(frame.id, `the fake handler for ${frame.tag} died`),
+            );
+          }),
           Effect.ensuring(
             Effect.sync(() => {
               if (activeRpcRequests.get(socket)?.get(reqKey) === entry) {
@@ -906,13 +984,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
                   socket.readyState === FakeWebSocket.OPEN &&
                   activeConfigStreams.get(socket)?.has(frame.id) === true
                 ) {
-                  socket.sendChunk(frame.id, [
-                    {
-                      version: 1,
-                      type: "snapshot",
-                      config: encodeServerConfig(serverConfig),
-                    },
-                  ]);
+                  sendConfigSnapshot(socket, frame.id, frame.payload);
                 }
               }),
             ),
@@ -921,13 +993,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         );
         return;
       }
-      socket.sendChunk(frame.id, [
-        {
-          version: 1,
-          type: "snapshot",
-          config: encodeServerConfig(serverConfig),
-        },
-      ]);
+      sendConfigSnapshot(socket, frame.id, frame.payload);
       return;
     }
 
@@ -960,6 +1026,8 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       socket.sendExitSuccess(frame.id, null);
       return;
     }
+
+    unansweredRequests.push(frame);
   };
 
   const openSocket = (url: string, headers?: Readonly<Record<string, string>>): FakeWebSocket => {
@@ -1016,6 +1084,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     sockets,
     activityReports,
     revokedPairingLinks,
+    unansweredRequests,
+    unhandledHttpRequests,
+    faults,
     get descriptor() {
       return descriptor;
     },
@@ -1107,3 +1178,29 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
   return host;
 });
+
+const clip = (text: string) => (text.length > 400 ? `${text.slice(0, 400)}…` : text);
+
+/**
+ * What `host` was asked and never accounted for, one line each, naming the host and the request
+ * as it arrived: RPCs and HTTP requests nothing answered, and handlers that died.
+ */
+export const unaccounted = (host: FakeHost): ReadonlyArray<string> => {
+  const at = `${host.environmentId} (${host.httpBaseUrl})`;
+  return [
+    ...host.unansweredRequests.map(
+      (request) =>
+        `${at}: unanswered RPC ${request.tag} ${clip(JSON.stringify(request.payload) ?? "")}`,
+    ),
+    ...host.unhandledHttpRequests.map(
+      (request) =>
+        `${at}: unhandled HTTP ${request.method} ${request.pathname}${request.search}${
+          request.body === null ? "" : ` ${clip(request.body)}`
+        }`,
+    ),
+    ...host.faults.map(
+      (fault) =>
+        `${at}: ${clip(fault.request)} died:\n    ${fault.defect.split("\n").slice(0, 6).join("\n    ")}`,
+    ),
+  ];
+};

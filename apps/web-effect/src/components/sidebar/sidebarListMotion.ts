@@ -1,0 +1,286 @@
+// apps/web's Sidebar.motion: when the thread list's rows change, moved rows slide from their old
+// place, new rows fade in and removed rows fade out as clones. Each animation is one short run
+// (150ms), never a loop, and reduced motion turns them all off.
+
+const motionTiming = { duration: 150, easing: "ease-out" };
+const rowTravel = (height: number) => Math.min(height, 40);
+// Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
+const MAX_FADED_ROWS_PER_UPDATE = 40;
+
+interface RowPosition {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  readonly height: number;
+  readonly section: string | undefined;
+}
+
+// Starting or finishing a run can carry a row across the whole list, so it fades out at its old
+// place and in at its new one instead of sliding.
+const crossesWorking = (from: RowPosition, to: RowPosition) =>
+  from.section !== to.section && (from.section === "working" || to.section === "working");
+
+function progress(animation: Animation) {
+  return animation.playState === "finished"
+    ? 1
+    : (animation.effect?.getComputedTiming().progress ?? 0);
+}
+
+/**
+ * Animates `list`'s direct children after each change to them. The list is its own scroller and
+ * positioned, so every row's offsetTop shares its origin. Its `data-motion` names the list's
+ * shape: a change to it (a shelf opening, a drag starting) moves rows without animating them, and
+ * "off" (a drag, search results) stops motion until it changes again.
+ */
+export function observeSidebarListMotion(list: HTMLElement): () => void {
+  const view = list.ownerDocument.defaultView;
+  if (view === null || typeof list.animate !== "function") return () => {};
+  const reducedMotion = view.matchMedia("(prefers-reduced-motion: reduce)");
+  let positions: Map<HTMLElement, RowPosition> | null = null;
+  let scrollTop = list.scrollTop;
+  const running = new Map<HTMLElement, { animation: Animation; offset: number }>();
+  const entering = new Map<HTMLElement, { animation: Animation; travel: number }>();
+  const exiting = new Map<HTMLElement, Animation>();
+  // The fading copies this list adds and removes, which start no pass of their own.
+  const clones = new WeakSet<Node>();
+
+  const remainingOffset = (node: HTMLElement) => {
+    const current = running.get(node);
+    const run = current ? current.offset * (1 - progress(current.animation)) : 0;
+    const entry = entering.get(node);
+    const enter = entry ? entry.travel * (1 - progress(entry.animation)) : 0;
+    return run + enter;
+  };
+  const clearFades = () => {
+    for (const entry of entering.values()) entry.animation.cancel();
+    for (const animation of exiting.values()) animation.cancel();
+    for (const node of exiting.keys()) node.remove();
+    entering.clear();
+    exiting.clear();
+  };
+  const fadeOut = (node: HTMLElement, position: RowPosition, travel: number, shift: number) => {
+    if (position.height === 0) return;
+    const clone = node.cloneNode(true);
+    if (!(clone instanceof HTMLElement)) return;
+    for (const element of [clone, ...clone.querySelectorAll("*")]) {
+      for (const attribute of Array.from(element.attributes)) {
+        if (
+          (attribute.name === "id" && element.namespaceURI !== "http://www.w3.org/2000/svg") ||
+          attribute.name === "data-thread-item" ||
+          attribute.name === "data-sidebar-row"
+        ) {
+          element.removeAttribute(attribute.name);
+        }
+      }
+    }
+    clone.setAttribute("aria-hidden", "true");
+    clone.inert = true;
+    Object.assign(clone.style, {
+      position: "absolute",
+      top: `${position.top + remainingOffset(node) + shift}px`,
+      left: `${position.left}px`,
+      width: `${position.width}px`,
+      height: `${position.height}px`,
+      margin: "0",
+      boxSizing: "border-box",
+      contentVisibility: "visible",
+      transform: "none",
+      transition: "none",
+      pointerEvents: "none",
+    });
+    clones.add(clone);
+    list.append(clone);
+    const entry = entering.get(node);
+    const entryProgress = entry ? progress(entry.animation) : 1;
+    const animation = clone.animate(
+      [
+        { opacity: entryProgress, transform: "translateY(0px)" },
+        { opacity: 0, transform: `translateY(${travel}px)` },
+      ],
+      motionTiming,
+    );
+    exiting.set(clone, animation);
+    animation.addEventListener(
+      "finish",
+      () => {
+        clone.remove();
+        exiting.delete(clone);
+      },
+      { once: true },
+    );
+  };
+  const cancel = (node: HTMLElement) => {
+    running.get(node)?.animation.cancel();
+    running.delete(node);
+  };
+  const suspend = () => {
+    for (const node of running.keys()) cancel(node);
+    clearFades();
+    positions = null;
+  };
+  const move = (node: HTMLElement, offset: number) => {
+    cancel(node);
+    const entry = entering.get(node);
+    if (entry) entry.travel = 0;
+    if (offset === 0 && !entry) return;
+    const animation = node.animate(
+      [{ transform: `translateY(${offset}px)` }, { transform: "translateY(0px)" }],
+      motionTiming,
+    );
+    running.set(node, { animation, offset });
+    animation.addEventListener(
+      "finish",
+      () => {
+        if (running.get(node)?.animation === animation) running.delete(node);
+      },
+      { once: true },
+    );
+  };
+
+  const update = () => {
+    // A hidden list (the closed narrow sheet stays mounted) reports zero offsets, which would
+    // make the first pass after it opens animate every row.
+    if (list.getClientRects().length === 0 || list.dataset.motion === "off") {
+      suspend();
+      return;
+    }
+    const next = new Map<HTMLElement, RowPosition>();
+    for (const node of list.children) {
+      if (!(node instanceof HTMLElement) || clones.has(node)) continue;
+      next.set(node, {
+        top: node.offsetTop,
+        left: node.offsetLeft,
+        width: node.offsetWidth,
+        height: node.offsetHeight,
+        section: node.dataset.sidebarSection,
+      });
+    }
+    // Rows that fade out and back in instead of moving.
+    const crossed = new Set<HTMLElement>();
+    let fadeCount = 0;
+    if (positions !== null) {
+      for (const [node, position] of positions) {
+        const nextPosition = next.get(node);
+        if (nextPosition !== undefined && crossesWorking(position, nextPosition)) {
+          crossed.add(node);
+        }
+        if ((!nextPosition || crossed.has(node)) && position.height > 0) fadeCount++;
+      }
+      for (const [node, position] of next) {
+        if ((!positions.has(node) || crossed.has(node)) && position.height > 0) fadeCount++;
+      }
+    }
+    const previous = positions;
+    const kept = (node: HTMLElement) => next.has(node) && !crossed.has(node);
+    const shouldAnimate =
+      previous !== null && !reducedMotion.matches && fadeCount <= MAX_FADED_ROWS_PER_UPDATE;
+    // A removal near the bottom shrinks the list and the browser clamps scrollTop, moving every
+    // row on screen; offsets include that shift so those rows slide instead of jump.
+    let shift = 0;
+    const max = list.scrollHeight - list.clientHeight;
+    if (scrollTop > max && list.scrollTop >= max - 1) shift = list.scrollTop - scrollTop;
+    const movedDelta = new Map<HTMLElement, number>();
+    const nextOrder = [...next.keys()];
+    const oldOrder = previous === null ? [] : [...previous.keys()];
+    const ridingDelta = (
+      order: ReadonlyArray<HTMLElement>,
+      index: number,
+      retained: (node: HTMLElement) => boolean,
+    ) => {
+      for (let cursor = index - 1; cursor >= 0; cursor--) {
+        const node = order[cursor];
+        if (node === undefined) continue;
+        const delta = movedDelta.get(node);
+        if (delta !== undefined) return delta;
+        if (retained(node)) return remainingOffset(node);
+      }
+      return undefined;
+    };
+    if (!shouldAnimate) clearFades();
+    else {
+      for (const [node, position] of next) {
+        const previousTop = crossed.has(node) ? undefined : previous.get(node)?.top;
+        if (previousTop === undefined || previousTop + shift === position.top) continue;
+        movedDelta.set(node, previousTop + remainingOffset(node) - position.top + shift);
+      }
+      for (const [node, position] of previous) {
+        if (kept(node)) continue;
+        const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), kept);
+        fadeOut(node, position, delta === undefined ? rowTravel(position.height) : -delta, shift);
+      }
+      // The clones above read these animations, so they stop only now.
+      for (const node of crossed) {
+        cancel(node);
+        entering.get(node)?.animation.cancel();
+        entering.delete(node);
+      }
+    }
+    for (const [node, entry] of entering) {
+      if (!next.has(node)) {
+        entry.animation.cancel();
+        entering.delete(node);
+      }
+    }
+    for (const node of running.keys()) {
+      if (!shouldAnimate || !next.has(node)) cancel(node);
+    }
+    if (shouldAnimate) {
+      for (const [index, node] of nextOrder.entries()) {
+        const position = next.get(node);
+        if (position === undefined) continue;
+        const previousTop = previous.get(node)?.top;
+        if (previousTop === undefined || crossed.has(node)) {
+          if (position.height > 0) {
+            const delta = ridingDelta(
+              nextOrder,
+              index,
+              (row) => previous.has(row) && !crossed.has(row),
+            );
+            const travel = delta === undefined ? -rowTravel(position.height) : delta;
+            const animation = node.animate(
+              [
+                { opacity: 0, transform: `translateY(${travel}px)` },
+                { opacity: 1, transform: "translateY(0px)" },
+              ],
+              motionTiming,
+            );
+            entering.set(node, { animation, travel });
+            animation.addEventListener(
+              "finish",
+              () => {
+                if (entering.get(node)?.animation === animation) entering.delete(node);
+              },
+              { once: true },
+            );
+          }
+          continue;
+        }
+        const delta = movedDelta.get(node);
+        if (delta !== undefined) move(node, delta);
+      }
+    }
+    positions = next;
+    scrollTop = list.scrollTop;
+  };
+
+  // Only rows coming, going or moving start a pass, never a streamed change inside a row. The
+  // observer reports after the patch and before paint, so rows start from their old place.
+  const observer = new MutationObserver((records) => {
+    const ours = (nodes: NodeList) => Array.from(nodes).every((node) => clones.has(node));
+    if (records.some((record) => record.type === "attributes")) suspend();
+    else if (records.every((record) => ours(record.addedNodes) && ours(record.removedNodes)))
+      return;
+    update();
+  });
+  const onScroll = () => {
+    scrollTop = list.scrollTop;
+  };
+  observer.observe(list, { childList: true, attributes: true, attributeFilter: ["data-motion"] });
+  list.addEventListener("scroll", onScroll, { passive: true });
+  update();
+  return () => {
+    observer.disconnect();
+    list.removeEventListener("scroll", onScroll);
+    suspend();
+  };
+}

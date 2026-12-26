@@ -1,0 +1,60 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+import * as Locator from "effect/ui/testing/Locator";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { loadLocale } from "../../i18n/messages.ts";
+import { hostedPullRequest } from "../../../testkit/fixtures/SourceControl.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
+import { DetailsPullRequestCard } from "./DetailsPullRequestCard.ts";
+
+const reference = {
+  projectId: ProjectId.make("proj-1"),
+  repository: "pingdotgg/t3code",
+  number: 142,
+};
+
+const memoryDetail = Effect.sync(() => hostedPullRequest(reference.number).detail);
+
+it.effect(
+  "a right-to-left title in the card lays out right to left, so a long one keeps its opening words, as apps/web (#53517)",
+  () =>
+    Effect.gen(function* () {
+      const detail = yield* memoryDetail;
+      const title = "إصلاح عرض الفواتير في لوحة التحكم عند تغيير العملة";
+      const s = yield* HtmlScene.make(DetailsPullRequestCard, {
+        environmentId: LOCAL_ENVIRONMENT_ID,
+        reference,
+        detail: { ...detail, title, additions: 0, deletions: 0 },
+      });
+      s.shared(I18n, { locale: "en" })
+        .expect(Locator.text(title, { exact: false }))
+        .toHaveAttribute("dir", "rtl");
+    }),
+);
+
+it.effect("the card's line counts follow the app language, as apps/web (#56007)", () =>
+  Effect.gen(function* () {
+    const detail = yield* memoryDetail;
+    yield* loadLocale("de");
+    const s = yield* HtmlScene.make(DetailsPullRequestCard, {
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      reference,
+      detail: { ...detail, additions: 1240, deletions: 84 },
+    });
+    s.shared(I18n, { locale: "de" })
+      .loaded("breakdown", {
+        code: { additions: 1000, deletions: 80 },
+        tests: { additions: 240, deletions: 4 },
+        mocks: { additions: 0, deletions: 0 },
+        generated: { additions: 0, deletions: 0 },
+        docs: { additions: 0, deletions: 0 },
+      })
+      .expect(Locator.text("+1.000", { exact: false }))
+      .toExist()
+      .expect(Locator.text("+1.240", { exact: false }))
+      .toExist();
+  }),
+);

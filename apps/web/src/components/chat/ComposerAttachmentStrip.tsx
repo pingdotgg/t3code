@@ -52,7 +52,7 @@ import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { isQueuedFileAttachment } from "./queuedMessageEdit";
-import { fileFitsUploadLimit } from "./composerAttachmentFiles";
+import { fileFitsUploadLimit } from "@t3tools/client-runtime/state/attachments";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { PreparingComposerImage } from "./preparingComposerImages";
 import {

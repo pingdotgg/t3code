@@ -12,11 +12,11 @@ import { type Ref, useEffect, useState } from "react";
 
 import diffThemeCss from "~/lib/diffTheme.css?inline";
 import diffLineLabelsCss from "./diffLineLabels.css?inline";
-import { DiffTextSelection } from "./diffTextSelection";
+import { DiffTextSelection } from "@t3tools/client-runtime/diff-text-selection";
 import styledDiffCodeViewCss from "./styledDiffCodeView.css?inline";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { isScopedSelectAllEvent } from "../files/fileSurfaceChrome";
-import { isEditableOrSearchTarget } from "../files/sourceSelection";
+import { isEditableOrSearchTarget } from "@t3tools/client-runtime/source-selection";
 
 export const DIFF_VIEW_UNSAFE_CSS = diffThemeCss + "\n" + styledDiffCodeViewCss;
 
@@ -79,7 +79,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   const noteLongLines = useLongLineNotes({ "change-deletion": removed, "change-addition": added });
   // Typed once for files and once for diffs, and a wrapper is called with either.
   const onPostRender = options?.onPostRender as ((...args: unknown[]) => unknown) | undefined;
-  const [selection] = useState(() => new DiffTextSelection<LAnnotation>());
+  const [selection] = useState(() => new DiffTextSelection());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the document listeners a press added
   useEffect(() => () => selection.stop(), [selection]);
   return (

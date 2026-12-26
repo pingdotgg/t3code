@@ -66,7 +66,7 @@ const {
   commands: createCloudLinkCommands(
     connectionAtomRuntime,
     "nitro",
-    Effect.sync(() => ({ relayUrl: RELAY_URL, m: mNow, prepareTunnel: requireRelayClient(mNow) })),
+    Effect.sync(() => ({ relayUrl: RELAY_URL, prepareTunnel: requireRelayClient })),
   ),
   updateSettings: serverEnvironment.updateSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,

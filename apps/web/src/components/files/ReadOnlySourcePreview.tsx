@@ -23,7 +23,7 @@ import {
   isEditableOrSearchTarget,
   isEditableTarget,
   SourceSelection,
-} from "./sourceSelection";
+} from "@t3tools/client-runtime/source-selection";
 
 export interface ReadOnlySourceQuoteSelection {
   readonly startLine: number;

@@ -1,0 +1,606 @@
+import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
+import * as UiSchema from "effect/ui/UiSchema";
+import * as BrowserHost from "effect/ui/html/BrowserHost";
+import * as Html from "effect/ui/html/Html";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { expect as expectBrowser } from "vite-plus/test";
+
+import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
+import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import * as Router from "effect/ui/Router";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+
+import { AppNoDeps, appHostLayer } from "../App.ts";
+import { AppRoute } from "../../routes.ts";
+import { findRangesIn } from "../../lib/findRuns.ts";
+import { citationPath } from "../../lib/markdown/citations.ts";
+import { resolveFindMath } from "../../lib/markdown/findMath.ts";
+import { thread } from "../../../testkit/FakeServer.ts";
+import * as Turns from "../../../testkit/fixtures/Turns.ts";
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
+import { I18n } from "../../i18n/I18n.ts";
+import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
+import { ImageLightbox } from "../../ui/ImageLightbox.ts";
+import { Toast } from "../../ui/index.ts";
+import {
+  FocusOnEnter,
+  HighlightFindMatches,
+  LockSelectionDuringTimelineDrag,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+  TrackTimelineNavigation,
+} from "./mounts.ts";
+
+const HostMessage = UiSchema.TaggedEnum({ NavigatedUp: {} });
+
+const navigationArgs = {
+  scrollContainer: "[data-test-scroller]",
+  hasEarlier: false,
+  startRequest: 0,
+  scrollRequest: 0,
+};
+
+let navigations = 0;
+
+const nextFrame = Effect.promise(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+
+const Host = Html.component({
+  name: "TimelineNavigationHost",
+  model: Schema.Struct({}),
+  message: HostMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    NavigatedUp: ($) => {
+      navigations++;
+      return $.model;
+    },
+  },
+  view: (h) =>
+    h.div
+      .attr("data-test-scroller", "")
+      .style({ height: "100px", overflowY: "auto" })
+      .children(
+        h.div
+          .onMount(
+            TrackTimelineNavigation(navigationArgs).pipe(
+              Mount.map(() => HostMessage.NavigatedUp()),
+            ),
+          )
+          .children(
+            Array.from({ length: 40 }, (_, index) =>
+              h.p.key(String(index)).children(`Line ${index}`),
+            ),
+          ),
+      ),
+});
+
+it.live("a text selection dragged past the top lets go of the live end, as apps/web (#51103)", () =>
+  Effect.gen(function* () {
+    navigations = 0;
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (element) => Effect.sync(() => element.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(Host, {}, container));
+    const scroller = yield* Effect.promise(async () => {
+      await expectBrowser
+        .poll(() => container.querySelector("[data-test-scroller] p"))
+        .not.toBe(null);
+      const element = container.querySelector<HTMLElement>("[data-test-scroller]");
+      if (element === null) throw new Error("no scroller");
+      return element;
+    });
+    scroller.scrollTop = scroller.scrollHeight;
+    yield* nextFrame;
+
+    // The mouse is pressed on a line and a selection grows from it, then the list scrolls up.
+    scroller.dispatchEvent(
+      new PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true }),
+    );
+    const line = scroller.querySelectorAll("p")[30]?.firstChild;
+    if (line) document.getSelection()?.setBaseAndExtent(line, 0, line, 4);
+    scroller.scrollTop -= 40;
+    yield* Effect.promise(() =>
+      expectBrowser.poll(() => navigations, { timeout: 2_000 }).toBeGreaterThan(0),
+    );
+
+    // Released, the list's own scrolling does not count.
+    window.dispatchEvent(new PointerEvent("pointerup", { button: 0, pointerType: "mouse" }));
+    navigations = 0;
+    scroller.scrollTop -= 40;
+    // Scroll events go out with the next frame.
+    yield* nextFrame;
+    yield* nextFrame;
+    expect(navigations).toBe(0);
+    document.getSelection()?.removeAllRanges();
+  }),
+);
+
+const HomeMessage = UiSchema.TaggedEnum({ PressedHome: {}, Navigated: {} });
+
+let homes = 0;
+
+const HomeHost = Html.component({
+  name: "ComposerHomeHost",
+  model: Schema.Struct({ startRequest: Schema.Number }),
+  message: HomeMessage,
+  props: Schema.Struct({ lines: Schema.Number, hasEarlier: Schema.Boolean, draft: Schema.String }),
+}).make({
+  init: () => ({ startRequest: 0 }),
+  update: {
+    PressedHome: ($) => {
+      homes++;
+      return $.evolve({ startRequest: (count) => count + 1 });
+    },
+    Navigated: ($) => $.model,
+  },
+  view: (h, model) =>
+    h.div.attr("data-thread-view", "").children(
+      h.div
+        .attr("data-test-scroller", "")
+        .style({ height: "200px", overflowY: "auto" })
+        .children(
+          h.div
+            .onMount(
+              TrackTimelineNavigation({
+                ...navigationArgs,
+                hasEarlier: h.props.hasEarlier,
+                startRequest: model.startRequest,
+              }).pipe(
+                Mount.map((navigation) =>
+                  navigation === "home" ? HomeMessage.PressedHome() : HomeMessage.Navigated(),
+                ),
+              ),
+            )
+            .children(
+              Array.from({ length: h.props.lines }, (_, index) =>
+                h.p.key(String(index)).children(`Line ${index}`),
+              ),
+            ),
+        ),
+      h.div
+        .attr("data-chat-composer-surface", "true")
+        .children(
+          h.div
+            .attr("contenteditable", "true")
+            .attr("data-test-prompt", "")
+            .children(h.props.draft),
+        ),
+    ),
+});
+
+const mountHomeHost = ({
+  draft = "",
+  ...rest
+}: {
+  lines: number;
+  hasEarlier: boolean;
+  draft?: string;
+}) =>
+  Effect.gen(function* () {
+    const props = { ...rest, draft };
+    homes = 0;
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (element) => Effect.sync(() => element.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(HomeHost, props, container));
+    return yield* Effect.promise(async () => {
+      await expectBrowser
+        .poll(() => container.querySelector("[data-test-scroller] p"))
+        .not.toBe(null);
+      const scroller = container.querySelector<HTMLElement>("[data-test-scroller]");
+      const prompt = container.querySelector<HTMLElement>("[data-test-prompt]");
+      if (scroller === null || prompt === null) throw new Error("no scroller");
+      prompt.focus();
+      const home = () => {
+        const event = new KeyboardEvent("keydown", {
+          key: "Home",
+          bubbles: true,
+          cancelable: true,
+        });
+        prompt.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      return { scroller, home };
+    });
+  });
+
+it.live("Home in the composer eases the timeline to its start, as apps/web (#55127)", () =>
+  Effect.gen(function* () {
+    const { scroller, home } = yield* mountHomeHost({ lines: 200, hasEarlier: false });
+    scroller.scrollTop = scroller.scrollHeight;
+    yield* nextFrame;
+    const end = scroller.scrollTop;
+    expect(home()).toBe(true);
+    const passed: Array<number> = [];
+    yield* Effect.promise(() =>
+      expectBrowser
+        .poll(
+          () => {
+            passed.push(scroller.scrollTop);
+            return scroller.scrollTop;
+          },
+          { timeout: 3_000, interval: 16 },
+        )
+        .toBe(0),
+    );
+    expect(homes).toBe(1);
+    // A jump would go straight from the end to the top.
+    expect(passed.some((top) => top > 0 && top < end)).toBe(true);
+  }),
+);
+
+it.live(
+  "Home in the composer asks for older history when the timeline can't scroll yet, and else leaves it to the prompt, as apps/web (#55127)",
+  () =>
+    Effect.gen(function* () {
+      const settled = yield* mountHomeHost({ lines: 2, hasEarlier: false });
+      expect(settled.home()).toBe(false);
+      const loadable = yield* mountHomeHost({ lines: 2, hasEarlier: true });
+      expect(loadable.home()).toBe(true);
+      yield* Effect.promise(() => expectBrowser.poll(() => homes, { timeout: 2_000 }).toBe(1));
+    }),
+);
+
+const DragLockHost = Html.component({
+  name: "TimelineDragLockHost",
+  model: Schema.Struct({}),
+  message: HostMessage,
+}).make({
+  init: () => ({}),
+  update: { NavigatedUp: ($) => $.model },
+  view: (h) =>
+    h.div
+      .attr("data-thread-view", "")
+      .children(
+        h.div.attr("data-thread-timeline", "").children(h.p.children("An answer to select")),
+        h.div
+          .attr("data-test-composer", "")
+          .onMount(LockSelectionDuringTimelineDrag({}))
+          .class(TIMELINE_SELECTION_DRAG_LOCK_CLASS)
+          .children(h.p.attr("contenteditable", "true").children("A draft")),
+      ),
+});
+
+it.live(
+  "a drag that starts in the timeline can't select the composer until it lets go, as apps/web (#61869)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(DragLockHost, {}, container));
+      const [answer, draft] = yield* Effect.promise(async () => {
+        await expectBrowser
+          .poll(() => container.querySelector("[data-test-composer] p"))
+          .not.toBe(null);
+        return [
+          container.querySelector<HTMLElement>("[data-thread-timeline] p")!,
+          container.querySelector<HTMLElement>("[data-test-composer] p")!,
+        ] as const;
+      });
+      const selectable = () => getComputedStyle(draft).userSelect !== "none";
+      const press = (target: HTMLElement) =>
+        target.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            button: 0,
+            isPrimary: true,
+            pointerType: "mouse",
+            bubbles: true,
+          }),
+        );
+      expect(selectable()).toBe(true);
+      press(answer);
+      expect(selectable()).toBe(false);
+      window.dispatchEvent(new PointerEvent("pointerup", { button: 0, isPrimary: true }));
+      expect(selectable()).toBe(true);
+      // A press in the composer itself leaves its text selectable.
+      press(draft);
+      expect(selectable()).toBe(true);
+    }),
+);
+
+const FindHost = Html.component({
+  name: "ThreadFindFormulaHost",
+  props: Schema.Struct({ query: Schema.String, activeRowId: Schema.NullOr(Schema.String) }),
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              h.div
+                .onMount(
+                  HighlightFindMatches({
+                    active: true,
+                    query: h.props.query,
+                    activeRowId: h.props.activeRowId,
+                    activeOccurrence: 0,
+                    navigation: "",
+                  }),
+                )
+                .children(
+                  h.div.attr("data-timeline-row-id", "answer").children(
+                    ChatMarkdown(h, {
+                      props: {
+                        markdown: "Energy $E=mc^2$ and $**x**$ here.",
+                        theme: "light",
+                        className: "t3-words-markdown t3-chat-markdown",
+                        findText: true,
+                      },
+                    }),
+                  ),
+                ),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
+
+it.live(
+  "Find in Thread reads a formula as the server does, Markdown inside it included, and tints it whole, as apps/web (#62421)",
+  () =>
+    Effect.gen(function* () {
+      const services = yield* Layer.build(makeBrowserApp());
+      const mountFind = (props: typeof FindHost.props.Type) =>
+        Effect.gen(function* () {
+          const container = yield* Effect.acquireRelease(
+            Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+            (element) => Effect.sync(() => element.remove()),
+          );
+          yield* Layer.build(BrowserHost.mount(FindHost, props, container));
+          const formulas = () => [
+            ...container.querySelectorAll<HTMLElement>("[data-markdown-math]"),
+          ];
+          yield* Effect.promise(() => expectBrowser.poll(() => formulas().length).toBe(2));
+          return () => formulas().map((formula) => formula.dataset.threadFindMatch ?? null);
+        }).pipe(Effect.provide(services));
+
+      // With math off, the server reads `$**x**$` as "$x$", which its TeX never holds.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const tints = yield* mountFind({ query: "$x$", activeRowId: "answer" });
+          yield* Effect.promise(() => expectBrowser.poll(tints).toEqual([null, "active"]));
+        }),
+      );
+      // A formula holding a match that is not the current one takes the plain match tint.
+      const tints = yield* mountFind({ query: "mc^2", activeRowId: null });
+      yield* Effect.promise(() => expectBrowser.poll(tints).toEqual(["match", null]));
+    }),
+);
+
+const INSIGHT_REPLY =
+  "Done.\n\n★ Insight ─────────────────────────────────────\nWe sum \\(a*b\nc*d\\) here\n─────────────────────────────────────────────────";
+const { thread: _clampThread, ...clampTurn } = Turns.projection;
+const insightItems = clampTurn.visibleTurnItems.map((row) =>
+  row.sourceItemId === "answer-1"
+    ? { ...row, item: { ...row.item, text: INSIGHT_REPLY } as typeof row.item }
+    : row,
+);
+
+it.live(
+  "a reply with an insight breaks at single newlines, so find reads a formula across lines as the server does, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const layer = makeBrowserApp({
+        url: "/local/thread-1",
+        primary: {
+          shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Insight" })] },
+          threads: {
+            timelines: {
+              "thread-1": {
+                projection: {
+                  ...clampTurn,
+                  runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                  visibleTurnItems: insightItems,
+                  turnItems: insightItems.map((row) => row.item),
+                },
+              },
+            },
+          },
+        },
+      }).pipe(Layer.merge(appHostLayer));
+      yield* Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (element) => Effect.sync(() => element.remove()),
+        );
+        yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+        const formula = () => container.querySelector("[data-markdown-math]");
+        yield* Effect.promise(() =>
+          expectBrowser.poll(formula, { timeout: 20_000 }).not.toBe(null),
+        );
+        const scope = formula()!.closest("[data-thread-find-text]")!;
+        resolveFindMath(scope);
+        const server = searchableMessageSegments({
+          role: "assistant",
+          text: INSIGHT_REPLY,
+          streaming: false,
+        })!;
+        for (const query of ["ab cd", "ab", "cd", "sum (ab"]) {
+          const counted = server.reduce(
+            (sum, text) => sum + countThreadSearchOccurrences(text, query),
+            0,
+          );
+          expect([query, findRangesIn(scope, query, true).length]).toEqual([query, counted]);
+        }
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+const WIDE_ITEM_REPLY = "Steps:\n\n-       Area is $a *b* c$ here\n-       then **done**";
+const wideItems = clampTurn.visibleTurnItems.map((row) =>
+  row.sourceItemId === "answer-1"
+    ? { ...row, item: { ...row.item, text: WIDE_ITEM_REPLY } as typeof row.item }
+    : row,
+);
+
+it.live(
+  "a wide-indented list item renders as a list, so find reads its formula as the server does, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const layer = makeBrowserApp({
+        url: "/local/thread-1",
+        primary: {
+          shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Wide" })] },
+          threads: {
+            timelines: {
+              "thread-1": {
+                projection: {
+                  ...clampTurn,
+                  runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                  visibleTurnItems: wideItems,
+                  turnItems: wideItems.map((row) => row.item),
+                },
+              },
+            },
+          },
+        },
+      }).pipe(Layer.merge(appHostLayer));
+      yield* Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (element) => Effect.sync(() => element.remove()),
+        );
+        yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+        const formula = () => container.querySelector("li [data-markdown-math]");
+        yield* Effect.promise(() =>
+          expectBrowser.poll(formula, { timeout: 20_000 }).not.toBe(null),
+        );
+        const scope = formula()!.closest("[data-thread-find-text]")!;
+        expect(scope.querySelector("pre")).toBe(null);
+        expect([...scope.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+          expect.stringContaining("Area is"),
+          "then done",
+        ]);
+        resolveFindMath(scope);
+        const server = searchableMessageSegments({
+          role: "assistant",
+          text: WIDE_ITEM_REPLY,
+          streaming: false,
+        })!;
+        for (const query of ["a b c", "a *b*", "Area is", "then done"]) {
+          const counted = server.reduce(
+            (sum, text) => sum + countThreadSearchOccurrences(text, query),
+            0,
+          );
+          expect([query, findRangesIn(scope, query, true).length]).toEqual([query, counted]);
+        }
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.live(
+  "a quote from a published page jumps to the page and finishes there, as apps/web (#64466)",
+  () =>
+    Effect.gen(function* () {
+      const quote = htmlRenderCitation(
+        { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread-1") },
+        "page-1",
+        "Quarterly revenue",
+      );
+      const layer = makeBrowserApp({
+        url: citationPath(quote),
+        primary: {
+          shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Page" })] },
+          threads: {
+            timelines: {
+              "thread-1": {
+                projection: {
+                  ...clampTurn,
+                  runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                  visibleTurnItems: [
+                    ...clampTurn.visibleTurnItems,
+                    Turns.item(clampTurn.visibleTurnItems.length, {
+                      id: "page-1",
+                      type: "dynamic_tool",
+                      toolName: "mcp__t3-code__html_render",
+                      input: {},
+                      output: {
+                        htmlRender: { attachmentId: "report", title: "Report", height: 240 },
+                      },
+                    }),
+                  ],
+                },
+              },
+            },
+          },
+        },
+      }).pipe(Layer.merge(appHostLayer));
+      yield* Effect.gen(function* () {
+        // The app reads a quote to reveal from the window's own location.
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const before = location.href;
+            history.replaceState(history.state, "", citationPath(quote));
+            return before;
+          }),
+          (before) => Effect.sync(() => history.replaceState(history.state, "", before)),
+        );
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (element) => Effect.sync(() => element.remove()),
+        );
+        yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+        yield* Effect.promise(() =>
+          expectBrowser
+            .poll(() => container.querySelector("[data-timeline-row='html-render']"), {
+              timeout: 20_000,
+            })
+            .not.toBe(null),
+        );
+        // The quote is in the frame, out of reach, so the jump ends at the page itself.
+        const revealing = () => container.querySelector("[data-thread-timeline] > span[hidden]");
+        yield* Effect.promise(() => expectBrowser.poll(revealing).toBe(null));
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+const EnterHost = Html.component({
+  name: "FocusOnEnterHost",
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: ($) => $.model,
+  view: (h) =>
+    h.div
+      .onMount(FocusOnEnter({ onScreen: true, reentries: 0 }))
+      .children(
+        h.div
+          .attr("data-workspace-area", "composer")
+          .children(h.div.attr("data-composer-prompt", "").attr("contenteditable", "true")),
+        h.div.attr("data-terminal-owner", "drawer").children(h.textarea.class("t3-ghostty-input")),
+      ),
+});
+
+it.live(
+  "entering a thread with its terminal open, as after a reload, focuses the composer, as apps/web (#66021)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      (document.activeElement as HTMLElement | null)?.blur();
+      yield* Layer.build(BrowserHost.mount(EnterHost, {}, container));
+      yield* Effect.promise(() =>
+        expectBrowser
+          .poll(() => document.activeElement?.hasAttribute("data-composer-prompt"))
+          .toBe(true),
+      );
+    }),
+);

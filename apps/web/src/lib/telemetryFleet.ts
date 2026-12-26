@@ -1,6 +1,4 @@
-import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
 import {
-  isTelemetryTierBelow,
   CLIENT_LABS_SETTING_KEYS,
   isTelemetryTier,
   type TelemetryTier,
@@ -24,11 +22,14 @@ import { environmentSession } from "~/state/session";
 
 import {
   createTelemetryFleet,
+  deviceTelemetryTier,
   type LocalTelemetryChoice,
-  type TelemetryHost,
+  nextPrimaryTelemetryLock,
+  type PrimaryTelemetryLock,
+  TELEMETRY_PRIMARY_LOCK_STORAGE_KEY,
   telemetryHostsAtom,
   telemetryHostWriter,
-} from "./telemetryFleet.logic";
+} from "@t3tools/client-runtime/telemetry-fleet";
 
 /** This browser's saved choice. `null` until the settings load, and while they cannot be read. */
 function readLocalTelemetryChoice(): LocalTelemetryChoice {
@@ -47,26 +48,18 @@ setClientLabsReader(() => {
   return CLIENT_LABS_SETTING_KEYS.filter((key) => settings[key]);
 });
 
-type PrimaryTelemetryLock = TelemetryHost & { readonly status: ServerTelemetryStatus };
-
 const hostsAtom = telemetryHostsAtom({
   presentationsAtom: environmentPresentations.presentationsAtom,
   sessionStateAtom: environmentSession.sessionStateAtom,
 });
 
-/**
- * The lock of this device's own computer: the desktop app's server, or the server this page was
- * opened from. Undefined until that computer reports a status. While it is offline the last
- * lock it reported stays: a disconnect must not let this device send what the lock held back.
- */
-const primaryLockStateAtom = Atom.make((get): PrimaryTelemetryLock | null | undefined => {
-  const primary = get(primaryEnvironmentIdAtom);
-  const host = get(hostsAtom).find((candidate) => candidate.environmentId === primary);
-  if (host?.status === undefined) {
-    return Option.getOrUndefined(get.self<PrimaryTelemetryLock | null | undefined>());
-  }
-  return host.status.lockedBy === undefined ? null : { ...host, status: host.status };
-}).pipe(Atom.withLabel("web-primary-telemetry-lock-state"));
+const primaryLockStateAtom = Atom.make((get) =>
+  nextPrimaryTelemetryLock(
+    get(hostsAtom),
+    get(primaryEnvironmentIdAtom),
+    Option.getOrUndefined(get.self<PrimaryTelemetryLock | null | undefined>()),
+  ),
+).pipe(Atom.withLabel("web-primary-telemetry-lock-state"));
 
 /**
  * This device's own computer, when an environment variable or a managed policy locks its level.
@@ -77,12 +70,10 @@ export const primaryTelemetryLockAtom = Atom.make(
   (get): PrimaryTelemetryLock | null => get(primaryLockStateAtom) ?? null,
 ).pipe(Atom.withLabel("web-primary-telemetry-lock"));
 
-// The lock level from the last session, for the time before the own computer reports again: a
-// saved remote computer can connect first. Storage can be blocked, which only drops this.
-const LOCK_TIER_KEY = "t3code:telemetry-primary-lock";
+// Storage can be blocked, which only drops the lock level from the last session.
 const readStoredLockTier = (): TelemetryTier | undefined => {
   try {
-    const stored = window.localStorage.getItem(LOCK_TIER_KEY);
+    const stored = window.localStorage.getItem(TELEMETRY_PRIMARY_LOCK_STORAGE_KEY);
     return stored !== null && isTelemetryTier(stored) ? stored : undefined;
   } catch {
     return undefined;
@@ -90,24 +81,18 @@ const readStoredLockTier = (): TelemetryTier | undefined => {
 };
 const storeLockTier = (tier: TelemetryTier | undefined): void => {
   try {
-    if (tier === undefined) window.localStorage.removeItem(LOCK_TIER_KEY);
-    else window.localStorage.setItem(LOCK_TIER_KEY, tier);
+    if (tier === undefined) window.localStorage.removeItem(TELEMETRY_PRIMARY_LOCK_STORAGE_KEY);
+    else window.localStorage.setItem(TELEMETRY_PRIMARY_LOCK_STORAGE_KEY, tier);
   } catch {}
 };
 
-// The level the user chose for this device. A lock on its own computer caps what it sends: a
-// person who set DO_NOT_TRACK there does not expect this device to give its IDs to other
-// computers. The cap only lowers, and it is never saved as a choice.
+// The level the user chose for this device, before a lock on its own computer caps it.
 let chosenTier: TelemetryTier | null = null;
 const applyDeviceTier = () => {
   const state = appAtomRegistry.get(primaryLockStateAtom);
   if (state !== undefined) storeLockTier(state?.status.effectiveTier);
   const lock = state === undefined ? readStoredLockTier() : state?.status.effectiveTier;
-  setClientTelemetryTier(
-    chosenTier !== null && lock !== undefined && isTelemetryTierBelow(lock, chosenTier)
-      ? lock
-      : chosenTier,
-  );
+  setClientTelemetryTier(deviceTelemetryTier(chosenTier, lock));
 };
 
 export const telemetryFleet = createTelemetryFleet({

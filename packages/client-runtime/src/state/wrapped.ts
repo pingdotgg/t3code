@@ -7,7 +7,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
-import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
+import { UsageDay, type UsageSummary, type UsageSummaryInput } from "@t3tools/contracts/usage";
 import { WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
 import {
   type WrappedMachineSource,
@@ -26,7 +26,11 @@ import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { type createServerEnvironmentAtoms, isUnknownRequestTag } from "./server.ts";
 import type { createEnvironmentSessionAtoms } from "./session.ts";
-import { type UsageAccessPrompt, unansweredUsageAccessRequests } from "./usageAccess.ts";
+import {
+  type UsageAccessConfig,
+  type UsageAccessPrompt,
+  unansweredUsageAccessRequests,
+} from "./usageAccess.ts";
 
 export interface WrappedAtomOptions {
   readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
@@ -70,6 +74,9 @@ export const WRAPPED_START = {
   accent: "#3B1A9E",
 } as const;
 
+/** The view box of `T3_WORDMARK_PATH`'s glyphs. */
+export const T3_WORDMARK_VIEW_BOX = "15.5309 37 94.3941 56.96";
+
 export const T3_WORDMARK_PATH =
   "M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z";
 
@@ -94,15 +101,17 @@ export function deduplicateWrappedEnvironments<
 }
 
 /** The account's T3 Connect machines this device can still add: one per name, none already reachable. */
-export function connectableWrappedEnvironments(
+export function connectableWrappedEnvironments<
+  T extends Pick<RelayClientEnvironmentRecord, "environmentId" | "label">,
+>(
   saved: readonly EnvironmentWrappedStatus[],
-  discovered: Iterable<{ readonly environment: RelayClientEnvironmentRecord }>,
-): readonly RelayClientEnvironmentRecord[] {
+  discovered: Iterable<{ readonly environment: T }>,
+): readonly T[] {
   const savedIds = new Set(saved.map((env) => env.environmentId));
   const labels = new Set(
     saved.flatMap((env) => (env.status === "offline" ? [] : [env.label.trim().toLowerCase()])),
   );
-  const connectable: RelayClientEnvironmentRecord[] = [];
+  const connectable: T[] = [];
   for (const { environment } of discovered) {
     const label = environment.label.trim().toLowerCase();
     if (savedIds.has(environment.environmentId) || labels.has(label)) continue;
@@ -181,6 +190,91 @@ const USAGE_PATIENCE = "8 seconds";
 const LAST_AT = Date.parse(WRAPPED_UNTIL) - 1;
 const utcDay = (at: number) => UsageDay.make(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(at)));
 
+/** The usage window Wrapped compares with: T3 Code's own spend starts and ends on UTC days. */
+export const wrappedUsageInput = (since: number): UsageSummaryInput => ({
+  sinceDay: utcDay(since),
+  untilDay: utcDay(LAST_AT),
+  timeZone: "UTC",
+});
+
+/**
+ * When the Spend slide can compare with every tool: the time T3 Code first stored a turn's cost,
+ * once the year has a story and a Spend slide. Null when there is nothing to ask permission for.
+ */
+export const wrappedUsageSince = (
+  report: WrappedReport | null,
+  histories: ReadonlyArray<WrappedMachineSource["history"]>,
+): number | null =>
+  report?.spend && report.prompts >= WRAPPED_MIN_PROMPTS ? wrappedSpendSince(histories) : null;
+
+/** A machine's session once it answered: whether it may read the year, and answer for usage. */
+export interface WrappedSessionGrants {
+  readonly canRead: boolean;
+  readonly canAnswer: boolean;
+}
+
+/** Whether a ready machine's usage is read. Servers that old read every agent's history without asking. */
+export const readsWrappedUsage = (
+  source: WrappedMachineSource,
+  session: WrappedSessionGrants | null,
+): boolean => source.history.fromThreads !== 1 && (session === null || session.canRead);
+
+/** One ready machine with what its usage read says. */
+export interface WrappedUsageRead {
+  readonly source: WrappedMachineSource;
+  /** Null while the session has not answered, as when the machine is offline. */
+  readonly session: WrappedSessionGrants | null;
+  /** The read of `wrappedUsageInput`; null when not read. A machine offline answers what was saved. */
+  readonly usage: { readonly summary: UsageSummary | null; readonly reading: boolean } | null;
+  readonly config: UsageAccessConfig | null;
+}
+
+/**
+ * Each machine's spend in every tool: its usage once a scan is whole, the agents still to ask
+ * about, and the machines still being counted.
+ */
+export function countWrappedUsage(reads: ReadonlyArray<WrappedUsageRead>): {
+  readonly sources: ReadonlyArray<WrappedMachineSource>;
+  readonly accessPrompts: ReadonlyArray<UsageAccessPrompt>;
+  readonly counting: ReadonlySet<EnvironmentId>;
+} {
+  const accessPrompts: UsageAccessPrompt[] = [];
+  const counting = new Set<EnvironmentId>();
+  const usageOf = ({ source, session, usage, config }: WrappedUsageRead): UsageSummary | null => {
+    const { environmentId, label } = source;
+    if (!readsWrappedUsage(source, session) || usage === null) return null;
+    if (session !== null && usage.reading) counting.add(environmentId);
+    if (usage.summary === null) return null;
+    const isScanning = usage.summary.sources.some(({ refreshing }) => refreshing);
+    if (isScanning) counting.add(environmentId);
+    for (const { instanceId, driver } of unansweredUsageAccessRequests({
+      canAnswer: session?.canAnswer === true,
+      summary: usage.summary,
+      config,
+    })) {
+      accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+    }
+    // Half a scan would make T3 Code's share look too large.
+    return isScanning ? null : usage.summary;
+  };
+  const sources = reads.map((read) => {
+    const { environmentId } = read.source;
+    const { config } = read;
+    const usage = usageOf(read);
+    return {
+      ...read.source,
+      usage,
+      hasUnreadAgents:
+        accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
+        config?.providers.some(
+          ({ instanceId, enabled }) =>
+            enabled && config.settings.providerInstances[instanceId]?.usageAccess === "denied",
+        ) === true,
+    };
+  });
+  return { sources, accessPrompts, counting };
+}
+
 export function createWrappedViewAtom(options: WrappedAtomOptions) {
   return Atom.family((timeZone: string) => {
     // Adding up a year takes over 100 ms with many machines, and this atom follows every
@@ -252,64 +346,51 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         isReading || sources.length === 0
           ? null
           : buildReport(sources.map(({ history }) => history));
-      // Without a story, or a Spend slide to compare with, there is nothing to ask permission for.
-      const since =
-        report?.spend && report.prompts >= WRAPPED_MIN_PROMPTS
-          ? wrappedSpendSince(sources.map(({ history }) => history))
-          : null;
-      const accessPrompts: UsageAccessPrompt[] = [];
-      const counting = new Set<EnvironmentId>();
-      const readUsage = (source: WrappedMachineSource, sinceAt: number): UsageSummary | null => {
-        const { environmentId, label } = source;
-        // Servers that old can read every agent's history without asking first.
-        if (source.history.fromThreads === 1) return null;
+      const since = wrappedUsageSince(
+        report,
+        sources.map(({ history }) => history),
+      );
+      const sessionGrants = (environmentId: EnvironmentId): WrappedSessionGrants | null => {
         const session = get(options.sessionStateAtom(environmentId));
-        if (session._tag === "Success" && !canReadWrapped(session)) return null;
-        // As with its history, a machine that is offline counts what was read from it before.
-        const result = get(
-          options.server.usageSummary({
-            environmentId,
-            // T3 Code's own spend starts and ends on UTC days, so the rest has to as well.
-            input: { sinceDay: utcDay(sinceAt), untilDay: utcDay(LAST_AT), timeZone: "UTC" },
-          }),
-        );
-        if (session._tag === "Success" && (result._tag === "Initial" || result.waiting)) {
-          counting.add(environmentId);
-        }
-        if (result._tag !== "Success") return null;
-        const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
-        if (isScanning) counting.add(environmentId);
-        for (const { instanceId, driver } of unansweredUsageAccessRequests({
-          canAnswer:
-            session._tag === "Success" &&
-            sessionGrantsScope(session.value, AuthProvidersManageScope),
-          summary: result.value,
-          config: get(options.server.configValueAtom(environmentId)),
-        })) {
-          accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
-        }
-        // Half a scan would make T3 Code's share look too large.
-        return isScanning ? null : result.value;
+        return session._tag === "Success"
+          ? {
+              canRead: canReadWrapped(session),
+              canAnswer: sessionGrantsScope(session.value, AuthProvidersManageScope),
+            }
+          : null;
       };
-      const counted =
-        since === null
-          ? sources
-          : sources.map((source) => {
+      const {
+        sources: counted,
+        accessPrompts,
+        counting,
+      } = since === null
+        ? { sources, accessPrompts: [], counting: new Set<EnvironmentId>() }
+        : countWrappedUsage(
+            sources.map((source) => {
               const { environmentId } = source;
-              const config = get(options.server.configValueAtom(environmentId));
-              const usage = readUsage(source, since);
+              const session = sessionGrants(environmentId);
+              const result = readsWrappedUsage(source, session)
+                ? get(
+                    options.server.usageSummary({
+                      environmentId,
+                      input: wrappedUsageInput(since),
+                    }),
+                  )
+                : null;
               return {
-                ...source,
-                usage,
-                hasUnreadAgents:
-                  accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
-                  config?.providers.some(
-                    ({ instanceId, enabled }) =>
-                      enabled &&
-                      config.settings.providerInstances[instanceId]?.usageAccess === "denied",
-                  ) === true,
+                source,
+                session,
+                config: get(options.server.configValueAtom(environmentId)),
+                usage:
+                  result === null
+                    ? null
+                    : {
+                        summary: result._tag === "Success" ? result.value : null,
+                        reading: result._tag === "Initial" || result.waiting,
+                      },
               };
-            });
+            }),
+          );
       const isPending =
         isReading ||
         (counting.size > 0 && get(usagePatienceAtom(accessPrompts.length))._tag !== "Success");

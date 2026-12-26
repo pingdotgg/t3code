@@ -1,0 +1,93 @@
+import { expect, it } from "@effect/vitest";
+
+import { readNotebook } from "./NotebookPreview.ts";
+
+it("removes erased spinner text from saved notebook output, as apps/web (#59254)", () => {
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: {},
+      cells: [
+        {
+          cell_type: "code",
+          source: "install()",
+          outputs: [
+            {
+              output_type: "stream",
+              name: "stdout",
+              text: "Before\nInstalling dependencies with npm\r\u001b[JInstalled\nAfter\n",
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect("cells" in notebook && notebook.cells[0]?.outputs.map((output) => output.text)).toEqual([
+    "Before\nInstalled\nAfter\n",
+  ]);
+});
+
+it("draws a saved SVG diagram and keeps a cut-off one as its text, as apps/web (#62685)", () => {
+  // As matplotlib writes it: prolog, external DOCTYPE and comments.
+  const figure = `<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10">
+ <!-- Created with matplotlib -->
+ <defs><style type="text/css">*{stroke-linejoin: round}</style></defs>
+ <g id="figure_1"><use xlink:href="#m1" x="1" y="2"/></g>
+</svg>`;
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: {},
+      cells: [
+        {
+          cell_type: "code",
+          source: "plot()",
+          outputs: [
+            {
+              output_type: "display_data",
+              data: {
+                "image/svg+xml": ['<svg xmlns="http://www.w3.org/2000/svg">', "<g/></svg>"],
+                "text/plain": "<graphviz.graphs.Digraph>",
+              },
+            },
+            {
+              output_type: "display_data",
+              data: { "image/svg+xml": figure, "text/plain": "<Figure>" },
+            },
+            {
+              output_type: "display_data",
+              data: {
+                "image/svg+xml": '<svg xmlns="http://www.w3.org/2000/svg"><g>',
+                "text/plain": "cut-off SVG label",
+              },
+            },
+            {
+              output_type: "display_data",
+              data: {
+                "image/svg+xml": '<!DOCTYPE svg [<!ENTITY a "b">]><svg>&a;</svg>',
+                "text/plain": "declares entities",
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  expect("cells" in notebook && notebook.cells[0]?.outputs).toEqual([
+    {
+      kind: "image",
+      text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><g/></svg>')}`,
+      fallback: "<graphviz.graphs.Digraph>",
+    },
+    {
+      kind: "image",
+      text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(figure)}`,
+      fallback: "<Figure>",
+    },
+    { kind: "text", text: "cut-off SVG label" },
+    { kind: "text", text: "declares entities" },
+  ]);
+});

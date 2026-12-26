@@ -13,6 +13,11 @@ import {
 } from "./projectGrouping.ts";
 import { isProviderSnapshotPickerReady } from "./providerInstanceDisplay.ts";
 
+type NewThreadCheckout = Pick<
+  EnvironmentProject,
+  "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch" | "archivedAt"
+>;
+
 type ProviderSettings = Pick<
   ServerConfig["settings"],
   "providerInstances" | "projectSettingsOverrides"
@@ -60,7 +65,7 @@ export function projectHasReadyProvider(
  * The checkout a new thread opens on when nobody picked a machine: `project`, unless its machine
  * has no ready provider and another of the group's `members` is on one that does.
  */
-export function selectProjectWithProvider<TProject extends EnvironmentProject>(
+export function selectProjectWithProvider<TProject extends NewThreadCheckout>(
   project: TProject,
   members: ReadonlyArray<TProject>,
   hasReadyProvider: (project: TProject) => boolean | null,
@@ -79,7 +84,7 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
 }
 
 /** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */
-export function resolveNewThreadProject<TProject extends EnvironmentProject>(input: {
+export function resolveNewThreadProject<TProject extends NewThreadCheckout>(input: {
   readonly project: TProject;
   readonly projects: ReadonlyArray<TProject>;
   readonly settings: ProjectGroupingSettings;

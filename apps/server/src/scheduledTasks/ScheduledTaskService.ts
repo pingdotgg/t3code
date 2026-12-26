@@ -29,13 +29,11 @@ import {
   type ScheduledTaskListWebhookDeliveriesResult,
   type ScheduledTaskRotateWebhookTokenInput,
   type ScheduledTaskWebhookDeliveryOutcome,
-  type ScheduledTaskWebhookFilter,
   type ScheduledTaskListResult,
   type ScheduledTaskMutationResult,
   type ScheduledTaskRunNowInput,
   type ScheduledTaskRunNowResult,
   type ScheduledTaskSetEnabledInput,
-  type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts/scheduledTask";
 import * as Cause from "effect/Cause";
@@ -93,7 +91,9 @@ import {
   makeSlotCorrections,
   nextScheduledRunAt,
   rezonedFixedTimeSlot,
-} from "./Schedule.ts";
+  scheduledTaskNextRunAt,
+  scheduledTaskSave,
+} from "@t3tools/shared/scheduledTaskSchedule";
 import {
   redactHeaders,
   redactQuery,
@@ -231,9 +231,6 @@ export type WebhookTriggerResult =
     }
   | { readonly _tag: "expired" };
 
-const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | undefined) =>
-  filters?.length ? { filters } : {};
-
 const decodeTask = Schema.decodeUnknownEffect(ScheduledTask);
 const decodeTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
 const decodeScheduleJson = Schema.decodeUnknownEffect(
@@ -254,19 +251,6 @@ const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
 const decodeMissingFieldsJson = Schema.decodeUnknownOption(MissingFieldsJson);
 const encodeHeadersJson = Schema.encodeSync(HeadersJson);
 const encodeMissingFieldsJson = Schema.encodeSync(MissingFieldsJson);
-
-/**
- * Clients that predate thread modes send none, and may send a thread loaded before the first run
- * bound one. An edit keeps the stored mode; binding a thread to a new-thread task continues it.
- */
-function resolveThreadMode(
-  input: Pick<ScheduledTaskUpsertInput, "threadId" | "threadMode">,
-  existing: Pick<ScheduledTask, "threadId" | "threadMode"> | null,
-): ScheduledTaskThreadMode {
-  if (input.threadMode !== undefined) return input.threadMode;
-  const stored = existing === null ? "new_thread" : scheduledTaskThreadMode(existing);
-  return stored === "new_thread" && input.threadId != null ? "continue" : stored;
-}
 
 interface ScheduledTaskRow {
   readonly task_id: string;
@@ -392,26 +376,6 @@ const UNSUCCESSFUL_RUN_ERRORS = {
 } as const;
 const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
-function nextRunAt(
-  task: Pick<ScheduledTask, "enabled" | "schedule">,
-  from: DateTime.DateTime,
-  intervalDueAt?: string | null,
-): string | null {
-  if (!task.enabled) return null;
-  // Decoded intervals can overflow DateTime; unrepresentable occurrences have no next run.
-  try {
-    // An interval keeps the cadence of the slot that was due.
-    const dueAt =
-      task.schedule.type === "interval" && intervalDueAt != null
-        ? Option.getOrUndefined(DateTime.make(intervalDueAt))
-        : undefined;
-    const next = nextScheduledRunAt(task.schedule, from, dueAt);
-    return next !== null && Number.isFinite(DateTime.toEpochMillis(next)) ? iso(next) : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Next run after a run that started at `lastRunAt`. A one-time task counts from that
  * start, so a manual run that began before its time does not use it up. The others
@@ -424,8 +388,8 @@ function nextRunAfterRun(
   intervalDueAt?: string | null,
 ): string | null {
   const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
-  if (Option.isNone(startedAt)) return nextRunAt(task, now, intervalDueAt);
-  return nextRunAt(
+  if (Option.isNone(startedAt)) return scheduledTaskNextRunAt(task, now, intervalDueAt);
+  return scheduledTaskNextRunAt(
     task,
     task.schedule.type === "once"
       ? startedAt.value
@@ -440,7 +404,7 @@ function requireFutureOnce(
   now: DateTime.DateTime,
   taskId: ScheduledTaskId,
 ) {
-  return task.enabled && task.schedule.type === "once" && nextRunAt(task, now) === null
+  return task.enabled && task.schedule.type === "once" && scheduledTaskNextRunAt(task, now) === null
     ? taskError("The run time has passed. Pick a time in the future.", { taskId })
     : Effect.void;
 }
@@ -1940,7 +1904,7 @@ export const layer = Layer.effect(
       reason = "missed",
       runError?: string,
     ) {
-      const next = nextRunAt(task, now, task.nextRunAt);
+      const next = scheduledTaskNextRunAt(task, now, task.nextRunAt);
       yield* Effect.logInfo("Skipping schedule task run", {
         taskId: task.id,
         reason,
@@ -2384,23 +2348,17 @@ export const layer = Layer.effect(
       if (input.requireExisting === true && existingTask === null) {
         return yield* taskError("Schedule task not found.", { taskId: id });
       }
-      // Preserve a concurrent toggle or departure disable on an unrelated edit.
-      const enabled =
-        initial?.enabled === input.enabled && existingTask !== null
-          ? existingTask.enabled
-          : input.enabled;
-      if (enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
+      const { task, scheduleUnchanged } = scheduledTaskSave({
+        id,
+        input,
+        existing: existingTask,
+        initial,
+        now,
+      });
+      const { enabled, schedule, threadId } = task;
+      if (enabled && schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
         return yield* taskError(webhookPolicyBlock, { taskId: id });
       }
-      const threadMode = resolveThreadMode(input, existingTask ?? initial);
-      const keptThreadId =
-        input.threadId ?? (input.unbindThread === true ? null : (existingTask?.threadId ?? null));
-      // A bound thread belongs to its project, so moving the task leaves it for a new one.
-      const movedOffThread =
-        existingTask !== null &&
-        existingTask.projectId !== input.projectId &&
-        keptThreadId === existingTask.threadId;
-      const threadId = threadMode === "new_thread" || movedOffThread ? null : keptThreadId;
       // Refused on save rather than at run time; a disabled task can still be saved, so one
       // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
       // thread runs in that thread's mode, which the orchestrator checks instead. Checked before
@@ -2410,44 +2368,6 @@ export const layer = Layer.effect(
           ? managedRuntimeModeDenial(managedPolicy.summary, input.runtimeMode)
           : undefined;
       if (modeDenial !== undefined) return yield* taskError(modeDenial, { taskId: id });
-      // Keep the existing next_run_at when the schedule itself is untouched:
-      // editing a title or prompt must not postpone (or resurrect) a due
-      // run — only schedule/enabled changes restart the clock.
-      const schedule: ScheduledTask["schedule"] =
-        input.schedule.type === "webhook"
-          ? {
-              type: "webhook",
-              signature:
-                input.schedule.signature == null
-                  ? null
-                  : {
-                      header: input.schedule.signature.header.toLowerCase(),
-                      encoding: input.schedule.signature.encoding,
-                      prefix: input.schedule.signature.prefix,
-                    },
-              maxDeliveryAgeMinutes: input.schedule.maxDeliveryAgeMinutes ?? null,
-              ...(input.schedule.dedupe === undefined
-                ? existingTask?.schedule.type === "webhook" &&
-                  existingTask.schedule.dedupe !== undefined
-                  ? { dedupe: existingTask.schedule.dedupe }
-                  : {}
-                : { dedupe: input.schedule.dedupe }),
-              ...webhookFilters(
-                // Omitted keeps the stored filters, so a client that predates
-                // them can re-save a task without clearing them.
-                input.schedule.filters ??
-                  (existingTask?.schedule.type === "webhook"
-                    ? existingTask.schedule.filters
-                    : undefined),
-              ),
-            }
-          : input.schedule.type === "once"
-            ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
-            : input.schedule;
-      const scheduleUnchanged =
-        existingTask !== null &&
-        existingTask.enabled === enabled &&
-        isSameSchedule(existingTask.schedule, schedule);
       if (!scheduleUnchanged) yield* requireFutureOnce({ enabled, schedule }, now, id);
       let webhook;
       if (input.schedule.type === "webhook") {
@@ -2482,45 +2402,11 @@ export const layer = Layer.effect(
       } else {
         webhook = { token: null, secret: null, secretChanged: true };
       }
-      const gateScript =
-        input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
-      const { createdFrom } = existingTask ?? initial ?? input;
-      const task: ScheduledTask = {
-        id,
-        title: input.title,
-        prompt: input.prompt,
-        enabled,
-        schedule,
-        projectId: input.projectId,
-        threadId,
-        threadMode,
-        // Omitted keeps the stored mode, so clients and tools that predate it keep it on re-save.
-        sendMode: input.sendMode ?? existingTask?.sendMode ?? "queue",
-        workspaceStrategy: input.workspaceStrategy,
-        modelSelection: input.modelSelection,
-        runtimeMode: input.runtimeMode,
-        interactionMode: input.interactionMode,
-        createdBy: existingTask?.createdBy ?? initial?.createdBy ?? input.createdBy ?? "user",
-        creationSource: input.creationSource ?? "web",
-        ...(createdFrom === undefined ? {} : { createdFrom }),
-        createdAt: existingTask?.createdAt ?? iso(now),
-        updatedAt: iso(now),
-        nextRunAt: scheduleUnchanged
-          ? existingTask.nextRunAt
-          : nextRunAt({ enabled, schedule }, now),
-        lastRunAt: existingTask?.lastRunAt ?? null,
-        lastRunStatus: existingTask?.lastRunStatus ?? "never",
-        lastRunError: existingTask?.lastRunError ?? null,
-        ...(existingTask?.lastRunQueued === true ? { lastRunQueued: true } : {}),
-        ...(existingTask?.lastRunInProgress === true ? { lastRunInProgress: true } : {}),
-        runCount: existingTask?.runCount ?? 0,
-        ...(gateScript == null ? {} : { gateScript }),
-      };
       yield* saveTask(
         task,
         input.requireExisting === true,
         input.sendMode,
-        scheduleUnchanged ? existingTask.schedule : null,
+        scheduleUnchanged ? (existingTask?.schedule ?? null) : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,
       );
@@ -2556,7 +2442,10 @@ export const layer = Layer.effect(
         now,
         input.id,
       );
-      const next = nextRunAt({ enabled: input.enabled, schedule: existing.schedule }, now);
+      const next = scheduledTaskNextRunAt(
+        { enabled: input.enabled, schedule: existing.schedule },
+        now,
+      );
       // RETURNING so a task deleted between the load and this UPDATE is a
       // visible not-found error, not a false success.
       const updated = yield* sql<{ task_id: string }>`

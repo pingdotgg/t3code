@@ -1,0 +1,113 @@
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
+import { type WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+import * as Effect from "effect/Effect";
+
+import type { ServerContext } from "./Context.ts";
+
+/** The project's workspace on disk. */
+export interface WorkspaceOptions {
+  /** The files by path from the workspace root; none unless set (see `WORKSPACE_FILES`). */
+  readonly files?: Readonly<Record<string, string>>;
+  /** What a path search finds for each query, ranked as the server's finder ranks it. */
+  readonly searches?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** Each thread's worktree setup, by thread id; a thread without one has none running. */
+  readonly worktreeSetups?: Readonly<Record<string, WorktreeSetupSnapshot>>;
+  /** Folders on the server's machine, by absolute path; any other path is missing. */
+  readonly folders?: ReadonlyArray<string>;
+}
+
+/**
+ * The workspace as the server searches, reads and writes it by path. Every project shares the same files,
+ * declares no worktree layout and has no task folders or clones.
+ */
+export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
+  const files: Record<string, string> = { ...options.files };
+  // The server ranks with a native file finder the fake can't reproduce, so a story gives each
+  // query's answer; a workspace without files finds nothing.
+  const searches = answer(ctx.host, WS_METHODS.projectsSearchEntries, ({ query }) => {
+    const given = options.searches?.[query];
+    if (given === undefined && Object.keys(files).length > 0) {
+      ctx.miss(`a search for ${JSON.stringify(query)}, whose ranked answer the story never gave`);
+    }
+    return {
+      entries: (given ?? []).map((path) => ({
+        path,
+        kind: path.endsWith("/") ? ("directory" as const) : ("file" as const),
+      })),
+      truncated: false,
+    };
+  });
+  // A folder's own entries: its files, and the folders on the way to deeper ones. Without a folder,
+  // every entry of the workspace.
+  answer(ctx.host, WS_METHODS.projectsListEntries, ({ directoryPath }) => {
+    const prefix = directoryPath === undefined || directoryPath === "" ? "" : `${directoryPath}/`;
+    const entries = new Map<string, "file" | "directory">();
+    for (const path of Object.keys(files)) {
+      if (!path.startsWith(prefix)) continue;
+      const parts = path.slice(prefix.length).split("/");
+      const depth = directoryPath === undefined ? parts.length : 1;
+      for (let index = 1; index <= depth; index++) {
+        const kind = index === parts.length ? "file" : "directory";
+        entries.set(`${prefix}${parts.slice(0, index).join("/")}`, kind);
+      }
+    }
+    return {
+      entries: [...entries].map(([path, kind]) => ({ path, kind })),
+      truncated: false,
+    };
+  });
+  const reads = answer(ctx.host, WS_METHODS.projectsReadFile, ({ relativePath }) => {
+    const contents = files[relativePath];
+    return {
+      relativePath,
+      contents: contents ?? "",
+      byteLength: new TextEncoder().encode(contents ?? "").length,
+      truncated: false,
+      exists: contents !== undefined,
+    };
+  });
+  // A write naming `ifRevisions` replaces only those texts or its own, as the server's.
+  const writes = answer(
+    ctx.host,
+    WS_METHODS.projectsWriteFile,
+    ({ cwd, relativePath, contents, ifRevisions }) => {
+      const disk = files[relativePath];
+      const accepted = [...(ifRevisions ?? []), fileContentRevision(contents)];
+      if (
+        ifRevisions !== undefined &&
+        (disk === undefined || !accepted.includes(fileContentRevision(disk)))
+      ) {
+        return Effect.fail(
+          new ProjectWriteFileError({
+            cwd,
+            relativePath,
+            failure: "changed_on_disk",
+          }),
+        );
+      }
+      files[relativePath] = contents;
+      return Effect.succeed({ relativePath });
+    },
+  );
+  answer(ctx.host, WS_METHODS.workspaceListFolders, () => ({ folders: [] }));
+  answer(ctx.host, WS_METHODS.filesystemGetMetadata, ({ paths }) => ({
+    entries: paths.map((path) =>
+      options.folders?.includes(path) === true ? { kind: "directory" as const } : null,
+    ),
+  }));
+  // No worktree layout, so a worktree launch needs no approval.
+  answer(ctx.host, WS_METHODS.workspaceLayoutCommands, () => ({ commands: [] }));
+  subscription(ctx.host, WS_METHODS.subscribeProjectClones, () => [[]]);
+  const worktreeSetups = subscription(
+    ctx.host,
+    WS_METHODS.subscribeWorktreeSetup,
+    ({ threadId }) => [options.worktreeSetups?.[threadId] ?? null],
+  );
+  // `files` is the disk: a story writes to it as an agent would.
+  return { searches, reads, writes, worktreeSetups, files };
+};
+
+export type FakeWorkspace = ReturnType<typeof install>;

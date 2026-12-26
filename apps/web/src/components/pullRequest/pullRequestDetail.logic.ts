@@ -40,7 +40,7 @@ import {
   type PullRequestContextMetadata,
 } from "@t3tools/contracts/composerContext";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { GitCommandError, type VcsRef } from "@t3tools/contracts/git";
+import { GitCommandError } from "@t3tools/contracts/git";
 import {
   PullRequestDetail,
   PullRequestOperationError,
@@ -293,20 +293,6 @@ export function pullRequestActionMenuHasGroup(
   showsMergeMethods: boolean,
 ): boolean {
   return showsDraftToggle || showsAutoMerge || showsMergeMethods;
-}
-
-export function isStackedPullRequestBase(
-  baseBranch: string,
-  refs: ReadonlyArray<Pick<VcsRef, "name" | "isDefault" | "isRemote" | "remoteName">>,
-): boolean {
-  const defaultRef = refs.find((refName) => refName.isDefault);
-  if (!defaultRef) return false;
-  if (defaultRef.isRemote !== true) return defaultRef.name !== baseBranch;
-  const remotePrefix = `${defaultRef.remoteName ?? defaultRef.name.split("/")[0]}/`;
-  const defaultBranch = defaultRef.name.startsWith(remotePrefix)
-    ? defaultRef.name.slice(remotePrefix.length)
-    : defaultRef.name;
-  return defaultBranch !== baseBranch;
 }
 
 export function isPullRequestConflicting(

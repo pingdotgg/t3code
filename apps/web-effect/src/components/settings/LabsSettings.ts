@@ -1,0 +1,368 @@
+import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import { msg } from "gt-i18n";
+import {
+  DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+  MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
+  type ServerSettings,
+} from "@t3tools/contracts/settings";
+
+import type { CoreServerState } from "../../domain/settings/CoreSettingsDomain.ts";
+import {
+  CoreFormMessage,
+  makeCoreSettingsForm,
+  setClient,
+  setServer,
+  type CoreFormContext,
+  type CoreFormH,
+} from "./CoreSettingsForm.ts";
+import { InlineLinks } from "./CoreSettingsUi.ts";
+import { settingTitle } from "./CoreSettingsSearch.ts";
+import { InheritanceBadge } from "./DataSettingInheritance.ts";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import {
+  Alert,
+  AlertDescription,
+  AlertLayout,
+  AlertTitle,
+  Button,
+  Input,
+  LucideIcon,
+  Settings,
+  Switch,
+} from "../../ui/index.ts";
+import { TriangleAlert, X } from "lucide";
+
+// Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
+
+function SectionLink(h: CoreFormH, section: string, label: string) {
+  return h.button
+    .attr("type", "button")
+    .class("cursor-pointer underline underline-offset-2 [font:inherit]")
+    .on("click", CoreFormMessage.PressedOpenSection({ section }))
+    .children(label);
+}
+
+type BooleanServerKey =
+  | "threadGroupsEnabled"
+  | "guestSharingEnabled"
+  | "workflowsEnabled"
+  | "fastWorktreeCheckout"
+  | "deleteOldToolCalls"
+  | "backgroundCompactionEnabled";
+
+function ServerSwitch(
+  h: CoreFormH,
+  server: CoreServerState | null,
+  key: BooleanServerKey,
+  label: string,
+  savingServer: boolean,
+) {
+  const checked = server?.settings[key] === true;
+  return Switch(h, {
+    checked,
+    label,
+    disabled: server === null || savingServer,
+    onToggle: setServer({ [key]: !checked }),
+  });
+}
+
+/** apps/web's LabsNotice: a warning over the settings until this device dismisses it. */
+function LabsNotice(h: CoreFormH, m: CoreFormContext["m"]) {
+  return Alert(h, { variant: "warning", size: "lg" }).children(
+    AlertLayout(h, {
+      alignment: "first-line",
+      icon: LucideIcon(h, TriangleAlert),
+      content: [
+        AlertTitle(h).children(m(msg("These are EXPERIMENTAL features."))),
+        AlertDescription(h).children(
+          m(msg("Things here can break, change and disappear at any point")),
+        ),
+      ],
+      action: Button(h, {
+        variant: "ghost-muted",
+        size: "icon-xs",
+        onPress: setClient({ labsWarningAccepted: true }),
+      })
+        .attr("aria-label", m(msg("Dismiss")))
+        .children(LucideIcon(h, X)),
+    }),
+  );
+}
+
+function LabsSettingsView(h: CoreFormH, context: CoreFormContext) {
+  return [
+    context.client.labsWarningAccepted ? null : LabsNotice(h, context.m),
+    ...LabsSettingsContent(h, context),
+  ];
+}
+
+function LabsSettingsContent(
+  h: CoreFormH,
+  { m, client, server, model, props, cloudAuthStatus }: CoreFormContext,
+) {
+  const settings = server?.settings ?? null;
+  const layers = (key: Exclude<keyof ServerSettings, "projectSettingsOverrides">) =>
+    InheritanceBadge(h, m, props, settings, key);
+  const kept = settings?.workflowSkippedRunsKept ?? DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT;
+  const keptDraft = model.drafts["workflow-skipped-runs"] ?? String(kept);
+  const unavailable = server === null;
+  return [
+    model.serverError
+      ? h.p
+          .class("px-3 text-xs text-muted-foreground sm:px-4")
+          .children(m(msg("Connect an environment to change its settings.")))
+      : null,
+    Settings.Section(h, {
+      id: "beta",
+      title: m(msg("Beta")),
+      children: [
+        Settings.Row(h, {
+          id: "boring-sidebar",
+          title: settingTitle("boring-sidebar", m),
+          description: m(
+            msg(
+              "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
+            ),
+          ),
+          control: Switch(h, {
+            checked: client.boringSidebarEnabled,
+            label: m(msg("Boring sidebar (group by project)")),
+            onToggle: setClient({ boringSidebarEnabled: !client.boringSidebarEnabled }),
+          }),
+          children: client.boringSidebarEnabled
+            ? [
+                h.div.class("mt-2 mb-2 border-l-2 border-border ps-3").children(
+                  Settings.Row(h, {
+                    id: "boring-sidebar-multiline",
+                    title: settingTitle("boring-sidebar-multiline", m),
+                    description: m(
+                      msg(
+                        "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
+                      ),
+                    ),
+                    control: Switch(h, {
+                      checked: client.boringSidebarMultilineRows,
+                      label: m(msg("Two-line folder rows")),
+                      onToggle: setClient({
+                        boringSidebarMultilineRows: !client.boringSidebarMultilineRows,
+                      }),
+                    }),
+                  }),
+                ),
+              ]
+            : [],
+        }),
+        Settings.Row(h, {
+          id: "thread-groups",
+          title: settingTitle("thread-groups", m),
+          badge: layers("threadGroupsEnabled"),
+          disabled: unavailable,
+          description: m(
+            msg(
+              "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
+            ),
+          ),
+          control: ServerSwitch(
+            h,
+            server,
+            "threadGroupsEnabled",
+            m(msg("Thread groups")),
+            model.savingServer,
+          ),
+        }),
+        Settings.Row(h, {
+          id: "thread-group-tint",
+          title: settingTitle("thread-group-tint", m),
+          description: m(msg("Tint a thread group and its threads with the group's icon color.")),
+          control: Switch(h, {
+            checked: client.sidebarThreadGroupTint,
+            label: m(msg("Group color background")),
+            onToggle: setClient({ sidebarThreadGroupTint: !client.sidebarThreadGroupTint }),
+          }),
+        }),
+        Settings.Row(h, {
+          id: "broadcast-mode",
+          title: settingTitle("broadcast-mode", m),
+          description: m(
+            msg(
+              "Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.",
+            ),
+          ),
+          control: Switch(h, {
+            checked: client.broadcastMode,
+            label: settingTitle("broadcast-mode", m),
+            onToggle: setClient({ broadcastMode: !client.broadcastMode }),
+          }),
+        }),
+        isElectron
+          ? Settings.Row(h, {
+              id: "thread-popout-windows",
+              title: settingTitle("thread-popout-windows", m),
+              description: m(msg("Right-click a thread to open it in its own window.")),
+              control: Switch(h, {
+                checked: client.threadPopoutWindowsEnabled,
+                label: m(msg("Thread pop-out windows")),
+                onToggle: setClient({
+                  threadPopoutWindowsEnabled: !client.threadPopoutWindowsEnabled,
+                }),
+              }),
+            })
+          : null,
+        // Signed out of T3 Connect, the row offers to sign in instead of its switch.
+        cloudAuthStatus === "signed-out"
+          ? Settings.Row(h, {
+              id: "guest-links",
+              title: settingTitle("guest-links", m),
+              description: m(
+                msg(
+                  "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",
+                ),
+              ),
+              control: Button(h, {
+                size: "sm",
+                variant: "outline",
+                onPress: CoreFormMessage.PressedCloudSignIn(),
+              }).children(m(msg("Sign in"))),
+            })
+          : Settings.Row(h, {
+              id: "guest-links",
+              title: settingTitle("guest-links", m),
+              badge: layers("guestSharingEnabled"),
+              disabled: unavailable,
+              description: InlineLinks(
+                m,
+                (slot) =>
+                  msg`Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in ${{ access: slot.access }}. Turning it off stops every guest link.`,
+                { access: SectionLink(h, "access", m(msg("Sharing & access"))) },
+              ),
+              control: ServerSwitch(
+                h,
+                server,
+                "guestSharingEnabled",
+                m(msg("Guest links")),
+                model.savingServer,
+              ),
+            }),
+        Settings.Row(h, {
+          id: "workflows-beta",
+          title: settingTitle("workflows-beta", m),
+          badge: layers("workflowsEnabled"),
+          disabled: unavailable,
+          description: m(
+            msg(
+              "Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
+            ),
+          ),
+          control: ServerSwitch(
+            h,
+            server,
+            "workflowsEnabled",
+            m(msg("Workflows")),
+            model.savingServer,
+          ),
+        }),
+        settings?.workflowsEnabled
+          ? Settings.Row(h, {
+              id: "workflow-skipped-runs",
+              title: settingTitle("workflow-skipped-runs", m),
+              badge: layers("workflowSkippedRunsKept"),
+              description: m(
+                msg(
+                  "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
+                ),
+              ),
+              reset:
+                kept !== DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT
+                  ? Settings.ResetButton(h, {
+                      label: m(msg("Reset skipped runs kept to default")),
+                      onPress: setServer({
+                        workflowSkippedRunsKept: DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+                      }),
+                    })
+                  : null,
+              control: Input(h, {
+                value: keptDraft,
+                onUpdate: (value) =>
+                  CoreFormMessage.UpdatedDraft({ id: "workflow-skipped-runs", value }),
+                size: "sm",
+                width: "w-24",
+              })
+                .attr("type", "number")
+                .attr("min", "0")
+                .attr("max", String(MAX_WORKFLOW_SKIPPED_RUNS_KEPT))
+                .attr("aria-label", m(msg("Skipped runs kept")))
+                .on("change", ({ value }) => {
+                  const next = Number(value);
+                  return Number.isInteger(next) &&
+                    next >= 0 &&
+                    next <= MAX_WORKFLOW_SKIPPED_RUNS_KEPT &&
+                    next !== kept
+                    ? setServer({ workflowSkippedRunsKept: next })
+                    : undefined;
+                }),
+            })
+          : null,
+        Settings.Row(h, {
+          id: "background-compaction-beta",
+          title: settingTitle("background-compaction-beta", m),
+          badge: layers("backgroundCompactionEnabled"),
+          disabled: unavailable,
+          description: m(backgroundCompactionDescription),
+          control: ServerSwitch(
+            h,
+            server,
+            "backgroundCompactionEnabled",
+            m(msg("Background compaction")),
+            model.savingServer,
+          ),
+        }),
+        server?.fastWorktreeCheckout
+          ? Settings.Row(h, {
+              id: "worktree-fast-checkout",
+              title: settingTitle("worktree-fast-checkout", m),
+              badge: layers("fastWorktreeCheckout"),
+              description: m(
+                msg(
+                  "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac, clones new worktrees from a cached checkout, which is deleted when you turn this off.",
+                ),
+              ),
+              control: ServerSwitch(
+                h,
+                server,
+                "fastWorktreeCheckout",
+                m(msg("Fast worktree checkout")),
+                model.savingServer,
+              ),
+            })
+          : null,
+        server?.deleteOldToolCalls
+          ? Settings.Row(h, {
+              id: "delete-old-tool-calls",
+              title: settingTitle("delete-old-tool-calls", m),
+              badge: layers("deleteOldToolCalls"),
+              description: m(
+                msg(
+                  "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
+                ),
+              ),
+              control: ServerSwitch(
+                h,
+                server,
+                "deleteOldToolCalls",
+                m(msg("Delete old tool calls")),
+                model.savingServer,
+              ),
+            })
+          : null,
+      ],
+    }),
+  ];
+}
+
+export const LabsSettings = makeCoreSettingsForm({
+  name: "LabsSettings",
+  server: true,
+  cloudAuth: hasCloudPublicConfig(),
+  view: LabsSettingsView,
+});

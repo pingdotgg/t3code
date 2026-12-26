@@ -239,6 +239,42 @@ export function directFileAttachmentUploadBytes(
     : clampFileAttachmentUploadBytes(advertisedMaxUploadBytes);
 }
 
+/** A file already stored on `environmentId`, which does not upload there again. */
+export function isFileUploadedTo(
+  file: {
+    readonly uploadedAttachmentId?: string | undefined;
+    readonly uploadEnvironmentId?: string | undefined;
+  },
+  environmentId: string,
+): boolean {
+  return file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId;
+}
+
+/** A file the environment already stores does not upload again, so a smaller route limit skips it. */
+export function fileFitsUploadLimit(
+  file: {
+    readonly sizeBytes: number;
+    readonly uploadedAttachmentId?: string | undefined;
+    readonly uploadEnvironmentId?: string | undefined;
+  },
+  maxFileAttachmentBytes: number | null,
+  environmentId: string,
+): boolean {
+  return (
+    maxFileAttachmentBytes !== null &&
+    (file.sizeBytes <= maxFileAttachmentBytes || isFileUploadedTo(file, environmentId))
+  );
+}
+
+/** Release only unpersisted uploads; hydrated files still need their server copies. */
+export function attachmentsToReleaseOnUploadCapabilityLoss<
+  A extends { readonly type: string; readonly uploadedAttachmentId?: string | undefined },
+>(attachments: ReadonlyArray<A>): Array<A> {
+  return attachments.filter(
+    (attachment) => !(attachment.type === "file" && attachment.uploadedAttachmentId !== undefined),
+  );
+}
+
 const kilobyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
 

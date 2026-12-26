@@ -1,15 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure usage summary builder.
 import * as NodeCrypto from "node:crypto";
-import {
-  defaultInstanceIdForDriver,
-  ProviderInstanceId,
-  type ProviderInstanceConfig,
-} from "@t3tools/contracts/providerInstance";
-import {
-  providerInstanceConfigEnabledFlag,
-  resolveProviderInstanceEnabled,
-  type ServerSettings as ServerSettingsValue,
-} from "@t3tools/contracts/settings";
+import { usageInstanceEnabled, usageInstanceEntries } from "@t3tools/shared/usageLimits";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import {
   type UsageAccessRequest,
   type UsageProviderKind,
@@ -200,26 +193,6 @@ const CachedSource = Schema.Struct({
   // Keep canonical roots when a symlink disappears, so its cached files still belong here.
   transcriptDirs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
-
-// The retired Grok driver always resolves as disabled, so its usage follows the saved flags instead.
-function grokInstanceEnabled(
-  instance: Pick<ProviderInstanceConfig, "enabled" | "config">,
-): boolean {
-  const configEnabled = providerInstanceConfigEnabledFlag(instance.config);
-  return (
-    instance.enabled !== false &&
-    configEnabled !== false &&
-    (instance.enabled === true || configEnabled === true)
-  );
-}
-
-function usageInstanceEnabled(
-  instance: Pick<ProviderInstanceConfig, "driver" | "enabled" | "config">,
-): boolean {
-  return instance.driver === "grok"
-    ? grokInstanceEnabled(instance)
-    : resolveProviderInstanceEnabled(instance);
-}
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
@@ -787,24 +760,13 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     access: "allowed" | "unasked" = "allowed",
   ) {
-    const entries = Object.entries(settings.providerInstances).filter(
-      ([, instance]) => instance.driver === driver.driverKind,
-    );
-    const defaultId = defaultInstanceIdForDriver(driver.driverKind);
-    if (
-      driver.metadata.hasDefaultInstance !== false &&
-      !Object.hasOwn(settings.providerInstances, defaultId)
-    ) {
-      entries.push([defaultId, { driver: driver.driverKind }]);
-    }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
-      entries.filter(
-        ([, instance]) =>
-          usageInstanceEnabled(instance) &&
-          (access === "allowed"
-            ? instance.usageAccess === "allowed"
-            : instance.usageAccess === undefined),
+      usageInstanceEntries(
+        driver.driverKind,
+        driver.metadata.hasDefaultInstance !== false,
+        settings.providerInstances,
+        access,
       ),
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {

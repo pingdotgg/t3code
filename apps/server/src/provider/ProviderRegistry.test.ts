@@ -44,7 +44,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { WindowsShellEnvironment } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import {
+  applyProviderInstanceMutation,
+  applyServerSettingsPatch,
+} from "@t3tools/shared/serverSettings";
 
 import {
   checkCodexProviderStatus,
@@ -457,7 +460,7 @@ function makeMutableServerSettingsService(
       updateProviderInstance: (mutation, patch = {}) =>
         Effect.gen(function* () {
           const current = yield* Ref.get(settingsRef);
-          const next = ServerSettingsModule.applyProviderInstanceMutation(
+          const next = applyProviderInstanceMutation(
             applyServerSettingsPatch(current, patch),
             mutation,
           );

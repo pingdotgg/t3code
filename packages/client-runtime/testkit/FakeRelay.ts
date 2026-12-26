@@ -6,6 +6,10 @@ import {
   type RelayClientEnvironmentRecord,
   type RelayEnvironmentConnectResponse,
   type RelayEnvironmentStatusResponse,
+  RelayHostRequest,
+  RelayHostRequestConflictError,
+  RelayHostRequestNotFoundError,
+  RelayListHostRequestsResponse,
   type RelayManagedEndpoint,
 } from "@t3tools/contracts/relay";
 import * as Clock from "effect/Clock";
@@ -23,6 +27,10 @@ import * as ManagedRelay from "../src/relay/managedRelay.ts";
 import type { FakeHost } from "./FakeHost.ts";
 
 const decodeUnknownJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const encodeHostRequestList = Schema.encodeSync(RelayListHostRequestsResponse);
+const encodeHostRequest = Schema.encodeSync(RelayHostRequest);
+const encodeNotFound = Schema.encodeSync(RelayHostRequestNotFoundError);
+const encodeConflict = Schema.encodeSync(RelayHostRequestConflictError);
 
 const readFetchBody = (body: BodyInit | null | undefined): string | null => {
   if (body === null || body === undefined) return null;
@@ -80,6 +88,8 @@ export interface LinkedRelayEnvironment {
   status: "online" | "offline";
   checkedAt: string;
   descriptor: ExecutionEnvironmentDescriptor | undefined;
+  /** `/status` answers only once this completes; the machine stays "checking" until then. */
+  statusHeld?: Effect.Effect<void> | undefined;
   /** Optional override returned on `/connect` (e.g. testing mismatched environmentId). */
   connectEnvironmentIdOverride?: EnvironmentId | undefined;
   /** Optional fault returned on `/connect`. */
@@ -92,6 +102,20 @@ export interface LinkedRelayEnvironment {
     | { readonly kind: "gate"; readonly gate: Deferred.Deferred<void> };
 }
 
+/** What a signed-in client asked the relay to do with a machine's request to join. */
+export type HostRequestDecision =
+  | {
+      readonly decision: "approve";
+      readonly requestId: string;
+      readonly hostKeyThumbprint: string;
+      readonly authorization: string | null;
+    }
+  | {
+      readonly decision: "reject";
+      readonly requestId: string;
+      readonly authorization: string | null;
+    };
+
 export interface FakeRelay {
   readonly relayUrl: string;
   readonly origin: string;
@@ -100,6 +124,14 @@ export interface FakeRelay {
   readonly connectCalls: Array<{ readonly environmentId: EnvironmentId; readonly count: number }>;
   readonly listCalls: Array<{ readonly atMillis: number }>;
   readonly statusCalls: Array<{ readonly environmentId: EnvironmentId }>;
+  /**
+   * The account's machines asking to join, by request id. The listing returns the pending and
+   * approved ones; approving or rejecting moves a request to that state, as the relay does.
+   */
+  readonly hostRequests: Map<string, RelayHostRequest>;
+  readonly hostRequestDecisions: Array<HostRequestDecision>;
+  /** The environments a client asked the relay to unlink, in order. */
+  readonly unlinkCalls: Array<EnvironmentId>;
   /** Link a `FakeHost` into this relay (defaulting to its primary or specified endpoint). */
   linkHost: (
     host: FakeHost,
@@ -170,6 +202,9 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
   const connectCalls: Array<{ readonly environmentId: EnvironmentId; readonly count: number }> = [];
   const listCalls: Array<{ readonly atMillis: number }> = [];
   const statusCalls: Array<{ readonly environmentId: EnvironmentId }> = [];
+  const hostRequests = new Map<string, RelayHostRequest>();
+  const hostRequestDecisions: Array<HostRequestDecision> = [];
+  const unlinkCalls: Array<EnvironmentId> = [];
   let tokenSeq = 0;
   const bootstrapCredentials: Array<string> = [];
   let listGate: Deferred.Deferred<void> | null = null;
@@ -258,6 +293,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
             { status: 403 },
           );
         }
+        if (env.statusHeld !== undefined) yield* env.statusHeld;
         const payload: RelayEnvironmentStatusResponse = {
           environmentId: env.environmentId,
           endpoint: env.endpoint,
@@ -324,6 +360,84 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
         return Response.json(response);
       }
 
+      const unlinkMatch = /^\/v1\/client\/environment-links\/([^/]+)$/u.exec(url.pathname);
+      if (unlinkMatch?.[1] !== undefined && init.method === "DELETE") {
+        const environmentId = EnvironmentId.make(decodeURIComponent(unlinkMatch[1]));
+        unlinkCalls.push(environmentId);
+        environments.delete(environmentId);
+        return Response.json({ ok: true });
+      }
+
+      if (url.pathname === "/v1/client/host-requests") {
+        const requests = Array.from(hostRequests.values()).filter(
+          (request) => request.status === "pending" || request.status === "approved",
+        );
+        return Response.json(encodeHostRequestList({ requests }));
+      }
+
+      const decisionMatch = /^\/v1\/client\/host-requests\/([^/]+)\/(approve|reject)$/u.exec(
+        url.pathname,
+      );
+      if (decisionMatch?.[1] !== undefined && init.method === "POST") {
+        const requestId = decodeURIComponent(decisionMatch[1]);
+        const authorization = new Headers(init.headers).get("authorization");
+        const request = hostRequests.get(requestId);
+        if (request === undefined) {
+          return Response.json(
+            encodeNotFound(
+              new RelayHostRequestNotFoundError({
+                code: "host_request_not_found",
+                traceId: "trace-host-request-not-found",
+              }),
+            ),
+            { status: 404 },
+          );
+        }
+        if (request.status !== "pending") {
+          return Response.json(
+            encodeConflict(
+              new RelayHostRequestConflictError({
+                code: "host_request_conflict",
+                status: request.status,
+                traceId: "trace-host-request-conflict",
+              }),
+            ),
+            { status: 409 },
+          );
+        }
+        const decidedAt = DateTime.formatIso(DateTime.makeUnsafe(now));
+        if (decisionMatch[2] === "approve") {
+          const body = decodeUnknownJson(readFetchBody(init.body) ?? "{}") as {
+            readonly hostKeyThumbprint?: string;
+          };
+          hostRequestDecisions.push({
+            decision: "approve",
+            requestId,
+            hostKeyThumbprint: body.hostKeyThumbprint ?? "",
+            authorization,
+          });
+          // The relay approves only the key the approver was shown.
+          if (body.hostKeyThumbprint !== request.hostKeyThumbprint) {
+            return Response.json(
+              encodeNotFound(
+                new RelayHostRequestNotFoundError({
+                  code: "host_request_not_found",
+                  traceId: "trace-host-request-key-mismatch",
+                }),
+              ),
+              { status: 404 },
+            );
+          }
+          const approved: RelayHostRequest = { ...request, status: "approved", decidedAt };
+          hostRequests.set(requestId, approved);
+          return Response.json(encodeHostRequest(approved));
+        }
+        hostRequestDecisions.push({ decision: "reject", requestId, authorization });
+        const rejected: RelayHostRequest = { ...request, status: "rejected", decidedAt };
+        hostRequests.set(requestId, rejected);
+        return Response.json(encodeHostRequest(rejected));
+      }
+
       return new Response(`Unhandled FakeRelay path: ${url.pathname}`, { status: 404 });
     });
 
@@ -338,6 +452,9 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
     bootstrapCredentials,
     listCalls,
     statusCalls,
+    hostRequests,
+    hostRequestDecisions,
+    unlinkCalls,
     linkHost,
     unlinkHost: (environmentId) => {
       environments.delete(environmentId);

@@ -23,6 +23,7 @@ import {
 } from "@t3tools/contracts/git";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect } from "@effect/vitest";
+import * as TestClock from "effect/testing/TestClock";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -704,6 +705,9 @@ export const Vcs = {
           ctx.statusUnmounts.delete(name);
           unmount();
         }
+        yield* flushMicrotasks;
+        // VcsStatuses narrows the shared stream 1ms after readers leave.
+        yield* TestClock.adjust("1 millis");
         yield* flushMicrotasks;
       }),
     ),

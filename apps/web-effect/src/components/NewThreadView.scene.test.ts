@@ -1,0 +1,90 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as View from "effect/ui/View";
+import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
+
+import { I18n } from "../i18n/I18n.ts";
+import { DraftId } from "../routes.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
+import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
+import { emptyStore } from "./app/appState.ts";
+import { MintDraftThread, NewThreadMessage, NewThreadViewNoDeps } from "./NewThreadView.ts";
+import { AppClock } from "../lib/appClock.ts";
+import { ProjectFileCopies } from "./newThread/AddProjectToMachineDialog.ts";
+
+const isDrawerProps = Schema.is(
+  Schema.Struct({ threadId: ThreadId, environmentId: Schema.optional(EnvironmentId) }),
+);
+
+/** Every child and mounted element of a view, in document order. */
+const nodesOf = (node: View.Node<unknown, unknown>): ReadonlyArray<View.Node<unknown, unknown>> =>
+  node._tag === "Element" ? [node, ...node.children.flatMap(nodesOf)] : [node];
+
+it.effect("a draft's terminal drawer runs on the draft's machine and thread, as apps/web", () =>
+  Effect.gen(function* () {
+    const remote = EnvironmentId.make("remote");
+    const threadId = ThreadId.make("draft-thread");
+    const s = yield* HtmlScene.make(NewThreadViewNoDeps, {
+      projects: [
+        {
+          id: ProjectId.make("remote-app"),
+          environmentId: remote,
+          title: "remote-app",
+          workspaceRoot: "/srv/app",
+          defaultProvider: ProviderInstanceId.make("codex"),
+          defaultModel: "gpt-5",
+        },
+      ],
+      primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
+      modelOptions: [],
+      draftId: DraftId.make("never-saved"),
+      initialProject: { environmentId: remote, projectId: ProjectId.make("remote-app") },
+    });
+    s.shared(I18n, { locale: "en" })
+      .shared(AppClock, "2026-11-26T06:00:00.000Z")
+      .shared(RightPanelStore, emptyStore("rightPanel"))
+      .shared(ProjectFileCopies, null)
+      // The drawer apps/web left open for the draft's thread, on the draft's machine.
+      .shared(TerminalStore, {
+        state: {
+          terminalUiStateByThreadKey: {
+            [scopedThreadKey({ environmentId: remote, threadId })]: { terminalOpen: true },
+          },
+        },
+        version: 4,
+      })
+      .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+      .loaded("config", serverConfig({}))
+      .loaded("catalog", {
+        providers: [],
+        freshContextSupported: true,
+        fileAttachmentMaxBytes: 1,
+        multipleModelsSupported: false,
+        environmentId: remote,
+        serverVersion: null,
+      })
+      .loaded("repositories", { choices: [], tracksGitRepositories: false })
+      .keepPending("status")
+      .expectExact(MintDraftThread)
+      .resolve(MintDraftThread, NewThreadMessage.MintedDraftThread({ threadId }));
+
+    const nodes = nodesOf(s.view);
+    const drawers = nodes.flatMap((node) =>
+      node._tag === "Child" && isDrawerProps(node.props) ? [node.props] : [],
+    );
+    assert.deepStrictEqual(
+      drawers.map((props) => ({ threadId: props.threadId, environmentId: props.environmentId })),
+      [{ threadId, environmentId: remote }],
+    );
+    // The page's measuring mounts run in the browser; this scene only checks what it renders.
+    for (const node of nodes) {
+      if (node._tag === "Element" && node.mount !== undefined) s.expectMount(node.mount);
+    }
+  }),
+);

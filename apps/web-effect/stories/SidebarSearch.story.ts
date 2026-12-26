@@ -1,0 +1,158 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Router from "effect/ui/Router";
+import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
+import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as Locator from "effect/ui/testing/Locator";
+import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { threadPreviewTriggerId } from "../src/components/sidebar/SidebarRows.ts";
+import { AppRoute } from "../src/routes.ts";
+import { project, thread } from "../testkit/FakeServer.ts";
+import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+
+const at = (iso: string) => DateTime.makeUnsafe(iso);
+const link = (number: number, linkedAt: string) => ({
+  host: "github.com",
+  repository: "pingdotgg/t3code",
+  number,
+  url: `https://github.com/pingdotgg/t3code/pull/${number}`,
+  source: "agent" as const,
+  linkedAt,
+  snapshot: null,
+  stack: null,
+});
+
+const buildBox = EnvironmentId.make("build-box");
+
+/** This machine's three threads, one with two linked pull requests, and the build box's two. */
+const searchApp = Layer.mergeAll(
+  makePlayApp({
+    url: "/local/thread-3",
+    primary: {
+      shell: {
+        threads: [
+          thread({
+            id: "thread-1",
+            projectId: "proj-1",
+            title: "Port the sidebar",
+            updatedAt: at("2026-01-01T01:00:00.000Z"),
+            pullRequests: [
+              link(142, "2026-01-01T00:10:00.000Z"),
+              link(143, "2026-01-01T00:20:00.000Z"),
+            ],
+          }),
+          thread({
+            id: "thread-2",
+            projectId: "proj-1",
+            title: "Port the palette",
+            updatedAt: at("2026-01-01T02:00:00.000Z"),
+            settledOverride: "settled",
+          }),
+          thread({
+            id: "thread-3",
+            projectId: "proj-1",
+            title: "Wire keybindings",
+            updatedAt: at("2026-01-01T03:00:00.000Z"),
+          }),
+        ],
+      },
+    },
+    saved: [
+      {
+        environmentId: buildBox,
+        label: "Build box",
+        shell: {
+          projects: [project({ id: "proj-box", title: "infra", workspaceRoot: "/srv/infra" })],
+          threads: [
+            thread({
+              id: "box-1",
+              projectId: "proj-box",
+              title: "Tune the cache",
+              updatedAt: at("2026-01-01T00:30:00.000Z"),
+            }),
+            // Its project is gone from the machine.
+            thread({
+              id: "box-2",
+              projectId: "missing-project",
+              title: "Scratchpad investigation",
+              updatedAt: at("2026-01-01T00:20:00.000Z"),
+            }),
+          ],
+        },
+      },
+    ],
+  }),
+  TestGlobalEvents.layer,
+);
+
+const option = (name: RegExp) => HtmlLocator.role("option", { name });
+const search = HtmlLocator.label("Search threads");
+
+it.effect(
+  "search results are options named by title and project; the pointer takes the highlight, and a searched number shows the pull request",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.type(search, "port");
+      const sidebarResult = option(/^Port the sidebar, codething-mvp$/);
+      yield* play
+        .expect(option(/^Port the palette, codething-mvp$/))
+        .toHaveAttribute("aria-selected", "true");
+      yield* play.expect(sidebarResult).toHaveAttribute("aria-selected", "false");
+      // No pull request until the query names one.
+      assert.notMatch(Locator.textOf(play.root.get(sidebarResult)), /#142/);
+
+      // The pointer takes the highlight, and focus stays in the search box.
+      yield* play.fire(sidebarResult, "pointermove", {
+        button: 0,
+        x: 40,
+        y: 40,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+      });
+      yield* play.expect(sidebarResult).toHaveAttribute("aria-selected", "true");
+      yield* play.expect(search).toHaveAttribute(
+        "aria-activedescendant",
+        threadPreviewTriggerId({
+          environmentId: PRIMARY_ENVIRONMENT_ID,
+          threadId: ThreadId.make("thread-1"),
+        }),
+      );
+
+      // Named by the query, the linked pull request shows, with a count of the others.
+      yield* play.click(HtmlLocator.role("button", { name: "Clear thread search" }));
+      yield* play.type(search, "#142");
+      // A number searches the machines' messages too, which the results wait for.
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(option(/^Port the sidebar/)).toExist();
+      yield* play.expect(HtmlLocator.role("img", { name: /#142\b/ })).toHaveText("#142+1");
+    }).pipe(Effect.provide(searchApp)),
+);
+
+it.effect(
+  "search matches a thread's machine, and the palette names the machine of a thread whose project is gone",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.type(search, "build box");
+      yield* play.expect(option(/^Tune the cache/)).toExist();
+      yield* play.expect(option(/^Port the sidebar/)).toBeAbsent();
+      yield* play.keydown(search, "Escape");
+
+      yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+      yield* play.type(HtmlLocator.label("Command palette search"), "Scratchpad");
+      const scratchpad = option(/Scratchpad investigation/);
+      yield* play
+        .expect(Locator.inside(scratchpad, Locator.text("Build box", { exact: false })))
+        .toExist();
+    }).pipe(Effect.provide(searchApp)),
+);

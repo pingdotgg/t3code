@@ -53,7 +53,7 @@ import {
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
-import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
+import { GUEST_FAILURE } from "@t3tools/shared/guestShareDecider";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import {
   buildBoundedThreadProjection,
@@ -78,7 +78,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { guestShareView, guestThreadModel } from "./guestView.ts";
+import { guestShareView, guestThreadModel } from "@t3tools/shared/guestShareView";
 import {
   classifyGuestUploads,
   GUEST_UPLOAD_HEADER_BYTES,
