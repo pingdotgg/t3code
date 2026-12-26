@@ -111,6 +111,7 @@ export function GuideStop({
                 size="icon-xs"
                 variant="outline"
                 aria-label={gt`Previous stop`}
+                aria-keyshortcuts="K"
                 disabled={index === 0}
                 onClick={() => onStep(-1)}
               >
@@ -120,6 +121,7 @@ export function GuideStop({
                 size="icon-xs"
                 variant="outline"
                 aria-label={gt`Next stop`}
+                aria-keyshortcuts="J"
                 disabled={index === stopCount - 1}
                 onClick={() => onStep(1)}
               >
@@ -129,8 +131,8 @@ export function GuideStop({
                 aria-hidden
                 className="ml-1 flex items-center gap-0.5 @max-[30rem]/guide:hidden"
               >
-                <Kbd>J</Kbd>
                 <Kbd>K</Kbd>
+                <Kbd>J</Kbd>
               </span>
             </div>
           </header>
