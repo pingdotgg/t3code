@@ -1697,7 +1697,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const body =
     cardLayout !== null ? (
       grouped ? (
-        <View layout={GROUP_CONTENT_LAYOUT}>
+        <>
           {threadCardLines(
             {
               thread,
@@ -1718,7 +1718,7 @@ function ThreadListRowView(props: ThreadRowData) {
               {item.snoozeWakeLabelText}
             </Text>
           ) : null}
-        </View>
+        </>
       ) : (
         (usesCustomLayout ? threadCardLines : defaultThreadCard)(
           {
@@ -1848,21 +1848,23 @@ function ThreadListRowView(props: ThreadRowData) {
       </View>
     );
 
-  const bodyWithSelection =
+  const cardContent =
     selectionMode && cardLayout && !replacesProjectIcon ? (
-      <View layout={cardLayout} style={syncStyle}>
-        <View layout={SELECTION_WRAP_LAYOUT}>
-          <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
-          <View layout={FLEX_ONE_LAYOUT}>{body}</View>
-        </View>
-      </View>
-    ) : cardLayout ? (
-      <View layout={cardLayout} style={syncStyle}>
-        {body}
+      <View layout={SELECTION_WRAP_LAYOUT}>
+        <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
+        <View layout={FLEX_ONE_LAYOUT}>{body}</View>
       </View>
     ) : (
       body
     );
+
+  const bodyWithSelection = cardLayout ? (
+    <View layout={cardLayout} style={syncStyle}>
+      {grouped ? <View layout={GROUP_CONTENT_LAYOUT}>{cardContent}</View> : cardContent}
+    </View>
+  ) : (
+    body
+  );
 
   const background = sidebarPane
     ? rowSelected
