@@ -3408,7 +3408,10 @@ function collectUnpackedAsarFiles(
   return output;
 }
 
-const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (root: string) {
+const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (
+  root: string,
+  excludedDirectory: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const pendingDirectories = [root];
@@ -3422,7 +3425,7 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
       const entryPath = path.join(directory, name);
       const kind = yield* resolveEntryType(fs, entryPath, type);
       if (kind === "Directory") {
-        pendingDirectories.push(entryPath);
+        if (entryPath !== excludedDirectory) pendingDirectories.push(entryPath);
       } else if (kind === "File") {
         count += 1;
       }
@@ -3740,7 +3743,13 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
-  const fileCount = yield* countPayloadFiles(packagedAppDir);
+  // afterPack writes the compile cache only when the build host can run the target, so native
+  // Windows builds have it and Linux cross-builds do not. The limit is for packages left loose
+  // instead of in server.asar.
+  const fileCount = yield* countPayloadFiles(
+    packagedAppDir,
+    path.join(resourcesDir, "server-compile-cache"),
+  );
   if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",
