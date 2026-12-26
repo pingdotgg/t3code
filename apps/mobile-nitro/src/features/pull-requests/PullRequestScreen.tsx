@@ -145,6 +145,7 @@ import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CardGroup, CardRow, DiffStats, PrimaryButton, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import {
   type GuideNotice,
   GuideNoticeCard,
@@ -934,9 +935,10 @@ export function PullRequestScreen() {
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
+  const nowMinuteMs = useNowMinuteMs();
+
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
     const submit = (next: Array<ListItem<Rows>>) => {
       const changed =
         rows.itemCount !== next.length ||
@@ -1150,6 +1152,7 @@ export function PullRequestScreen() {
     guideRows,
     identity,
     m,
+    nowMinuteMs,
     pr,
     rows,
     stackState.stack,

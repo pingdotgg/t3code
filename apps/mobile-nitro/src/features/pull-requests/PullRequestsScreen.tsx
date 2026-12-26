@@ -57,6 +57,7 @@ import {
 } from "../forge/ForgeListRow.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { SavedViewsChip } from "../forge/SavedViews.tsx";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { useForgeListTitle } from "../forge/forgeList.tsx";
 import {
   type EnvironmentPullRequestListEntry,
@@ -380,9 +381,10 @@ export function PullRequestsScreen() {
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
 
+  const nowMinuteMs = useNowMinuteMs();
+
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
     const next: Array<ListItem<Rows>> = [
       { type: "filters" as const, key: "filters", data: {} },
       ...notices.map((message) => ({
@@ -440,6 +442,7 @@ export function PullRequestsScreen() {
     list.loadingMore,
     listing,
     notices,
+    nowMinuteMs,
     rows,
     readFailed,
     selectedPrKey,

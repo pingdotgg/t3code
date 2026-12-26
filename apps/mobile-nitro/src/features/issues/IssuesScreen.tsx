@@ -64,6 +64,7 @@ import {
 } from "../forge/ForgeListRow.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { SavedViewsChip } from "../forge/SavedViews.tsx";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { issueStatus } from "./issuePresentation.ts";
@@ -612,9 +613,10 @@ export function IssuesScreen() {
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.scope}:${selectedSplitDetail.params.issueKey}`
       : null;
 
+  const nowMs = useNowMinuteMs();
+
   // The native List owns its rows outside React.
   useEffect(() => {
-    const nowMs = Date.now();
     rows.replaceData([
       { type: "filters" as const, key: "filters", data: { node: filtersNode } },
       ...model.notices.map((message) => ({

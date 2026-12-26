@@ -44,6 +44,7 @@ import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
+import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
@@ -809,9 +810,10 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const canReact = access?.react === true;
   const shownError = mutationError ?? olderCommentsError ?? (detail ? detailError : null);
 
+  const nowMs = useNowMinuteMs();
+
   // The native List owns its rows outside React.
   useEffect(() => {
-    const nowMs = Date.now();
     if (detail === null) {
       rows.replaceData([
         detailError && !detailResult.waiting
@@ -892,6 +894,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     loadingOlder,
     m,
     nextCursor,
+    nowMs,
     rows,
     shownError,
   ]);
@@ -986,7 +989,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
                   detail={detail}
                   access={access}
                   busy={busy === "state"}
-                  nowMs={Date.now()}
+                  nowMs={nowMs}
                   params={params}
                   moveTo={moveTo}
                   loadOlder={loadOlder}
