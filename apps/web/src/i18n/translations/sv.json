@@ -1223,6 +1223,7 @@
   ],
   "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " av ", ["total"], " agent arbetar"], "other": [["live"], " av ", ["total"], " agenter arbetar"] }]],
   "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agent klar"], "other": [["count"], " agenter klara"] }]],
+  "5ab4b295b9be5147": "Väntar på att agenten ska starta",
   "7ac271fd763812bc": "Köat meddelande",
   "45fefda8ed839d5d": "Kunde inte synkronisera tråden.",
   "da591440b6b0d949": "Kunde inte läsa in tidigare aktivitet.",

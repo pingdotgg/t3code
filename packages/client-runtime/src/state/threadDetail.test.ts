@@ -682,14 +682,14 @@ it("blocks promoting a queued message when only the Stop marker arrives", () => 
   const queue = createEnvironmentThreadDetailAtoms(() => stateAtom).queueWorkflowAtom(ref);
   const registry = AtomRegistry.make();
   registry.mount(queue);
-  expect(registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion).toBe(false);
+  expect(registry.get(queue)?.queuedRuns[0]?.canSend).toBe(true);
 
   const stop = {
     runId: "active",
     type: "run_interrupt_request",
   } as unknown as OrchestrationV2TurnItem;
   registry.set(stateAtom, state({ ...running, turnItems: [stop] }));
-  expect(registry.get(queue)?.queuedRuns[0]?.stopBlocksPromotion).toBe(true);
+  expect(registry.get(queue)?.queuedRuns[0]?.canSend).toBe(false);
   registry.dispose();
 });
 

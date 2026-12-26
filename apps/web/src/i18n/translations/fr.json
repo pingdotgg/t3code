@@ -1213,6 +1213,7 @@
   ],
   "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " agent sur ", ["total"], " en cours"], "other": [["live"], " agents sur ", ["total"], " en cours"] }]],
   "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agent terminé"], "other": [["count"], " agents terminés"] }]],
+  "5ab4b295b9be5147": "En attente du démarrage de l’agent",
   "7ac271fd763812bc": "Message en file d’attente",
   "45fefda8ed839d5d": "Impossible de synchroniser le fil.",
   "da591440b6b0d949": "Impossible de charger l’activité antérieure.",
