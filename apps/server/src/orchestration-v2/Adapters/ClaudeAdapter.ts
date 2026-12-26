@@ -6606,6 +6606,8 @@ interface ClaudeLiveQueryContext {
   transcriptPath: string | undefined;
   // Set once this process runs a skill with hooks of its own; they last until it exits.
   hasSkillHooks: boolean;
+  readonly taskOutputCwd: string | null;
+  readonly taskOutputProjectBySession: Map<string, string>;
 }
 
 /** Claude runs `/name` only when it starts the message's last text block. */
@@ -14705,6 +14707,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   root: liveQuery.taskOutputRoot,
                   sessionId: message.session_id,
                   taskId: message.task_id,
+                  cwd: liveQuery.taskOutputCwd,
+                  projectCache: liveQuery.taskOutputProjectBySession,
                   stop,
                   onChunk: (chunk) =>
                     emitProviderEvent({
@@ -17234,6 +17238,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             emittedMessageUuids: new Set(),
             transcriptPath: undefined,
             hasSkillHooks: false,
+            taskOutputCwd: resolvedTurnCwd,
+            taskOutputProjectBySession: new Map(),
           };
           // One step, so the replaced process cannot exit between the install and the handoff.
           yield* Ref.update(queryContext, (replaced) => {
