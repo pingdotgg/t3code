@@ -37,8 +37,19 @@ cd server-rs
 cargo build --locked --release  # binary: target/release/t3code-server
 ```
 
-The client launches a server child process (`src/backend.rs`):
-`T3_SERVER_URL` + `T3_SERVER_TOKEN` attach to an already-running server instead.
+Run the client with the Rust server binary:
+
+```
+cd apps/desktop-gpui
+T3_SERVER_BIN="$PWD/../server-rs/target/release/t3code" \
+T3CODE_HOME="$HOME/.t3-v2" \
+  ./target/debug/t3-desktop
+```
+
+`T3_SERVER_BIN` makes the client spawn that binary directly with `--bootstrap-fd 0`; without it the
+client falls back to Node + `apps/server` (`T3_NODE_BIN` / `T3_SERVER_ENTRY` override that).
+`T3_SERVER_URL` + `T3_SERVER_TOKEN` attach to an already-running server instead. A T3 home can
+only be owned by one running server, so use a separate `T3CODE_HOME` while Electron T3 is open.
 
 ## Staying in sync with upstream
 
