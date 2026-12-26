@@ -71,6 +71,12 @@ export const cloudAccountLoadedAtom = Atom.make(false).pipe(
   Atom.withLabel("nitro:cloud-account-loaded"),
 );
 
+/** True from a sign-out on this device until the next sign-in, so Welcome can return. */
+export const cloudSignedOutAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:cloud-signed-out"),
+);
+
 /** The account's registered servers, for the T3 Connect profile page. */
 export const managedRelayQueries = createManagedRelayQueryManager(relayAtomRuntime, {
   onHostLinked: (registry) =>
@@ -158,12 +164,14 @@ function activate(): void {
     },
   );
   appAtomRegistry.set(cloudAccountAtom, { userId: user.id, email: user.primaryEmail ?? null });
+  appAtomRegistry.set(cloudSignedOutAtom, false);
 }
 
 function deactivate(): void {
   forgetRelayAccount();
   setPushRegistrationSession(null);
   setManagedRelaySession(appAtomRegistry, null);
+  if (appAtomRegistry.get(cloudAccountAtom) !== null) appAtomRegistry.set(cloudSignedOutAtom, true);
   appAtomRegistry.set(cloudAccountAtom, null);
 }
 
