@@ -6033,8 +6033,11 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       timedOut.push("docs");
       assert.isFalse(yield* launch("one", "failed", { clears: true }));
       assert.isFalse(yield* launch("two", "failed"));
+    }).pipe(
       // Windows keeps an entry per worktree.
-    }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerAdapterTest)),
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(layerAdapterTest),
+    ),
   );
 
   it.effect(
