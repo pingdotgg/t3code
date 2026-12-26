@@ -319,7 +319,8 @@ it.live.each([
         const scroller = scrollerOf(container)!;
         yield* Effect.promise(() =>
           poll(() => {
-            scroller.scrollTop += 2000;
+            // In one jump, as End: every drawn file unmounts before the next ones mount.
+            scroller.scrollTop = scroller.scrollHeight;
             return container.querySelector('[data-key="src/f0.ts"]');
           }).toBeNull(),
         );

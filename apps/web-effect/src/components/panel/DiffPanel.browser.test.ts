@@ -61,7 +61,8 @@ it.live(
       const scroller = document.querySelector<HTMLElement>("[data-diff-scroll]")!;
       yield* Effect.promise(() =>
         poll(() => {
-          scroller.scrollTop += 2000;
+          // In one jump, as End: every drawn file unmounts before the next ones mount.
+          scroller.scrollTop = scroller.scrollHeight;
           return document.querySelector('[aria-label="src/f0.ts"]');
         }).toBeNull(),
       );
