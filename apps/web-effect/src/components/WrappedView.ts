@@ -2,6 +2,8 @@ import {
   connectableWrappedEnvironments,
   deduplicateWrappedEnvironments,
   type EnvironmentWrappedStatus,
+  T3_WORDMARK_PATH,
+  T3_WORDMARK_VIEW_BOX,
 } from "@t3tools/client-runtime/state/wrapped";
 import { type CardFrame, fit, measure } from "@t3tools/client-runtime/state/wrapped-scene";
 import { buildShareCard } from "@t3tools/client-runtime/state/wrapped-share-card";
@@ -131,6 +133,7 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   ReleasedCanvas: { x: Schema.Number, y: Schema.Number },
   CancelledSwipe: {},
   ChangedReducedMotion: { reduced: Schema.Boolean },
+  ChangedNarrow: { narrow: Schema.Boolean },
 });
 
 const ReportSchema = Schema.declare(
@@ -177,6 +180,8 @@ const WrappedModel = Schema.Struct({
   swipe: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
   /** The system asks for reduced motion: the story starts paused, with no curtain. */
   reducedMotion: Schema.Boolean,
+  /** Below Tailwind's `sm`, where the start page lists the machines above its buttons. */
+  narrow: Schema.Boolean,
 });
 type WrappedModel = typeof WrappedModel.Type;
 
@@ -339,6 +344,7 @@ const WrappedViewBase = Html.component({
     cardBusy: false,
     swipe: null,
     reducedMotion: false,
+    narrow: false,
   }),
   update: {
     ReceivedDiscovery: ($, { discovery }) => $.evolve({ discovery }),
@@ -451,6 +457,7 @@ const WrappedViewBase = Html.component({
       return next === null ? $.evolve({ swipe: null }) : $.evolve({ ...next, swipe: null });
     },
     ChangedReducedMotion: ($, { reduced }) => $.evolve({ reducedMotion: reduced }),
+    ChangedNarrow: ($, { narrow }) => $.evolve({ narrow }),
     ElapsedSlide: ($) => {
       const next = stepTo($, $.model.index + 1);
       return next === null ? $ : $.evolve(next);
@@ -467,6 +474,10 @@ const WrappedViewBase = Html.component({
       HtmlSubscription.onMediaQuery("(prefers-reduced-motion: reduce)", (reduced) =>
         WrappedMessage.ChangedReducedMotion({ reduced }),
       ),
+      playing === null &&
+        HtmlSubscription.onMediaQuery("(max-width: 639px)", (narrow) =>
+          WrappedMessage.ChangedNarrow({ narrow }),
+        ),
       // apps/web looks for the account's machines once, on opening.
       playing === null &&
         props.connect === true &&
@@ -550,115 +561,172 @@ const WrappedViewBase = Html.component({
           return m(msg("could not be read"));
       }
     };
+    const machineList = [
+      ...machines.map((env) => {
+        const shown = note(env.status);
+        return h.p
+          .key(env.environmentId)
+          .class(
+            shown === null ? "font-semibold leading-snug" : "font-semibold leading-snug opacity-65",
+          )
+          .children(shown === null ? env.label : `${env.label} · ${shown}`);
+      }),
+      ...addable.map((env) => {
+        const adding = model.connecting.includes(env.environmentId);
+        return h.p
+          .key(`add:${env.environmentId}`)
+          .class("flex items-center gap-2 sm:justify-end")
+          .children(
+            env.label,
+            Button(h, {
+              size: "sm",
+              variant: "secondary",
+              disabled: adding,
+              onPress: WrappedMessage.PressedConnect({
+                environmentId: env.environmentId,
+                label: env.label,
+              }),
+            }).children(adding ? m(msg("Connecting…")) : m(msg("Connect"))),
+          );
+      }),
+    ];
     return h.div
       .attr("data-wrapped", "start")
-      .class(
-        "fixed inset-0 z-50 flex flex-col justify-between overflow-hidden px-[clamp(24px,4.4vw,88px)] pt-[clamp(34px,7vh,80px)] pb-[clamp(20px,4vh,44px)] font-sans",
-      )
-      .style({ background: ENDING.bg, color: ENDING.ink })
+      .class("fixed inset-0 z-50 overflow-hidden px-[clamp(24px,4.4vw,88px)] font-sans")
+      .onMount(InstallStyles({ css: START_CSS }))
+      .style({
+        background: ENDING.bg,
+        color: ENDING.ink,
+        "--contrast-foreground": ENDING.ink,
+        "--contrast-accent": "rgba(28,16,54,.1)",
+        "--primary": ENDING.accent,
+        "--contrast-primary-foreground": "#FFFFFF",
+        "--primary-foreground": "#FFFFFF",
+      })
       .children(
         h.h1
           .class(
-            "-ml-[0.03em] max-w-[11em] text-[clamp(40px,min(8.2vw,15vh),150px)] leading-none font-bold tracking-[-0.05em] text-balance",
+            isElectron
+              ? "-ml-[0.03em] max-w-[11em] pt-[clamp(54px,8vh,92px)] text-[clamp(40px,min(8.2vw,15vh),150px)] leading-none font-bold tracking-[-0.05em] text-balance"
+              : "-ml-[0.03em] max-w-[11em] pt-[clamp(34px,7vh,80px)] text-[clamp(40px,min(8.2vw,15vh),150px)] leading-none font-bold tracking-[-0.05em] text-balance",
           )
           .children(isTooFew ? m(msg("Not enough prompts.")) : m(msg("Your year in T3 Code."))),
-        h.div.class("flex flex-col gap-4").children(
-          h.div.class("max-h-[24vh] overflow-y-auto sm:text-right").children(
-            ...machines.map((env) => {
-              const shown = note(env.status);
-              return h.p
-                .key(env.environmentId)
-                .class(
-                  shown === null
-                    ? "font-semibold leading-snug"
-                    : "font-semibold leading-snug opacity-65",
-                )
-                .children(shown === null ? env.label : `${env.label} · ${shown}`);
-            }),
-            ...addable.map((env) => {
-              const adding = model.connecting.includes(env.environmentId);
-              return h.p
-                .key(`add:${env.environmentId}`)
-                .class("flex items-center gap-2 sm:justify-end")
-                .children(
-                  env.label,
-                  Button(h, {
-                    size: "sm",
-                    variant: "secondary",
-                    disabled: adding,
-                    onPress: WrappedMessage.PressedConnect({
-                      environmentId: env.environmentId,
-                      label: env.label,
-                    }),
-                  }).children(adding ? m(msg("Connecting…")) : m(msg("Connect"))),
-                );
-            }),
+        h.div
+          .class(
+            "absolute inset-x-0 bottom-[32vh] flex items-end justify-between gap-8 overflow-hidden px-[inherit]",
+          )
+          .children(
+            wordmark(h, "wr-mark"),
+            model.narrow
+              ? null
+              : h.div
+                  .class("max-h-[36vh] overflow-y-auto pb-5 text-right")
+                  .children(...machineList),
           ),
-          h.div
-            .class("flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end")
-            .children(
-              h.div.class("flex justify-between gap-2").children(
-                Button(h, {
-                  size: "lg",
-                  variant: "ghost",
-                  onPress: WrappedMessage.PressedClose(),
-                }).children(m(msg("Back"))),
-                canRetry &&
-                  (canStart || isTooFew) &&
+        h.div
+          .class(
+            "absolute inset-x-0 top-[68vh] bottom-0 overflow-hidden border-t-[3px] border-[#3B1A9E] bg-[#C6B1FA] px-[inherit]",
+          )
+          .children(
+            h.div
+              .class(
+                "mask-[linear-gradient(rgb(0_0_0/0.42),transparent_44%)] sm:mask-[linear-gradient(rgb(0_0_0/0.42),transparent_72%)]",
+              )
+              .children(wordmark(h, "wr-mirror")),
+          ),
+        h.div
+          .class(
+            "absolute inset-x-0 bottom-0 flex flex-col gap-4 px-[inherit] pb-[clamp(20px,4vh,44px)]",
+          )
+          .children(
+            model.narrow
+              ? h.div.class("max-h-[24vh] overflow-y-auto").children(...machineList)
+              : null,
+            h.div
+              .class("flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end")
+              .children(
+                h.div.class("flex justify-between gap-2 max-sm:-mx-3.5").children(
                   Button(h, {
                     size: "lg",
                     variant: "ghost",
-                    onPress: WrappedMessage.PressedReconnect(),
-                  }).children(m(msg("Reconnect"))),
-                Button(h, {
-                  size: "lg",
-                  variant: "ghost",
-                  onPress: WrappedMessage.PressedConnectDevices(),
-                }).children(m(msg("Connect devices"))),
-              ),
-              ...(isTooFew
-                ? []
-                : canRetry && !canStart && !isBusy
-                  ? [
-                      Button(h, {
-                        size: "lg",
-                        onPress: WrappedMessage.PressedReconnect(),
-                      }).children(m(msg("Reconnect"))),
-                    ]
-                  : machines.length === 0 && addable.length > 0
+                    onPress: WrappedMessage.PressedClose(),
+                  }).children(m(msg("Back"))),
+                  canRetry &&
+                    (canStart || isTooFew) &&
+                    Button(h, {
+                      size: "lg",
+                      variant: "ghost",
+                      onPress: WrappedMessage.PressedReconnect(),
+                    }).children(m(msg("Reconnect"))),
+                  Button(h, {
+                    size: "lg",
+                    variant: "ghost",
+                    onPress: WrappedMessage.PressedConnectDevices(),
+                  }).children(m(msg("Connect devices"))),
+                ),
+                ...(isTooFew
+                  ? []
+                  : canRetry && !canStart && !isBusy
                     ? [
                         Button(h, {
                           size: "lg",
-                          disabled: model.connecting.length > 0,
-                          onPress: WrappedMessage.PressedConnectAll(),
-                        }).children(m(msg("Connect all"))),
+                          onPress: WrappedMessage.PressedReconnect(),
+                        }).children(m(msg("Reconnect"))),
                       ]
-                    : [
-                        // A slow machine is still being read: Start waits for it, Start anyway does not.
-                        canStart &&
-                          start.isLoading &&
+                    : machines.length === 0 && addable.length > 0
+                      ? [
                           Button(h, {
                             size: "lg",
-                            variant: "ghost",
+                            disabled: model.connecting.length > 0,
+                            onPress: WrappedMessage.PressedConnectAll(),
+                          }).children(m(msg("Connect all"))),
+                        ]
+                      : [
+                          // A slow machine is still being read: Start waits for it, Start anyway does not.
+                          canStart &&
+                            start.isLoading &&
+                            Button(h, {
+                              size: "lg",
+                              variant: "ghost",
+                              onPress: WrappedMessage.PressedStart(),
+                            }).children(m(msg("Start anyway"))),
+                          Button(h, {
+                            size: "lg",
+                            disabled: !canStart || start.isLoading,
                             onPress: WrappedMessage.PressedStart(),
-                          }).children(m(msg("Start anyway"))),
-                        Button(h, {
-                          size: "lg",
-                          disabled: !canStart || start.isLoading,
-                          onPress: WrappedMessage.PressedStart(),
-                        }).children(
-                          isBusy || start.isLoading
-                            ? m(msg("Reading your year…"))
-                            : m(msg("Start")),
-                        ),
-                      ]),
-            ),
-        ),
+                          }).children(
+                            isBusy || start.isLoading
+                              ? m(msg("Reading your year…"))
+                              : m(msg("Start")),
+                          ),
+                        ]),
+              ),
+          ),
       );
   },
 });
 
 const DEFAULT_SIZE = { w: 1280, h: 800 };
+
+const START_CSS = `
+.wr-mark{animation:wrMark 720ms cubic-bezier(.22,1,.36,1) both}
+.wr-mirror{animation:wrMirror 720ms cubic-bezier(.22,1,.36,1) both}
+@keyframes wrMark{from{transform:translate3d(0,100%,0)}to{transform:translate3d(0,0,0)}}
+@keyframes wrMirror{from{transform:translate3d(0,-100%,0) scaleY(-1)}to{transform:translate3d(0,0,0) scaleY(-1)}}
+@media (prefers-reduced-motion:reduce){.wr-mark,.wr-mirror{animation-duration:1ms}}
+`;
+
+/** The start page's T3, standing on the water, and its reflection in it. */
+const wordmark = <Msg>(h: Html.H<Msg>, motion: "wr-mark" | "wr-mirror") =>
+  h.svg
+    .attr("viewBox", T3_WORDMARK_VIEW_BOX)
+    .attr("preserveAspectRatio", "xMinYMax meet")
+    .attr("aria-hidden", "true")
+    .attr("data-wrapped-mark", motion === "wr-mark" ? "mark" : "reflection")
+    .class(
+      `${motion} block h-[clamp(132px,33vh,420px)] w-auto max-w-full fill-current text-[#3B1A9E]`,
+    )
+    .children(h.path.attr("d", T3_WORDMARK_PATH));
 
 /** apps/web's WrappedStory slideVars: each slide's palette, and the shared Button's tokens. */
 const slideVars = (look: SlideLook, vp: Vp) => ({
@@ -676,16 +744,19 @@ const slideVars = (look: SlideLook, vp: Vp) => ({
 });
 
 /** The story's own stylesheet, shared with apps/web, while the story shows. */
-const InstallWrappedStyles = Mount.make("InstallWrappedStyles", { args: {} }, () =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const style = document.createElement("style");
-      style.textContent = WRAPPED_CSS;
-      document.head.append(style);
-      return style;
-    }),
-    (style) => Effect.sync(() => style.remove()),
-  ).pipe(Effect.as(Component.noop)),
+const InstallStyles = Mount.make(
+  "InstallWrappedStyles",
+  { args: { css: Schema.String } },
+  (_node, { css }) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const style = document.createElement("style");
+        style.textContent = css;
+        document.head.append(style);
+        return style;
+      }),
+      (style) => Effect.sync(() => style.remove()),
+    ).pipe(Effect.as(Component.noop)),
 );
 
 /** The story's canvas size, which every slide and the card lay out from. */
@@ -909,7 +980,7 @@ const storyView = (
     .attr("data-wrapped", "story")
     .attr("lang", locale)
     .class("hz-root hg-root")
-    .onMount(InstallWrappedStyles({}))
+    .onMount(InstallStyles({ css: WRAPPED_CSS }))
     .children(
       h.div
         .class("hz-canvas")
