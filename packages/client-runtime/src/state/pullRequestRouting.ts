@@ -10,6 +10,7 @@ import {
   type PullRequestRoutingIdentityResult,
 } from "@t3tools/contracts/pullRequest";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -178,7 +179,7 @@ function isLocal(entry: ConnectionCatalogEntry): boolean {
         : undefined;
   if (url === undefined) return false;
   try {
-    return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+    return isLocalLoopbackHost(new URL(url).hostname);
   } catch {
     return false;
   }

@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import {
   formatHostForUrl,
   isBenchmarkingAddressHost,
+  isLocalLoopbackHost,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isWildcardHost,
@@ -33,19 +34,8 @@ export interface HeadlessServeAccessInfo {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-export const isLoopbackHost = (host: string | undefined): boolean => {
-  if (!host || host.length === 0) {
-    return true;
-  }
-
-  return (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "[::1]" ||
-    host.startsWith("127.")
-  );
-};
+export const isLoopbackHost = (host: string | undefined): boolean =>
+  !host || isLocalLoopbackHost(host);
 
 /**
  * Container, VM, Kubernetes and hotspot networks reach only this machine's guests. Docker bridges are

@@ -39,17 +39,20 @@ const TAILSCALE_TARGETS = [
 ] as const;
 
 describe("resolveRemoteOpenState", () => {
-  it("keeps exec behavior for a loopback primary target", () => {
-    expect(
-      resolveRemoteOpenState({
-        target: primaryTarget("http://127.0.0.1:8000"),
-        routes: [],
-        isDesktopRenderer: false,
-        remoteOpenTargets: TAILSCALE_TARGETS,
-        hostEnvironmentId: null,
-      }),
-    ).toEqual({ mode: "local-exec" });
-  });
+  it.each(["http://127.0.0.1:8000", "http://[::ffff:127.0.0.1]:8000"])(
+    "keeps exec behavior for the loopback primary target %s",
+    (httpBaseUrl) => {
+      expect(
+        resolveRemoteOpenState({
+          target: primaryTarget(httpBaseUrl),
+          routes: [],
+          isDesktopRenderer: false,
+          remoteOpenTargets: TAILSCALE_TARGETS,
+          hostEnvironmentId: null,
+        }),
+      ).toEqual({ mode: "local-exec" });
+    },
+  );
 
   it("uses deep links for a primary target reached over the network", () => {
     expect(

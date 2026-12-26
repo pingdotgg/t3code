@@ -7,6 +7,7 @@ import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopPortForward, DesktopPreviewTunnelAccessRequest } from "@t3tools/contracts/ipc";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import type * as Arr from "effect/Array";
@@ -18,7 +19,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Scope from "effect/Scope";
@@ -49,14 +49,7 @@ const socksReply = (code: number) => Uint8Array.of(5, code, 0, 1, 0, 0, 0, 0, 0,
 // qualified `localhost.` keeps its trailing dot.
 const isLoopbackName = (typed: string) => {
   const name = typed.replace(/\.$/, "");
-  return (
-    name === "localhost" ||
-    name.endsWith(".localhost") ||
-    Result.match(NetAddress.ipFromString(name), {
-      onSuccess: NetAddress.isLoopback,
-      onFailure: () => false,
-    })
-  );
+  return name.endsWith(".localhost") || isLocalLoopbackHost(name);
 };
 
 // `*://` matches only http and https, so WebSocket schemes are listed separately.
@@ -92,7 +85,7 @@ const parseConnect = (data: Buffer): SocksRequest | undefined => {
     addressType === 1
       ? NetAddress.isLoopback(NetAddress.ipv4FromBytesUnsafe(host))
       : addressType === 4
-        ? NetAddress.isLoopback(NetAddress.ipv6FromBytesUnsafe(host))
+        ? isLocalLoopbackHost(NetAddress.formatIp(NetAddress.ipv6FromBytesUnsafe(host)))
         : isLoopbackName(host.subarray(1).toString("latin1").toLowerCase());
   return loopback ? { port: data.readUInt16BE(4 + hostLength) } : { refusal: REPLY_NOT_ALLOWED };
 };

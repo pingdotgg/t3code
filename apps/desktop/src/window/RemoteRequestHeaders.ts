@@ -1,5 +1,4 @@
-import * as NetAddress from "effect/net/NetAddress";
-import * as Result from "effect/Result";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import type * as Electron from "electron";
 
 // `*://` matches only http and https, so WebSocket schemes are listed separately.
@@ -28,14 +27,7 @@ function normalizeHostname(hostname: string): string {
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  return (
-    hostname === "localhost" ||
-    hostname.endsWith(".localhost") ||
-    Result.match(NetAddress.ipFromString(hostname), {
-      onSuccess: NetAddress.isLoopback,
-      onFailure: () => false,
-    })
-  );
+  return hostname.endsWith(".localhost") || isLocalLoopbackHost(hostname);
 }
 
 function toHttpOrigin(url: URL): string {

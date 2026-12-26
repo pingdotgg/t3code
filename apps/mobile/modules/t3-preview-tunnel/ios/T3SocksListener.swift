@@ -100,7 +100,7 @@ private func isLoopbackName(_ name: String) -> Bool {
   if name == "localhost" || name.hasSuffix(".localhost") { return true }
   if name == T3Loopback.standInHost { return true }
   if let address = IPv4Address(name) { return address.rawValue.first == 127 }
-  if let address = IPv6Address(name) { return address.isLoopback }
+  if let address = IPv6Address(name) { return address.isLoopbackOrMapped }
   return false
 }
 
@@ -126,7 +126,7 @@ private func parseConnect(_ data: [UInt8]) -> SocksRequest? {
   let loopback: Bool
   switch data[3] {
   case 1: loopback = host[0] == 127
-  case 4: loopback = IPv6Address(Data(host))?.isLoopback ?? false
+  case 4: loopback = IPv6Address(Data(host))?.isLoopbackOrMapped ?? false
   default: loopback = isLoopbackName(String(decoding: host.dropFirst(), as: UTF8.self))
   }
   guard loopback else { return .refuse(replyNotAllowed) }

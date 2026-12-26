@@ -12,22 +12,16 @@ const parseIpv4Address = (host: string): readonly number[] | null => {
     : null;
 };
 
-const parseIpv4MappedIpv6Address = (host: string): readonly number[] | null => {
-  const normalized = normalizeHostname(host);
-  if (!normalized.startsWith("::ffff:")) return null;
-  const suffix = normalized.slice("::ffff:".length);
-  const dotted = parseIpv4Address(suffix);
-  if (dotted) return dotted;
-  const hextets = suffix.split(":");
-  if (hextets.length !== 2 || hextets.some((part) => !/^[\da-f]{1,4}$/u.test(part))) return null;
-  const high = Number.parseInt(hextets[0]!, 16);
-  const low = Number.parseInt(hextets[1]!, 16);
-  return [high >>> 8, high & 0xff, low >>> 8, low & 0xff];
-};
-
 const parseIpv6Address = (host: string): readonly number[] | null => {
-  const normalized = normalizeHostname(host);
+  let normalized = normalizeHostname(host);
   if (!normalized.includes(":")) return null;
+  const tailStart = normalized.lastIndexOf(":") + 1;
+  const dotted = parseIpv4Address(normalized.slice(tailStart));
+  if (dotted) {
+    const high = (dotted[0]! << 8) | dotted[1]!;
+    const low = (dotted[2]! << 8) | dotted[3]!;
+    normalized = `${normalized.slice(0, tailStart)}${high.toString(16)}:${low.toString(16)}`;
+  }
   const halves = normalized.split("::");
   if (halves.length > 2) return null;
   const head = halves[0] ? halves[0].split(":") : [];
@@ -53,6 +47,12 @@ const ipv6PrefixMatches = (
   return (address[fullHextets]! & mask) === (prefix[fullHextets]! & mask);
 };
 
+const parseIpv4MappedIpv6Address = (host: string): readonly number[] | null => {
+  const ipv6 = parseIpv6Address(host);
+  if (!ipv6 || !ipv6PrefixMatches(ipv6, [0, 0, 0, 0, 0, 0xffff, 0, 0], 96)) return null;
+  return [ipv6[6]! >>> 8, ipv6[6]! & 0xff, ipv6[7]! >>> 8, ipv6[7]! & 0xff];
+};
+
 const isPrivateIpv4Address = (parts: readonly number[]): boolean =>
   parts[0] === 0 ||
   parts[0] === 10 ||
@@ -75,8 +75,11 @@ const isSpecialPurposeIpv4Address = (parts: readonly number[]): boolean =>
 
 export const isLocalLoopbackHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
-  if (normalized === "localhost" || normalized === "::1") return true;
-  return parseIpv4Address(normalized)?.[0] === 127;
+  if (normalized === "localhost") return true;
+  const ipv4 = parseIpv4Address(normalized) ?? parseIpv4MappedIpv6Address(normalized);
+  if (ipv4) return ipv4[0] === 127;
+  const ipv6 = parseIpv6Address(normalized);
+  return ipv6 !== null && ipv6PrefixMatches(ipv6, [0, 0, 0, 0, 0, 0, 0, 1], 128);
 };
 
 /** MagicDNS or fd7a:115c:a1e0::/48 identifies Tailscale; shared 100.64.0.0/10 addresses alone do not. */

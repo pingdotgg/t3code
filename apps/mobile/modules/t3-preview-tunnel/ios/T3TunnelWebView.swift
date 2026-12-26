@@ -358,7 +358,7 @@ enum T3Loopback {
     let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
     if host == "localhost" || host.hasSuffix(".localhost") { return true }
     if let address = IPv4Address(host) { return address.rawValue.first == 127 }
-    if let address = IPv6Address(host) { return address.isLoopback }
+    if let address = IPv6Address(host) { return address.isLoopbackOrMapped }
     return false
   }
 
@@ -379,4 +379,9 @@ enum T3Loopback {
     components.host = host
     return components.url ?? url
   }
+}
+
+extension IPv6Address {
+  /// `isLoopback` is only `::1`; an IPv4-mapped 127.0.0.0/8 address reaches the same machine.
+  var isLoopbackOrMapped: Bool { isLoopback || (isIPv4Mapped && rawValue[12] == 127) }
 }

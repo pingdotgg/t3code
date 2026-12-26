@@ -45,6 +45,12 @@ describe("browser target resolver", () => {
     expect(
       resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:3000/app"),
     ).toBe("http://192.168.1.25:3000/app");
+    expect(
+      resolveDiscoveredServerUrl(
+        EnvironmentId.make("environment-1"),
+        "http://[::ffff:127.0.0.1]:3000/app",
+      ),
+    ).toBe("http://192.168.1.25:3000/app");
   });
 
   it("keeps an explicit loopback host when the web client reaches the environment on loopback", async () => {
