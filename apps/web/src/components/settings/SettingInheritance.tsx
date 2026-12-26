@@ -351,6 +351,7 @@ export function SettingInheritance({
         machine: resolveEnvironmentMachineKind(environment.serverConfig),
         layers,
         winningLayer,
+        source: isProjectScopedSettingKey(key) ? target.sources[key] : "environment",
         resolution: {
           winner: winningLayer?.key,
           layers: layers.map(({ key, value }) => [key, value]),
@@ -527,7 +528,11 @@ export function SettingInheritance({
                   </>
                 )}
                 {canApplyToAll &&
-                chains.some((other) => !Equal.equals(other.resolution, first.resolution)) &&
+                chains.some(
+                  (other) =>
+                    other.source !== first.source ||
+                    !Equal.equals(other.resolution.settings, first.resolution.settings),
+                ) &&
                 winningLayer?.key === (target.projectId === null ? "environment" : "project") ? (
                   <div className="px-2.5 pt-1.5">
                     <ApplyToAll settingKey={key} field={field} source={target} />
