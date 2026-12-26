@@ -370,6 +370,8 @@ export const make = Effect.gen(function* () {
 
       const handleLine = (rawLine: string) =>
         Effect.suspend(() => {
+          // The prompt redrawn after completion would push the script's last lines out of the card.
+          if (settled) return Effect.void;
           const sentinel = input.sentinelPattern.exec(rawLine);
           if (sentinel) {
             const parsed = Number(sentinel[1]);

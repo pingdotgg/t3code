@@ -463,7 +463,9 @@ describe("ProjectSetupScriptRunner", () => {
       const marker = submitted.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       assert.isDefined(marker);
       yield* emitOutput(`begin;\r\x1b[16Ceval \r\n${marker}\r\n`);
-      yield* emitOutput(`fish: invalid variable\r\n${invalid}\r\n${marker}121\r\n> \x1b[?2004h`);
+      yield* emitOutput(
+        `fish: invalid variable\r\n${invalid}\r\n${marker}121\r\n⏎\r\n> \x1b[?2004h`,
+      );
       expect(yield* completion).toMatchObject({ exitCode: 121 });
       expect(yield* Queue.takeAll(outputLines)).toEqual(["fish: invalid variable", invalid]);
     }),
