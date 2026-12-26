@@ -13,7 +13,9 @@ import {
   type McpAppHostContext,
 } from "@t3tools/client-runtime/mcp-apps";
 import {
+  clampHtmlRenderFitHeight,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+  HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_INERT_LINKS_FRAGMENT,
   HTML_RENDER_SELECTION_PARAM,
   htmlRenderFileName,
@@ -285,10 +287,15 @@ export const MountHtmlRender = Mount.makeStream(
           if (size !== undefined) {
             // Older published pages only send a height.
             const key = heightKey(size.width ?? node.getBoundingClientRect().width);
-            if (key !== undefined) rememberRenderHeight(key, size.height);
-            // A paused height can land after the frame is gone.
+            // A paused height can land after the frame is gone, and must not be saved for its next mount.
             followHeight(size.height, frame.clientWidth, (height) => {
-              if (node.isConnected) node.style.height = `${height}px`;
+              if (!node.isConnected) return;
+              // A held page asks for more than it gets, so its height would reopen it taller.
+              const held = height < clampHtmlRenderFitHeight(size.height);
+              if (key !== undefined) {
+                rememberRenderHeight(key, held ? HTML_RENDER_MAX_FIT_HEIGHT : size.height);
+              }
+              node.style.height = `${height}px`;
             });
             reveal();
             return;
