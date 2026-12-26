@@ -438,7 +438,7 @@ function AboutVersionSection() {
   );
 }
 
-export function useSettingsRestore(onRestored?: () => void) {
+function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();

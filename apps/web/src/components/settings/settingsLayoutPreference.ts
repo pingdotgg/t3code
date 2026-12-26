@@ -7,7 +7,7 @@ import { readLocalStorageValue, useLocalStorage } from "../../hooks/useLocalStor
  * - focus: the settings sections take the thread list's place until you go back.
  * - overview: a start page lists every section, and each section opens on its own.
  */
-export const SETTINGS_LAYOUTS = ["focus", "overview"] as const;
+const SETTINGS_LAYOUTS = ["focus", "overview"] as const;
 export type SettingsLayout = (typeof SETTINGS_LAYOUTS)[number];
 
 const STORAGE_KEY = "t3code:settings-layout";

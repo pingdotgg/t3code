@@ -234,7 +234,7 @@ export function newManagedCodexAccount(draft: {
   };
 }
 
-export const newChatGptAccount = (name: string): ProviderInstanceConfig =>
+const newChatGptAccount = (name: string): ProviderInstanceConfig =>
   newManagedCodexAccount({ displayName: `${CHATGPT_NAME_PREFIX}${name.trim()}` });
 
 /** The instance a draft adds. Codex added by name uses its own CLI, not ChatGPT's runtime. */

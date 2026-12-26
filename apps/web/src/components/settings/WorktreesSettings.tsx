@@ -65,7 +65,7 @@ function StartFromRemoteRow() {
 }
 
 /** Shows only when every machine in scope honors it; older Windows and Linux servers do not. */
-export function FastWorktreeCheckoutRow() {
+function FastWorktreeCheckoutRow() {
   const searchableSetting = useSearchableSetting();
   const { scope, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
