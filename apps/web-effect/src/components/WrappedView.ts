@@ -77,7 +77,7 @@ import {
   usageAccessPromptKey,
 } from "./usage/UsageAccess.ts";
 import * as Environments from "../services/Environments.ts";
-import { Button, LucideIcon } from "../ui/index.ts";
+import { Button, LucideIcon, Toast } from "../ui/index.ts";
 import {
   ConnectDiscovery,
   ConnectRelayEnvironment,
@@ -802,9 +802,19 @@ const WrappedViewBase = Html.component({
         ),
       );
     },
-    // A failed save asks again; an answer closes the question.
+    // A failed save says so and asks again; an answer closes the question.
     CompletedSaveAccess: ($, { keys, error }) =>
-      error === null ? $.evolve({ dismissedPrompts: (dismissed) => [...dismissed, ...keys] }) : $,
+      error === null
+        ? $.evolve({ dismissedPrompts: (dismissed) => [...dismissed, ...keys] })
+        : $.send(
+            Toast.Owner,
+            Toast.add({
+              id: "usage-access",
+              variant: "error",
+              title: messagesFor($.reads.i18n.locale)(msg("Could not save usage access")),
+              description: error,
+            }),
+          ),
     PointedArt: ($, { point }) => $.evolve({ pointed: point }),
     PointedThread: ($, { point }) => $.evolve({ threadPoint: point }),
     PointedLap: ($, { point }) => $.evolve({ lapPoint: point }),

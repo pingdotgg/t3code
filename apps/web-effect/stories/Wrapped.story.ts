@@ -47,7 +47,12 @@ import {
   WRAPPED_USAGE_SUMMARY,
 } from "../testkit/fixtures/Wrapped.ts";
 import { type PageStorage, storedLocally } from "../testkit/FakeBrowser.ts";
-import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
+import {
+  makePlayApp,
+  type PlayHost,
+  PlayServers,
+  PRIMARY_ENVIRONMENT_ID,
+} from "../testkit/PlayApp.ts";
 
 const wrappedApp = (
   url: string,
@@ -735,6 +740,17 @@ it.effect("a pointer on a thread in the workday clock shows its hours and title,
       ),
     ),
   ),
+);
+
+it.effect("a failed usage access save says so, as apps/web, and asks again", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(usageQuestion).toExist();
+    (yield* PlayServers).get(PRIMARY_ENVIRONMENT_ID).settings.failWrites(1);
+    yield* play.click(button("Allow"));
+    yield* play.expect(Locator.text("Could not save usage access", { exact: true })).toExist();
+    yield* play.expect(usageQuestion).toExist();
+  }).pipe(Effect.provide(spendApp(WRAPPED_USAGE_SUMMARY))),
 );
 
 it.effect(
