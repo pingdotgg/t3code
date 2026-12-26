@@ -1273,20 +1273,6 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
   }
 }
 
-function trimTrailingSpaces(chunks: string[]): void {
-  while (chunks.length > 0) {
-    const last = chunks[chunks.length - 1]!;
-    let end = last.length;
-    while (end > 0 && last.charCodeAt(end - 1) === 32) end--;
-    if (end === 0) {
-      chunks.pop();
-      continue;
-    }
-    if (end < last.length) chunks[chunks.length - 1] = last.slice(0, end);
-    return;
-  }
-}
-
 /**
  * Every explicit break stays a <br>, including repeated and edge ones. Block edges
  * become one break between content, and none where a break already ends the line.
@@ -1298,31 +1284,27 @@ function htmlCellContent(cell: Element): string {
     .join("")
     .replace(COLLAPSIBLE_WHITESPACE, " ")
     .split(/([\u0001\u0002])/);
-  const html: string[] = [];
+  let html = "";
   let atLineStart = true;
   let pendingBlockEdge = false;
   for (const token of tokens) {
     if (token === CELL_LINE_BREAK) {
-      trimTrailingSpaces(html);
-      html.push("<br>");
+      html += "<br>";
       atLineStart = true;
       pendingBlockEdge = false;
     } else if (token === CELL_BLOCK_EDGE) {
       pendingBlockEdge = true;
     } else {
-      const text = atLineStart || pendingBlockEdge ? token.replace(/^ +/, "") : token;
+      // A break, a block edge or the cell's end is on each side of a text token.
+      const text = token.replace(/^ +| +$/g, "");
       if (!text) continue;
-      if (pendingBlockEdge && !atLineStart) {
-        trimTrailingSpaces(html);
-        html.push("<br>");
-      }
-      html.push(escapeHtml(text.replaceAll(CELL_NBSP, "\u00a0")).replaceAll("\u00a0", "&nbsp;"));
+      if (pendingBlockEdge && !atLineStart) html += "<br>";
+      html += escapeHtml(text.replaceAll(CELL_NBSP, "\u00a0")).replaceAll("\u00a0", "&nbsp;");
       atLineStart = false;
       pendingBlockEdge = false;
     }
   }
-  trimTrailingSpaces(html);
-  return html.join("");
+  return html;
 }
 
 /** Physical alignment for a paste target; logical values follow the table direction. */
