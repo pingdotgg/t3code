@@ -3502,14 +3502,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return emitGoalUpdate(nativeThreadId);
           });
 
-        // Only new model output proves recovery; local item/completed can arrive during upstream retries.
-        // Runs on every model output frame and is almost always a no-op; only a pending retry gets a span.
-        const completeProviderRetry = Effect.fnUntraced(function* (
+        const closeProviderRetry = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
+          status: "completed" | "interrupted",
           updatedAt: DateTime.Utc,
         ) {
-          // A native goal follow-up can make progress after its retry row has closed.
-          context.modelOutputSinceLateInterrupt ??= true;
           const providerRetry = yield* Ref.modify(providerRetries, (current) => {
             const retry = current.get(context.providerTurnId);
             if (retry === undefined) {
@@ -3526,9 +3523,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CODEX_PROVIDER,
-            turnItem: codexRetryTurnItem(context, providerRetry, "completed", updatedAt),
-          }).pipe(Effect.withSpan("CodexAdapter.completeProviderRetry"));
+            turnItem: codexRetryTurnItem(context, providerRetry, status, updatedAt),
+          }).pipe(Effect.withSpan("CodexAdapter.closeProviderRetry"));
         });
+
+        // Only new model output proves recovery; local item/completed can arrive during upstream retries.
+        // Runs on every model output frame and is almost always a no-op; only a pending retry gets a span.
+        const completeProviderRetry = (context: ActiveCodexTurnContext, updatedAt: DateTime.Utc) =>
+          Effect.suspend(() => {
+            // A native goal follow-up can make progress after its retry row has closed.
+            context.modelOutputSinceLateInterrupt ??= true;
+            return closeProviderRetry(context, "completed", updatedAt);
+          });
 
         const registerRootTurn = Effect.fn("CodexAdapter.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
@@ -5391,6 +5397,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             context.completedFinalAnswerTexts.clear();
           }
           yield* Effect.forEach(updates, emitProviderEvent, { discard: true });
+          // Codex cancels its retry wait for a steer and sends a fresh request.
+          if (updates.length > 0) {
+            yield* closeProviderRetry(context, "interrupted", yield* DateTime.now);
+          }
         });
 
         const emitSubagentUserMessage =
