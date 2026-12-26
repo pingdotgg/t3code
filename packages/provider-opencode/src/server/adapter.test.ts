@@ -1033,7 +1033,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         assert.equal(running.retry?.attempt, 2);
         assert.isAbove(running.retry?.retryDelayMs ?? 0, 3_500_000);
 
-        yield* push(ev.text("part-recovered", "msg-assistant", "Recovered"));
+        yield* push(ev.text("part-recovered", "msg-assistant", "\n\n"));
         const recoveredEvent = yield* harness.awaitEventOf(
           "turn_item.updated",
           (event) => event.turnItem.type === "error" && event.turnItem.status === "completed",
