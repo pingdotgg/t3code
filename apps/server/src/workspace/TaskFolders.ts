@@ -65,6 +65,7 @@ import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
 } from "../vcs/removeEmptyDirectory.ts";
+import { unlockWorktree } from "../vcs/worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
@@ -1163,7 +1164,14 @@ const make = Effect.gen(function* () {
           taskFolder.repositories.map((repository) => repository.repositoryPath),
           // The wait for a turn can be long: a checkout that gained work during it is looked at
           // again, and the command stays unrun when one is now kept.
-          Effect.map(allGo, (go) => (go ? () => {} : null)),
+          Effect.gen(function* () {
+            if (!(yield* allGo)) return null;
+            for (const { worktreePath } of checkouts) yield* unlockWorktree(worktreePath);
+            return () => {};
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          ),
         ).pipe(Effect.ignoreCause({ log: true }));
       }
     }

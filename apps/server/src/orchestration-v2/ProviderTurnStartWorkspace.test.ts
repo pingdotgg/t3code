@@ -263,7 +263,7 @@ it.effect(
           });
         }
         if (scenario !== "retained" && scenario !== "leftover") {
-          yield* git(workspaceRoot, ["worktree", "prune"]);
+          yield* git(workspaceRoot, ["worktree", "remove", "-f", "-f", worktreePath]);
           yield* git(workspaceRoot, ["branch", "-D", "feature/restore"]);
         }
         yield* restore.restore(thread);
@@ -295,6 +295,24 @@ it.effect(
         assert.equal(yield* branchConfig("t3-merge-base"), expected.base, scenario);
       }
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("locks a thread's worktree against pruning and forgets it once its folder is gone", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+    const own = path.join(baseDir, "own");
+    yield* git(workspaceRoot, ["worktree", "add", "-b", "feature/restore", worktreePath]);
+    yield* git(workspaceRoot, ["worktree", "add", "-b", "own", own]);
+    yield* restore.restore(thread);
+    yield* restore.restore({ ...thread, worktreePath: own, branch: "own" });
+    const listed = (yield* git(workspaceRoot, ["worktree", "list", "--porcelain"])).split("\n\n");
+    const locked = listed.filter((entry) => entry.includes("locked t3-managed"));
+    assert.lengthOf(locked, 1);
+    assert.include(locked[0], "branch refs/heads/feature/restore");
+    yield* fs.remove(worktreePath, { recursive: true });
+    yield* restore.restore(thread);
+    assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "feature/restore");
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("leaves a managed non-Git directory with user files intact", () =>

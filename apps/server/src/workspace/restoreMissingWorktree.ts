@@ -16,7 +16,12 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { linkedAdminDir, REMOVAL_MARK, undoStoppedRemoval } from "../vcs/worktreeRemoval.ts";
+import {
+  linkedAdminDir,
+  lockWorktree,
+  REMOVAL_MARK,
+  undoStoppedRemoval,
+} from "../vcs/worktreeRemoval.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -206,7 +211,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
   );
-  // Every turn start asks, so one listing of the small admin folder answers for both marks.
+  // Every turn start asks, so one listing of the small admin folder answers for the lock and both marks.
   const findInterrupted = Effect.fn("restoreMissingWorktree.findInterrupted")(
     function* (worktreePath: string) {
       const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
@@ -214,6 +219,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       const names = yield* fileSystem.readDirectory(adminDir);
       return {
         adminDir,
+        locked: names.includes("locked"),
         removal: names.includes(REMOVAL_MARK),
         submodules: names.includes(PENDING_SUBMODULES_MARK),
       };
@@ -222,9 +228,16 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     Effect.provideService(Path.Path, path),
     Effect.orElseSucceed(() => null),
   );
+  // Worktrees from before T3 locked them, or that a project's own command made, have no lock yet.
+  const lock = (adminDir: string) =>
+    lockWorktree(adminDir).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
   const finishInterrupted = Effect.fn("restoreMissingWorktree.finishInterrupted")(
     function* (checkout: { readonly cwd: string; readonly worktreePath: string }) {
       const interrupted = yield* findInterrupted(checkout.worktreePath);
+      if (interrupted?.locked === false) yield* lock(interrupted.adminDir);
       if (interrupted?.removal)
         yield* undoStoppedRemoval(checkout.worktreePath, interrupted.adminDir).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -418,6 +431,8 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
     const interrupted = exists && !leftover ? yield* findInterrupted(worktreePath) : null;
+    if (interrupted?.locked === false && (yield* isManagedWorktreePath(worktreePath)))
+      yield* lock(interrupted.adminDir);
     if (interrupted?.removal) {
       yield* undoStoppedRemoval(worktreePath, interrupted.adminDir).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

@@ -4786,12 +4786,7 @@ export const make = Effect.gen(function* () {
         ) {
           return false;
         }
-        yield* gitCore.execute({
-          operation: "GitManager.preparePullRequestThread.releaseWorktree",
-          cwd: input.cwd,
-          args: ["worktree", "remove", "--", reservedPath],
-          timeoutMs: 15_000,
-        });
+        yield* gitCore.removeWorktree({ cwd: input.cwd, path: reservedPath });
         return true;
       });
 
@@ -4816,7 +4811,7 @@ export const make = Effect.gen(function* () {
         return yield* create.pipe(
           Effect.catchTags({
             // Git words the refusal differently when the new worktree gets the deleted one's path,
-            // so the entry decides, not the reason. A locked entry stays and the refusal is reported.
+            // so the entry decides, not the reason. An entry the user locked stays and the refusal is reported.
             GitCommandError: (error) =>
               releaseDeletedWorktree().pipe(
                 Effect.orElseSucceed(() => false),

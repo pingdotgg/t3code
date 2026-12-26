@@ -80,8 +80,10 @@ import {
 import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
 import {
   linkedAdminDir,
+  lockWorktree,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
+  WORKTREE_LOCK_REASON,
 } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
@@ -11265,6 +11267,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               )
             : Effect.void,
         ),
+        Effect.tap((created) =>
+          // Git does not move a locked worktree, so one made ahead is locked once a thread takes it.
+          input.ahead
+            ? Effect.void
+            : linkedAdminDir(created.worktreePath).pipe(
+                Effect.flatMap(
+                  Option.match({ onNone: () => Effect.void, onSome: (dir) => lockWorktree(dir) }),
+                ),
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              ),
+        ),
       ),
     );
 
@@ -11406,7 +11420,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const unused = `${folder}-unused`;
       const early = makeEarlyWorktree(folder, commitSha);
       earlyWorktrees.set(cwd, early);
-      const detached = { cwd, refName: commitSha, path: folder };
+      const detached = { cwd, refName: commitSha, path: folder, ahead: true };
       // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
       const ahead = { ...options, submodules: "none" } as const;
       yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
@@ -11996,6 +12010,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return empty && (yield* removeEmptyDirectory(target));
   });
 
+  // T3's own lock must not keep a registration whose checkout is gone.
+  const unlockingGone = Effect.fn("GitVcsDriver.unlockingGone")(function* <
+    R extends { readonly stderr: string },
+  >(cwd: string, target: string, remove: Effect.Effect<R, GitCommandError>) {
+    const result = yield* remove;
+    if (
+      !result.stderr.includes(WORKTREE_LOCK_REASON) ||
+      (yield* fileSystem.exists(path.join(target, ".git")).pipe(Effect.orElseSucceed(() => true)))
+    )
+      return result;
+    yield* executeGit(
+      "GitVcsDriver.unlockGoneWorktree",
+      cwd,
+      ["worktree", "unlock", "--", target],
+      { timeoutMs: 15_000, allowNonZeroExit: true },
+    );
+    return yield* remove;
+  });
+
   const removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"] = Effect.fn(
     "removeWorktree",
   )(function* (input) {
@@ -12012,11 +12045,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       allowUntracked: input.allowUntracked === true,
       execute,
       run: (args, cwd) =>
-        executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
-          timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
-          allowNonZeroExit: true,
-          appendTruncationMarker: true,
-        }).pipe(Effect.map((result) => ({ ...result, args }))),
+        unlockingGone(
+          input.cwd,
+          target,
+          executeGitWithStableDiagnostics("GitVcsDriver.removeWorktree", cwd, args, {
+            timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+            allowNonZeroExit: true,
+            appendTruncationMarker: true,
+          }),
+        ).pipe(Effect.map((result) => ({ ...result, args }))),
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -12103,11 +12140,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // `git worktree prune` would also forget worktrees on a drive that is away. The invalid value
     // fails the status check Git makes only when the folder exists, so Git never deletes one.
     const forget = (target: string) =>
-      executeGitWithStableDiagnostics(
-        "GitVcsDriver.pruneWorktrees",
+      unlockingGone(
         input.cwd,
-        ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
-        { timeoutMs: 15_000, allowNonZeroExit: true },
+        target,
+        executeGitWithStableDiagnostics(
+          "GitVcsDriver.pruneWorktrees",
+          input.cwd,
+          ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
+          { timeoutMs: 15_000, allowNonZeroExit: true },
+        ),
       );
     const target = path.resolve(input.cwd, input.path);
     const reason = `t3-forget ${target}`;

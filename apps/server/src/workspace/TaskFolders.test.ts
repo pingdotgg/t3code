@@ -29,6 +29,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { lockWorktree } from "../vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import {
@@ -577,6 +578,38 @@ it.live("keeps a checkout that gained work while its folder's remove command wai
         path: path.join(second.root, "api"),
         reason: "has a draft",
       });
+    }),
+  ),
+);
+
+it.live("lets the project's remove command remove a worktree T3 locked", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      const removed = path.join(tmp, "removed");
+      yield* fileSystem.writeFileString(
+        path.join(shop, "t3.json"),
+        JSON.stringify({
+          worktreeLayout: {
+            create: `mkdir -p "$T3_WORKTREE_PROJECT_PATH" && git -C "$T3_PROJECT_ROOT/api" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/api"`,
+            remove: `git -C "$T3_PROJECT_ROOT/api" worktree remove "$T3_WORKTREE_PROJECT_PATH/api" && touch "${removed}"`,
+          },
+        }),
+      );
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api);
+      yield* approveLayoutCommands;
+      const { taskFolder } = yield* create("feature");
+      yield* lockWorktree(yield* run(path.join(taskFolder.root, "api"), "rev-parse", "--git-dir"));
+      yield* (yield* TaskFolders.TaskFolders).remove({
+        root: taskFolder.root,
+        force: false,
+        forget: true,
+        projectCommands: "permitted",
+      });
+      assert.isTrue(yield* fileSystem.exists(removed));
     }),
   ),
 );
@@ -1550,7 +1583,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       // restored over, nor resumed in.
       const webWorktree = path.join(root, "web");
       const moved = path.join(tmp, "web-moved");
-      yield* run(web, "worktree", "move", webWorktree, moved);
+      yield* run(web, "worktree", "move", "-f", "-f", webWorktree, moved);
       yield* fileSystem.copy(moved, webWorktree);
       const refused = yield* taskFolders
         .restore({
@@ -1589,9 +1622,16 @@ it.live.each([
 
         // Git prunes a worktree it cannot see, as from a sandbox that hides the other threads'.
         const hidden = path.join(tmp, "hidden");
-        yield* fileSystem.rename(worktree, hidden);
-        yield* run(web, "worktree", "prune");
-        yield* fileSystem.rename(hidden, worktree);
+        const pruneHidden = Effect.gen(function* () {
+          yield* fileSystem.rename(worktree, hidden);
+          yield* run(web, "worktree", "prune");
+          yield* fileSystem.rename(hidden, worktree);
+        });
+        yield* pruneHidden;
+        assert.include(yield* run(worktree, "status", "--porcelain"), "draft.md");
+        // Without T3's lock, as in a worktree made before T3 took one.
+        yield* run(web, "worktree", "unlock", worktree);
+        yield* pruneHidden;
         if (reused)
           yield* run(web, "worktree", "add", "-b", "other", path.join(tmp, "other", "web"));
 
