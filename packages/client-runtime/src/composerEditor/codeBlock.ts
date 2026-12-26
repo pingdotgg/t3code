@@ -263,7 +263,11 @@ function closingFenceBelow(
  * Pairs a fence line that fills the caret's top-level paragraph with the fence it completes, so
  * the lines between them become one block as they do when the draft's Markdown is parsed.
  */
-function pairCodeFence(state: EditorState, line: string, mayOpen: boolean): Transaction | null {
+function pairCodeFence(
+  state: EditorState,
+  line: string,
+  by: "enter" | "typing" | "paste",
+): Transaction | null {
   const { $from, empty } = state.selection;
   const codeBlock = state.schema.nodes.codeBlock;
   // List and quote serializers cannot write fences, so allow only top-level paragraphs.
@@ -276,18 +280,28 @@ function pairCodeFence(state: EditorState, line: string, mayOpen: boolean): Tran
   const pos = $from.before();
   const end = $from.after();
   const index = $from.index(0);
-  const block = (opening: OpenFence, close: string, bodyTo: number) => {
-    const body = opening.end < bodyTo ? serializeSelection(doc, opening.end, bodyTo) : "";
-    return codeBlock.create(
+  const bodyOf = (opening: OpenFence, bodyTo: number) =>
+    opening.end < bodyTo ? serializeSelection(doc, opening.end, bodyTo) : "";
+  const block = (opening: OpenFence, close: string, code: string) =>
+    codeBlock.create(
       { language: opening.language, fence: opening.fence, close: `\n${close}` },
-      body ? state.schema.text(body) : null,
+      code ? state.schema.text(code) : null,
     );
-  };
 
   const opener = isClosingFence(line, typed.fence) ? openFenceAbove(doc, index, pos) : null;
   if (opener && isClosingFence(line, opener.fence)) {
+    const body = bodyOf(opener, pos);
+    if (by !== "enter") {
+      // The fence stays the block's last line, as one typed inside a block does, so the Enter
+      // that follows it leaves the block instead of sending the draft.
+      const open = block(opener, opener.fence, body ? `${body}\n${line}` : line);
+      const transaction = state.tr.replaceWith(opener.pos, end, open);
+      return transaction.setSelection(
+        TextSelection.create(transaction.doc, opener.pos + open.nodeSize - 1),
+      );
+    }
     // The fence's line stays, emptied, as the place to go on writing below the block.
-    const closed = block(opener, line, pos);
+    const closed = block(opener, line, body);
     const transaction = state.tr.replaceWith(opener.pos, end, [
       closed,
       state.schema.nodes.paragraph!.create(),
@@ -296,12 +310,13 @@ function pairCodeFence(state: EditorState, line: string, mayOpen: boolean): Tran
       TextSelection.create(transaction.doc, opener.pos + closed.nodeSize + 1),
     );
   }
-  const closer = mayOpen ? closingFenceBelow(doc, index, end, typed.fence) : null;
+  const closer = by === "typing" ? null : closingFenceBelow(doc, index, end, typed.fence);
   if (!closer) return null;
+  const opening = { pos, end, ...typed };
   const transaction = state.tr.replaceWith(
     pos,
     closer.end,
-    block({ pos, end, ...typed }, closer.line, closer.pos),
+    block(opening, closer.line, bodyOf(opening, closer.pos)),
   );
   return transaction.setSelection(TextSelection.create(transaction.doc, pos + 1));
 }
@@ -322,7 +337,7 @@ export function pairInsertedCodeFence(
   if ($from.parentOffset !== parent.content.size || parent.childCount > 1) return false;
   if (inserted.includes("\n") || (parent.firstChild && !parent.firstChild.isText)) return false;
   const typedSoFar = parent.firstChild?.text ?? "";
-  const transaction = pairCodeFence(state, `${typedSoFar}${inserted}`, source === "paste");
+  const transaction = pairCodeFence(state, `${typedSoFar}${inserted}`, source);
   if (!transaction) return false;
   dispatch(transaction.scrollIntoView());
   return true;
@@ -345,7 +360,7 @@ export function convertCodeFenceOnEnter(
   if (dispatch) {
     const blockStart = $from.before();
     const { fence, language } = opening;
-    const paired = pairCodeFence(state, line, true);
+    const paired = pairCodeFence(state, line, "enter");
     const transaction =
       paired ??
       state.tr.replaceWith(

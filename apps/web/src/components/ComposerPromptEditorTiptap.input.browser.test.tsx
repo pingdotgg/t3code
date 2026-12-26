@@ -1382,16 +1382,37 @@ describe("code fences around existing lines", () => {
     expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\nconst a = 1;\n```");
   });
 
-  it("wraps them as the closing fence is typed, and goes on below the block", async () => {
-    await using screen = await mountEditor("\none\n");
+  it("wraps them as the closing fence is typed, and Enter then leaves the block unsent", async () => {
+    const onCommandKeyDown = vi.fn(() => false);
+    await using screen = await mountEditor("\none\n", true, [], undefined, onCommandKeyDown);
     const { editor } = screen;
     await focusAt(editor, 1);
     await userEvent.keyboard("```ts");
     await focusAt(editor, "end");
     await userEvent.keyboard("```");
+    expect(blockNames(editor)).toEqual(["codeBlock"]);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\none\n```");
+    onCommandKeyDown.mockClear();
+    await userEvent.keyboard("{Enter}");
+    expect(onCommandKeyDown).not.toHaveBeenCalledWith(
+      "Enter",
+      expect.anything(),
+      expect.anything(),
+    );
     expect(blockNames(editor)).toEqual(["codeBlock", "paragraph"]);
     await userEvent.keyboard("after");
     expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\none\n```\nafter");
+  });
+
+  it("keeps a closed example and the lines after it in one block when a closing fence is typed", async () => {
+    await using screen = await mountEditor("");
+    const { editor } = screen;
+    await focusAt(editor, "end");
+    await userEvent.keyboard("```md{Enter}");
+    await paste(editor, "```sh\nnpm i\n```\nMore instructions\n");
+    await userEvent.keyboard("```");
+    const sent = serializeEditorDoc(editor.state.doc).value;
+    expect(sent).toBe("````md\n```sh\nnpm i\n```\nMore instructions\n```\n````");
   });
 
   it("wraps them when Enter completes the opening fence above a pasted closing one", async () => {
@@ -1423,7 +1444,7 @@ describe("code fences around existing lines", () => {
     await paste(editor, "```ts");
     await focusAt(editor, "end");
     await paste(editor, "```");
-    expect(blockNames(editor)).toEqual(["codeBlock", "paragraph"]);
-    expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\none\n```\n");
+    expect(blockNames(editor)).toEqual(["codeBlock"]);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\none\n```");
   });
 });

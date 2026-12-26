@@ -514,24 +514,29 @@ describe("composer rich text document model", () => {
     expect(flatToPm(map, pmToFlat(map, end))).toBe(end);
   });
 
-  it.each(["```js\nx\n```", "# Install\n```sh\nnpm i\n```", "~~~\nx\n~~~\n```sh\nnpm i\n```"])(
-    "keeps a fenced example that ends the code inside a longer fence: %j",
-    (code) => {
-      const doc = ProseMirrorNode.fromJSON(schema, {
-        type: "doc",
-        content: [
-          {
-            type: "codeBlock",
-            attrs: { language: "md", fence: "```", close: "\n```" },
-            content: [{ type: "text", text: code }],
-          },
-        ],
-      });
-      const stored = serializeEditorDoc(doc).value;
-      expect(stored).toBe(`\`\`\`\`md\n${code}\n\`\`\`\``);
-      expect(roundTrip(stored).value).toBe(stored);
-    },
-  );
+  it.each([
+    "```js\nx\n```",
+    "# Install\n```sh\nnpm i\n```",
+    "~~~\nx\n~~~\n```sh\nnpm i\n```",
+    "# Install\n```sh\nnpm i\n```\n```",
+    "```sh\nnpm i\n```\nMore instructions\n```",
+    "a\n```\nb\n```\n```",
+  ])("keeps a fenced example that ends the code inside a longer fence: %j", (code) => {
+    const doc = ProseMirrorNode.fromJSON(schema, {
+      type: "doc",
+      content: [
+        {
+          type: "codeBlock",
+          attrs: { language: "md", fence: "```", close: "\n```" },
+          content: [{ type: "text", text: code }],
+        },
+      ],
+    });
+    const stored = serializeEditorDoc(doc).value;
+    expect(stored).toBe(`\`\`\`\`md\n${code}\n\`\`\`\``);
+    expect(buildDocJson(stored, () => ({ label: "", description: null })).content).toHaveLength(1);
+    expect(roundTrip(stored).value).toBe(stored);
+  });
 
   it("keeps a chip's source in a fence as literal text", () => {
     const value = "```\nsee @b.md and $babysit now model:codex/gpt-6.1 ok\n```\nafter";

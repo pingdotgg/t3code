@@ -472,8 +472,12 @@ function codeBlockSource(
   const lines = content.split("\n");
   const closes = (line: string) => isClosingFence(line.replace(/^ {1,3}/, ""), fence);
   // A closing fence typed as the last line ends the block, as it does once Enter is pressed on it.
-  // One that ends a fenced example inside the code belongs to the example.
-  if (isClosingFence(lines.at(-1)!, fence) && !endsInFencedExample(lines)) {
+  // Not when an earlier line would end it first, or when it ends a fenced example inside the code.
+  if (
+    isClosingFence(lines.at(-1)!, fence) &&
+    lines.findIndex(closes) === lines.length - 1 &&
+    !endsInFencedExample(lines)
+  ) {
     return { open: `${fence}${language}\n`, content, close: "" };
   }
   // Use a longer fence when code contains a closing fence.

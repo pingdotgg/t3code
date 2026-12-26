@@ -219,18 +219,22 @@ describe("pairing code fences", () => {
     expect(editor.state.selection.$from.parent).toBe(editor.state.doc.lastChild);
   });
 
-  it("closes the fence above on the last typed marker, before Enter", () => {
-    const editor = fenceEditor([line("```ts"), line("one"), line("``"), line("after")], 2);
-    expect(insert(editor, "`", "typing")).toBe(true);
-    expect(blocks(editor)).toEqual(["codeBlock:one", "paragraph:", "paragraph:after"]);
-    expect(editor.state.selection.$from.parent).toBe(editor.state.doc.child(1));
-  });
-
-  it("closes the fence above with a pasted closing fence", () => {
-    const editor = fenceEditor([pastedOpener, line("one"), line("")], 2);
-    expect(insert(editor, "```", "paste")).toBe(true);
-    expect(markdown(editor)).toBe("```ts\none\n```\n");
-  });
+  it.each([
+    ["the last typed marker", line("```ts"), "``", "`", "typing"],
+    ["a pasted closing fence", pastedOpener, "", "```", "paste"],
+  ] as const)(
+    "wraps the lines on %s and leaves the block on the Enter after it",
+    (_name, opener, typedSoFar, inserted, source) => {
+      const editor = fenceEditor([opener, line("one"), line(typedSoFar), line("after")], 2);
+      expect(insert(editor, inserted, source)).toBe(true);
+      expect(blocks(editor)).toEqual(["codeBlock:one\n```", "paragraph:after"]);
+      expect(markdown(editor)).toBe("```ts\none\n```\nafter");
+      expect(exitCodeBlockOnClosingFence(editor.state, dispatchTo(editor))).toBe(true);
+      expect(blocks(editor)).toEqual(["codeBlock:one", "paragraph:", "paragraph:after"]);
+      expect(markdown(editor)).toBe("```ts\none\n```\n\nafter");
+      expect(editor.state.selection.$from.parent).toBe(editor.state.doc.child(1));
+    },
+  );
 
   it("wraps the lines below a pasted opening fence", () => {
     const editor = fenceEditor([line(""), line("one"), line("~~~")], 0);
@@ -268,8 +272,8 @@ describe("pairing code fences", () => {
   });
 
   it("closes the first open fence above, as the sent Markdown is read", () => {
-    const editor = fenceEditor([line("```a"), line("x"), line("```b"), line("y"), line("``")], 4);
-    expect(insert(editor, "`", "typing")).toBe(true);
+    const editor = fenceEditor([line("```a"), line("x"), line("```b"), line("y"), line("```")], 4);
+    expect(enter(editor)).toBe(true);
     expect(markdown(editor)).toBe("```a\nx\n```b\ny\n```\n");
     expect(blocks(editor)).toEqual(["codeBlock:x\n```b\ny", "paragraph:"]);
   });
