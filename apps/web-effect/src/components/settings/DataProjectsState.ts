@@ -89,7 +89,8 @@ export const ProjectsSettingsModel = Schema.Struct({
   confirming: ConfirmDialog.State(
     Schema.Struct({
       projects: Schema.Array(DataProjectRemoval),
-      kept: Schema.NullOr(ScopedProjectRef),
+      /** Every checkout of the project, the removed ones included: where their drafts can move. */
+      checkouts: Schema.Array(ScopedProjectRef),
       /** The open `?project=` when the removal takes the whole group, so it can leave it. */
       leftScope: Schema.NullOr(Schema.String),
     }),
