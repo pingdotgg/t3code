@@ -17,6 +17,9 @@ export const GitObjectID = Schema.String
 /** A fully qualified reference name (e.g. `refs/heads/master`). */
 export const GitRefname = Schema.String
 
+/** Git SSH string */
+export const GitSSHRemote = Schema.String
+
 /**
  * The possible states for a check suite or run conclusion.
  *
@@ -273,6 +276,16 @@ export type RepositoryPermission = typeof RepositoryPermission.Type
  */
 export const RepositoryRuleType = Schema.Literals(["AUTHORIZATION", "BRANCH_NAME_PATTERN", "CODE_COVERAGE", "CODE_QUALITY", "CODE_SCANNING", "COMMITTER_EMAIL_PATTERN", "COMMIT_AUTHOR_EMAIL_PATTERN", "COMMIT_MESSAGE_PATTERN", "COPILOT_CODE_REVIEW", "CREATION", "DELETION", "FILE_EXTENSION_RESTRICTION", "FILE_PATH_RESTRICTION", "LICENSE_COMPLIANCE_SCANNING", "LOCK_BRANCH", "MAX_FILE_PATH_LENGTH", "MAX_FILE_SIZE", "MAX_REF_UPDATES", "MERGE_QUEUE", "MERGE_QUEUE_LOCKED_REF", "NON_FAST_FORWARD", "PULL_REQUEST", "REQUIRED_DEPLOYMENTS", "REQUIRED_LINEAR_HISTORY", "REQUIRED_REVIEW_THREAD_RESOLUTION", "REQUIRED_SIGNATURES", "REQUIRED_STATUS_CHECKS", "REQUIRED_WORKFLOW_STATUS_CHECKS", "SECRET_SCANNING", "TAG", "TAG_NAME_PATTERN", "UPDATE", "WORKFLOWS", "WORKFLOW_UPDATES"])
 export type RepositoryRuleType = typeof RepositoryRuleType.Type
+
+/**
+ * The repository's visibility level.
+ *
+ * - `INTERNAL`: The repository is visible only to users in the same enterprise.
+ * - `PRIVATE`: The repository is visible only to those with explicit access.
+ * - `PUBLIC`: The repository is visible to everyone.
+ */
+export const RepositoryVisibility = Schema.Literals(["INTERNAL", "PRIVATE", "PUBLIC"])
+export type RepositoryVisibility = typeof RepositoryVisibility.Type
 
 /**
  * The possible commit status states.
