@@ -852,18 +852,26 @@ export function resolveThreadArrangementDrop<T extends EnvironmentThreadShell>(i
   /** The row under the finger. The Settled section's "Show more" row counts as its header. */
   readonly overKey: string;
   readonly activeAutoSorted: boolean;
+  /** False when Active lists flat, so a drop there cannot pick a group. */
+  readonly activeGrouped: boolean;
   readonly reorderableKeys: ReadonlySet<string>;
   readonly configLoaded: (thread: T) => boolean;
   readonly groupsEnabled: (thread: T) => boolean;
 }) {
   const { model, activeKey } = input;
   const overRow = model.rows.find((row) => row.key === input.overKey);
-  const overId =
-    overRow === undefined
-      ? threadArrangementHeaderId("settled")
-      : overRow.kind === "header"
-        ? threadArrangementHeaderId(overRow.section)
-        : overRow.key;
+  const headerSection =
+    overRow === undefined ? "settled" : overRow.kind === "header" ? overRow.section : null;
+  let overId = overRow?.key ?? "";
+  if (headerSection !== null) {
+    const headerId = threadArrangementHeaderId(headerSection);
+    const headerIndex = model.items.findIndex((item) => threadDropItemId(item) === headerId);
+    const activeIndex = model.items.findIndex((item) => threadDropItemId(item) === activeKey);
+    const first = model.items[headerIndex + 1];
+    // A header takes the drop into its own section from either side: dragged up, the drop lands
+    // above the section's first row instead of above the header.
+    overId = activeIndex > headerIndex && first ? threadDropItemId(first) : headerId;
+  }
   const firstRowOf = (section: ArrangementSection) =>
     model.rows.find((row) => row.kind !== "header" && row.section === section)?.key ?? null;
   const heading = model.headings.get(activeKey);
@@ -874,6 +882,7 @@ export function resolveThreadArrangementDrop<T extends EnvironmentThreadShell>(i
     const source = model.sectionByKey.get(activeKey);
     if (!thread || !input.configLoaded(thread)) return null;
     if (source === "active") {
+      if (!input.activeGrouped) return null;
       const to =
         target.group === null
           ? null
