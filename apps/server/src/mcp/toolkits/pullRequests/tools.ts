@@ -858,13 +858,10 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
-    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
+    "Push this thread's branch, or `head`, then open and link its PR or return its open PR. First check `head` out in a worktree.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    head: Schema.optional(TrimmedNonEmptyString).annotate({
-      description:
-        "Must be checked out in a worktree of this repository. If it isn't, add a worktree for it first.",
-    }),
+    head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
