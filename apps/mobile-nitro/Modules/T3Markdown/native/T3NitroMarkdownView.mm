@@ -195,6 +195,8 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 @interface T3MarkdownStyle : NSObject
 @property (nonatomic, strong) StyleConfig *config;
 @property (nonatomic, strong, nullable) ENRMLinkRegexConfig *inlineCodeLinkRegex;
+/** Parses `==text==` as marked, for a cited passage the reader just jumped to. */
+@property (nonatomic, assign) BOOL highlightMarks;
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *labels;
 /** The config with a document's link variants in front, by its links JSON. */
 @property (nonatomic, strong) NSCache<NSString *, StyleConfig *> *linkConfigs;
@@ -402,6 +404,10 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
     }
     if ([key isEqualToString:@"linkVariants"]) {
       [config setLinkVariants:T3LinkVariants(value)];
+      return;
+    }
+    if ([key isEqualToString:@"highlightMarks"]) {
+      result.highlightMarks = [value respondsToSelector:@selector(boolValue)] && [value boolValue];
       return;
     }
     if ([key isEqualToString:@"inlineCodeLinkPattern"]) {
@@ -1640,6 +1646,7 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
     _recreateSegments = YES;
   }
   _style = style;
+  _flags.highlight = style.highlightMarks;
   [self updateLinkMenus];
   [self updateConfig];
 }

@@ -1635,26 +1635,32 @@ export function setComposerDraftText(draftKey: string, value: string): void {
   scheduleUnusedComposerAttachmentCleanup(removed);
 }
 
-export function insertComposerCitation(draftKey: string, citation: AssistantCitation) {
+/** Where the quote landed in the draft, or null when it would not fit. */
+export function insertComposerCitation(
+  draftKey: string,
+  citation: AssistantCitation,
+): { readonly source: string; readonly start: number } | null {
   const target = captureComposerDraftInsertion(draftKey);
-  const value = `${leadingBoundary(target.text, target.start)}${serializeAssistantCitation(citation)} `;
+  const prefix = leadingBoundary(target.text, target.start);
+  const source = serializeAssistantCitation(citation);
+  const value = `${prefix}${source} `;
   const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
-  if (!assistantCitationDraftWithinLimit(text)) return false;
-  insertComposerDraftText(draftKey, value, target);
-  return true;
+  if (!assistantCitationDraftWithinLimit(text)) return null;
+  return { source, start: insertComposerDraftText(draftKey, value, target) + prefix.length };
 }
 
 export function insertComposerDraftText(
   draftKey: string,
   value: string,
   target: ComposerDraftInsertion,
-): void {
+): number {
   const draft = getComposerDraftSnapshot(draftKey);
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const text = draft.text.slice(0, start) + value + draft.text.slice(end);
   const caret = caretAfterInsertion(draftKey, draft.text, { start, end }, value.length);
   setComposerDraftText(draftKey, text);
   rememberComposerDraftSelection(draftKey, text, caret);
+  return start;
 }
 
 export function appendComposerDraftText(draftKey: string, value: string): void {

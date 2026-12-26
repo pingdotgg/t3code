@@ -829,6 +829,7 @@ function InlineResolvedMarkdown(props: {
   readonly onLinkMenuAction: (url: string, id: string) => void;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
+  readonly highlight?: boolean | undefined;
   readonly windowsDrivePaths: boolean | undefined;
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
@@ -876,6 +877,7 @@ function InlineResolvedMarkdown(props: {
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
+        highlight={props.highlight}
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
         renderImage={props.renderImage}
@@ -894,6 +896,8 @@ interface MessageMarkdownProps {
   readonly reply?: MessageReply | undefined;
   /** Where the message is drawn, when not on the thread's canvas (a user bubble). */
   readonly variant?: MarkdownStyleVariant;
+  /** Draws `==text==` as highlighted, for a cited passage the reader just jumped to. */
+  readonly highlight?: boolean | undefined;
   /** Sizes the server read for the message's local images; placeholders take them before loading. */
   readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
   /** Optional workspace root from TimelineContext to avoid redundant atom subscriptions per cell. */
@@ -1193,6 +1197,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
+        highlight={props.highlight}
         windowsDrivePaths={windowsDrivePaths}
         onImagePress={onImagePress}
         renderImage={renderImage}
@@ -1211,6 +1216,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       onLinkMenuAction={onLinkMenuAction}
       linksJson={props.linksJson}
       variant={props.variant}
+      highlight={props.highlight}
       windowsDrivePaths={windowsDrivePaths}
       onImagePress={onImagePress}
       renderImage={renderImage}

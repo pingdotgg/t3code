@@ -29,10 +29,14 @@ export function SelectableMarkdownText(props: SelectableMarkdownTextProps) {
   const theme = useUniwindTheme();
   const selectionColor = themeColorWithAlpha(theme["--color-focus"], 0.32);
   const selectionHandleColor = theme["--color-focus"];
-  const textStyle =
+  const platformTextStyle =
     Platform.OS === "android"
       ? { selectionColor, selectionHandleColor, ...props.textStyle }
       : props.textStyle;
+  // The same tint desktop gives a cited passage after a jump.
+  const textStyle = props.highlight
+    ? { ...platformTextStyle, highlightColor: themeColorWithAlpha(theme["--color-primary"], 0.3) }
+    : platformTextStyle;
   return (
     <>
       <MobileEnrichedMarkdownText

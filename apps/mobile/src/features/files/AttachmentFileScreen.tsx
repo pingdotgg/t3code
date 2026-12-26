@@ -297,7 +297,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
                   params.citeItemId!,
                   text,
                 );
-                const inserted = insertComposerCitation(citeDraft, citation);
+                const inserted = insertComposerCitation(citeDraft, citation) !== null;
                 if (inserted) handleBack();
                 else
                   Dialog.alert(

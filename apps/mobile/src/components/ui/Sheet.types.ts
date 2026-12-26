@@ -17,6 +17,10 @@ export interface SheetProps {
   readonly children: ReactNode;
   /** Runs once the sheet has finished leaving. iOS drops a sheet presented any sooner. */
   readonly onClose: () => void;
+  /** Replaces the close icon with a text button, such as "Done" when closing saves. */
+  readonly closeLabel?: string;
+  /** Sizes the sheet to its content instead of half the screen. */
+  readonly fitToContents?: boolean;
   /** Set to false to close it from code; unmounting it instead skips the wait for `onClose`. */
   readonly open?: boolean;
   /** Runs once the sheet is on screen. */

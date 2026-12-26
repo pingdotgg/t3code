@@ -18,8 +18,17 @@ import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import type { StackNavigationProp } from "nitro-ui-navigation";
-import { MaskedView, renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-renderer";
+import {
+  MaskedView,
+  renderRoot,
+  Text,
+  TextInput,
+  type TextInputRef,
+  View,
+  ViewController,
+} from "nitro-ui-renderer";
 
 import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { currentFormattingLocale, m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -71,6 +80,7 @@ type CitationSheetTarget =
       readonly onCommentChange?: (comment: string) => void;
       readonly canChangeComment?: (comment: string) => boolean;
       readonly onOpenThread?: (citation: AssistantCitation) => void;
+      readonly justCited?: boolean;
     }
   | {
       readonly kind: "pick";
@@ -83,12 +93,18 @@ type CitationSheetTarget =
     };
 
 const sheetTargetAtom = Atom.make<CitationSheetTarget | null>(null).pipe(Atom.keepAlive);
+/** The open quote's comment as typed, which the native Done button saves. */
+const commentAtom = Atom.make("").pipe(Atom.keepAlive);
 let sheet: ViewController | undefined;
 let native: T3UIKit | undefined;
 let sessions = 0;
 const uikit = () => (native ??= new T3UIKit());
 
-function presentCitationSheet(target: CitationSheetTarget, title: string) {
+function presentCitationSheet(
+  target: CitationSheetTarget,
+  title: string,
+  handlers?: { readonly onConfirm: (() => void) | undefined; readonly onClosed: () => void },
+) {
   appAtomRegistry.set(sheetTargetAtom, target);
   if (sheet === undefined) {
     sheet = new ViewController();
@@ -108,7 +124,9 @@ function presentCitationSheet(target: CitationSheetTarget, title: string) {
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
         appAtomRegistry.set(sheetTargetAtom, null);
       }
+      handlers?.onClosed();
     },
+    handlers?.onConfirm,
   );
 }
 
@@ -125,11 +143,38 @@ export function openAssistantCitationSheet(input: {
   readonly onCommentChange?: (comment: string) => void;
   readonly canChangeComment?: (comment: string) => boolean;
   readonly onOpenThread?: (citation: AssistantCitation) => void;
+  /** Opened by Cite: only the quote and its comment, focused. */
+  readonly justCited?: boolean;
+  /** Runs once the sheet has closed, however it closed. */
+  readonly onClosed?: () => void;
 }): void {
+  presentQuote(input, input.citation.comment ?? "");
+}
+
+function presentQuote(
+  input: Parameters<typeof openAssistantCitationSheet>[0],
+  initialComment: string,
+): void {
+  const { onClosed, ...target } = input;
+  const { citation, onCommentChange, canChangeComment } = input;
   const session = ++sessions;
+  let unsaved: string | null = null;
+  appAtomRegistry.set(commentAtom, initialComment);
   presentCitationSheet(
-    { kind: "view", session, ...input },
+    { kind: "view", session, ...target },
     mNow(msg({ context: "noun, a quoted passage" })`Quote`),
+    {
+      onConfirm: onCommentChange
+        ? () => {
+            const comment = appAtomRegistry.get(commentAtom);
+            if (comment.trim() === (citation.comment ?? "")) return;
+            if (canChangeComment?.(comment) === false) unsaved = comment;
+            else onCommentChange(comment);
+          }
+        : undefined,
+      // Done always closes the native sheet, so a comment that did not fit comes back to shorten.
+      onClosed: () => (unsaved === null ? onClosed?.() : presentQuote(input, unsaved)),
+    },
   );
 }
 
@@ -140,7 +185,7 @@ export function goToCitedMessage(
   citation: AssistantCitation,
 ): void {
   const key = scopedThreadKey(citation);
-  requestThreadMessageJump(key, citation.messageId);
+  requestThreadMessageJump(key, citation.messageId, citation);
   if (key === scopedThreadKey(current)) return;
   navigation.push("Thread", {
     environmentId: citation.environmentId,
@@ -294,6 +339,7 @@ function CitationSheetHost() {
         onCommentChange={target.onCommentChange}
         canChangeComment={target.canChangeComment}
         onOpenThread={target.onOpenThread}
+        justCited={target.justCited === true}
       />
     );
   }
@@ -341,6 +387,11 @@ function ActionRow(props: {
   );
 }
 
+// Module-level, so the field is focused when it mounts and not again on each render.
+function focusOnMount(input: TextInputRef | null) {
+  input?.focus();
+}
+
 function AssistantCitationSheetContent(props: {
   readonly citation: AssistantCitation;
   readonly onClose: () => void;
@@ -348,25 +399,19 @@ function AssistantCitationSheetContent(props: {
   readonly onCommentChange?: ((comment: string) => void) | undefined;
   readonly canChangeComment?: ((comment: string) => boolean) | undefined;
   readonly onOpenThread?: ((citation: AssistantCitation) => void) | undefined;
+  readonly justCited: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { citation } = props;
-  const [comment, setComment] = useState(citation.comment ?? "");
+  const comment = useAtomValue(commentAtom);
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
 
-  const saveAndClose = () => {
-    if (commentTooLong) return;
-    if (props.onCommentChange && commentChanged) {
-      props.onCommentChange(comment);
-    }
-    props.onClose();
-  };
-
   return (
     <ScrollPage
-      lazy
+      // Just the quote and its comment fit above the keyboard, so the quote stays in view.
+      lazy={!props.justCited}
       gap={20}
       paddingTop={16}
       paddingBottom={24}
@@ -384,7 +429,13 @@ function AssistantCitationSheetContent(props: {
               {contextBefore(citation.prefix)}
             </Text>
           ) : null}
-          <Text fontSize={15} lineHeight={22} fontWeight="medium" color={theme.foreground}>
+          <Text
+            fontSize={15}
+            lineHeight={22}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={props.justCited ? 4 : undefined}
+          >
             {citation.text}
           </Text>
           {citation.suffix ? (
@@ -398,15 +449,6 @@ function AssistantCitationSheetContent(props: {
       {props.onCommentChange ? (
         <GroupedSection title={m(msg({ context: "noun" })`Comment`)}>
           <View layout={{ padding: 12, gap: 8 }}>
-            <TextInput
-              multiline
-              defaultValue={comment}
-              placeholder={m(msg("Add an optional comment…"))}
-              onTextChanged={(change) =>
-                setComment(change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH))
-              }
-              layout={{ minHeight: 84, height: undefined }}
-            />
             {commentTooLong ? (
               <Text fontSize={13} color={theme.danger}>
                 {m(
@@ -416,15 +458,24 @@ function AssistantCitationSheetContent(props: {
                 )}
               </Text>
             ) : null}
-            {commentChanged ? (
-              <Button
-                label={m(msg("Save comment"))}
-                tone="primary"
-                compact
-                disabled={commentTooLong}
-                onPress={saveAndClose}
-              />
-            ) : null}
+            <TextInput
+              ref={props.justCited ? focusOnMount : undefined}
+              multiline
+              defaultValue={comment}
+              placeholder={m(msg("Add an optional comment…"))}
+              onTextChanged={(change) =>
+                appAtomRegistry.set(
+                  commentAtom,
+                  change.text.slice(0, ASSISTANT_CITATION_MAX_COMMENT_LENGTH),
+                )
+              }
+              // iOS doesn't scroll the sheet to the cursor, so there a long comment scrolls inside.
+              layout={{
+                minHeight: 84,
+                maxHeight: Platform.OS === "ios" ? 160 : undefined,
+                height: undefined,
+              }}
+            />
           </View>
         </GroupedSection>
       ) : citation.comment ? (
@@ -437,41 +488,44 @@ function AssistantCitationSheetContent(props: {
         </GroupedSection>
       ) : null}
 
-      <GroupedSection>
-        {[
-          ...(props.onOpenThread
-            ? [
-                <ActionRow
-                  key="go"
-                  icon="arrow.up.right"
-                  label={m(msg("Go to message"))}
-                  onPress={() => {
-                    if (commentTooLong) return;
-                    saveAndClose();
-                    props.onOpenThread?.(citation);
-                  }}
-                />,
-              ]
-            : []),
-          <ActionRow
-            key="copy"
-            icon="doc.on.doc"
-            label={m(msg("Copy quote"))}
-            onPress={() => copyText(citation.text)}
-          />,
-          ...(props.onRemove
-            ? [
-                <ActionRow
-                  key="remove"
-                  icon="trash"
-                  label={m(msg("Remove from draft"))}
-                  destructive
-                  onPress={props.onRemove}
-                />,
-              ]
-            : []),
-        ]}
-      </GroupedSection>
+      {props.justCited ? null : (
+        <GroupedSection>
+          {[
+            ...(props.onOpenThread
+              ? [
+                  <ActionRow
+                    key="go"
+                    icon="arrow.up.right"
+                    label={m(msg("Go to message"))}
+                    onPress={() => {
+                      if (commentTooLong) return;
+                      if (commentChanged) props.onCommentChange?.(comment);
+                      props.onClose();
+                      props.onOpenThread?.(citation);
+                    }}
+                  />,
+                ]
+              : []),
+            <ActionRow
+              key="copy"
+              icon="doc.on.doc"
+              label={m(msg("Copy quote"))}
+              onPress={() => copyText(citation.text)}
+            />,
+            ...(props.onRemove
+              ? [
+                  <ActionRow
+                    key="remove"
+                    icon="trash"
+                    label={m(msg("Remove from draft"))}
+                    destructive
+                    onPress={props.onRemove}
+                  />,
+                ]
+              : []),
+          ]}
+        </GroupedSection>
+      )}
     </ScrollPage>
   );
 }
