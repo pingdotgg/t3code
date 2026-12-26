@@ -1653,7 +1653,7 @@ export const make = Effect.gen(function* () {
       listTranscriptFiles(
         presentRoots.map(({ root }) => root),
         windowStartMs,
-        fileName === undefined ? undefined : { fileName },
+        { signal, ...(fileName === undefined ? {} : { fileName }) },
       ),
     );
     const scan = { reads, signal, claude: new Map<string, UsageRecord>() };
