@@ -1,8 +1,9 @@
-import type {
-  AssetCreateUrlInput,
-  AssetCreateUrlResult,
-  AssetImageDimensions,
-  AssetResource,
+import {
+  type AssetCreateUrlInput,
+  type AssetCreateUrlResult,
+  type AssetImageDimensions,
+  type AssetResource,
+  AssetWorkspaceAssetNotFoundError,
 } from "@t3tools/contracts/assets";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
@@ -33,6 +34,9 @@ import { createEnvironmentQueryAtomFamily, createRuntimeCommand } from "./runtim
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
+const MISSING_FILE_STALE_TIME_MS = 30_000;
+
+const isFileNotFound = Schema.is(AssetWorkspaceAssetNotFoundError);
 
 // Family keys are built here from typed values. Re-decoding them against the wire schema would
 // throw in render on a resource the server is the one to reject, such as an over-long path.
@@ -319,6 +323,10 @@ export function createAssetEnvironmentAtoms<R, E>(
     execute,
     // Each mint signs a new URL, so a remounted reader reuses its URL until renewal is due.
     staleTimeMs: ASSET_URL_REFRESH_INTERVAL_MS,
+    // Scrolling and thread switches remount images. A missing file is an answer, but the file can
+    // still appear, so ask again after a while; other failures retry on the next mount.
+    failureStaleTimeMs: (cause) =>
+      isFileNotFound(Cause.squash(cause)) ? MISSING_FILE_STALE_TIME_MS : 0,
     idleTtlMs: ASSET_URL_IDLE_TTL_MS,
     refreshIntervalMs: ASSET_URL_REFRESH_INTERVAL_MS,
     refreshTrigger: ({ input }) =>
