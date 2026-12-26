@@ -1112,7 +1112,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       (pids.length >= PROC_FD_WORKER_MIN_PIDS ? yield* walkProcFdsInWorker(pids, inodes) : null) ??
       (yield* walkProcFds(pids, inodes));
     const lsofMissing = yield* Ref.get(lsofMissingRef);
-    return budget <= 0 && owners.size < inodes.size && !lsofMissing ? null : { owners, failed };
+    const cutShort = budget <= 0 && owners.size < inodes.size;
+    // Without lsof a partial walk is all there is, but an owner it did not reach may be alive.
+    return cutShort && !lsofMissing ? null : { owners, failed: failed || cutShort };
   });
 
   const scanProcListeners = Effect.fn("PortDiscovery.scanProcListeners")(function* (

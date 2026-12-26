@@ -1238,6 +1238,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     let portReads = 0;
     let failedRead = 0;
     let failFdRead = false;
+    let exhaustFdWalk = false;
     const unreadable = (
       path: string,
       tag: "Unknown" | "PermissionDenied" = "Unknown",
@@ -1306,6 +1307,9 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
               if (match?.[1] === "77") return unreadable(path, "PermissionDenied");
               if (match?.[1] === "78") return unreadable(path, "Unknown", "ESRCH");
               if (match?.[1] === "4243" && failFdRead && portReads === 2) return unreadable(path);
+              if (match?.[1] === "4242" && exhaustFdWalk && portReads === 2) {
+                return Effect.succeed(Array.from({ length: 50_000 }, (_, fd) => String(fd)));
+              }
               if (match && procInodesByPid[match[1]!]) return Effect.succeed(["3"]);
               return missing.readDirectory(path);
             },
@@ -1478,6 +1482,13 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
       if (mode === "linux-proc") {
         failedRead = 0;
         failFdRead = true;
+        expect(yield* together).toEqual([true, false, false, true, false]);
+        expect(portReads).toBe(3);
+        failFdRead = false;
+        exhaustFdWalk = true;
+        // The first walk cut short looks for lsof, which is not installed; later ones keep their part.
+        portReads = 1;
+        yield* scanner.hasAgentServerForThreads(new Set([threadB]));
         expect(yield* together).toEqual([true, false, false, true, false]);
         expect(portReads).toBe(3);
       }
