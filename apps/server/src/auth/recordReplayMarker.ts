@@ -41,7 +41,7 @@ export const recordReplayMarker = Effect.fn("replayMarkers.record")(function* (
   return yield* secrets.create(name, value).pipe(
     // Space can return between two uses of one proof, so a new file alone does not prove first use.
     Effect.map(() => !inMemory.has(name)),
-    Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>
+    Effect.catch((error) =>
       Effect.gen(function* () {
         if (ServerSecretStore.isSecretAlreadyExistsError(error)) return false;
         if (!isStorageFullError(error)) return yield* error;
@@ -53,8 +53,7 @@ export const recordReplayMarker = Effect.fn("replayMarkers.record")(function* (
           });
         }
         // Another request may have saved this proof just as space returned.
-        const saved = yield* secrets.get(name);
-        return Option.isNone(saved) || saved.value.length === 0;
+        return Option.isNone(yield* secrets.get(name));
       }),
     ),
   );
