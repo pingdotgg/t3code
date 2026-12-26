@@ -39,14 +39,21 @@ const useClaudeWithoutCodex = (home: string, origin: string) =>
     }).pipe(Effect.scoped),
   );
 
-const cleanupProvider = (home: string, origin: string) =>
+const savedProvider = (
+  home: string,
+  origin: string,
+  key: "speechPostProcessingModelSelection" | "sourceControlWriterModelSelection",
+) =>
   runPromise(
     Effect.gen(function* () {
       const client = yield* rpcClient(home, origin);
       const settings = yield* client["server.getSettings"]({});
-      return settings.speechPostProcessingModelSelection?.instanceId ?? null;
+      return settings[key]?.instanceId ?? null;
     }).pipe(Effect.scoped),
   );
+
+const cleanupProvider = (home: string, origin: string) =>
+  savedProvider(home, origin, "speechPostProcessingModelSelection");
 
 test(
   "The cleanup model switch saves a model the environments have",
@@ -97,6 +104,24 @@ test(
       await expect(cleanupSwitch).toBeChecked();
       expect(await cleanupProvider(T3_HOME, origin)).toBe(claude);
       expect(await cleanupProvider(SECOND_HOME, host)).toBe(claude);
+
+      const writerSwitch = screen.getByRole("switch", "Use a separate source control writer model");
+      await t3.open("/settings/source-control");
+      const advanced = screen.getByRole("button", "Advanced", { exact: true });
+      await advanced.waitFor();
+      if (!(await writerSwitch.isVisible())) await advanced.tap();
+      await expect(writerSwitch).toBeEnabled();
+      await writerSwitch.tap();
+      await app.screenshot("writer-two-environments");
+      await expect(writerSwitch).toBeChecked();
+      for (const [home, address] of [
+        [T3_HOME, origin],
+        [SECOND_HOME, host],
+      ] as const) {
+        expect(await savedProvider(home, address, "sourceControlWriterModelSelection")).toBe(
+          claude,
+        );
+      }
     } finally {
       await server.stop();
     }
