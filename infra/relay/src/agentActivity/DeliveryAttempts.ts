@@ -37,6 +37,7 @@ export interface DeliveryAttemptInput {
   readonly kind: string;
   readonly sourceJobId?: string | null;
   readonly token: string | null;
+  readonly claimedAt?: string;
   readonly apnsStatus?: number;
   readonly apnsReason?: string;
   readonly apnsId?: string | null;
@@ -45,6 +46,7 @@ export interface DeliveryAttemptInput {
 
 export interface DeliveryAttemptCompletionInput {
   readonly sourceJobId: string;
+  readonly claimedAt?: string;
   readonly apnsStatus?: number;
   readonly apnsReason?: string;
   readonly apnsId?: string | null;
@@ -123,7 +125,7 @@ const make = Effect.gen(function* () {
       return yield* Effect.gen(function* () {
         const id = yield* random.uuidV4();
         const now = yield* DateTime.now;
-        const createdAt = DateTime.formatIso(now);
+        const createdAt = input.claimedAt ?? DateTime.formatIso(now);
         const inserted = yield* db
           .insert(relayDeliveryAttempts)
           .values(insertValues(input, id, createdAt))
@@ -195,16 +197,23 @@ const make = Effect.gen(function* () {
     }),
     completeSourceJob: Effect.fn("relay.delivery_attempts.complete_source_job")(function* (input) {
       yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": input.sourceJobId });
-      // Only unindexed columns change, so with the table's fillfactor headroom this stays a HOT update.
+      const job = eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId);
+      const lease = input.claimedAt
+        ? eq(relayDeliveryAttempts.createdAt, input.claimedAt)
+        : undefined;
+      // A skipped or failed push must not consume a later attempt for the same wait.
+      const delivered =
+        input.apnsStatus !== undefined && input.apnsStatus >= 200 && input.apnsStatus < 300;
       yield* db
         .update(relayDeliveryAttempts)
         .set({
+          ...(input.sourceJobId.startsWith("wait:") && !delivered ? { sourceJobId: null } : {}),
           apnsStatus: input.apnsStatus ?? null,
           apnsReason: input.apnsReason ?? null,
           apnsId: input.apnsId ?? null,
           transportError: input.transportError ?? null,
         })
-        .where(eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId))
+        .where(and(job, lease))
         .pipe(
           Effect.mapError(
             (cause) =>

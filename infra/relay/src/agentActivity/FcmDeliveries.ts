@@ -74,6 +74,7 @@ export function androidAlertForState(
 }
 
 export function androidAlertForAggregate(input: {
+  readonly activeStates: ReadonlyArray<AgentActivityRows.ActivityRow>;
   readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences;
@@ -281,6 +282,7 @@ const make = Effect.gen(function* () {
             }
           }
           alert = androidAlertForAggregate({
+            activeStates: states,
             previousAggregate,
             nextAggregate: {
               ...aggregate,

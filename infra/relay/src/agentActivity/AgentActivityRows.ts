@@ -55,6 +55,8 @@ export class AgentActivityRowListPersistenceError extends Schema.TaggedError<Age
   }
 }
 
+export type ActivityRow = RelayAgentActivityState & { readonly waitBeforeRunning: string | null };
+
 export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
@@ -73,10 +75,7 @@ export class AgentActivityRows extends Context.Service<
     readonly prune: Effect.Effect<void, AgentActivityRowPrunePersistenceError>;
     readonly listForUser: (input: {
       readonly userId: string;
-    }) => Effect.Effect<
-      ReadonlyArray<RelayAgentActivityState>,
-      AgentActivityRowListPersistenceError
-    >;
+    }) => Effect.Effect<ReadonlyArray<ActivityRow>, AgentActivityRowListPersistenceError>;
     readonly getForUserThread: (input: {
       readonly userId: string;
       readonly environmentId: string;
@@ -119,6 +118,12 @@ const make = Effect.gen(function* () {
             );
       const row = relayAgentActivityRows;
       const inWindow = sql`${row.proofWindowStart} > excluded.proof_window_start - ${sql.raw(String(PROOF_WINDOW_SECONDS))}`;
+      // When an older sibling returns, a device can still be showing the newer wait.
+      const old = row.stateJson;
+      const latestWait = sql`greatest(${old} ->> 'latestWait', case
+        when ${old} ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')
+        then ${row.updatedAt} end)`;
+      const running = sql`excluded.state_json ->> 'phase' in ('starting', 'running')`;
       const written = yield* (
         db
           .insert(row)
@@ -137,7 +142,16 @@ const make = Effect.gen(function* () {
           .onConflictDoUpdate({
             target: [row.environmentId, row.environmentPublicKey, row.threadId],
             set: {
-              stateJson: sql`excluded.state_json`,
+              // Completion can precede starting, and the device can skip both updates.
+              // A tombstone stays JSON null, which drops the wait history.
+              stateJson: sql`case when jsonb_typeof(excluded.state_json) = 'null' then excluded.state_json
+                else excluded.state_json || jsonb_strip_nulls(jsonb_build_object(
+                  'latestWait', case when not (${running}) then ${latestWait} end,
+                  'waitBeforeRunning', case
+                    when ${running} then coalesce(${latestWait}, ${old} ->> 'waitBeforeRunning')
+                    when excluded.state_json ->> 'phase' not in ('waiting_for_approval', 'waiting_for_input')
+                      or excluded.updated_at > ${old} ->> 'waitBeforeRunning'
+                      then ${old} ->> 'waitBeforeRunning' end)) end`,
               updatedAt: sql`excluded.updated_at`,
               proofWindowStart: sql`case when ${inWindow} then ${row.proofWindowStart} else excluded.proof_window_start end`,
               proofJtis: sql`case when ${inWindow} then ${row.proofJtis} || excluded.proof_jtis else excluded.proof_jtis end`,
@@ -191,7 +205,12 @@ const make = Effect.gen(function* () {
 
     listForUser: Effect.fn("relay.agent_activity_rows.list_for_user")(function* (input) {
       return yield* db
-        .select({ stateJson: relayAgentActivityRows.stateJson })
+        .select({
+          stateJson: relayAgentActivityRows.stateJson,
+          waitBeforeRunning: sql<string | null>`
+            case when ${relayEnvironmentLinks.notificationsEnabled}
+            then ${relayAgentActivityRows.stateJson} ->> 'waitBeforeRunning' end`,
+        })
         .from(relayAgentActivityRows)
         .innerJoin(
           relayEnvironmentLinks,
@@ -213,7 +232,12 @@ const make = Effect.gen(function* () {
         .orderBy(desc(relayAgentActivityRows.updatedAt))
         .pipe(
           Effect.map((rows) =>
-            rows.flatMap((row) => Option.toArray(decodeRelayAgentActivityState(row.stateJson))),
+            rows.flatMap((row) => {
+              const decoded = decodeRelayAgentActivityState(row.stateJson);
+              return Option.isSome(decoded)
+                ? [{ ...decoded.value, waitBeforeRunning: row.waitBeforeRunning }]
+                : [];
+            }),
           ),
           Effect.mapError(
             (cause) =>
