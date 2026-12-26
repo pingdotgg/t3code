@@ -28,7 +28,7 @@ import {
   WRAPPED_HISTORY,
 } from "../testkit/fixtures/Wrapped.ts";
 import { type PageStorage, storedLocally } from "../testkit/FakeBrowser.ts";
-import { makePlayApp, type PlayHost } from "../testkit/PlayApp.ts";
+import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
 
 const wrappedApp = (
   url: string,
@@ -315,3 +315,32 @@ it.effect("a server from before Wrapped tells its year from its threads, and it 
     ),
   );
 });
+
+it.effect("Reconnect tries a machine that is offline again, and its year counts", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // Past the first retries, the machine counts as offline.
+    yield* TestClock.adjust("20 seconds");
+    yield* play.expect(Locator.text("Build box · offline", { exact: true })).toExist();
+    (yield* PlayServers)
+      .get(EnvironmentId.make("build-box"))
+      .host.endpointBehavior().failSocketOpen = false;
+    yield* play.click(button("Reconnect"));
+    yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+    yield* play.click(button("Start"));
+    yield* play.expect(heading(/^56 prompts since /)).toExist();
+  }).pipe(
+    Effect.provide(
+      wrappedApp("/wrapped", { history: WRAPPED_HISTORY }, [
+        {
+          environmentId: EnvironmentId.make("build-box"),
+          label: "Build box",
+          wrapped: { history: { ...WRAPPED_HISTORY, threads: ["thread-build-box"] } },
+          transport: (host) => {
+            host.endpointBehavior().failSocketOpen = true;
+          },
+        },
+      ]),
+    ),
+  ),
+);

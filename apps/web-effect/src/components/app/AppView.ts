@@ -1672,6 +1672,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             connected: env.primary || env.phase === "connected",
             connecting: env.connectionPhase === "connecting",
           })),
+          connect: hasCloudPublicConfig(),
         },
         onEmit: (event) =>
           event._tag === "RequestedClose"

@@ -48,7 +48,8 @@ export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
   "wrapped/GetWrappedHistory",
   {
     // A machine that connects reads again, so its year replaces the one saved while it was away.
-    args: { environmentId: EnvironmentId, connected: Schema.Boolean },
+    // `attempt` counts Reconnect presses, so a read that failed runs again.
+    args: { environmentId: EnvironmentId, connected: Schema.Boolean, attempt: Schema.Number },
     success: WrappedHistory,
     error: WrappedHistoryError,
     // The year is over, so an answer never changes.
