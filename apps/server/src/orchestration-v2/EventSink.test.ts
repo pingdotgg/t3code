@@ -201,6 +201,10 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
       ],
     });
     const at = (milliseconds: number) => DateTime.add(settledAt, { milliseconds });
+    const openCodeSessionGrants = {
+      nativeThreadId: "late-usage-native",
+      grants: [{ action: "shell", resource: "echo *" }],
+    };
     // The run snapshots the thread while active (t=0) and at its close (t=10), both with
     // 22,468 tokens; the agent reports 22,521 at t=11, after a compaction dropped T3's delivered
     // instructions; the run settles at t=15.
@@ -215,7 +219,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
             ...thread,
             status: "idle",
             contextUsage: { usedTokens: 22_521 },
-            nativeMetadata: null,
+            nativeMetadata: { openCodeSessionGrants },
             updatedAt: at(11),
           },
           false,
@@ -252,6 +256,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     const storedFirst = yield* reportFirst.stored;
     assert.equal(storedFirst?.contextUsage?.usedTokens, 22_521);
     assert.isUndefined(storedFirst?.nativeMetadata?.deliveredInstructions);
+    assert.deepEqual(storedFirst?.nativeMetadata?.openCodeSessionGrants, openCodeSessionGrants);
 
     // The run settles before the report is stored.
     const reportLast = runTurn("report-last");
@@ -280,171 +285,6 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     });
     yield* compacted.settle;
     assert.isUndefined((yield* compacted.stored)?.contextUsage?.usedTokens);
-
-    // Session-scoped OpenCode grants survive older snapshots, same-tick run snapshots,
-    // session-scoped non-run writes (e.g. turn-start / compaction), and run settlement,
-    // merge distinct grants, never regress a newer run's ordinal, and clear when nativeThreadRef changes.
-    const grantThread = {
-      ...providerThread,
-      id: ProviderThreadId.make("opencode-grants"),
-      nativeThreadRef: { driver, nativeId: "ses-original", strength: "strong" as const },
-      nativeMetadata: null,
-      lastRunOrdinal: 1,
-    };
-    const storedGrants = {
-      nativeThreadId: "ses-original",
-      grants: [{ action: "shell", resource: "echo *" }],
-    };
-    const secondGrant = {
-      nativeThreadId: "ses-original",
-      grants: [{ action: "shell", resource: "git *" }],
-    };
-    yield* sink.write({
-      events: [
-        providerThreadUpdate(
-          "opencode-grants-saved",
-          {
-            ...grantThread,
-            nativeMetadata: {
-              deliveredInstructions: { nativeThreadId: "ses-original", instructions: "digest" },
-              openCodeSessionGrants: storedGrants,
-            },
-            updatedAt: at(10),
-          },
-          false,
-        ),
-      ],
-    });
-    yield* sink.write({
-      events: [
-        providerThreadUpdate(
-          "opencode-grants-same-tick",
-          { ...grantThread, updatedAt: at(10) },
-          true,
-        ),
-      ],
-    });
-    // Non-run write (e.g. turn start or compaction clearing usage/instructions) keeps grants.
-    yield* sink.write({
-      events: [
-        providerThreadUpdate(
-          "opencode-grants-non-run-turn-start",
-          {
-            ...grantThread,
-            status: "active",
-            lastRunOrdinal: 2,
-            contextUsage: null,
-            nativeMetadata: null,
-            updatedAt: at(12),
-          },
-          false,
-        ),
-      ],
-    });
-    // Stale session-scoped grant write from run 1 merges new grants without regressing run 2.
-    yield* sink.write({
-      preserveNewerProviderThreadRun: true,
-      events: [
-        providerThreadUpdate(
-          "opencode-grants-stale-session-scoped",
-          {
-            ...grantThread,
-            status: "idle",
-            lastRunOrdinal: 1,
-            nativeMetadata: { openCodeSessionGrants: secondGrant },
-            updatedAt: at(13),
-          },
-          false,
-        ),
-      ],
-    });
-    const afterStaleWrite = (yield* projections.getThreadRecords(threadId, [
-      "providerThreads",
-    ])).providerThreads.find((candidate) => candidate.id === grantThread.id);
-    assert.equal(afterStaleWrite?.status, "active");
-    assert.equal(afterStaleWrite?.lastRunOrdinal, 2);
-    assert.deepEqual(afterStaleWrite?.nativeMetadata?.openCodeSessionGrants, {
-      nativeThreadId: "ses-original",
-      grants: [
-        { action: "shell", resource: "echo *" },
-        { action: "shell", resource: "git *" },
-      ],
-    });
-    yield* sink.writeWithEffects({
-      keepStoredContextUsage: true,
-      effects: [],
-      events: [
-        providerThreadUpdate(
-          "opencode-grants-settled",
-          { ...grantThread, status: "idle", lastRunOrdinal: 2, updatedAt: at(15) },
-          false,
-        ),
-      ],
-    });
-    const savedGrantThread = (yield* projections.getThreadRecords(threadId, [
-      "providerThreads",
-    ])).providerThreads.find((candidate) => candidate.id === grantThread.id);
-    assert.deepEqual(savedGrantThread?.nativeMetadata?.openCodeSessionGrants, {
-      nativeThreadId: "ses-original",
-      grants: [
-        { action: "shell", resource: "echo *" },
-        { action: "shell", resource: "git *" },
-      ],
-    });
-    assert.isUndefined(savedGrantThread?.nativeMetadata?.deliveredInstructions);
-    assert.equal(savedGrantThread?.lastRunOrdinal, 2);
-
-    // Non-truncating rollback (nativeThreadRef: null) drops session grants cleanly.
-    yield* sink.write({
-      events: [
-        providerThreadUpdate(
-          "opencode-grants-cleared-native-ref",
-          {
-            ...grantThread,
-            nativeThreadRef: null,
-            nativeMetadata: null,
-            updatedAt: at(18),
-          },
-          false,
-        ),
-      ],
-    });
-    const clearedGrantThread = (yield* projections.getThreadRecords(threadId, [
-      "providerThreads",
-    ])).providerThreads.find((candidate) => candidate.id === grantThread.id);
-    assert.isUndefined(clearedGrantThread?.nativeMetadata?.openCodeSessionGrants);
-
-    // Restoring grants and then switching nativeThreadRef drops previous session's grants.
-    yield* sink.write({
-      events: [
-        providerThreadUpdate(
-          "opencode-grants-reseed",
-          {
-            ...grantThread,
-            nativeMetadata: { openCodeSessionGrants: storedGrants },
-            updatedAt: at(19),
-          },
-          false,
-        ),
-      ],
-    });
-    yield* sink.write({
-      events: [
-        providerThreadUpdate(
-          "opencode-grants-replaced-session",
-          {
-            ...grantThread,
-            nativeThreadRef: { driver, nativeId: "ses-replacement", strength: "strong" as const },
-            updatedAt: at(20),
-          },
-          true,
-        ),
-      ],
-    });
-    const replacedGrantThread = (yield* projections.getThreadRecords(threadId, [
-      "providerThreads",
-    ])).providerThreads.find((candidate) => candidate.id === grantThread.id);
-    assert.isUndefined(replacedGrantThread?.nativeMetadata?.openCodeSessionGrants);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 

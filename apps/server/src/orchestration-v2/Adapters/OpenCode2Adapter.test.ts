@@ -2197,41 +2197,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ),
             ...openRequests(),
             ...activeSeq(),
-            // Switching to auto-accept-edits keeps the persisted session grant in the updated rules.
-            ...reqData(
-              "session.get",
-              { sessionID: SESSION },
-              sessionInfo({ permissions: grantedRules }),
-            ),
-            ...req("session.update", {
-              sessionID: SESSION,
-              permissions: [
-                rule("shell", "*", "ask"),
-                rule("edit", "*", "allow"),
-                rule("external_directory", "*", "ask"),
-                rule("shell", "echo *", "allow"),
-                ...supervisedRules.slice(3),
-              ],
-            }),
-            // Switching to full-access and back to approval-required preserves persisted grants.
-            ...reqData(
-              "session.get",
-              { sessionID: SESSION },
-              sessionInfo({ permissions: grantedRules }),
-            ),
-            ...req("session.update", {
-              sessionID: SESSION,
-              permissions: [rule("*", "*", "allow"), ...mcpRules],
-            }),
-            ...reqData(
-              "session.get",
-              { sessionID: SESSION },
-              sessionInfo({ permissions: [rule("*", "*", "allow"), ...mcpRules] }),
-            ),
-            ...req("session.update", {
-              sessionID: SESSION,
-              permissions: grantedRules,
-            }),
             // Plan mode still enforces edit: deny even when session grants exist.
             ...reqData(
               "session.get",
@@ -2262,14 +2227,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* turn.respond({ requestId: req1.id, decision: "acceptForSession" });
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
 
-        const grantEvent = harness
-          .eventsOf("provider_thread.updated")
-          .find(
-            (e) =>
-              e.providerThread.id === thread.currentProviderThread().id &&
-              e.providerThread.nativeMetadata?.openCodeSessionGrants !== undefined,
-          );
-        assert.isTrue(grantEvent?.sessionScoped);
         const persisted = harness
           .eventsOf("provider_thread.updated")
           .findLast(
@@ -2292,20 +2249,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           grants: [{ action: "shell", resource: "echo *" }],
         });
 
-        // A subsequent policy change on the resumed session preserves the persisted grant.
-        yield* session.resumeThread({
-          providerThread: resumed,
-          runtimePolicy: { ...policy("approval-required"), runtimeMode: "auto-accept-edits" },
-        });
-        // Full-access -> approval-required round-trip and plan-mode edit deny keep grants & ceilings intact.
-        yield* session.resumeThread({
-          providerThread: resumed,
-          runtimePolicy: policy("full-access"),
-        });
-        yield* session.resumeThread({
-          providerThread: resumed,
-          runtimePolicy: policy("approval-required"),
-        });
         yield* session.resumeThread({
           providerThread: resumed,
           runtimePolicy: { ...policy("approval-required"), interactionMode: "plan" },

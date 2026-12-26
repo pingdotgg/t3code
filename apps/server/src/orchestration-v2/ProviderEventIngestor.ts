@@ -1080,10 +1080,6 @@ export const layer: Layer.Layer<
                   }),
                   ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
                   guardPendingRequestCancellations,
-                  ...(input.event.type === "provider_thread.updated" &&
-                  input.event.sessionScoped === true
-                    ? { preserveNewerProviderThreadRun: true }
-                    : {}),
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&

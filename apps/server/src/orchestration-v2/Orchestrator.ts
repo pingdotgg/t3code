@@ -5282,13 +5282,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const { openCodeSessionGrants: _ignoredGrants, ...importedMetadata } =
+      // Approvals come only from the user answering a request, never from the client's import.
+      const { openCodeSessionGrants: _grants, ...importedMetadata } =
         command.importedNativeThread.metadata ?? {};
-      const importedNativeMetadata =
-        command.importedNativeThread.metadata === undefined ||
-        Object.keys(importedMetadata).length === 0
-          ? null
-          : importedMetadata;
       yield* emitEvent({
         type: "provider-thread.updated",
         threadId: command.threadId,
@@ -5312,7 +5308,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           handoffIds: [],
           forkedFrom: null,
           contextUsage: null,
-          nativeMetadata: importedNativeMetadata,
+          nativeMetadata:
+            command.importedNativeThread.metadata === undefined ? null : importedMetadata,
           createdAt: now,
           updatedAt: now,
         },

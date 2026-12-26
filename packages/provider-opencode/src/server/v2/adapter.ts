@@ -1117,7 +1117,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const clearing = new Map<string, Deferred.Deferred<void>>();
     const stagedReverts = new Set<string>();
     const sessionGates = yield* KeyedLock.make<string>();
-    // Serializes per-session permission updates so policy transitions and concurrent grants never race.
+    // An approval and a turn start can both rewrite a session's rules; the later one must see the
+    // grants and mode the earlier one left.
     const rulesGates = yield* KeyedLock.make<string>();
     const exclusive =
       (providerThread: OrchestrationV2ProviderThread) =>
@@ -1313,10 +1314,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const hasBackground = (thread: ThreadState) => sessionsOf(thread).some(owesWork);
 
-    // Emits per-event provider-thread snapshots inside the caller's span.
     const emitProviderThread = Effect.fnUntraced(function* (
       state: ThreadState,
-      sessionScoped = false,
+      sessionScoped = state.sessionScopedBackground === true,
     ) {
       const pendingBackgroundWork = hasBackground(state);
       state.publishedBackgroundWork = pendingBackgroundWork;
@@ -1325,7 +1325,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         driver,
         providerThread: state.providerThread,
         pendingBackgroundWork,
-        ...(sessionScoped || state.sessionScopedBackground === true ? { sessionScoped: true } : {}),
+        ...(sessionScoped ? { sessionScoped: true } : {}),
       });
     });
 
@@ -2625,64 +2625,36 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
     );
 
-    const grantsFromMetadata = (
+    // Bound to the native session, so a fork or a replacement session starts without them.
+    const savedGrants = (
       providerThread: OrchestrationV2ProviderThread,
       nativeThreadId: string,
     ): Array<Rule> => {
-      const recorded = providerThread.nativeMetadata?.openCodeSessionGrants;
-      if (recorded === undefined || recorded.nativeThreadId !== nativeThreadId) return [];
-      const seen = new Set<string>();
-      const restored: Array<Rule> = [];
-      for (const grant of recorded.grants) {
-        if (grant.action.length === 0 || grant.resource.length === 0) continue;
-        const key = `${grant.action}\u0000${grant.resource}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        restored.push({ action: grant.action, resource: grant.resource, effect: "allow" });
-      }
-      return restored;
+      const saved = providerThread.nativeMetadata?.openCodeSessionGrants;
+      return saved?.nativeThreadId === nativeThreadId
+        ? saved.grants.map((grant) => ({ ...grant, effect: "allow" }))
+        : [];
     };
 
-    const withSessionGrants = (
+    const withSavedGrants = (
       providerThread: OrchestrationV2ProviderThread,
       nativeThreadId: string,
       grants: ReadonlyArray<Rule>,
     ): OrchestrationV2ProviderThread => {
-      const { openCodeSessionGrants: existing, ...rest } = providerThread.nativeMetadata ?? {};
-      const allowGrants = grants
-        .filter(
-          (grant) =>
-            grant.effect === "allow" && grant.action.length > 0 && grant.resource.length > 0,
-        )
-        .map(({ action, resource }) => ({ action, resource }));
-      const next =
-        allowGrants.length === 0
-          ? undefined
-          : {
-              nativeThreadId,
-              grants: allowGrants,
-            };
-      if (
-        existing?.nativeThreadId === next?.nativeThreadId &&
-        existing?.grants.length === next?.grants.length &&
-        (next === undefined ||
-          next.grants.every(
-            (grant, index) =>
-              existing?.grants[index]?.action === grant.action &&
-              existing?.grants[index]?.resource === grant.resource,
-          ))
-      ) {
-        return providerThread;
-      }
-      if (next === undefined) {
-        return {
-          ...providerThread,
-          nativeMetadata: Object.keys(rest).length === 0 ? null : rest,
-        };
+      const { openCodeSessionGrants: saved, ...nativeMetadata } =
+        providerThread.nativeMetadata ?? {};
+      if (grants.length === 0) {
+        return saved === undefined ? providerThread : { ...providerThread, nativeMetadata };
       }
       return {
         ...providerThread,
-        nativeMetadata: { ...rest, openCodeSessionGrants: next },
+        nativeMetadata: {
+          ...nativeMetadata,
+          openCodeSessionGrants: {
+            nativeThreadId,
+            grants: grants.map(({ action, resource }) => ({ action, resource })),
+          },
+        },
       };
     };
 
@@ -2796,7 +2768,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emit({ type: "app_thread.created", driver, appThread });
       yield* emitProviderThread(child);
       yield* emitSubagent(call);
-      // Reused child sessions may retain old mode rules, and new subagents must inherit root grants.
+      // Reused child sessions may retain old mode rules, and new ones lack the thread's grants.
       if (info === undefined || rootOf(call.state).grants.length > 0) {
         yield* writeRules(child).pipe(
           Effect.timeout(REQUEST_REPLY_TIMEOUT),
@@ -3506,10 +3478,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ));
         if (allowed) return;
       }
-      const save =
-        asksForAttachments || data.action.length === 0
-          ? []
-          : (data.save ?? []).filter((pattern) => pattern.length > 0);
+      const save = asksForAttachments ? [] : (data.save ?? []);
       yield* showRequest(
         data.sessionID,
         { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
@@ -4485,8 +4454,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const wake = holderOf(event.data.parentID)?.wakes.at(-1);
           if (wake !== undefined) {
             wake.children.add(event.data.sessionID);
-          } else if (owner.grants.length > 0) {
-            yield* writeAnnouncedRules(event.data.sessionID, owner).pipe(
+          } else if (rootOf(owner).grants.length > 0) {
+            yield* writeAnnouncedRules(event.data.sessionID, rootOf(owner)).pipe(
               Effect.timeout(REQUEST_REPLY_TIMEOUT),
               Effect.ignore({ log: true }),
             );
@@ -5369,82 +5338,65 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    // Per-session permission sync runs inside the caller's turn/request span.
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy?: RulesPolicy) {
-      const root = rootOf(state);
-      if (policy !== undefined) {
-        if (state === root) root.policy = policy;
-        state.policy = policy;
-      }
-      yield* rulesGates.withLock(
-        state.sessionId,
-        Effect.gen(function* () {
-          const activePolicy = root.policy;
-          const rules = yield* rulesFor(
-            { directory: state.directory, agent: state.agent, grants: root.grants },
-            activePolicy,
-            root.providerThread.appThreadId,
-            root.userMcp,
-          );
-          if (!sameRules(state.rules, rules)) {
-            yield* client.session.update({
-              sessionID: Session.ID.make(state.sessionId),
-              permissions: rules,
-            });
-            state.rules = rules;
-          }
-          state.policy = activePolicy;
-        }),
-      );
+      const write = Effect.gen(function* () {
+        const root = rootOf(state);
+        const next = policy ?? root.policy;
+        const rules = yield* rulesFor(
+          { directory: state.directory, agent: state.agent, grants: root.grants },
+          next,
+          root.providerThread.appThreadId,
+          root.userMcp,
+        );
+        if (!sameRules(state.rules, rules)) {
+          yield* client.session.update({
+            sessionID: Session.ID.make(state.sessionId),
+            permissions: rules,
+          });
+          state.rules = rules;
+        }
+        state.policy = next;
+      });
+      yield* rulesGates.withLock(state.sessionId, write);
     });
 
-    // Syncs permission rules for an announced/unattached child session inside the caller's span.
-    const writeAnnouncedRules = Effect.fnUntraced(function* (sessionId: string, root: ThreadState) {
-      yield* rulesGates.withLock(
-        sessionId,
-        Effect.gen(function* () {
-          const attached = threads.get(sessionId);
-          if (attached !== undefined) {
-            const activePolicy = root.policy;
-            const rules = yield* rulesFor(
-              { directory: attached.directory, agent: attached.agent, grants: root.grants },
-              activePolicy,
-              root.providerThread.appThreadId,
-              root.userMcp,
-            );
-            if (!sameRules(attached.rules, rules)) {
-              yield* client.session.update({
-                sessionID: Session.ID.make(sessionId),
-                permissions: rules,
-              });
-              attached.rules = rules;
-            }
-            attached.policy = activePolicy;
-            return;
-          }
-          const info = announced.get(sessionId);
-          const directory = info?.location.directory ?? root.directory;
-          const agent = info?.agent ?? "build";
-          const activePolicy = root.policy;
-          const rules = yield* rulesFor(
-            { directory, agent, grants: root.grants },
-            activePolicy,
-            root.providerThread.appThreadId,
-            root.userMcp,
-          );
-          if (!sameRules(info?.permissions, rules)) {
-            yield* client.session.update({
-              sessionID: Session.ID.make(sessionId),
-              permissions: rules,
-            });
-            const attachedNow = threads.get(sessionId);
-            if (attachedNow !== undefined) {
-              attachedNow.rules = rules;
-            } else if (info !== undefined && announced.has(sessionId)) {
-              announced.set(sessionId, { ...info, permissions: rules });
-            }
-          }
-        }),
+    // A child can ask before the call that launched it names it. attachChild takes over from there.
+    const writeAnnouncedRules = Effect.fnUntraced(
+      function* (sessionId: string, root: ThreadState) {
+        const info = announced.get(sessionId);
+        if (info === undefined) return;
+        const permissions = yield* rulesFor(
+          { directory: info.location.directory, agent: info.agent ?? "build", grants: root.grants },
+          root.policy,
+          root.providerThread.appThreadId,
+          root.userMcp,
+        );
+        if (sameRules(info.permissions, permissions)) return;
+        yield* client.session.update({ sessionID: Session.ID.make(sessionId), permissions });
+        if (announced.get(sessionId) === info) announced.set(sessionId, { ...info, permissions });
+      },
+      (effect, sessionId) => rulesGates.withLock(sessionId, effect),
+    );
+
+    // Finished subagents are left alone: attachChild writes their rules when a call reuses them.
+    const shareGrants = Effect.fnUntraced(function* (root: ThreadState, asker: ThreadState) {
+      const attached = new Set([
+        root,
+        asker,
+        ...runningCalls(root).flatMap((call) => call.child ?? []),
+        ...sessionsOf(root).filter((state) => state.active !== undefined || owesWork(state)),
+      ]);
+      const waiting = [...announced.keys()].filter((childId) => {
+        const owner = childOwners.get(childId);
+        return owner !== undefined && rootOf(owner) === root;
+      });
+      yield* Effect.forEach(
+        [
+          ...[...attached].map((state) => writeRules(state)),
+          ...waiting.map((childId) => writeAnnouncedRules(childId, root)),
+        ],
+        (write) => write.pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.ignore({ log: true })),
+        { discard: true },
       );
     });
 
@@ -5470,7 +5422,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       providerThread = withReportedModel(providerThread, native.model);
       const existing = threads.get(native.id);
       if (existing !== undefined) {
-        existing.providerThread = withSessionGrants(providerThread, native.id, existing.grants);
+        existing.providerThread = withSavedGrants(providerThread, native.id, existing.grants);
         existing.model = native.model;
         existing.directory = directory;
         existing.directoryInvalidation = undefined;
@@ -5479,14 +5431,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         existing.rules = native.permissions;
         return existing;
       }
-      const restored = grantsFromMetadata(providerThread, native.id);
+      const grants = savedGrants(providerThread, native.id);
       const state = newThreadState(
         native.id,
-        withSessionGrants(providerThread, native.id, restored),
+        withSavedGrants(providerThread, native.id, grants),
         directory,
         undefined,
       );
-      state.grants.push(...restored);
+      state.grants.push(...grants);
       state.model = native.model;
       state.agent = native.agent ?? state.agent;
       state.title = native.title;
@@ -7261,57 +7213,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             native.type === "permission" &&
             (decision === "acceptForSession" || decision === "acceptAlways")
           ) {
+            // OpenCode's own always-grants persist for the whole project, so T3 keeps these itself.
             const root = rootOf(asker);
-            let changed = false;
-            if (native.action.length > 0) {
-              for (const resource of native.save) {
-                if (resource.length === 0) continue;
-                if (
-                  !root.grants.some(
-                    (grant) => grant.action === native.action && grant.resource === resource,
-                  )
-                ) {
-                  root.grants.push({ action: native.action, resource, effect: "allow" });
-                  changed = true;
-                }
-              }
-            }
-            if (changed) {
-              const updatedAt = yield* DateTime.now;
+            const added = native.save.filter(
+              (resource) =>
+                !root.grants.some(
+                  (grant) => grant.action === native.action && grant.resource === resource,
+                ),
+            );
+            if (added.length > 0) {
+              root.grants.push(
+                ...added.map((resource): Rule => ({
+                  action: native.action,
+                  resource,
+                  effect: "allow",
+                })),
+              );
               root.providerThread = {
-                ...withSessionGrants(root.providerThread, root.sessionId, root.grants),
-                updatedAt,
+                ...withSavedGrants(root.providerThread, root.sessionId, root.grants),
+                updatedAt: yield* DateTime.now,
               };
-              yield* emitProviderThread(root, true);
+              // A background subagent can ask while the thread has no turn to store this.
+              yield* emitProviderThread(root, root.active === undefined);
             }
-            const targets = new Set<ThreadState>([root, asker]);
-            for (const call of runningCalls(root)) {
-              if (call.child !== undefined) targets.add(call.child);
-            }
-            for (const session of sessionsOf(root)) {
-              if (session.active !== undefined || owesWork(session)) {
-                targets.add(session);
-              }
-            }
-            for (const target of targets) {
-              yield* writeRules(target).pipe(
-                Effect.timeout(REQUEST_REPLY_TIMEOUT),
-                Effect.ignore({ log: true }),
-              );
-            }
-            const unattached = new Set<string>();
-            if (!threads.has(entry.sessionId)) unattached.add(entry.sessionId);
-            for (const [childId] of announced) {
-              if (childOwners.get(childId) === root && !threads.has(childId)) {
-                unattached.add(childId);
-              }
-            }
-            for (const childId of unattached) {
-              yield* writeAnnouncedRules(childId, root).pipe(
-                Effect.timeout(REQUEST_REPLY_TIMEOUT),
-                Effect.ignore({ log: true }),
-              );
-            }
+            yield* shareGrants(root, asker);
           }
           const sessionID = Session.ID.make(entry.sessionId);
           if (native.type === "permission" && decision === "decline") {

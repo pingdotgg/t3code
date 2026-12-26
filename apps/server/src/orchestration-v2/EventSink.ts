@@ -135,8 +135,6 @@ export interface EventSinkV2Shape {
     /** Return no events unless this holds at commit time. */
     readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardPendingRequestCancellations?: boolean;
-    /** Keep a newer stored run's status and ordinal on session-scoped provider-thread writes. */
-    readonly preserveNewerProviderThreadRun?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
@@ -576,83 +574,31 @@ const layerBase: Layer.Layer<
         OrchestrationV2ProviderThreadNativeMetadata.fields.deliveredInstructions,
       ),
     );
-    const decodeStoredOpenCodeSessionGrants = Schema.decodeUnknownEffect(
+    const decodeStoredSessionGrants = Schema.decodeUnknownEffect(
       Schema.fromJsonString(
         OrchestrationV2ProviderThreadNativeMetadata.fields.openCodeSessionGrants,
       ),
     );
-    type StoredOpenCodeSessionGrants = NonNullable<
-      OrchestrationV2ProviderThreadNativeMetadata["openCodeSessionGrants"]
-    >;
-    const mergeOpenCodeSessionGrants = (
-      stored: StoredOpenCodeSessionGrants,
-      snapshot: StoredOpenCodeSessionGrants | undefined,
-    ): StoredOpenCodeSessionGrants => {
-      const seen = new Set<string>();
-      const merged: Array<StoredOpenCodeSessionGrants["grants"][number]> = [];
-      for (const grant of stored.grants) {
-        const key = `${grant.action}\u0000${grant.resource}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        merged.push(grant);
-      }
-      let added = false;
-      if (snapshot !== undefined && snapshot.nativeThreadId === stored.nativeThreadId) {
-        for (const grant of snapshot.grants) {
-          const key = `${grant.action}\u0000${grant.resource}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          merged.push(grant);
-          added = true;
-        }
-      }
-      return !added && merged.length === stored.grants.length
-        ? stored
-        : { nativeThreadId: stored.nativeThreadId, grants: merged };
-    };
-    const sameOpenCodeSessionGrants = (
-      left: StoredOpenCodeSessionGrants | undefined,
-      right: StoredOpenCodeSessionGrants | undefined,
-    ) =>
-      left?.nativeThreadId === right?.nativeThreadId &&
-      left?.grants.length === right?.grants.length &&
-      (left === undefined ||
-        left.grants.every(
-          (grant, index) =>
-            right?.grants[index]?.action === grant.action &&
-            right?.grants[index]?.resource === grant.resource,
-        ));
     // The enclosing write span already traces this projection bookkeeping.
     const keepNewerContextUsage = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
       keepStored: boolean,
-      preserveNewerRun: boolean,
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
-      if (event.type !== "provider-thread.updated") return event;
-      const checkUsageAndInstructions = keepStored || event.runId != null;
-      if (
-        !checkUsageAndInstructions &&
-        !preserveNewerRun &&
-        event.payload.nativeThreadRef === null &&
-        event.payload.nativeMetadata?.openCodeSessionGrants === undefined
-      ) {
+      if (event.type !== "provider-thread.updated" || (!keepStored && event.runId == null)) {
         return event;
       }
       const rows = yield* sql<{
         readonly context_usage: string | null;
         readonly delivered_instructions: string | null;
-        readonly open_code_session_grants: string | null;
+        readonly session_grants: string | null;
         readonly updated_at: string | null;
-        readonly last_run_ordinal: number | null;
       }>`
         SELECT
           json_extract(payload_json, '$.contextUsage') AS context_usage,
           json_extract(payload_json, '$.nativeMetadata.deliveredInstructions')
             AS delivered_instructions,
-          json_extract(payload_json, '$.nativeMetadata.openCodeSessionGrants')
-            AS open_code_session_grants,
-          json_extract(payload_json, '$.updatedAt') AS updated_at,
-          last_run_ordinal
+          json_extract(payload_json, '$.nativeMetadata.openCodeSessionGrants') AS session_grants,
+          json_extract(payload_json, '$.updatedAt') AS updated_at
         FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = ${event.payload.id}
         LIMIT 1
@@ -664,107 +610,32 @@ const layerBase: Layer.Layer<
       const olderSnapshot =
         storedUpdatedAt !== null &&
         DateTime.isGreaterThan(storedUpdatedAt, event.payload.updatedAt);
-      const keepUsageAndInstructions = keepStored || (event.runId != null && olderSnapshot);
-      const nativeThreadId = event.payload.nativeThreadRef?.nativeId;
-      const hasNewerRun =
-        preserveNewerRun &&
-        stored.last_run_ordinal !== null &&
-        stored.last_run_ordinal > (event.payload.lastRunOrdinal ?? 0);
-      const snapshotSessionGrants = event.payload.nativeMetadata?.openCodeSessionGrants;
-      const mismatchedSnapshotGrants =
-        snapshotSessionGrants !== undefined &&
-        snapshotSessionGrants.nativeThreadId !== nativeThreadId;
-      if (
-        !keepUsageAndInstructions &&
-        !hasNewerRun &&
-        stored.open_code_session_grants === null &&
-        !mismatchedSnapshotGrants
-      ) {
-        return event;
-      }
-      const storedThread = hasNewerRun
-        ? yield* readStoredProviderThread(event.payload.id)
-        : undefined;
-      const preservedRun =
-        storedThread !== undefined && storedThread.nativeThreadRef?.nativeId === nativeThreadId
-          ? {
-              status: storedThread.status,
-              firstRunOrdinal: storedThread.firstRunOrdinal,
-              lastRunOrdinal: storedThread.lastRunOrdinal,
-              handoffIds: storedThread.handoffIds,
-              forkedFrom: storedThread.forkedFrom,
-              ...(DateTime.isGreaterThan(storedThread.updatedAt, event.payload.updatedAt)
-                ? { updatedAt: storedThread.updatedAt }
-                : {}),
-            }
-          : undefined;
-      const storedSessionGrants =
-        stored.open_code_session_grants === null
-          ? undefined
-          : yield* decodeStoredOpenCodeSessionGrants(stored.open_code_session_grants);
-      const sameSessionStoredGrants =
-        storedSessionGrants !== undefined && storedSessionGrants.nativeThreadId === nativeThreadId
-          ? storedSessionGrants
-          : undefined;
-      const validSnapshotGrants = mismatchedSnapshotGrants ? undefined : snapshotSessionGrants;
-      const openCodeSessionGrants =
-        sameSessionStoredGrants === undefined
-          ? validSnapshotGrants
-          : mergeOpenCodeSessionGrants(sameSessionStoredGrants, validSnapshotGrants);
-      const {
-        deliveredInstructions: snapshotInstructions,
-        openCodeSessionGrants: _snapshotGrants,
-        ...nativeMetadata
-      } = event.payload.nativeMetadata ?? {};
-      if (!keepUsageAndInstructions) {
-        const grantsChanged = !sameOpenCodeSessionGrants(
-          snapshotSessionGrants,
-          openCodeSessionGrants,
-        );
-        if (!grantsChanged && preservedRun === undefined) return event;
-        const nextNativeMetadata = !grantsChanged
-          ? event.payload.nativeMetadata
-          : snapshotInstructions === undefined &&
-              openCodeSessionGrants === undefined &&
-              Object.keys(nativeMetadata).length === 0
-            ? null
-            : {
-                ...nativeMetadata,
-                ...(snapshotInstructions === undefined
-                  ? {}
-                  : { deliveredInstructions: snapshotInstructions }),
-                ...(openCodeSessionGrants === undefined ? {} : { openCodeSessionGrants }),
-              };
-        return {
-          ...event,
-          payload: {
-            ...event.payload,
-            ...preservedRun,
-            ...(grantsChanged ? { nativeMetadata: nextNativeMetadata } : {}),
-          },
-        };
-      }
+      if (!keepStored && !olderSnapshot) return event;
       const contextUsage =
         stored.context_usage === null
           ? null
           : yield* decodeStoredContextUsage(stored.context_usage);
+      const { deliveredInstructions: snapshotInstructions, ...nativeMetadata } =
+        event.payload.nativeMetadata ?? {};
       // A compaction reported after the turn settled drops this record; an older one must not return.
       const deliveredInstructions =
         stored.delivered_instructions === null
           ? undefined
           : yield* decodeStoredDeliveredInstructions(stored.delivered_instructions);
-      const metadataChanged =
-        snapshotInstructions !== undefined ||
-        deliveredInstructions !== undefined ||
-        snapshotSessionGrants !== undefined ||
-        openCodeSessionGrants !== undefined;
+      // Approved after this snapshot was read. They name their native session, so a copy left on a
+      // replacement session is ignored.
+      const openCodeSessionGrants =
+        stored.session_grants === null
+          ? undefined
+          : yield* decodeStoredSessionGrants(stored.session_grants);
       return {
         ...event,
         payload: {
           ...event.payload,
-          ...preservedRun,
           contextUsage,
-          ...(!metadataChanged
+          ...(snapshotInstructions === undefined &&
+          deliveredInstructions === undefined &&
+          openCodeSessionGrants === undefined
             ? {}
             : {
                 nativeMetadata: {
@@ -855,7 +726,6 @@ const layerBase: Layer.Layer<
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
-      preserveNewerProviderThreadRun = false,
     ) => {
       const runOrdinals = new Map(
         events.flatMap((event) =>
@@ -871,7 +741,6 @@ const layerBase: Layer.Layer<
             const event = yield* keepNewerContextUsage(
               yield* keepRecordedAnswer(input),
               keepStoredContextUsage,
-              preserveNewerProviderThreadRun,
             );
             if (event.type !== "turn-item.updated") return event;
             const payload = yield* turnItemPositions.normalize(
@@ -1017,11 +886,7 @@ const layerBase: Layer.Layer<
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
         Pick<
           Parameters<EventSinkV2Shape["write"]>[0],
-          | "moveTurnItemToEnd"
-          | "skipUnchangedNode"
-          | "decoded"
-          | "replaceProviderSessionSequences"
-          | "preserveNewerProviderThreadRun"
+          "moveTurnItemToEnd" | "skipUnchangedNode" | "decoded" | "replaceProviderSessionSequences"
         >,
     ) {
       yield* Effect.annotateCurrentSpan({
@@ -1131,7 +996,6 @@ const layerBase: Layer.Layer<
               : events,
             input.moveTurnItemToEnd,
             input.keepStoredContextUsage,
-            input.preserveNewerProviderThreadRun,
           );
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),

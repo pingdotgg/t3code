@@ -710,25 +710,13 @@ export function projectContextHandoffForWire(
   };
 }
 
+/** The user's saved approvals name commands and paths; no client reads them, and guests must not. */
 function projectProviderThreadForWire(
   providerThread: OrchestrationV2ProviderThread,
 ): OrchestrationV2ProviderThread {
-  if (providerThread.nativeMetadata?.openCodeSessionGrants === undefined) {
-    return providerThread;
-  }
-  const { openCodeSessionGrants: _openCodeSessionGrants, ...nativeMetadata } =
-    providerThread.nativeMetadata;
-  return {
-    ...providerThread,
-    nativeMetadata: Object.keys(nativeMetadata).length === 0 ? null : nativeMetadata,
-  };
-}
-
-function projectProviderThreadEventForWire(
-  event: Extract<OrchestrationV2DomainEvent, { readonly type: "provider-thread.updated" }>,
-): OrchestrationV2DomainEvent {
-  const payload = projectProviderThreadForWire(event.payload);
-  return payload === event.payload ? event : { ...event, payload };
+  if (providerThread.nativeMetadata?.openCodeSessionGrants === undefined) return providerThread;
+  const { openCodeSessionGrants: _grants, ...nativeMetadata } = providerThread.nativeMetadata;
+  return { ...providerThread, nativeMetadata };
 }
 
 export function projectThreadProjectionForWire(
@@ -770,7 +758,7 @@ export function projectDomainEventForWire(
       : event.type === "checkpoint.captured"
         ? { ...event, payload: projectRewindCheckpoint(event.payload) }
         : event.type === "provider-thread.updated"
-          ? projectProviderThreadEventForWire(event)
+          ? { ...event, payload: projectProviderThreadForWire(event.payload) }
           : event;
 }
 

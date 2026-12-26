@@ -1436,14 +1436,14 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
       runtimeInstructions: Schema.optional(Schema.String),
     }),
   ),
-  /** Session-scoped permission allows persisted for an OpenCode 2 native session. */
+  /** What the user allowed for this OpenCode 2 session. Server-only: stripped from the wire. */
   openCodeSessionGrants: Schema.optional(
     Schema.Struct({
       nativeThreadId: TrimmedNonEmptyString,
       grants: Schema.Array(
         Schema.Struct({
-          action: Schema.NonEmptyString,
-          resource: Schema.NonEmptyString,
+          action: Schema.String,
+          resource: Schema.String,
         }),
       ),
     }),

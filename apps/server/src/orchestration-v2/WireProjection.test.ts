@@ -35,7 +35,6 @@ import {
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
-  projectStoredEventForWire,
   projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 import { threadShellFromProjection } from "./ProjectionStore.ts";
@@ -89,6 +88,34 @@ describe("orchestration V2 wire projection", () => {
     };
     expect(JSON.stringify(projectDomainEventForWire(event))).not.toContain(item.summary);
     expect(item.summary).toBe("PRIVATE_HANDOFF_TRANSCRIPT");
+  });
+
+  it("keeps saved OpenCode approvals out of live events and snapshots", () => {
+    const providerThread = {
+      nativeMetadata: {
+        title: "Kept",
+        openCodeSessionGrants: {
+          nativeThreadId: "ses_wire",
+          grants: [{ action: "shell", resource: "PRIVATE_COMMAND *" }],
+        },
+      },
+    } as unknown as OrchestrationV2ProviderThread;
+    const event = projectDomainEventForWire({
+      id: EventId.make("grants:wire"),
+      type: "provider-thread.updated",
+      threadId: base.threadId,
+      occurredAt: base.updatedAt,
+      payload: providerThread,
+    });
+    const snapshot = projectThreadProjectionForWire({
+      checkpoints: [],
+      contextHandoffs: [],
+      providerThreads: [providerThread],
+      turnItems: [],
+      visibleTurnItems: [],
+    } as unknown as OrchestrationV2ThreadProjection);
+    expect(event).toMatchObject({ payload: { nativeMetadata: { title: "Kept" } } });
+    expect(JSON.stringify([event, snapshot])).not.toContain("PRIVATE_COMMAND");
   });
 
   it("keeps transcript bodies out of shell rows", () => {
@@ -990,112 +1017,5 @@ describe("compactItemBodies wire projection", () => {
     const clientItem = restoreSubagentBodies(third.event.payload, clientSettled);
     expect(clientItem.result).toBe(clientSettled.result);
     expect(clientItem.resultOmitted).toBe(true);
-  });
-
-  it("strips server-private openCodeSessionGrants from wire provider-thread events and snapshots", () => {
-    const providerThreadBase: OrchestrationV2ProviderThread = {
-      id: ProviderThreadId.make("provider-thread:opencode-wire"),
-      driver: ProviderDriverKind.make("opencode"),
-      providerInstanceId: ProviderInstanceId.make("opencode"),
-      providerSessionId: null,
-      appThreadId: base.threadId,
-      ownerNodeId: null,
-      nativeThreadRef: {
-        driver: ProviderDriverKind.make("opencode"),
-        nativeId: "ses_wire",
-        strength: "strong",
-      },
-      nativeConversationHeadRef: null,
-      status: "idle",
-      firstRunOrdinal: null,
-      lastRunOrdinal: null,
-      handoffIds: [],
-      forkedFrom: null,
-      pendingBackgroundTasks: [],
-      contextUsage: null,
-      nativeMetadata: null,
-      goal: null,
-      createdAt: at,
-      updatedAt: at,
-    };
-    const grants = {
-      nativeThreadId: "ses_wire",
-      grants: [{ action: "shell", resource: "echo *" }],
-    };
-    const grantsOnly: OrchestrationV2ProviderThread = {
-      ...providerThreadBase,
-      nativeMetadata: { openCodeSessionGrants: grants },
-    };
-    const withTitle: OrchestrationV2ProviderThread = {
-      ...providerThreadBase,
-      id: ProviderThreadId.make("provider-thread:opencode-wire-title"),
-      nativeMetadata: { title: "Keep title", openCodeSessionGrants: grants },
-    };
-
-    const grantsOnlyEvent: OrchestrationV2DomainEvent = {
-      id: EventId.make("wire-grants-only"),
-      threadId: base.threadId,
-      occurredAt: at,
-      type: "provider-thread.updated",
-      payload: grantsOnly,
-    };
-    const projectedEvent = projectDomainEventForWire(grantsOnlyEvent);
-    expect(
-      projectedEvent.type === "provider-thread.updated" && projectedEvent.payload.nativeMetadata,
-    ).toBeNull();
-
-    const storedProjected = projectStoredEventForWire({
-      sequence: 1,
-      commandId: null,
-      event: {
-        id: EventId.make("wire-grants-title"),
-        threadId: base.threadId,
-        occurredAt: at,
-        type: "provider-thread.updated",
-        payload: withTitle,
-      },
-    });
-    expect(
-      storedProjected.event.type === "provider-thread.updated" &&
-        storedProjected.event.payload.nativeMetadata,
-    ).toEqual({ title: "Keep title" });
-
-    const untouchedStored = {
-      sequence: 2,
-      commandId: null,
-      event: {
-        id: EventId.make("wire-no-grants"),
-        threadId: base.threadId,
-        occurredAt: at,
-        type: "provider-thread.updated" as const,
-        payload: providerThreadBase,
-      },
-    };
-    expect(projectStoredEventForWire(untouchedStored)).toBe(untouchedStored);
-
-    const projection = {
-      thread: { id: base.threadId },
-      runs: [],
-      attempts: [],
-      nodes: [],
-      subagents: [],
-      providerSessions: [],
-      providerThreads: [grantsOnly, withTitle, providerThreadBase],
-      providerTurns: [],
-      runtimeRequests: [],
-      messages: [],
-      plans: [],
-      turnItems: [],
-      checkpointScopes: [],
-      checkpoints: [],
-      contextHandoffs: [],
-      contextTransfers: [],
-      visibleTurnItems: [],
-      updatedAt: at,
-    } as unknown as OrchestrationV2ThreadProjection;
-    const projected = projectThreadProjectionForWire(projection);
-    expect(projected.providerThreads[0]?.nativeMetadata).toBeNull();
-    expect(projected.providerThreads[1]?.nativeMetadata).toEqual({ title: "Keep title" });
-    expect(projected.providerThreads[2]).toBe(providerThreadBase);
   });
 });
