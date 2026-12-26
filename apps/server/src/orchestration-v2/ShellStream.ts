@@ -437,6 +437,7 @@ export function omitOlderSettledShells(input: {
 interface ShellSubscriberOptions {
   readonly omitIdleSubagents: boolean;
   readonly omitOlderSettled: boolean;
+  readonly omitIdleWorkflowSteps: boolean;
 }
 
 function trimShellSnapshot(
@@ -483,20 +484,26 @@ function selectSubscriberThreads(
     const cutMs = entry.lineage.workflowStep === true ? stepBeforeMs : beforeMs;
     return cutMs !== undefined && isOlderSettledThreadShell(asListed(entry), cutMs);
   };
+  // Steps have no list row, so clients read idle ones from their family. Only this selection drops
+  // them: the few the index calls live but their shell does not are sent, not checked again.
+  const isIdleStep = (entry: ActiveShellIndexEntry) =>
+    entry.lineage.workflowStep === true &&
+    !(entry.mayBeLive || entry.hasRemoteTasks || ancestorIds.has(entry.id));
   const ids = index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
         : []
-      : !options.omitOlderSettled ||
-          !isOlderSettled(entry) ||
-          entry.pinnedAt != null ||
-          isMovedThreadId(entry.id) ||
-          entry.snoozedUntil != null ||
-          entry.mayBeLive ||
-          entry.hasRemoteTasks ||
-          ancestorIds.has(entry.id) ||
-          facts.nestedSubagentAncestorIds.has(entry.id)
+      : !(options.omitIdleWorkflowSteps && isIdleStep(entry)) &&
+          (!options.omitOlderSettled ||
+            !isOlderSettled(entry) ||
+            entry.pinnedAt != null ||
+            isMovedThreadId(entry.id) ||
+            entry.snoozedUntil != null ||
+            entry.mayBeLive ||
+            entry.hasRemoteTasks ||
+            ancestorIds.has(entry.id) ||
+            facts.nestedSubagentAncestorIds.has(entry.id))
         ? [entry.id]
         : [],
   );
@@ -518,7 +525,10 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
     readonly latestSequence: Effect.Effect<number, E5>;
     readonly options: ShellSubscriberOptions;
   }) {
-    const trims = input.options.omitIdleSubagents || input.options.omitOlderSettled;
+    const trims =
+      input.options.omitIdleSubagents ||
+      input.options.omitOlderSettled ||
+      input.options.omitIdleWorkflowSteps;
     const read = yield* input.sql
       .withTransaction(
         Effect.gen(function* () {
@@ -1263,10 +1273,14 @@ function holdSnapshot(state: ShellChainState, snapshot: OrchestrationV2ShellSnap
 /**
  * Clients commit a cursor per delta, so a live child goes out only after its walk's rows, else a
  * snapshot (which holds every live chain) replaces it. Runs after the live buffer, which can move a
- * parent after its child. A resumed stream knows only rows it sent, and trusts the root.
+ * parent after its child. A resumed stream knows only rows it sent, and trusts the root unless
+ * `mayOmitRoot` says the client's snapshot can have left it out; it asks once per root.
  */
 export const guardShellChains =
-  <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>) =>
+  <E2, R2, E3, R3>(
+    loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>,
+    mayOmitRoot: (rootThreadId: ThreadId) => Effect.Effect<boolean, E3, R3>,
+  ) =>
   <E, R>(stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>) =>
     stream.pipe(
       Stream.mapAccumArrayEffect(
@@ -1294,14 +1308,19 @@ export const guardShellChains =
                 if (item.location !== "active") {
                   state.held.delete(thread.id);
                 } else {
-                  const missing = needsChain(thread)
+                  const { rootThreadId } = thread.lineage;
+                  let missing = needsChain(thread)
                     ? firstMissingAncestor(thread, state.held)
                     : undefined;
                   if (
-                    missing !== undefined &&
-                    !state.absent.has(missing) &&
-                    (state.complete || missing !== thread.lineage.rootThreadId)
+                    !state.complete &&
+                    missing === rootThreadId &&
+                    !(yield* mayOmitRoot(rootThreadId))
                   ) {
+                    state.held.set(rootThreadId, null);
+                    missing = undefined;
+                  }
+                  if (missing !== undefined && !state.absent.has(missing)) {
                     const snapshot = yield* loadSnapshot;
                     holdSnapshot(state, snapshot);
                     sent.push({ kind: "snapshot", snapshot });

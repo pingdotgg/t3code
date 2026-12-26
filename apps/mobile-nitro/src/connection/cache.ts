@@ -176,6 +176,8 @@ function tryFastDecodeStoredShell(
         (origin.databaseMigration !== null && typeof origin.databaseMigration !== "number") ||
         typeof origin.omitIdleSubagents !== "boolean" ||
         typeof origin.omitOlderSettled !== "boolean" ||
+        (origin.omitIdleWorkflowSteps !== undefined &&
+          typeof origin.omitIdleWorkflowSteps !== "boolean") ||
         typeof origin.snapshotAt !== "number"
       ) {
         return null;

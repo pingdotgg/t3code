@@ -1842,6 +1842,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     readonly requestCompletionMarker?: boolean;
     readonly omitIdleSubagents?: boolean;
     readonly omitOlderSettled?: boolean;
+    readonly omitIdleWorkflowSteps?: boolean;
     readonly compactShell?: boolean;
     readonly compactIds?: boolean;
     readonly acceptShellDeltas?: boolean;
@@ -1886,6 +1887,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
           omitOlderSettled: input.omitOlderSettled === true,
+          omitIdleWorkflowSteps: input.omitIdleWorkflowSteps === true,
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
@@ -2173,7 +2175,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
 
     // Trimmed snapshots leave out chains that a child waking later needs again.
     const guarded =
-      input.omitIdleSubagents === true || input.omitOlderSettled === true
+      input.omitIdleSubagents === true ||
+      input.omitOlderSettled === true ||
+      input.omitIdleWorkflowSteps === true
         ? stream.pipe(
             guardShellChains(
               loadSnapshot().pipe(
@@ -2183,6 +2187,13 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                   projectEnrichment,
                 ),
               ),
+              // A workflow step is its own root, and the snapshot a resume starts from omits idle ones.
+              (rootThreadId) =>
+                input.omitIdleWorkflowSteps === true
+                  ? threadManagement
+                      .getThreadShell(rootThreadId)
+                      .pipe(Effect.map((root) => root?.lineage.workflowStep === true))
+                  : Effect.succeed(false),
             ),
           )
         : stream;

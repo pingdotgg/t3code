@@ -1121,7 +1121,7 @@ const loadShell = Effect.fn("serverMetrics.loadShell")(function* (server: Server
   const http = yield* HttpClient.HttpClient;
   const token = yield* server.issueToken;
   const request = HttpClientRequest.get(
-    `${server.origin}/api/orchestration/shell?omitIdleSubagents=1&omitOlderSettled=1`,
+    `${server.origin}/api/orchestration/shell?omitIdleSubagents=1&omitOlderSettled=1&omitIdleWorkflowSteps=1`,
   ).pipe(
     HttpClientRequest.bearerToken(token),
     HttpClientRequest.setHeader(ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT),
@@ -1327,6 +1327,7 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
         requestCompletionMarker: true,
         omitIdleSubagents: true,
         omitOlderSettled: true,
+        omitIdleWorkflowSteps: true,
       }),
       synchronized,
     ),

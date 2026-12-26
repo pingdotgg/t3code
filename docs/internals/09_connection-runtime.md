@@ -50,15 +50,16 @@ active connections stay manageable without extending the credential's lifetime.
   failed subscription "reconnecting" when the transport is healthy.
 - Cached projections stay readable offline, but must never imply a live connection or overwrite
   newer live data on reconnect.
-- **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older
-  settled threads on demand; left-out rows load via thread-family, shelf, and search queries. A
-  missing shell row therefore never proves a thread is deleted—code that deletes data or worktrees
-  on absence must verify with the family or server first. A `thread.removed` item proves it only
-  when marked `deleted`: archiving a thread sends one too. Clients commit a cursor after each
-  delta, so the shell stream sends a live child row only after every row its walk to a listed
-  ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that the
-  client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
-  authoritative snapshot in place of the child. A resumed stream trusts only the root.
+- **Shell snapshots are intentionally partial.** Servers omit idle subagent children, idle workflow
+  steps, and older settled threads on demand; left-out rows load via thread-family, shelf, and
+  search queries. A missing shell row therefore never proves a thread is deleted—code that deletes
+  data or worktrees on absence must verify with the family or server first. A `thread.removed` item
+  proves it only when marked `deleted`: archiving a thread sends one too. Clients commit a cursor
+  after each delta, so the shell stream sends a live child row only after every row its walk to a
+  listed ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that
+  the client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
+  authoritative snapshot in place of the child. A resumed stream trusts only the root,
+  unless that is a workflow step.
 
 ## Machines that are often offline
 

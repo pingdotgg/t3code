@@ -1252,12 +1252,15 @@ it.effect(
 );
 
 // Shell updates batch through `Stream.groupedWithin`, whose window needs real time to close.
-it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
+it.live.each(["events", "changes", "live", "live-compact-deltas", "live-omitted-step"] as const)(
   "a nested child that wakes after filtered events reaches its root on the client (%s)",
   (mode) =>
     Effect.gen(function* () {
       const compactDeltas = mode === "live-compact-deltas";
-      const isLiveWake = mode === "live" || compactDeltas;
+      // The root is an idle workflow step, which the snapshot the client resumes from left out.
+      const omittedStep = mode === "live-omitted-step";
+      const isLiveWake = mode === "live" || compactDeltas || omittedStep;
+      const childParent = omittedStep ? "thread:root" : "thread:middle";
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
       const sql = yield* SqlClient.SqlClient;
       const now = "2026-12-05T00:00:00.000Z";
@@ -1310,6 +1313,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
             parentThreadId: parent === null ? null : ThreadId.make(parent),
             relationshipToParent: parent === null ? null : "subagent",
             rootThreadId: ThreadId.make("thread:root"),
+            ...(parent === null && omittedStep ? { workflowStep: true } : {}),
           },
           status: "completed",
           activityRunStatus: title === null ? null : "running",
@@ -1318,11 +1322,11 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
         });
       const root = shell("thread:root", null);
       const middle = shell("thread:middle", "thread:root");
-      let child = shell("thread:child", "thread:middle");
+      let child = shell("thread:child", childParent);
       const rows = () => [root, middle, child];
       const work = (title: string) =>
         Effect.suspend(() => {
-          child = shell("thread:child", "thread:middle", title);
+          child = shell("thread:child", childParent, title);
           return insert(child.id);
         });
 
@@ -1341,6 +1345,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
         requestCompletionMarker: true,
         omitIdleSubagents: true,
         omitOlderSettled: true,
+        omitIdleWorkflowSteps: true,
         ...(compactDeltas ? { compactShell: true, compactIds: true, acceptShellDeltas: true } : {}),
       }).pipe(
         Effect.flatMap((stream) =>
@@ -1416,7 +1421,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
         schemaVersion: 1,
         snapshotSequence: cursor,
         projects: [],
-        threads: [root],
+        threads: omittedStep ? [] : [root],
         archivedThreads: [],
       };
       for (const item of items) {

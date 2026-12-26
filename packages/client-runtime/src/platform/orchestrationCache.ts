@@ -23,6 +23,8 @@ export const ShellCacheOrigin = Schema.Struct({
   databaseMigration: Schema.NullOr(Schema.Int),
   omitIdleSubagents: Schema.Boolean,
   omitOlderSettled: Schema.Boolean,
+  /** Absent in caches written before the flag, whose rows can hold idle steps too. */
+  omitIdleWorkflowSteps: Schema.optionalKey(Schema.Boolean),
   /** Epoch milliseconds of that snapshot; replay does not renew it. */
   snapshotAt: Schema.Number,
 });
