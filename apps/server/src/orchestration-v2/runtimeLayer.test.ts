@@ -4551,6 +4551,78 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
 
+  it.effect.each(["archive", "settle"] as const)(
+    "applies a deferred %s when an awaited monitor finishes without another turn",
+    (action) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const management = yield* ThreadManagementService.ThreadManagementService;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make(`monitor-release-${action}`);
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("watch", "user", true);
+        const { providerThreads, thread: current } =
+          yield* orchestrator.getThreadProjection(threadId);
+        const roster = (busy: boolean) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`${threadId}:roster:${busy}`),
+                  type: "provider-thread.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    ...providerThreads[0]!,
+                    pendingBackgroundTasks: busy
+                      ? [{ taskId: "build", kind: "monitor", awaited: true }]
+                      : [],
+                    updatedAt: now,
+                  },
+                },
+              ],
+            });
+          });
+        yield* roster(true);
+        const held = yield* Deferred.make<void>();
+        const close = orchestrator.closeThreadIfUnchanged;
+        const observer = vi
+          .spyOn(orchestrator, "closeThreadIfUnchanged")
+          .mockImplementation((input) =>
+            close(input).pipe(Effect.tapError(() => Deferred.succeed(held, undefined))),
+          );
+        yield* Effect.addFinalizer(() => Effect.sync(() => observer.mockRestore()));
+        const waiter = yield* management
+          .closeAfterRun({
+            action,
+            threadId,
+            projectId: current.projectId,
+            runId: (yield* thread.runFor("watch")).id,
+          })
+          .pipe(Effect.delay("1 second"), Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        const step = <A, E>(effect: Effect.Effect<A, E>) =>
+          effect.pipe(
+            Effect.delay("1 second"),
+            Effect.forkChild,
+            Effect.tap(() => TestClock.adjust("1 second")),
+            Effect.flatMap(Fiber.join),
+          );
+        yield* step(thread.end("watch", "completed"));
+        yield* Deferred.await(held);
+        const before = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.isNull(before.archivedAt);
+        assert.isNull(before.settledAt);
+        yield* step(roster(false));
+        assert.isEmpty((yield* orchestrator.getThreadShell(threadId))!.pendingBackgroundTasks);
+        yield* TestClock.adjust("24 hours");
+        yield* Fiber.join(waiter);
+        const after = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.isNotNull(action === "archive" ? after.archivedAt : after.settledAt);
+      }),
+  );
+
   it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

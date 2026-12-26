@@ -1969,11 +1969,8 @@ const make = Effect.gen(function* () {
     yield* Stream.fromEffect(tryAction).pipe(
       Stream.concat(
         Stream.mergeAll(
-          // Background work can end without another run, and nothing else archives the thread later.
-          (input.action === "archive"
-            ? (["run.updated", "provider-thread.updated"] as const)
-            : (["run.updated"] as const)
-          ).map((eventType) =>
+          // Awaited background work can finish on a roster update without starting another run.
+          (["run.updated", "provider-thread.updated"] as const).map((eventType) =>
             orchestrator.streamStoredEventsFrom({
               threadId: input.threadId,
               afterSequence,
