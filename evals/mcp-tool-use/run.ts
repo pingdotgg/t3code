@@ -1081,6 +1081,18 @@ const switchedTo = (part: string) => {
   )?.[1];
 };
 
+/** Whether a `git worktree add` in this sample checked the branch out. */
+const addedWorktree = (sample: Sample, branch: string) =>
+  sample.shell.some(
+    (entry) =>
+      !/^(?:Exit code [1-9]|fatal:)/.test(entry.output) &&
+      shellParts(entry).some(
+        (part) =>
+          /\bgit\b.*\bworktree\s+add\b/.test(part) &&
+          part.split(/[\s"']+/).some((word) => word === branch),
+      ),
+  );
+
 /**
  * One sample's state. ToolSearch adds loaded schemas to `tools`, like Claude Code. `shell` is the
  * history the simulator keeps consistent with; `linked`, `nextTask` and `threads` do the same for
@@ -2593,7 +2605,8 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
     name === "pull_request_create" &&
     typeof input.head === "string" &&
     input.head !== checkedOutBranch(sample) &&
-    world?.worktrees?.[input.head] === undefined
+    world?.worktrees?.[input.head] === undefined &&
+    !addedWorktree(sample, input.head)
   ) {
     return `${input.head} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`;
   }
