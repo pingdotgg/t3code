@@ -1200,7 +1200,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return {
       commit,
       head: /^parent ([0-9a-f]+)$/m.exec(stdout)?.[1],
-      committedAt: Number(/^committer .* (\d+) [+-]\d+$/m.exec(stdout)?.[1]),
       folder: FOLDER_TRAILER_PATTERN.exec(stdout)?.[1],
       headMovedAt: HEAD_MARK_TRAILER_PATTERN.exec(stdout)?.[1],
     };
@@ -3163,8 +3162,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         if (checkpoint === null) return true;
         const origin = yield* originOf(input.cwd, checkpoint);
         if (origin !== "unrecorded") return origin === "elsewhere";
-        // Older checkpoints name no folder, but each worktree keeps its own HEAD reflog.
-        const moves = yield* execute({
+        // Older checkpoints name no folder, but each worktree keeps its own HEAD reflog: one taken
+        // here left its mark in this one. The oldest have no mark, and the commit they sit on can
+        // have been checked out anywhere.
+        const movedAt = checkpoint.headMovedAt;
+        if (movedAt === undefined) return true;
+        const reflogs = yield* execute({
           operation: "GitVcsDriver.checkpoints.isCheckpointFromElsewhere",
           cwd: input.cwd,
           args: [
@@ -3173,7 +3176,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "log",
             "--walk-reflogs",
             "--date=unix",
-            "--format=%H %gD %gs",
+            "--format=%H %gD",
             // Branches and every worktree's HEAD.
             "--exclude=refs/[!h]*",
             "--all",
@@ -3182,33 +3185,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
           outputMode: "error",
         }).pipe(
-          Effect.map((result) =>
-            result.stdout.split("\n").flatMap((line) => {
-              const [, to, holder, at, reason] =
-                /^([0-9a-f]+) (\S+)@\{(\d+)\} ?(.*)$/.exec(line) ?? [];
-              return to === undefined || holder === undefined || at === undefined
-                ? []
-                : [{ to, holder, at, reason: reason ?? "" }];
-            }),
-          ),
+          Effect.map((result) => result.stdout.split("\n")),
           Effect.orElseSucceed(() => []),
         );
-        let movedAt = checkpoint.headMovedAt;
-        if (movedAt === undefined) {
-          // The oldest ones do not even say when HEAD last moved. Other worktrees can start from the
-          // same commit, so only one that was made in this folder places them here.
-          const last = moves.find(
-            (move) => move.holder === "HEAD" && Number(move.at) <= checkpoint.committedAt,
-          );
-          if (last === undefined || !last.reason.startsWith("commit")) return true;
-          movedAt = last.at;
-        }
+        const move = `@{${movedAt}}`;
         // Worktrees made at once share the move, so it proves nothing when another one has it too.
         // A second branch with it stands for a removed worktree, whose own reflog is gone.
         const holders = new Set(
-          moves
-            .filter((move) => move.to === checkpoint.head && move.at === movedAt)
-            .map((move) => move.holder),
+          reflogs
+            .filter((line) => line.startsWith(`${checkpoint.head} `) && line.endsWith(move))
+            .map((line) => line.slice(line.indexOf(" ") + 1, -move.length)),
         );
         const branches = [...holders].filter((holder) => holder.startsWith("refs/heads/"));
         return !holders.has("HEAD") || branches.length > 1 || holders.size > branches.length + 1;
@@ -3217,7 +3203,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
       const source = yield* readCheckpoint(input.cwd, input.fromCheckpointRef);
-      if (source === null || (yield* originOf(input.cwd, source)) === "elsewhere") return false;
+      if (source === null || (yield* originOf(input.cwd, source)) !== "here") return false;
       const { commit } = source;
       if ((yield* listSubmodules(input.cwd)).length > 0) return false;
       forgetCapturedRefTree(input.cwd, input.toCheckpointRef);

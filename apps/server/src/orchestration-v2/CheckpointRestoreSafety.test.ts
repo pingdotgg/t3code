@@ -1117,11 +1117,11 @@ it.effect.each([
   { snapshot: "was taken before snapshots named their folder" },
   { snapshot: "is an older one and both worktrees were made at once", twin: true },
   { snapshot: "is an older one of a removed twin worktree", twin: true, removed: true },
-  { snapshot: "is one of the oldest, on a commit made in its folder", oldest: true, commit: true },
-  { snapshot: "is one of the oldest, on a commit other folders share", oldest: true },
+  { snapshot: "is one of the oldest and its run is on record", oldest: true, recorded: true },
+  { snapshot: "is one of the oldest, on a commit made in the other folder", oldest: true },
 ])(
   "a file rewind is refused in the worktree a thread moved to when the snapshot $snapshot",
-  ({ snapshot, twin = false, removed = false, oldest = false, commit = false }) =>
+  ({ snapshot, twin = false, removed = false, oldest = false, recorded = false }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1160,9 +1160,7 @@ it.effect.each([
         yield* fs.writeFileString(path.join(second, "committed.txt"), "second\n");
         yield* gitIn(second, 1_790_000_002, "add", ".");
         yield* gitIn(second, 1_790_000_002, "commit", "-m", "second");
-        if (commit) {
-          yield* gitIn(first, 1_790_000_003, "commit", "--allow-empty", "-m", "first");
-        }
+        if (oldest) yield* gitIn(first, 1_790_000_003, "reset", "--hard", "second");
         yield* seedRealGitRollbackThread({
           prefix: "moved",
           threadId,
@@ -1186,6 +1184,14 @@ it.effect.each([
         const eventSink = yield* EventSink.EventSinkV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+        if (recorded) {
+          const scope = makeCheckpointScope(threadId, scopeId, NOW, {
+            runId: RunId.make("later-run"),
+            providerThreadId,
+            cwd: first,
+          });
+          yield* eventSink.write({ events: [checkpointScopeCreatedEvent("run-scope", scope)] });
+        }
         const target = { threadId, providerThreadId, checkpointId, scopeId };
         const rewindIn = Effect.fnUntraced(function* (worktreePath: string) {
           yield* eventSink.write({
@@ -1224,7 +1230,7 @@ it.effect.each([
         assert.isTrue(yield* fs.exists(path.join(second, "committed.txt")));
 
         // Back in the folder the snapshot is from, it still restores unless either could be it.
-        const provable = !twin && (!oldest || commit);
+        const provable = !twin && (!oldest || recorded);
         if (!removed) {
           yield* rewindIn(first);
           assert.equal(

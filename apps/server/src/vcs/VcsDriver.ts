@@ -145,7 +145,7 @@ export interface VcsCheckpointOps {
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
-   * nothing, when the source is absent or from another folder, or when the folder holds populated
+   * nothing, when the source is absent or not known to be from this folder, or when the folder holds populated
    * submodules (their own refs).
    */
   readonly copyCheckpointRef: (

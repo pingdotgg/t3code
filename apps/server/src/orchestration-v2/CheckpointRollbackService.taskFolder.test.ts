@@ -415,6 +415,36 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       ...(requestId === undefined ? {} : { requestId }),
     });
   });
+  const moveInto = Effect.fnUntraced(function* (projectPath: string, to: string) {
+    scope = { ...rootScope, cwd: projectPath };
+    yield* apply({
+      type: "thread.metadata-updated",
+      payload: {
+        ...(yield* store.getThread(threadId).pipe(Effect.orDie)),
+        branch: to,
+        worktreePath: projectPath,
+      },
+    });
+    yield* apply({ type: "checkpoint-scope.created", payload: scope });
+  });
+  /** Rewrites a repository's snapshots as ones from before they named their folder. */
+  const forgetFolders = Effect.fnUntraced(function* (folder: string) {
+    const refs = yield* run(folder, "for-each-ref", "--format=%(refname)", "refs/t3");
+    for (const ref of refs.split("\n").filter((name) => name !== "")) {
+      const message = yield* run(folder, "log", "-1", "--format=%B", ref);
+      const older = message.replace(/^T3-Folder: .*\n?/m, "");
+      const commit = yield* run(
+        folder,
+        "commit-tree",
+        `${ref}^{tree}`,
+        "-p",
+        `${ref}^1`,
+        "-m",
+        older,
+      );
+      yield* run(folder, "update-ref", ref, commit);
+    }
+  });
   /** Moves the thread to a task folder of its own on another branch, as the branch picker does. */
   const move = Effect.fnUntraced(function* (to: string) {
     const { taskFolder: moved } = yield* taskFolders
@@ -426,16 +456,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
         projectCommands: "permitted",
       })
       .pipe(Effect.provide(TestClock.layer()));
-    scope = { ...rootScope, cwd: moved.projectPath };
-    yield* apply({
-      type: "thread.metadata-updated",
-      payload: {
-        ...(yield* store.getThread(threadId).pipe(Effect.orDie)),
-        branch: to,
-        worktreePath: moved.projectPath,
-      },
-    });
-    yield* apply({ type: "checkpoint-scope.created", payload: scope });
+    yield* moveInto(moved.projectPath, to);
     return {
       shop: moved.projectPath,
       api: path.join(moved.projectPath, "api"),
@@ -467,6 +488,8 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     turn,
     rewind,
     move,
+    moveBack: moveInto(worktreePath, branch),
+    forgetFolders,
     recorded,
     records,
     apply,
@@ -779,6 +802,7 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
 
 it.live.each([
   { to: 1, left: [null, null, null], unrestored: undefined },
+  { to: 1, left: [null, null, null], unrestored: undefined, upgraded: true },
   // Only `api` was unchanged in the old folder, so only its later snapshot still stands for it.
   { to: 0, left: ["2", "2", null], unrestored: ["shop", "web"] },
 ])(
@@ -795,6 +819,7 @@ it.live.each([
             write(path.join(folders.web, "a.txt"), "1"),
           ]),
         );
+        if (row.upgraded) yield* Effect.forEach(Object.values(folders), thread.forgetFolders);
         const moved = yield* thread.move("feature/other");
         const files = (name: string) =>
           [moved.shop, moved.web, moved.api].map((folder) => path.join(folder, name));
@@ -817,4 +842,26 @@ it.live.each([
         );
       }),
     ),
+);
+
+it.live("a file rewind after moving away and back restores the first folder's own snapshot", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write, read } = thread;
+      const first = (name: string) => path.join(folders.shop, name);
+      yield* thread.turn(1, write(first("a.txt"), "1"));
+      const moved = yield* thread.move("feature/other");
+      const away = path.join(moved.shop, "b.txt");
+      yield* thread.turn(2, write(away, "2"));
+      yield* thread.moveBack;
+      assert.deepEqual((yield* thread.turn(3, write(first("c.txt"), "3"))).shop, ["c.txt"]);
+
+      yield* thread.rewind(1);
+      assert.deepEqual(yield* Effect.forEach([first("a.txt"), first("c.txt"), away], read), [
+        "1",
+        null,
+        "2",
+      ]);
+    }),
+  ),
 );

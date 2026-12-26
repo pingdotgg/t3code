@@ -447,23 +447,33 @@ export const layer: Layer.Layer<
       const targets = [
         ...(checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
         ...repositoryTargets,
-      ].map((target) => {
-        // The first discarded turn may have begun in a folder the thread moved to just before.
-        const next = context.staleCheckpoints.find(
+      ];
+      if (restoreFiles && targets.length === 0) return yield* invalidTarget();
+      // Work in the folder a thread moved to is in no snapshot of the folder it left.
+      const ranHere = (ordinal: number) => projections.ranIn(input.threadId, scope.cwd, ordinal);
+      type Target = Parameters<typeof checkpoints.restore>[0]["targets"][number];
+      const isHere = (target: Target) =>
+        Effect.map(checkpoints.isFromElsewhere({ ...target, ranHere }), (elsewhere) => !elsewhere);
+      const restoreTargets: Array<Target> = [];
+      const fromElsewhere: Array<(typeof targets)[number]["scope"]> = [];
+      for (const target of restoreFiles ? targets : []) {
+        if (yield* isHere(target)) {
+          restoreTargets.push(target);
+          continue;
+        }
+        // The first discarded turn may have begun here, just after the thread moved.
+        const startRef = context.staleCheckpoints.find(
           ({ scopeId, ordinalWithinScope }) =>
             scopeId === target.scope.id &&
             ordinalWithinScope > target.checkpoint.ordinalWithinScope,
-        );
-        return next?.startRef === undefined
-          ? target
-          : { ...target, checkpoint: { ...target.checkpoint, ref: next.startRef } };
-      });
-      if (restoreFiles && targets.length === 0) return yield* invalidTarget();
-      // Work in the folder a thread moved to is in no snapshot of the folder it left.
-      const fromElsewhere = restoreFiles
-        ? yield* Effect.filter(targets, checkpoints.isFromElsewhere)
-        : [];
-      const restoreTargets = targets.filter((target) => !fromElsewhere.includes(target));
+        )?.startRef;
+        const start =
+          startRef === undefined
+            ? undefined
+            : { ...target, checkpoint: { ...target.checkpoint, ref: startRef } };
+        if (start !== undefined && (yield* isHere(start))) restoreTargets.push(start);
+        else fromElsewhere.push(target.scope);
+      }
       if (restoreFiles && restoreTargets.length === 0) {
         return yield* new CheckpointRollbackExecutionError({
           reason: "files-from-elsewhere",
@@ -472,7 +482,7 @@ export const layer: Layer.Layer<
           checkpointId: input.checkpointId,
         });
       }
-      const unrestored = [...fromElsewhere.map((target) => target.scope), ...unrestorable];
+      const unrestored = [...fromElsewhere, ...unrestorable];
 
       const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({

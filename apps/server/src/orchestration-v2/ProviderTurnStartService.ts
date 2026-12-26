@@ -1658,6 +1658,7 @@ export const layer: Layer.Layer<
               run,
               checkpointScope,
               sourceOrdinalWithinScope,
+              ranHere: (ordinal) => projectionStore.ranIn(threadId, checkpointScope.cwd, ordinal),
             });
       const brokenNativeThread = providerThread.status === "error";
       const initialNativeThreadId = brokenNativeThread
