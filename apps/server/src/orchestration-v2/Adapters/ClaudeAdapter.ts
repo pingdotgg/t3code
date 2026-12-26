@@ -17461,11 +17461,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ) {
                     trackClaudeReplyProgress(context.replyProgress, message);
                   }
+                  const endsTurn =
+                    message.type === "result" && !isClaudeEmptyTaskNotificationSuccess(message);
+                  // Settling the turn can start a queued one, which reads this to use a summary.
+                  if (endsTurn) context.endedTurn = true;
                   yield* handleSdkMessage({ query: querySession, message });
-                  if (message.type === "result" && !isClaudeEmptyTaskNotificationSuccess(message)) {
-                    context.endedTurn = true;
-                    context.unprovenInit = undefined;
-                  }
+                  if (endsTurn) context.unprovenInit = undefined;
                   if (isInit) {
                     const turn = yield* Ref.get(activeTurn);
                     if (turn !== null) yield* announceAutoFallback(turn, context);
@@ -18944,11 +18945,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const live = yield* Ref.get(queryContext);
           return (
             (yield* Ref.get(activeTurn)) !== null ||
-            (live?.nativeThreadId === source &&
-              // Hooks a skill added end with the process; Claude's own compaction keeps them.
-              (live.hasSkillHooks ||
-                live.replyProgress.inTurn ||
-                live.replyProgress.notice !== undefined)) ||
+            // After a Stop or crash, Claude learns which work ended in the resumed source's first turn.
+            live?.nativeThreadId !== source ||
+            hasClaudeQueryEnded(live) ||
+            !live.endedTurn ||
+            // Hooks a skill added end with the process; Claude's own compaction keeps them.
+            live.hasSkillHooks ||
+            live.replyProgress.inTurn ||
+            live.replyProgress.notice !== undefined ||
             scheduledWakeupsByNativeThread.has(source) ||
             sessionCronsByNativeThread.has(source) ||
             openAppToolCalls.size > 0 ||
@@ -18968,11 +18972,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (source == null) return false;
           if (yield* sourceBusy(source, providerThread)) return true;
           const live = yield* Ref.get(queryContext);
-          // After a Stop or crash, only the resumed source tells Claude which work ended with it.
-          if (live?.nativeThreadId !== source) return true;
-          // Work can arrive while the ports are scanned.
+          // Work can arrive, or the process can end, while the ports are scanned.
           return (
-            (yield* live.query.hasListeningServer) || (yield* sourceBusy(source, providerThread))
+            live === null ||
+            (yield* live.query.hasListeningServer) ||
+            (yield* sourceBusy(source, providerThread))
           );
         });
 

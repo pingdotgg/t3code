@@ -11526,7 +11526,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("keeps a compacted copy waiting while a resumed process may have started a turn", () =>
+  it.effect("keeps a compacted copy waiting until a resumed process has ended a turn", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
       const blocked = Effect.suspend(() =>
@@ -11539,15 +11539,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.harness.awaitMatchingEvent(
         () => h.harness.eventsOf("provider_session.updated").length > updates,
       );
-      // Only a turn on the resumed session tells Claude which work ended with its process.
       assert.isTrue(yield* blocked);
       yield* h.startWakeTurn("Background task stopped.", {
         providerTurnOrdinal: 2,
         nativeThreadHasTurns: true,
       });
       yield* h.awaitTerminal(2);
-      assert.isFalse(yield* blocked);
-      yield* h.claude.emitAndWait(F.init(), 1);
+      // That run ended without a prompt, so Claude has not yet read which work ended.
       assert.isTrue(yield* blocked);
       yield* h.startTurn("Go on.", { providerTurnOrdinal: 3 });
       yield* h.finishTurn();
