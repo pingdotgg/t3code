@@ -245,6 +245,7 @@ function WaitingSubagentRow({
       <span className="truncate">{name}</span>
       <span className="ms-auto shrink-0 text-2xs text-muted-foreground">
         <AgentElapsed
+          environmentId={agent.environmentId}
           agent={{ status: "running", startedAt: agent.startedAt, completedAt: null }}
         />
       </span>
@@ -287,7 +288,10 @@ export function ThreadBackgroundRows({
             />
             {startedAt !== null && view.commands.length + view.agents.length > 1 ? (
               <span className="ms-auto shrink-0 text-2xs">
-                <AgentElapsed agent={{ status: "running", startedAt, completedAt: null }} />
+                <AgentElapsed
+                  environmentId={work.environmentId}
+                  agent={{ status: "running", startedAt, completedAt: null }}
+                />
               </span>
             ) : null}
           </div>

@@ -14,6 +14,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
   signsInOutsideApp,
@@ -210,6 +211,7 @@ export function ProviderAuthenticationSection({
     return succeeded;
   }
 
+  const signOutBlocked = providerSignOutBlocked(provider);
   const storageQuestion = m(plaintextStorageQuestion(name, environmentLabel));
 
   async function send(response: ProviderAuthResponse, action: AccountAction = "respond") {
@@ -376,6 +378,7 @@ export function ProviderAuthenticationSection({
                     ? () => void signOut()
                     : null
                 }
+                signOutBlocked={signOutBlocked && m(signOutBlocked)}
               />
             ) : provider.setup?.canAuthenticate !== false ? (
               <>
@@ -711,6 +714,7 @@ export function ProviderAccountMenu({
   signOutDisabled = disabled,
   onSwitch,
   onSignOut,
+  signOutBlocked = null,
 }: {
   /** Null where another account can't be chosen. */
   readonly switchLabel: string | null;
@@ -721,10 +725,15 @@ export function ProviderAccountMenu({
   readonly signOutDisabled?: boolean;
   readonly onSwitch: (methodId?: string) => void;
   readonly onSignOut: (() => void) | null;
+  /** Why a sign-out that is missing here is, which shows it disabled. */
+  readonly signOutBlocked?: string | null;
 }) {
   const gt = useGT();
   if (switchLabel === null && onSignOut === null) return null;
-  if (switchLabel === null || (onSignOut === null && methods.length <= 1 && !signInKey)) {
+  if (
+    switchLabel === null ||
+    (onSignOut === null && signOutBlocked === null && methods.length <= 1 && !signInKey)
+  ) {
     return (
       <Button
         size="sm"
@@ -761,6 +770,24 @@ export function ProviderAccountMenu({
             <MenuItem variant="destructive" disabled={signOutDisabled} onClick={onSignOut}>
               {gt`Sign out`}
             </MenuItem>
+          </>
+        ) : signOutBlocked ? (
+          <>
+            <MenuSeparator />
+            <SharedTooltipTrigger
+              label={signOutBlocked}
+              side="bottom"
+              disabled={false}
+              render={
+                <MenuItem
+                  variant="destructive"
+                  className="data-disabled:pointer-events-auto"
+                  disabled
+                >
+                  {gt`Sign out`}
+                </MenuItem>
+              }
+            />
           </>
         ) : null}
       </MenuPopup>

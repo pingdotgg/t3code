@@ -212,7 +212,7 @@ export function ChatMarkdownImageFallback(props: {
         data-markdown-copy={props.copyMarkdown}
         className={cn(
           CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,
-          "media-still rounded-md border border-border/40 px-2 py-1 text-xs text-white/65 [--media-still-calm:transparent]",
+          "media-still rounded-md border border-border/40 px-2 py-1 text-xs text-(--media-still-ink)/65 [--media-still-calm:transparent]",
         )}
       >
         <span data-thread-find-ignore>

@@ -338,6 +338,8 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
+  // Wrapped fills the window under the dialogs, where this control would sit on top of it.
+  const wrappedOpen = useLocation({ select: (location) => location.pathname === "/wrapped" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
@@ -415,7 +417,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         "md:[[data-sidebar-state=expanded]:not([data-sidebar-drag-state=collapsed])_&]:left-[calc(var(--sidebar-width)-var(--sidebar-toggle-end)-var(--workspace-titlebar-control-size)/2)]",
         "md:[[data-sidebar-drag-state=expanded]_&]:left-[calc(var(--sidebar-width)-var(--sidebar-toggle-end)-var(--workspace-titlebar-control-size)/2)]",
         "[[data-panel-animations=true]_&]:transition-[left] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-        mobileSidebarSheetMounted && "hidden",
+        (mobileSidebarSheetMounted || wrappedOpen) && "hidden",
       )}
       data-sidebar-control=""
     >
@@ -464,7 +466,6 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const gt = useGT();
-  const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -511,6 +512,9 @@ export function AppSidebarLayout({
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
+  const threadsLabel = gt`Threads`;
+  const sidebarArea = workspaceAreaProps("sidebar", 0, threadsLabel);
+  const threadSidebar = <ThreadSidebar routeReveal={sidebarRouteReveal} />;
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
@@ -530,7 +534,7 @@ export function AppSidebarLayout({
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
-              aria-label={gt`Threads`}
+              aria-label={threadsLabel}
               resizable={{
                 collapseOnResize: true,
                 maxWidth: sidebarMaximumWidth,
@@ -545,7 +549,7 @@ export function AppSidebarLayout({
             >
               {/* Stays mounted under the settings sections, so leaving them finds the list as it was. */}
               <div className="contents" inert={settingsTakeover}>
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                {threadSidebar}
               </div>
               {settingsTakeover ? <SettingsSidebarTakeover pathname={renderedPathname} /> : null}
               <SidebarRail onDoubleClick={resetSidebarWidth} />

@@ -63,7 +63,7 @@ function StartFromRemoteRow() {
   );
 }
 
-/** Shows only when every machine in scope is a Mac, since only macOS servers honor it. */
+/** Shows only when every machine in scope honors it; older Windows and Linux servers do not. */
 export function FastWorktreeCheckoutRow() {
   const searchableSetting = useSearchableSetting();
   const { scope, connectedEnvironments } = useSettingsScope();
@@ -86,7 +86,7 @@ export function FastWorktreeCheckoutRow() {
       {...searchableSetting("worktree-fast-checkout")}
       badge={<BetaBadge />}
       settingKeys={["fastWorktreeCheckout"]}
-      description={gt`Copies new worktrees from a cached checkout instead of writing every file. Turning it off deletes the cache.`}
+      description={gt`On Windows and Linux, prepares a new thread’s worktree while you type, and deletes it after five minutes if you don’t send. On a Mac, copies new worktrees from a cached checkout, which is deleted when you turn this off.`}
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}

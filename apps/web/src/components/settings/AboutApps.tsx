@@ -2,15 +2,11 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
-import {
-  APP_VERSION,
-  BETTER_T3_BUILD,
-  BETTER_T3_URL,
-  T3_CODE_REPOSITORY_URL,
-} from "../../branding";
+import { BETTER_T3_BUILD, BETTER_T3_URL, T3_CODE_REPOSITORY_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { isMacPlatform } from "../../lib/utils";
+import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { BetterT3Mark } from "../BetterT3Mark";
 import { T3Wordmark } from "../T3Wordmark";
 import { Button, InlineButton } from "../ui/button";
@@ -108,6 +104,7 @@ export function AboutApps({
   readonly updateAction?: ReactNode;
 }) {
   const gt = useGT();
+  const version = useRunningAppVersion();
   return (
     <div className="@container/about">
       <div className="grid gap-3 @min-[34rem]/about:grid-cols-2">
@@ -125,10 +122,7 @@ export function AboutApps({
               <span>
                 <T>Version</T>
               </span>
-              <CopyableVersion
-                value={APP_VERSION}
-                label={gt`Copy version ${{ version: APP_VERSION }}`}
-              />
+              <CopyableVersion value={version} label={gt`Copy version ${{ version }}`} />
             </>
           }
           note={updateNote}

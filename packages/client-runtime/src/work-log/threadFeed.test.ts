@@ -1074,6 +1074,24 @@ describe("buildThreadFeed", () => {
     });
   });
 
+  it("labels a lone finished command without its shell wrapper", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("wrapped-command", "2026-06-20T00:00:02.000Z", 1),
+      type: "command_execution",
+      input: `/bin/zsh -lc "echo ${"x".repeat(240)}"`,
+      output: "",
+      exitCode: 0,
+    };
+    const presented = deriveThreadFeedPresentation(
+      buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]),
+      null,
+      new Set([runId]),
+    );
+    expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
+      activities: [{ groupStandIn: { label: `echo ${"x".repeat(195)}...` } }],
+    });
+  });
+
   it("anchors feedback before later committed turns", () => {
     const laterUser = {
       ...userMessage("2026-08-29T00:00:05.000Z"),
@@ -1281,7 +1299,9 @@ describe("buildThreadFeed", () => {
 
     const running = activityFor("running");
     expect(workEntryRowLabel(running.workEntry)).toBe("Retrying provider (2)");
-    expect(workEntryRowLabel(running.workEntry, true)).toBe(`${message} Retrying in 3600s.`);
+    expect(workEntryRowLabel(running.workEntry, true)).toBe(
+      `${message} Waiting 3600s before retry.`,
+    );
     const recovered = activityFor("completed");
     expect(workEntryRowLabel(recovered.workEntry)).toBe("Provider recovered (2 retries)");
   });

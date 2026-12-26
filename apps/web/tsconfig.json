@@ -6,7 +6,14 @@
     "erasableSyntaxOnly": false,
     "verbatimModuleSyntax": false,
     "jsx": "react-jsx",
-    "lib": ["ES2023", "ES2024.Promise", "ESNext.Disposable", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2023",
+      "ES2024.Collection",
+      "ES2024.Promise",
+      "ESNext.Disposable",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "paths": {
       "~/*": ["./src/*"],
       // Words' entry compiles its WebAssembly on import; these reach its parts without doing so.

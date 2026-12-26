@@ -51,7 +51,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
-import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
+import { AccountChip, accountInitials } from "../usage/UsageLimitAccount";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
@@ -700,14 +700,14 @@ export function UsageRow({
             className={cn(
               "relative",
               opensUsage
-                ? cn("usage-track", limitValueColor(tone))
+                ? cn("h-2 rounded-xs", limitValueColor(tone))
                 : "h-1 rounded-full bg-foreground/10 forced-colors:outline",
             )}
           >
             {opensUsage ? (
               // Without a tick the mask's position is unset, so nothing is cut.
               <span
-                className="usage-notched"
+                className="usage-notched rounded-[inherit]"
                 style={
                   tick === null ? undefined : ({ "--usage-tick": tickLeft(tick) } as CSSProperties)
                 }

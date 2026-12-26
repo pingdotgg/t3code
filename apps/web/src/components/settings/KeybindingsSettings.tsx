@@ -37,6 +37,10 @@ import type {
 } from "@t3tools/contracts/server";
 import { mergeWithDefaultKeybindings, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import {
+  omitUnsetWhenConditions,
+  unsetWhenCondition,
+} from "@t3tools/client-runtime/keybinding-when";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -307,12 +311,14 @@ function WhenVariableSelect({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const options = variables.includes(value) ? variables : [value, ...variables];
+  const options = value === "" || variables.includes(value) ? variables : [value, ...variables];
 
   return (
-    <Select value={value} onValueChange={(nextValue) => nextValue && onChange(nextValue)}>
+    <Select value={value || null} onValueChange={(nextValue) => nextValue && onChange(nextValue)}>
       <SelectTrigger size="compact" className="min-w-0 flex-1">
-        <SelectValue placeholder={gt`Condition`}>{whenVariableInWords(value, m)}</SelectValue>
+        <SelectValue placeholder={gt`Condition`}>
+          {value ? whenVariableInWords(value, m) : null}
+        </SelectValue>
         {unknownIdentifiers && unknownIdentifiers.length > 0 ? (
           <UnknownWhenVariableWarning identifiers={unknownIdentifiers} focusable={false} />
         ) : null}
@@ -377,16 +383,21 @@ function WhenExpressionNodeEditor({
   const condition = conditionParts(node);
 
   if (condition) {
-    const unknownIdentifiers = isKnownWhenVariable(condition.identifier)
-      ? []
-      : [condition.identifier];
+    const unknownIdentifiers =
+      condition.identifier === "" || isKnownWhenVariable(condition.identifier)
+        ? []
+        : [condition.identifier];
 
     return (
       <div className="flex items-center gap-2 rounded-md border border-border/60 p-2">
         <Toggle
           pressed={condition.negated}
           onPressedChange={(pressed) => onChange(setConditionNegated(node, pressed))}
-          aria-label={gt`Negate ${{ condition: condition.identifier }}`}
+          aria-label={
+            condition.identifier
+              ? gt`Negate ${{ condition: condition.identifier }}`
+              : gt`Negate condition`
+          }
           variant="outline"
           size="compact"
           className="min-w-10"
@@ -492,7 +503,7 @@ function WhenExpressionNodeEditor({
   };
 
   const addCondition = () => {
-    const nextNode = buildWhenExpressionGroup([...children, defaultWhenCondition()], operator);
+    const nextNode = buildWhenExpressionGroup([...children, unsetWhenCondition()], operator);
     if (nextNode) onChange(nextNode);
   };
 
@@ -596,7 +607,7 @@ function WhenExpressionBuilder({
     if (nextResult.ok) setDraft(nextResult.value);
   };
   const updateDraft = (next: KeybindingWhenNode | undefined) => {
-    setExpressionDraft(whenAstToExpression(next));
+    setExpressionDraft(whenAstToExpression(omitUnsetWhenConditions(next)));
     setDraft(next);
   };
   const add = (node: KeybindingWhenNode) =>
@@ -609,7 +620,7 @@ function WhenExpressionBuilder({
           <T>When it works</T>
         </h2>
         <p aria-live="polite" className="min-h-4 text-xs text-muted-foreground">
-          {parseError === null ? whenInWords(draft, m) : null}
+          {parseError === null ? whenInWords(omitUnsetWhenConditions(draft), m) : null}
         </p>
       </div>
 
@@ -632,7 +643,7 @@ function WhenExpressionBuilder({
               variant="outline"
               size="compact"
               disabled={parseError !== null}
-              onClick={() => add(defaultWhenCondition())}
+              onClick={() => add(unsetWhenCondition())}
             >
               <PlusIcon className="size-3.5" />
               {gt({ context: "button, adds a when-clause condition" })`Condition`}
@@ -684,7 +695,7 @@ function WhenExpressionBuilder({
           size="sm"
           disabled={parseError !== null}
           onClick={() => {
-            onSave(draft);
+            onSave(omitUnsetWhenConditions(draft));
             onClose();
           }}
         >

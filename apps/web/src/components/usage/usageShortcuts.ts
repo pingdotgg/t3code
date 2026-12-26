@@ -1,6 +1,7 @@
 import { msg } from "gt-react";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { UsageChartMetric } from "./UsageProviderChart";
+import { isMacPlatform } from "../../lib/utils";
 import { resolveShortcutCommand, type ShortcutEventLike } from "../../keybindings";
 
 export type UsageMetric = UsageChartMetric | "limits";
@@ -17,10 +18,10 @@ export const WINDOW_OPTIONS = [
   { days: 90, label: msg("90 days"), command: "usage.period.quarter", digit: "4" },
 ] as const;
 
-/** Whether a key pressed in this element belongs to it (typing, or a menu or dialog of its own). */
 /** Dialogs, menus and popovers that sit over the page and take their own keys. */
 const OVERLAY_SELECTOR = '[role="dialog"], [aria-modal="true"], [data-slot$="popup"]';
 
+/** Whether a key pressed in this element belongs to it (typing, or a menu or dialog of its own). */
 export function usageShortcutBlocked(target: EventTarget | null) {
   return (
     typeof HTMLElement !== "undefined" &&
@@ -69,6 +70,30 @@ export function windowOptionForDigit(event: {
       event.code === `Numpad${option.digit}` ||
       event.key === option.digit,
   );
+}
+
+/**
+ * The tab beside the current one for ⌘⇧← and ⌘⇧→ (Ctrl+Shift elsewhere), wrapping around. The model
+ * picker steps through its providers with the same keys and ↑↓; ⌘⇧[ and ⌘⇧] belong to the sidebar's
+ * threads. Handled here because the server owns the list of bindable commands.
+ */
+export function steppedMetric(
+  event: Pick<ShortcutEventLike, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+  metric: UsageMetric,
+  platform = navigator.platform,
+): UsageMetric | undefined {
+  const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+  const mac = isMacPlatform(platform);
+  if (
+    step === 0 ||
+    !event.shiftKey ||
+    event.altKey ||
+    event.metaKey !== mac ||
+    event.ctrlKey === mac
+  )
+    return undefined;
+  const index = METRIC_OPTIONS.findIndex((option) => option.value === metric);
+  return METRIC_OPTIONS.at((index + step) % METRIC_OPTIONS.length)?.value;
 }
 
 export function resolveUsageShortcut(

@@ -372,26 +372,6 @@ export function SettingsSection({
   );
 }
 
-export function SettingsUnavailableGroup({
-  children,
-  message,
-}: {
-  children: ReactNode;
-  message?: ReactNode;
-}) {
-  if (message === undefined) return children;
-
-  return (
-    <div className="py-1.5">
-      <div className="flex items-start gap-2 py-2 text-xs leading-relaxed text-muted-foreground">
-        <InfoIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
-        <p>{message}</p>
-      </div>
-      <div className="[&_h3]:opacity-64 [&_p]:opacity-64">{children}</div>
-    </div>
-  );
-}
-
 function projectOverrides(
   context: ReturnType<typeof useOptionalSettingsScope>,
   scopedKeys: ReadonlyArray<keyof ServerSettings>,

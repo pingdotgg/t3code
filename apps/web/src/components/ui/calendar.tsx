@@ -6,7 +6,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 
 const buttonClassNames =
-  "relative flex size-(--cell-size) text-base sm:text-sm items-center justify-center rounded-lg text-foreground not-in-data-selected:hover:bg-accent disabled:pointer-events-none disabled:opacity-64 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0";
+  "relative flex size-(--cell-size) text-base sm:text-sm items-center justify-center rounded-lg text-foreground not-in-data-selected:hover:bg-accent disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-30 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0";
 
 function resolvedLocale(locale: string | undefined) {
   return new Intl.DateTimeFormat(locale).resolvedOptions().locale;
@@ -74,6 +74,16 @@ function localizedFormatters(locale: string | undefined, timeZone: string | unde
   return { ...formatters, formatWeekdayName: (day: Date) => weekday.format(day) };
 }
 
+/** Rounds the band of a range where a week or a month cuts it. */
+function bandEdges(weekStart: number) {
+  return {
+    "band-start": (day: Date) => day.getDate() === 1 || day.getDay() === weekStart,
+    "band-end": (day: Date) =>
+      day.getDay() === (weekStart + 6) % 7 ||
+      new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getDate() === 1,
+  };
+}
+
 export function Calendar({
   className,
   classNames,
@@ -82,6 +92,8 @@ export function Calendar({
   formatters: userFormatters,
   labels: userLabels,
   mode = "single",
+  modifiers,
+  modifiersClassNames,
   timeZone,
   ...props
 }: React.ComponentProps<typeof DayPicker>): React.ReactElement {
@@ -114,11 +126,12 @@ export function Calendar({
     button_next: buttonClassNames,
     button_previous: buttonClassNames,
     caption_label: "text-base sm:text-sm font-medium flex items-center gap-2 h-full",
-    day: "size-(--cell-size) text-sm py-px",
+    // The padding is part of the height, so a week without days is as tall as the others.
+    day: "h-[calc(var(--cell-size)+2px)] w-(--cell-size) text-sm py-px",
     day_button: cn(
       "forced-colors:in-data-selected:bg-[Highlight]! forced-colors:in-data-selected:text-[HighlightText]! forced-colors:in-data-selected:forced-color-adjust-none",
       buttonClassNames,
-      "in-data-disabled:pointer-events-none in-[.range-middle]:rounded-none in-[.range-end:not(.range-start)]:rounded-s-none in-[.range-start:not(.range-end)]:rounded-e-none in-[.range-middle]:in-data-selected:bg-accent in-data-selected:bg-primary in-[.range-middle]:in-data-selected:text-foreground in-data-disabled:text-muted-foreground/72 in-data-outside:text-muted-foreground/72 in-data-selected:in-data-outside:text-primary-foreground in-data-selected:text-primary-foreground in-data-disabled:line-through outline-none in-[[data-selected]:not(.range-middle)]:transition-[border-radius,box-shadow] focus-visible:z-1 focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50",
+      "in-data-disabled:pointer-events-none in-[.range-middle]:in-data-selected:bg-transparent in-data-selected:bg-foreground in-[.range-middle]:in-data-selected:text-foreground in-data-disabled:text-muted-foreground/72 in-data-outside:text-muted-foreground/72 in-data-selected:in-data-outside:text-background in-data-selected:text-background in-data-disabled:line-through outline-none in-[[data-selected]:not(.range-middle)]:transition-[border-radius,box-shadow] focus-visible:z-1 focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring",
     ),
     dropdown: "absolute bg-popover inset-0 opacity-0",
     dropdown_root:
@@ -132,11 +145,12 @@ export function Calendar({
     months: "relative flex flex-col sm:flex-row gap-2",
     nav: "absolute top-0 flex w-full justify-between z-1",
     outside: "text-muted-foreground data-selected:bg-accent/50 data-selected:text-muted-foreground",
-    range_end: "range-end",
-    range_middle: "range-middle",
-    range_start: "range-start",
+    // The band runs behind the solid first and last day; clipping keeps the rows apart.
+    range_end: "range-end rounded-e-lg bg-accent bg-clip-content",
+    range_middle: "range-middle bg-accent bg-clip-content",
+    range_start: "range-start rounded-s-lg bg-accent bg-clip-content",
     today: cn(
-      "*:after:pointer-events-none *:after:absolute *:after:bottom-1 *:after:start-1/2 *:after:z-1 *:after:size-[3px] *:after:-translate-x-1/2 *:after:rounded-full *:after:bg-primary [&[data-selected]:not(.range-middle)>*]:after:bg-background [&[data-disabled]>*]:after:bg-foreground/30",
+      "*:after:pointer-events-none *:after:absolute *:after:bottom-1 *:after:start-1/2 *:after:z-1 *:after:size-[3px] *:after:-translate-x-1/2 *:after:rounded-full *:after:bg-foreground [&[data-selected]:not(.range-middle)>*]:after:bg-background [&[data-disabled]>*]:after:bg-foreground/30",
       "forced-colors:*:after:bg-[CanvasText]! forced-colors:[&[data-selected]>*]:after:bg-[HighlightText]!",
     ),
     week_number: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
@@ -161,7 +175,10 @@ export function Calendar({
   };
 
   const dayPickerProps = {
-    className: cn("w-fit [--cell-size:--spacing(10)] sm:[--cell-size:--spacing(9)]", className),
+    className: cn(
+      "w-fit [--cell-size:--spacing(10)] sm:[--cell-size:--spacing(9)] [&_table]:border-separate [&_table]:border-spacing-0",
+      className,
+    ),
     classNames: mergedClassNames,
     components: mergedComponents,
     "data-slot": "calendar",
@@ -170,6 +187,12 @@ export function Calendar({
     // DayPicker otherwise declares its own en-US, so screen readers pick an English voice.
     lang,
     mode,
+    modifiers: { ...(mode === "range" ? bandEdges(props.weekStartsOn ?? 0) : {}), ...modifiers },
+    modifiersClassNames: {
+      "band-start": "rounded-s-lg",
+      "band-end": "rounded-e-lg",
+      ...modifiersClassNames,
+    },
     showOutsideDays,
     timeZone,
     ...props,

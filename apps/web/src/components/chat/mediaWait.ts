@@ -11,7 +11,7 @@ const HANDOFF_MS = 120;
 const GENERATED_HANDOFF_MS = 120_000;
 const GENERATED_PREFIX = "generated:";
 const REVEAL_TIMEOUT_MS = 5500;
-const cardBg = "#1B1B1B";
+const CARD_BG = { light: "#F5F5F5", dark: "#1B1B1B" };
 
 const parked = new Map<unknown, Cover[]>();
 let accelerated: boolean | undefined;
@@ -42,7 +42,6 @@ function createCover(host: HTMLElement) {
   const shaderCanvas = ownerDocument.createElement("canvas");
   layer.setAttribute("aria-hidden", "true");
   layer.className = "media-wait";
-  layer.style.backgroundColor = cardBg;
   layer.append(shaderCanvas);
 
   let engine: Engine | undefined;
@@ -52,9 +51,25 @@ function createCover(host: HTMLElement) {
   let disposed = false;
   let timeout: number | undefined;
 
+  // The full-screen viewer is dark in either theme, so ask the host and not the page.
+  const currentMode = () => (host.closest(".dark") ? "dark" : "light");
+  let mode: "light" | "dark" = currentMode();
+  layer.style.backgroundColor = CARD_BG[mode];
+  // A generated image can take minutes, long enough for the theme to change.
+  const theme = new view.MutationObserver(() => {
+    if (revealing || !layer.isConnected || currentMode() === mode) return;
+    mode = currentMode();
+    layer.style.backgroundColor = CARD_BG[mode];
+    if (!engine || !instance) return;
+    engine.setInstancePreset(instance, engine.PRESETS["pixels-organic"].modes[mode]);
+    engine.setInstanceCardBg(instance, CARD_BG[mode]);
+  });
+  theme.observe(ownerDocument.documentElement, { attributeFilter: ["class"] });
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    theme.disconnect();
     view.clearTimeout(timeout);
     resize.disconnect();
     visibility.disconnect();
@@ -101,6 +116,7 @@ function createCover(host: HTMLElement) {
   });
 
   const place = (target: HTMLElement) => {
+    host = target;
     resize.disconnect();
     image = target.tagName === "IMG" ? (target as HTMLImageElement) : null;
     if (image) image.after(layer);
@@ -117,8 +133,8 @@ function createCover(host: HTMLElement) {
       instance = loaded.createInstance({
         ...measure(),
         canvas: shaderCanvas,
-        preset: loaded.PRESETS["pixels-organic"].modes.dark,
-        cardBg,
+        preset: loaded.PRESETS["pixels-organic"].modes[mode],
+        cardBg: CARD_BG[mode],
       });
     })
     .catch(() => fade());

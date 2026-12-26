@@ -1,10 +1,9 @@
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { UsageDay, type UsageSummaryInput } from "@t3tools/contracts/usage";
 import { formatDayShort, makeWindow } from "@t3tools/shared/usageFormat";
-import { CalendarDaysIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { T, useGT, useLocale, useMessages } from "gt-react";
-import { useState, type ReactNode } from "react";
-import type { DateRange } from "@daypicker/react";
+import { CalendarDaysIcon, ChevronDownIcon } from "lucide-react";
+import { useGT, useLocale, useMessages } from "gt-react";
+import { useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { weekStartsOn } from "../../timestampFormat";
@@ -12,7 +11,6 @@ import { Button } from "../ui/button";
 import { Calendar } from "../ui/calendar";
 import { MenuShortcut } from "../ui/menu";
 import { resolveShortcutCommand } from "../../keybindings";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { WINDOW_OPTIONS, windowOptionForDigit } from "./usageShortcuts";
 
@@ -81,37 +79,38 @@ export function UsageDateRangePicker({
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
-  const narrow = useMediaQuery("max-sm");
   const [open, setOpen] = useState(false);
-  // The calendar shows only once Custom range is chosen; until then the picker is a short list.
-  const [custom, setCustom] = useState(false);
-  const [draft, setDraft] = useState<DateRange | undefined>(undefined);
+  // A first click sets the start and the next one applies the range, so nothing needs confirming.
+  const [start, setStart] = useState<Date | null>(null);
+  const [pointedDay, setPointedDay] = useState<Date | null>(null);
+  const [pointedPreset, setPointedPreset] = useState<number | null>(null);
   // Read when the picker opens, so a page left open past midnight still offers today.
   const [today, setToday] = useState(() => new Date());
   const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const preset = WINDOW_OPTIONS.find((option) => option.days === presetDays);
-  const rangeLabel =
-    window.sinceDay === window.untilDay
-      ? formatDayShort(window.sinceDay, locale)
-      : gt`${{ start: formatDayShort(window.sinceDay, locale) }} – ${{ end: formatDayShort(window.untilDay, locale) }}`;
 
-  const draftDays =
-    draft?.from && draft.to ? daysBetween(draft.from, draft.to) : draft?.from ? 1 : 0;
-  const draftTooLong = draftDays > MAX_RANGE_DAYS;
-  const draftLabel = !draft?.from
-    ? gt`Pick a start day, then an end day`
-    : !draft.to || dayString(draft.from) === dayString(draft.to)
-      ? formatDayShort(dayString(draft.from), locale)
-      : gt`${{ start: formatDayShort(dayString(draft.from), locale) }} – ${{ end: formatDayShort(dayString(draft.to), locale) }}, ${{ days: draftDays }} days`;
-  const months = narrow ? 1 : 2;
-  const lastDay = draft?.to ?? draft?.from ?? today;
+  const formatRange = (since: string, until: string) =>
+    since === until
+      ? formatDayShort(since, locale)
+      : gt`${{ start: formatDayShort(since, locale) }} – ${{ end: formatDayShort(until, locale) }}`;
+  const rangeLabel = formatRange(window.sinceDay, window.untilDay);
+
+  const rangeTo = (day: Date) =>
+    start === null || day < start ? { from: day, to: start ?? day } : { from: start, to: day };
+  const pointedWindow = pointedPreset === null ? window : makeWindow(pointedPreset, today);
+  const pickingEnd = start !== null && pointedPreset === null;
+  const shown = !pickingEnd
+    ? { from: parseDay(pointedWindow.sinceDay), to: parseDay(pointedWindow.untilDay) }
+    : rangeTo(pointedDay ?? start);
+  const shownDays = daysBetween(shown.from, shown.to);
+  const tooLong = pickingEnd && shownDays > MAX_RANGE_DAYS;
 
   const openPicker = (nextOpen: boolean) => {
-    // Start from the range on screen, so the calendar shows what the page shows.
     if (nextOpen) {
       setToday(new Date());
-      setCustom(presetDays === null);
-      setDraft({ from: parseDay(window.sinceDay), to: parseDay(window.untilDay) });
+      setStart(null);
+      setPointedDay(null);
+      setPointedPreset(null);
     }
     setOpen(nextOpen);
   };
@@ -119,33 +118,30 @@ export function UsageDateRangePicker({
     onSelectPreset(days);
     setOpen(false);
   };
-  const apply = () => {
-    if (!draft?.from || draftTooLong) return;
-    const to = draft.to ?? draft.from;
-    onSelectRange({ sinceDay: dayString(draft.from), untilDay: dayString(to) });
+  const chooseDay = (day: Date) => {
+    if (start === null) {
+      setStart(day);
+      setPointedDay(day);
+      return;
+    }
+    const range = rangeTo(day);
+    if (daysBetween(range.from, range.to) > MAX_RANGE_DAYS) return;
+    onSelectRange({ sinceDay: dayString(range.from), untilDay: dayString(range.to) });
     setOpen(false);
   };
 
-  const presets = (
-    <div role="group" aria-label={gt`Presets`} className="flex flex-col gap-0.5">
-      {WINDOW_OPTIONS.map((option) => (
-        <PresetRow
-          key={option.days}
-          selected={!custom && option.days === presetDays}
-          onClick={() => choosePreset(option.days)}
-          shortcut={option.digit}
-        >
-          {m(option.label)}
-        </PresetRow>
-      ))}
-      <div aria-hidden className="mx-2 my-1 h-px bg-border" />
-      <PresetRow
-        selected={custom || presetDays === null}
-        onClick={() => setCustom(true)}
-        trailing={custom ? null : <ChevronRightIcon aria-hidden className="size-4 opacity-60" />}
-      >
-        <T>Custom range</T>
-      </PresetRow>
+  const readout = (
+    <div className="flex justify-between gap-0.5 px-2.5 pb-1.5 text-xs tabular-nums sm:flex-col">
+      <span>{formatRange(dayString(shown.from), dayString(shown.to))}</span>
+      <span className={tooLong ? "text-destructive-foreground" : "text-muted-foreground"}>
+        {tooLong
+          ? gt`Pick at most ${{ days: MAX_RANGE_DAYS }} days`
+          : pickingEnd && shownDays === 1
+            ? gt`Pick an end day`
+            : shownDays === 1
+              ? gt`1 day`
+              : gt`${{ days: shownDays }} days`}
+      </span>
     </div>
   );
 
@@ -167,8 +163,6 @@ export function UsageDateRangePicker({
         <ChevronDownIcon aria-hidden className="ms-auto size-3 shrink-0 text-muted-foreground/70" />
       </PopoverTrigger>
       <PopoverPopup
-        // The popover keeps the size it measured on opening, so the calendar view gets a fresh one.
-        key={custom ? "custom" : "presets"}
         align="end"
         padding="none"
         aria-label={gt`Choose usage period`}
@@ -186,102 +180,63 @@ export function UsageDateRangePicker({
           choosePreset(option.days);
         }}
       >
-        {!custom ? (
-          <div className="w-60 p-1.5">{presets}</div>
-        ) : (
-          <div className="flex">
-            {narrow ? null : <div className="w-48 shrink-0 border-e p-1.5">{presets}</div>}
-            <div className="flex min-w-0 flex-col">
-              {narrow ? (
-                <div className="flex items-center gap-1 border-b p-1.5">
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={gt`Back to presets`}
-                    onClick={() => setCustom(false)}
-                  >
-                    <ChevronLeftIcon aria-hidden />
-                  </Button>
-                  <span className="text-sm font-medium">
-                    <T>Custom range</T>
-                  </span>
-                </div>
-              ) : null}
-              <div className="px-3 pt-3 pb-2">
-                <Calendar
-                  mode="range"
-                  numberOfMonths={months}
-                  showOutsideDays={false}
-                  className="sm:[--cell-size:--spacing(8)]"
-                  selected={draft}
-                  // A click after a complete range starts a new one, instead of stretching the old.
-                  onSelect={(next, clicked) =>
-                    setDraft(draft?.from && draft.to ? { from: clicked, to: undefined } : next)
-                  }
-                  defaultMonth={
-                    new Date(lastDay.getFullYear(), lastDay.getMonth() - (months - 1), 1)
-                  }
-                  endMonth={todayStart}
-                  disabled={{ after: todayStart }}
-                  // Days still to come are left blank rather than struck through.
-                  hidden={{ after: todayStart }}
-                  {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 border-t px-3 py-2.5">
-                <span
+        <div className="flex flex-col gap-2 sm:flex-row sm:gap-3">
+          <div className="flex flex-col sm:w-40">
+            <div
+              role="group"
+              aria-label={gt`Presets`}
+              className="grid grid-cols-2 gap-0.5 sm:grid-cols-1"
+            >
+              {WINDOW_OPTIONS.map((option) => (
+                <button
+                  key={option.days}
+                  type="button"
+                  aria-pressed={option.days === presetDays}
+                  onClick={() => choosePreset(option.days)}
+                  onFocus={(event) => {
+                    if (event.currentTarget.matches(":focus-visible"))
+                      setPointedPreset(option.days);
+                  }}
+                  onBlur={() => setPointedPreset(null)}
+                  onPointerEnter={() => setPointedPreset(option.days)}
+                  onPointerLeave={() => setPointedPreset(null)}
                   className={cn(
-                    "min-w-0 truncate text-xs tabular-nums",
-                    draftTooLong ? "text-destructive-foreground" : "text-muted-foreground",
+                    "flex h-8 items-center justify-between gap-3 rounded-md px-2.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                    start === null && option.days === presetDays
+                      ? "bg-accent text-foreground"
+                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                   )}
                 >
-                  {draftTooLong ? gt`Pick at most ${{ days: MAX_RANGE_DAYS }} days` : draftLabel}
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
-                    <T>Cancel</T>
-                  </Button>
-                  <Button size="sm" disabled={!draft?.from || draftTooLong} onClick={apply}>
-                    <T>Apply</T>
-                  </Button>
-                </div>
-              </div>
+                  <span className="truncate">{m(option.label)}</span>
+                  <MenuShortcut className="max-sm:hidden">{option.digit}</MenuShortcut>
+                </button>
+              ))}
+            </div>
+            <div aria-live="polite" className="mt-auto hidden sm:block">
+              {readout}
             </div>
           </div>
-        )}
+          <Calendar
+            mode="range"
+            required
+            // Every month takes six rows, so paging through them never resizes the panel.
+            fixedWeeks
+            showOutsideDays={false}
+            className="mx-auto sm:[--cell-size:--spacing(8)]"
+            selected={shown}
+            onSelect={(_, day) => chooseDay(day)}
+            onDayMouseEnter={setPointedDay}
+            onDayFocus={setPointedDay}
+            defaultMonth={parseDay(window.untilDay)}
+            endMonth={todayStart}
+            disabled={{ after: todayStart }}
+            // Days still to come are left blank rather than struck through.
+            hidden={{ after: todayStart }}
+            {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
+          />
+          <div className="sm:hidden">{readout}</div>
+        </div>
       </PopoverPopup>
     </Popover>
-  );
-}
-
-function PresetRow({
-  selected,
-  shortcut,
-  trailing,
-  onClick,
-  children,
-}: {
-  readonly selected: boolean;
-  readonly shortcut?: string | null;
-  readonly trailing?: ReactNode;
-  readonly onClick: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onClick}
-      className={cn(
-        "flex h-8 w-full items-center gap-3 rounded-md px-2.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        selected
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-      )}
-    >
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-      {shortcut ? <MenuShortcut>{shortcut}</MenuShortcut> : null}
-      {trailing}
-    </button>
   );
 }

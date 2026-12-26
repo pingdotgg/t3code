@@ -181,3 +181,25 @@ it("records and resets a device-local region shortcut", async () => {
   await screen.getByRole("menuitem", { name: "Reset to default" }).click();
   expect(change.element().textContent).toMatch(/c/i);
 });
+
+it("adds a condition row that changes nothing until a variable is picked", async () => {
+  await using screen = await render(
+    <RegistryProvider>
+      <KeybindingsSettingsPanel />
+    </RegistryProvider>,
+  );
+  const expression = screen.getByRole("textbox", { name: "When expression" });
+
+  await screen.getByRole("button", { name: "Terminal" }).click();
+  await screen.getByRole("button", { name: "Edit when clause for Toggle terminal drawer" }).click();
+  await userEvent.type(expression, "!terminalFocus");
+  await screen.getByRole("button", { name: "Condition" }).first().click();
+
+  await expect.element(expression).toHaveValue("!terminalFocus");
+  await expect.element(screen.getByRole("button", { name: "Negate condition" })).toBeVisible();
+
+  await screen.getByRole("combobox").last().click();
+  await screen.getByRole("option", { name: "with the terminal open" }).click();
+
+  await expect.element(expression).toHaveValue("!terminalFocus && terminalOpen");
+});

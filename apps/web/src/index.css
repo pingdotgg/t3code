@@ -445,6 +445,18 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Electron 44.13.2+ crashes the window when a size container inside a content-visibility:auto row has
+   its style update postponed to a layout that never reaches it (electron/electron#56405). Chromium
+   does not postpone containers that set scroll-marker-group. The marker group itself stays hidden:
+   it would take up a flex gap next to a clipped container. */
+@utility container-unskipped {
+  scroll-marker-group: after;
+
+  &::scroll-marker-group {
+    display: none;
+  }
+}
+
 /* Cut-off text runs in the direction of its first letter, so a right-to-left title keeps its
    opening words. A `dir` on the element or above it decides instead. Code and monospace text, such
    as paths and commands, stay left to right. Firefox needs an ellipsis for each side; the other
@@ -2973,6 +2985,13 @@ code {
       0.75rem + var(--chat-lane-inset-end, 0px) - var(--chat-timeline-gutter, 0px)
     );
   }
+  /* Stop inheritance here, or every resize step restyles each message. A direct child that reads
+     these variables, like the minimap portal, must be excluded. */
+  .messages-timeline-scroll > :not([data-timeline-minimap-portal]) {
+    --chat-lane-inset-start: initial;
+    --chat-lane-inset-end: initial;
+    --chat-timeline-gutter: initial;
+  }
   .chat-scroll-to-bottom,
   .chat-banner-lane {
     inset-inline-start: var(--chat-lane-inset-start, 0px);
@@ -3080,28 +3099,6 @@ code {
   }
 }
 
-.usage-cells {
-  position: absolute;
-  inset: 1px 0;
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  overflow: hidden;
-  /* Its own layer: Chromium leaves slivers of old cells when a bar sits between device pixels. */
-  will-change: transform;
-  mask-image: linear-gradient(to right, rgb(0 0 0 / 64%), #000 var(--usage-fill));
-}
-.usage-track {
-  height: 8px;
-  & .usage-pool-rest {
-    inset: 1px 0;
-    border-radius: 3px;
-    /* Too thin for the big bar's cells: finer ones, over the soft base that bar gets from its fill. */
-    background-color: color-mix(in srgb, currentColor 55%, transparent);
-    background-size: 2px 2px;
-    opacity: var(--usage-rest-opacity, 0.16);
-  }
-}
 /* Cuts a gap at the pace mark's two ends, so they need no painted notch over a hover tint. */
 .usage-notched {
   position: absolute;
@@ -3120,36 +3117,25 @@ code {
   mask-position: center;
   mask-repeat: no-repeat;
 }
-.usage-pool .usage-cells {
-  inset: 0;
-  height: 100%;
-  border-radius: 0;
-}
-/* What the level has not reached: one faint checker in the bar's color across the whole track. */
-.usage-pool-rest {
-  position: absolute;
-  inset: 0;
-  background-image: repeating-conic-gradient(currentColor 0 25%, transparent 0 50%);
-  background-size: 4px 4px;
-  opacity: var(--usage-rest-opacity, 0.1);
-}
-@media (forced-colors: active) {
-  .usage-cells {
-    color: Highlight;
-    outline: 1px solid;
-    mask-image: none;
-  }
-  .usage-pool-rest {
-    display: none;
-  }
-}
-
 /* One frame of the loading mosaic, for media that cannot be shown. Inlined, so it never fails too. */
 .media-still {
+  --media-still-ink: #000;
+  --media-still-card: #f5f5f5;
+  --media-still-cells: url("./assets/media-still-light.svg?inline");
   background:
-    radial-gradient(ellipse closest-side, var(--media-still-calm, #1b1b1b) 35%, transparent),
-    url("./assets/media-still.svg?inline") center,
-    #1b1b1b;
+    radial-gradient(
+      ellipse closest-side,
+      var(--media-still-calm, var(--media-still-card)) 35%,
+      transparent
+    ),
+    var(--media-still-cells) center,
+    var(--media-still-card);
+
+  @variant dark {
+    --media-still-ink: #fff;
+    --media-still-card: #1b1b1b;
+    --media-still-cells: url("./assets/media-still.svg?inline");
+  }
 }
 .media-still-icon {
   display: none;

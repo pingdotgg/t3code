@@ -58,6 +58,9 @@ export const PROVIDER_PRESENTATION = {
   },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 
+/** Providers whose logo already carries their chart color. The rest need a swatch to key the chart. */
+export const LOGO_IS_CHART_KEY: ReadonlySet<UsageProviderKind> = new Set(["codex", "claude"]);
+
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
 
 export function providersWithUsage(
