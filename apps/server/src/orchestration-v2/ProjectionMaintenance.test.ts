@@ -281,6 +281,56 @@ const remainingEventIds = (threadId: ThreadId) =>
   ).pipe(Effect.map((rows) => rows.map((row) => row.event_id)));
 
 it.effect.each([false, true])(
+  "replays a compact reply across the retention boundary and releases its prefix after settlement (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:reply");
+      const messageId = MessageId.make("message:reply");
+      const prefix = "A paragraph.\n\n".repeat(512);
+      const suffix = '“👍🏽”\n```ts\n"\\n"\n```';
+      const update = (id: string, text: string, streaming = true) =>
+        messageUpdatedEvent(id, makeMessage(threadId, messageId, now, { text, streaming }));
+      yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
+      const [anchor] = yield* sink.write({ events: [update("event:prefix", prefix)] });
+      yield* prune();
+      const reply = update("event:reply", prefix + suffix);
+      const [stored] = yield* sink.write({ events: [reply] });
+      const range = { afterSequence: anchor!.sequence, throughSequence: stored!.sequence };
+      const stats = yield* store.getReplayStats(range);
+      // Persist the on-disk format independently of the writer and its rollout flag.
+      yield* sql`
+        UPDATE orchestration_events SET text_prefix_sequence = ${anchor!.sequence},
+          payload_json = json_set(json_remove(payload_json, '$.text'), '$.textSuffix', ${suffix})
+        WHERE sequence = ${stored!.sequence}
+      `;
+      // First the retained tail, then only the stream head depends on the prefix.
+      for (let pass = 0; pass < 2; pass++) {
+        yield* TestClock.adjust("1 day");
+        yield* prune();
+        assert.deepEqual(yield* store.readApplicationEvents(range).pipe(Stream.runCollect), [
+          stored!,
+        ]);
+        assert.deepEqual(yield* store.getReplayStats(range), stats);
+        const agentStats = yield* store.getAgentReplayStats({ ...range, threadId, maxEvents: 1 });
+        assert.equal(agentStats.rawPayloadBytes, stats.rawPayloadBytes);
+      }
+      yield* sink.write({ events: [update("event:final", prefix + suffix, false)] });
+      yield* TestClock.adjust("1 day");
+      yield* prune();
+      assert.deepEqual(yield* remainingEventIds(threadId), [
+        "event:turn-item-compaction:thread",
+        "event:final",
+      ]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([false, true])(
   "prunes events the projections cover once the retained day has passed (offline=%s)",
   (offline) =>
     Effect.gen(function* () {

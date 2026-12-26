@@ -474,13 +474,34 @@ const makeEventStore = Effect.gen(function* () {
        FROM orchestration_events AS anchor
        WHERE anchor.sequence = json_extract(orchestration_events.payload_json, '$.promptSequence'))
     )`;
+  // A reply borrows only from a complete event. A missing or mismatched anchor must fail
+  // decoding, never turn a partial answer into an apparently complete one.
+  const payloadWithPrefix = sql`(
+    SELECT json_set(
+      json_remove(orchestration_events.payload_json, '$.textSuffix'),
+      '$.text', json_extract(anchor.payload_json, '$.text') ||
+        json_extract(orchestration_events.payload_json, '$.textSuffix')
+    )
+    FROM orchestration_events AS anchor
+    WHERE anchor.sequence = orchestration_events.text_prefix_sequence
+      AND anchor.sequence < orchestration_events.sequence
+      AND anchor.text_prefix_sequence IS NULL
+      AND anchor.aggregate_kind = 'thread'
+      AND anchor.stream_id = orchestration_events.stream_id
+      AND anchor.event_type = orchestration_events.event_type
+      AND json_extract(anchor.payload_json, '$.id') = json_extract(orchestration_events.payload_json, '$.id')
+      AND json_type(anchor.payload_json, '$.text') = 'text'
+      AND json_type(orchestration_events.payload_json, '$.textSuffix') = 'text'
+  )`;
   const restoredPayloadJson = sql`CASE
+    WHEN text_prefix_sequence IS NOT NULL THEN ${payloadWithPrefix}
     WHEN ${hasPromptReference} THEN ${payloadWithPrompt}
     ELSE orchestration_events.payload_json
   END`;
   // octet_length on a bare column reads the size from the record header; wrapping the CASE
   // would load every payload (and its overflow pages) just to measure it.
   const restoredPayloadBytes = sql`CASE
+    WHEN text_prefix_sequence IS NOT NULL THEN coalesce(restored_payload_bytes, octet_length(${payloadWithPrefix}))
     WHEN ${hasPromptReference} THEN octet_length(${payloadWithPrompt})
     ELSE octet_length(orchestration_events.payload_json)
   END`;

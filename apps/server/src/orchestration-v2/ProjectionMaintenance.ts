@@ -114,9 +114,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
 
     // Database recovery can leave blank payloads, and one malformed read fails the whole statement.
     // Only CASE guarantees that json_valid is checked first.
-    const promptSequence = sql`CASE WHEN json_valid(payload_json) THEN
-      CASE WHEN json_type(payload_json, '$.promptSequence') = 'integer'
-        THEN json_extract(payload_json, '$.promptSequence') END
+    const anchorSequence = sql`CASE
+      WHEN text_prefix_sequence IS NOT NULL THEN text_prefix_sequence
+      WHEN event_type IN ('subagent.updated', 'turn-item.updated') AND json_valid(payload_json) THEN
+        CASE WHEN json_type(payload_json, '$.promptSequence') = 'integer'
+          THEN json_extract(payload_json, '$.promptSequence') END
     END`;
     const isRunning = sql`(
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.status') END
@@ -137,8 +139,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         updated_at = excluded.updated_at
     `;
 
-    // Collects anchors whose prompt later rows borrow through promptSequence.
-    const readPromptReferences = Effect.fnUntraced(function* (
+    // Both prompt and reply references are one hop to a complete event.
+    const readAnchorReferences = Effect.fnUntraced(function* (
       afterSequence: number,
       throughSequence: number,
       betweenPages: Effect.Effect<void>,
@@ -146,15 +148,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       const referenced = new Set<number>();
       for (let cursor = afterSequence; cursor < throughSequence;) {
         const windowEnd = Math.min(cursor + REFERENCE_SCAN_WINDOW, throughSequence);
-        const rows = yield* sql<{ readonly prompt_sequence: number }>`
-          SELECT ${promptSequence} AS prompt_sequence
+        const rows = yield* sql<{ readonly anchor_sequence: number }>`
+          SELECT ${anchorSequence} AS anchor_sequence
           FROM orchestration_events
           WHERE sequence > ${cursor}
             AND sequence <= ${windowEnd}
-            AND event_type IN ('subagent.updated', 'turn-item.updated')
-            AND ${promptSequence} IS NOT NULL
+            AND ${anchorSequence} IS NOT NULL
         `.pipe(NodeSqliteClient.readOnly);
-        for (const row of rows) referenced.add(row.prompt_sequence);
+        for (const row of rows) referenced.add(row.anchor_sequence);
         cursor = windowEnd;
         yield* betweenPages;
       }
@@ -166,7 +167,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       head: number,
       betweenPages: Effect.Effect<void>,
     ) {
-      const referenced = yield* readPromptReferences(throughSequence, head, betweenPages);
+      const referenced = yield* readAnchorReferences(throughSequence, head, betweenPages);
       // Stream heads at or below the boundary are kept, so the anchors they borrow must stay too.
       // Walks streams in descending key order, one index seek per stream landing on its head, so
       // each page stays bounded however long or many the streams are. A later page's seed row is
@@ -185,7 +186,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const heads = yield* sql<{
           readonly aggregate_kind: string;
           readonly stream_id: string;
-          readonly prompt_sequence: number | null;
+          readonly anchor_sequence: number | null;
         }>`
           WITH RECURSIVE heads(aggregate_kind, stream_id, sequence, n) AS (
             ${start}
@@ -211,17 +212,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT
             event.aggregate_kind,
             event.stream_id,
-            CASE
-              WHEN event.sequence <= ${throughSequence}
-                AND event.event_type IN ('subagent.updated', 'turn-item.updated')
-              THEN ${promptSequence}
-            END AS prompt_sequence
+            CASE WHEN event.sequence <= ${throughSequence}
+              THEN ${anchorSequence} END AS anchor_sequence
           FROM heads
           JOIN orchestration_events AS event ON event.sequence = heads.sequence
           ORDER BY heads.n
         `.pipe(NodeSqliteClient.readOnly);
         for (const row of heads) {
-          if (row.prompt_sequence !== null) referenced.add(row.prompt_sequence);
+          if (row.anchor_sequence !== null) referenced.add(row.anchor_sequence);
         }
         yield* betweenPages;
         const last = heads.at(-1);
@@ -252,7 +250,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             END AS prunable
           FROM orchestration_events AS event
           WHERE event.sequence < ${cursor}
-          -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
+          -- Newest first: a row borrowing text goes before the anchor it borrows from.
           ORDER BY event.sequence DESC
           LIMIT ${PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
@@ -262,22 +260,19 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         if (candidates.length > 0) {
           deleted += yield* sql.withTransaction(
             Effect.gen(function* () {
-              // Rows appended since the reference scan may borrow a prompt from a candidate.
+              // Rows appended since the reference scan may borrow text from a candidate.
               const appended = yield* sql<{
                 readonly sequence: number;
-                readonly prompt_sequence: number | null;
+                readonly anchor_sequence: number | null;
               }>`
                 SELECT
                   sequence,
-                  CASE
-                    WHEN event_type IN ('subagent.updated', 'turn-item.updated')
-                    THEN ${promptSequence}
-                  END AS prompt_sequence
+                  ${anchorSequence} AS anchor_sequence
                 FROM orchestration_events
                 WHERE sequence > ${referencesThrough}
               `;
               for (const row of appended) {
-                if (row.prompt_sequence !== null) referenced.add(row.prompt_sequence);
+                if (row.anchor_sequence !== null) referenced.add(row.anchor_sequence);
                 referencesThrough = Math.max(referencesThrough, row.sequence);
               }
               const obsolete = candidates.filter((sequence) => !referenced.has(sequence));
@@ -322,21 +317,19 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             `;
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
-              SELECT ${promptSequence}
+              SELECT ${anchorSequence}
               FROM _prune_stream_heads AS heads
               JOIN orchestration_events AS event ON event.sequence = heads.sequence
               WHERE heads.sequence <= ${throughSequence}
-                AND event.event_type IN ('subagent.updated', 'turn-item.updated')
-                AND ${promptSequence} IS NOT NULL
+                AND ${anchorSequence} IS NOT NULL
             `;
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
-              SELECT ${promptSequence}
+              SELECT ${anchorSequence}
               FROM orchestration_events
               WHERE sequence > ${throughSequence}
                 AND sequence <= ${head}
-                AND event_type IN ('subagent.updated', 'turn-item.updated')
-                AND ${promptSequence} IS NOT NULL
+                AND ${anchorSequence} IS NOT NULL
             `;
             yield* sql`
               DELETE FROM orchestration_events
@@ -636,10 +629,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             AND ${stillDeleted}
         `;
         // The head row only holds the stream's position, so any other head becomes the tombstone.
-        // First, so the head never borrows a prompt from an anchor already deleted below.
+        // First, so the head never borrows text from an anchor already deleted below.
         yield* sql`
           UPDATE orchestration_events
-          SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}'
+          SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}',
+            text_prefix_sequence = NULL, restored_payload_bytes = NULL
           WHERE sequence = (
               SELECT MAX(sequence) FROM orchestration_events
               WHERE application_event_version = 2
@@ -681,7 +675,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                   AND aggregate_kind = 'thread'
                   AND stream_id = ${threadId}
               )
-            -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
+            -- Newest first: a row borrowing text goes before the anchor it borrows from.
             ORDER BY sequence DESC
             LIMIT ${PURGE_BATCH_SIZE}
           )
@@ -756,7 +750,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             `;
             yield* sql`
               UPDATE orchestration_events
-              SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}'
+              SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}',
+                text_prefix_sequence = NULL, restored_payload_bytes = NULL
               WHERE sequence = (
                   SELECT MAX(sequence) FROM orchestration_events
                   WHERE application_event_version = 2
