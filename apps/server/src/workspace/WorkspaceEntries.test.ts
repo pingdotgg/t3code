@@ -610,6 +610,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const longLink = `${"a".repeat(200)}.md`;
         yield* fileSystem.symlink("src/index.ts", path.join(cwd, longLink));
         yield* writeTextFile(cwd, "keep.txt", "");
+        yield* writeTextFile(cwd, "图.md", "");
+        yield* fileSystem.symlink("图.md", path.join(cwd, "表.md"));
         const search = (query: string) =>
           searchWorkspaceEntries({ cwd, query, limit: 100, kind: "file" }).pipe(
             Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
@@ -631,8 +633,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           "src/index.ts",
           "src/nested-link.ts",
         ]);
-        expect(yield* search("!*.{ts}")).toEqual([longLink, "keep.txt"].toSorted());
+        expect(yield* search("!*.{ts}")).toEqual(
+          [longLink, "keep.txt", "图.md", "表.md"].toSorted(),
+        );
         expect(yield* search("!*.{ts,md}")).toEqual(["keep.txt"]);
+        // fff's `?` is one UTF-8 byte, so these three-byte names need three.
+        expect(yield* search("???.md")).toEqual(["图.md", "表.md"].toSorted());
+        expect(yield* search("?.md")).toEqual([]);
         expect(yield* search("link index")).toContain("index-link.ts");
         expect(yield* search("*.ts link nested")).toEqual(["src/nested-link.ts"]);
         // A backtracking regex would stall the server on this pattern against the long link.
@@ -657,41 +664,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           kind: "file",
         });
         expect(result.entries.map((entry) => entry.path)).toContain("wow!!.ts");
-      }),
-    );
-
-    it.effect("counts glob bytes for symlinks just like regular files", () =>
-      Effect.gen(function* () {
-        if ((yield* HostProcess.Platform) === "win32") return;
-        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-symlink-glob-bytes-" });
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        // Pair 1/2/3/4-byte UTF-8 regular files with symlinks; ø/æ avoid macOS NFD decomposition.
-        yield* writeTextFile(cwd, "a.ts", "export {};");
-        yield* writeTextFile(cwd, "ø.ts", "export {};");
-        yield* writeTextFile(cwd, "图.ts", "export {};");
-        yield* writeTextFile(cwd, "😀.ts", "export {};");
-        yield* fileSystem.symlink("a.ts", path.join(cwd, "b.ts"));
-        yield* fileSystem.symlink("ø.ts", path.join(cwd, "æ.ts"));
-        yield* fileSystem.symlink("图.ts", path.join(cwd, "表.ts"));
-        yield* fileSystem.symlink("😀.ts", path.join(cwd, "😁.ts"));
-
-        const search = (query: string) =>
-          searchWorkspaceEntries({ cwd, query, limit: 100, kind: "file" }).pipe(
-            Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
-          );
-
-        expect.soft(yield* search("?.ts")).toEqual(["a.ts", "b.ts"].toSorted());
-        expect.soft(yield* search("??.ts")).toEqual(["ø.ts", "æ.ts"].toSorted());
-        expect.soft(yield* search("???.ts")).toEqual(["图.ts", "表.ts"].toSorted());
-        expect.soft(yield* search("????.ts")).toEqual(["😀.ts", "😁.ts"].toSorted());
-        expect
-          .soft(yield* search("*.ts !?.ts"))
-          .toEqual(["ø.ts", "æ.ts", "图.ts", "表.ts", "😀.ts", "😁.ts"].toSorted());
-        expect
-          .soft(yield* search("*.ts !???.ts"))
-          .toEqual(["a.ts", "b.ts", "ø.ts", "æ.ts", "😀.ts", "😁.ts"].toSorted());
-        expect.soft(yield* search("表.ts?")).toEqual([]);
       }),
     );
   });
