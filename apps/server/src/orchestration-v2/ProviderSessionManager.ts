@@ -2228,7 +2228,12 @@ export const layerWithOptions = (
             holdsSkillHooks ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
-            (yield* Ref.get(entry.readyCompactions)).size > 0 ||
+            // Settling a finished delegate leaves its session to this release while it has a copy.
+            ((yield* Ref.get(entry.readyCompactions)).size > 0 &&
+              !(yield* Effect.forEach(entry.attachedThreadIds, projectionStore.getThread).pipe(
+                Effect.map((threads) => threads.every((thread) => thread.settledAt !== null)),
+                Effect.orElseSucceed(() => false),
+              ))) ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
