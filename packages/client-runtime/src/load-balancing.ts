@@ -32,9 +32,12 @@ export function chooseLoadBalancedEnvironment(
     ) {
       continue;
     }
-    const memoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
-    if (memoryAvailable <= 0.05) continue;
-    const score = weight * resources.cpuCount * (1 - resources.cpuUtilization) * memoryAvailable;
+    if (resources.availableMemoryBytes <= resources.totalMemoryBytes * 0.05) continue;
+    // Free memory in GiB, on a log scale so a large machine's memory cannot outweigh a busy CPU.
+    const memoryAvailable = Math.log1p(resources.availableMemoryBytes / 1024 ** 3);
+    // Above linear so a preferred machine keeps winning over a larger idle one.
+    const score =
+      weight ** 1.5 * resources.cpuCount * (1 - resources.cpuUtilization) * memoryAvailable;
     const stays = alwaysOn !== false;
     if (stays === selectedStays ? score > bestScore : stays) {
       selected = environmentId;
