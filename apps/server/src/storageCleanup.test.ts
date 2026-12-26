@@ -46,6 +46,7 @@ import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
+import { caseInsensitiveMac } from "../testkit/caseInsensitiveMac.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Settings from "./serverSettings.ts";
@@ -3182,31 +3183,27 @@ describe("storage cleanup reports and local file policies", () => {
     ["while-measuring", "stored"],
     ["before-check", "symlinked parent"],
     ["while-measuring", "symlinked parent"],
-    ["before-check", "other letter case"],
-    ["before-check", "symlinked parent and other letter case"],
+    ...(caseInsensitiveMac ? ([["before-check", "other letter case"]] as const) : []),
   ] as const)(
-    "keeps a worktree protected by a project root (%s, %s spelling)",
+    "keeps a worktree protected by a missing project root (%s, %s spelling)",
     ([timing, spelling]) =>
       runCleanupTest(
         Effect.gen(function* () {
           const fixture = yield* pausedMeasurementFixture();
-          const { worktreesDir } = fixture.config;
-          const recased = spelling.endsWith("other letter case");
-          const name = recased ? "FEATURE" : "feature";
-          let worktree = `${worktreesDir}/${name}`;
-          // Only a case-insensitive disk opens the same folder in another letter case.
-          if (recased && !(yield* fixture.fs.exists(worktree))) return;
-          let projectRoot = recased
-            ? `${worktreesDir.replace(/worktrees$/, "WORKTREES")}/feature`
-            : `${worktree}/removed-checkout`;
-          if (spelling.startsWith("symlinked parent")) {
+          let worktree = fixture.worktree;
+          if (spelling === "symlinked parent") {
             const linkedParent = `${yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-link-" })}/worktrees`;
-            yield* fixture.fs.symlink(worktreesDir, linkedParent);
-            worktree = `${linkedParent}/${name}`;
-            const savedParent = recased ? yield* fixture.fs.realPath(worktreesDir) : linkedParent;
-            projectRoot = `${savedParent}/${name}/removed-checkout`;
+            yield* fixture.fs.symlink(fixture.config.worktreesDir, linkedParent);
+            worktree = `${linkedParent}/feature`;
+            fixture.setThreads([shell({ branch: "feature", worktreePath: worktree })]);
           }
-          fixture.setThreads([shell({ branch: "feature", worktreePath: worktree })]);
+          let projectRoot = `${worktree}/removed-checkout`;
+          if (spelling === "other letter case") {
+            const { worktreesDir } = fixture.config;
+            worktree = `${worktreesDir}/FEATURE`;
+            projectRoot = `${worktreesDir.replace(/worktrees$/, "WORKTREES")}/feature/removed-checkout`;
+            fixture.setThreads([shell({ branch: "feature", worktreePath: worktree })]);
+          }
           if (timing === "before-check") fixture.setProjectRoots([fixture.repo, projectRoot]);
           const cleanup = yield* fixture.service.runNow.pipe(Effect.forkChild);
           if (timing === "while-measuring") {

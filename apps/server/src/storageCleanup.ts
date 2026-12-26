@@ -81,7 +81,7 @@ import {
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
+import { comparableRealPath, withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
@@ -395,18 +395,16 @@ const make = Effect.gen(function* () {
 
   const platform = yield* HostProcess.Platform;
   const isWindows = platform === "win32";
-  const nativeRealPath = (target: string) =>
-    Effect.tryPromise({
-      try: () => NodeFSP.realpath(target),
-      catch: (cause) => new WorktreeDirectoryReadError({ cause }),
-    }).pipe(Effect.catch(() => fs.realPath(target)));
   // Node's callback realpath lstats every ancestor on each call; on Linux the native one does
   // a single lookup. Other platforms keep the adapter, whose case handling the walk relies on.
   const canonicalDirectory = (target: string) =>
-    platform === "linux" ? nativeRealPath(target) : fs.realPath(target);
-  // The adapter keeps the letter case it is given, so on macOS one folder has several spellings.
-  // Native realpath returns the one on disk. On Windows pathKey folds case instead.
-  const comparableRealPath = platform === "darwin" ? nativeRealPath : fs.realPath;
+    platform === "linux"
+      ? Effect.tryPromise({
+          try: () => NodeFSP.realpath(target),
+          catch: (cause) => new WorktreeDirectoryReadError({ cause }),
+        }).pipe(Effect.catch(() => fs.realPath(target)))
+      : fs.realPath(target);
+  const realPathOnDisk = comparableRealPath(fs, platform);
   const pathKey = (target: string) => {
     const resolved = path.resolve(target);
     return isWindows ? resolved.toLowerCase() : resolved;
@@ -715,9 +713,7 @@ const make = Effect.gen(function* () {
       if (isWslSharePath(project.workspaceRoot)) continue;
       let realPath = cachedRealPaths?.get(projectPath);
       if (realPath === undefined) {
-        realPath = yield* comparableRealPath(projectPath).pipe(
-          Effect.orElseSucceed(() => projectPath),
-        );
+        realPath = yield* realPathOnDisk(projectPath).pipe(Effect.orElseSucceed(() => projectPath));
         cachedRealPaths?.set(projectPath, realPath);
       }
       if (contains(realPath)) return true;
@@ -1870,20 +1866,22 @@ const make = Effect.gen(function* () {
       const resolved = path.resolve(target);
       const cached = canonicalPaths.get(resolved);
       if (cached !== undefined) return cached;
-      const realPath = yield* realPathIfPresent(resolved, comparableRealPath);
+      const realPath = yield* realPathIfPresent(resolved, realPathOnDisk);
       if (realPath === null) missingPaths.add(resolved);
       const key = pathKey(realPath ?? resolved);
       canonicalPaths.set(resolved, key);
       return key;
     });
     // A path inside the folder that is gone or links elsewhere has no spelling on disk to compare,
-    // so on macOS keep the adapter's spelling too.
+    // so on macOS keep the adapter's spelling too, always last.
     const spellings = Effect.fnUntraced(function* (target: string) {
       const key = yield* canonical(target);
       if (platform !== "darwin" || key === target) return [target, key];
       return [target, key, yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => target))];
     });
-    const scratchKey = scratchRoot === null ? null : yield* canonical(scratchRoot);
+    // Restoring a scratch folder compares the adapter's spelling, so only that one counts here.
+    const inScratchRoot = (paths: ReadonlyArray<string>) =>
+      scratchRoot !== null && pathKey(path.dirname(paths.at(-1)!)) === pathKey(scratchRoot);
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
@@ -1905,9 +1903,7 @@ const make = Effect.gen(function* () {
           ? Effect.succeed(false)
           : thread.branch !== null
             ? Effect.succeed(true)
-            : canonical(thread.worktreePath).pipe(
-                Effect.map((key) => path.dirname(key) === scratchKey),
-              ),
+            : spellings(thread.worktreePath).pipe(Effect.map(inScratchRoot)),
     );
     const snapshot = yield* readThreads();
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
@@ -2030,7 +2026,7 @@ const make = Effect.gen(function* () {
       const worktreePaths = yield* spellings(worktreePath);
       const group = groups.get(worktreeKey) ?? [];
       // No project threads have no branch; their folders sit directly in the scratch root.
-      const scratch = thread.branch === null && path.dirname(worktreeKey) === scratchKey;
+      const scratch = thread.branch === null && inScratchRoot(worktreePaths);
       const activityAt = Math.max(...group.map(storageCleanupActivityAt));
       const deleted = "workspaceRoot" in thread;
       const settlementChain = deleted

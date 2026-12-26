@@ -70,7 +70,7 @@ import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
-import { withWorkspaceLease } from "./workspaceLease.ts";
+import { comparableRealPath, withWorkspaceLease } from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
 // to leave Git's server-wide process slots to running threads.
@@ -369,6 +369,19 @@ interface ClearedLayoutCommand {
 const layoutRefusedDetail = (refusal: string) =>
   `This project lays out its worktrees with its own command (worktreeLayout in ${T3_PROJECT_FILE_NAME}), ${refusal}`;
 
+/** A path as written, resolved, and on macOS also in the letter case it has on disk. */
+const pathSpellings = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  platform: NodeJS.Platform,
+  target: string,
+) {
+  const resolve = (realPath: typeof fileSystem.realPath) =>
+    realPath(target).pipe(Effect.orElseSucceed(() => target));
+  const onDisk = yield* resolve(comparableRealPath(fileSystem, platform));
+  if (platform !== "darwin" || onDisk === target) return [target, onDisk];
+  return [target, onDisk, yield* resolve(fileSystem.realPath)];
+});
+
 /**
  * The bindings whose path is `worktreePath` or inside it, as written or once both sides are
  * resolved: a thread can store the worktree through a symbolic link.
@@ -378,27 +391,24 @@ export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadId
   worktreePath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
+  const platform = yield* HostProcess.Platform;
   // Touching a network path from Windows signs in to its host, so those stay as written.
-  const realPath = (target: string) =>
-    isNetworkPath(target)
-      ? Effect.succeed(target)
-      : fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
-  const worktreeRealPath = yield* realPath(worktreePath);
-  const storedPaths = [...new Set(bindings.map((binding) => binding.worktreePath))];
-  const realPaths = new Map(
-    yield* Effect.forEach(storedPaths, (storedPath) =>
-      realPath(storedPath).pipe(Effect.map((real) => [storedPath, real] as const)),
-    ),
+  const spellings = (target: string) =>
+    isNetworkPath(target) ? Effect.succeed([target]) : pathSpellings(fileSystem, platform, target);
+  const worktreePaths = yield* spellings(worktreePath);
+  const storedPaths = new Set(bindings.map((binding) => binding.worktreePath));
+  const inside = yield* Effect.filter(
+    storedPaths,
+    (storedPath) =>
+      Effect.map(spellings(storedPath), (paths) =>
+        paths.some((target) =>
+          worktreePaths.some((folder) => isSameOrInsideProjectPath(folder, target)),
+        ),
+      ),
+    { concurrency: 8 },
   );
   return bindings
-    .filter(
-      (binding) =>
-        isSameOrInsideProjectPath(worktreePath, binding.worktreePath) ||
-        isSameOrInsideProjectPath(
-          worktreeRealPath,
-          realPaths.get(binding.worktreePath) ?? binding.worktreePath,
-        ),
-    )
+    .filter((binding) => inside.includes(binding.worktreePath))
     .map((binding) => binding.threadId);
 });
 
@@ -1910,10 +1920,7 @@ const make = Effect.gen(function* () {
   const withRealPath = (value: string) =>
     isWslSharePath(value)
       ? Effect.succeed([value])
-      : fileSystem.realPath(value).pipe(
-          Effect.map((real) => [value, real]),
-          Effect.orElseSucceed(() => [value]),
-        );
+      : pathSpellings(fileSystem, hostPlatform, value);
 
   const worktreeThreadIds: TaskFolders["Service"]["worktreeThreadIds"] = Effect.fn(
     "TaskFolders.worktreeThreadIds",

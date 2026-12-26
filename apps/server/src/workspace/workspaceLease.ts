@@ -50,6 +50,19 @@ const canonicalizeLeaseKey = async (cwd: string) => {
   return NodePath.resolve(cwd);
 };
 
+/**
+ * Resolves a path to compare it with another. macOS opens a folder in any letter case, and the
+ * adapter's realPath keeps the case it is given, so there this returns the one on disk. A missing
+ * path gets it from its nearest existing folder.
+ */
+export const comparableRealPath = (
+  fileSystem: FileSystem.FileSystem,
+  platform: NodeJS.Platform,
+): FileSystem.FileSystem["realPath"] =>
+  platform === "darwin"
+    ? (target) => Effect.promise(() => canonicalizeLeaseKey(target))
+    : fileSystem.realPath;
+
 // Share only in-flight lookups so a later turn cannot race a checkout to the
 // same semaphore, and a subsequent operation can still observe a changed link.
 const pendingKeys = new Map<string, Promise<string>>();
