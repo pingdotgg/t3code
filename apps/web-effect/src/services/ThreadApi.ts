@@ -19,6 +19,7 @@ import {
   resolveThreadSyncPhase,
   selectThreadShell,
   ThreadCommandQueue,
+  threadErrorText,
   type ThreadSyncPhase,
 } from "@t3tools/client-runtime/state/threads";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
@@ -124,6 +125,13 @@ import * as Environments from "./Environments.ts";
 import { lazyCachedProjectFavicon } from "./ProjectFavicons.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+
+/** A thread's sync line, and why a thread with no messages yet could not load them. */
+export interface ThreadSyncStatus {
+  readonly phase: ThreadSyncPhase;
+  /** The load error in the source language; `threadErrorText` translates it. */
+  readonly loadError: string | null;
+}
 
 export type ThreadApiCall =
   | { readonly _tag: "forkFromRun"; readonly threadId: ThreadId; readonly runId: RunId }
@@ -560,10 +568,13 @@ export class ThreadApi extends Context.Service<
       readonly threadId: ThreadId;
       readonly itemId: TurnItemId;
     }) => Stream.Stream<CommandOutput, RequestError>;
-    /** Whether the thread's messages load, sync or failed to (apps/web resolveThreadSyncPhase). */
+    /**
+     * Whether the thread's messages load, sync or failed to (apps/web resolveThreadSyncPhase), with
+     * why a thread with no messages yet could not load them.
+     */
     readonly syncPhase: (
       threadId: ThreadId,
-    ) => Stream.Stream<ThreadSyncPhase | null, Environments.ClientError>;
+    ) => Stream.Stream<ThreadSyncStatus | null, Environments.ClientError>;
     /** Starts syncing a thread the user is about to open; the shared cache keeps it a while. */
     readonly prefetch: (threadId: ThreadId) => Effect.Effect<void>;
     /** Local branch names, current first as git lists them. */
@@ -1374,16 +1385,23 @@ const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.map(refOf(threadId), (ref) =>
         Stream.zipLatest(threads.changes(ref), shellOf(ref)).pipe(
-          Stream.map(([state, shell]) =>
-            resolveThreadSyncPhase({
+          Stream.map(([state, shell]): ThreadSyncStatus | null => {
+            const phase = resolveThreadSyncPhase({
               detailExists: Option.isSome(state.data),
               // apps/web falls back to a shell built from the detail when the list lacks it.
               shellExists: shell !== null || Option.isSome(state.data),
               status: state.status,
               hasError: Option.isSome(state.error),
-            }),
-          ),
-          Stream.changes,
+            });
+            if (phase === null) return null;
+            // apps/web ChatView's threadLoadError: once any message loaded, the line says sync.
+            const loadError =
+              phase === "failed" && Option.isNone(state.data) && Option.isSome(state.error)
+                ? threadErrorText(state.error.value)
+                : null;
+            return { phase, loadError };
+          }),
+          Stream.changesWith((a, b) => a?.phase === b?.phase && a?.loadError === b?.loadError),
         ),
       ),
     );

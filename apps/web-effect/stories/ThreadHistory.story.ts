@@ -307,3 +307,29 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a listed thread the server cannot read says why instead of loading forever (#65749)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      // The sync line is held back a moment, so a quick load never flashes it.
+      yield* TestClock.adjust("2 seconds");
+      yield* play.expect(Locator.text("Could not load conversation", { exact: false })).toExist();
+      yield* play
+        .expect(Locator.text(`Failed to read thread ${THREAD}`, { exact: false }))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: { unreadable: [THREAD] },
+          },
+        }),
+      ),
+    ),
+);

@@ -14,7 +14,7 @@ import {
   presentProviderGoal,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
+import { childThreadInputsTitle, threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   commandDisplayText,
@@ -1683,8 +1683,9 @@ export const ThreadSyncStatus = Html.component({
     init: () => ({}),
     update: {},
     view: (h) => {
-      const phase = Option.getOrNull(AsyncResult.value(h.queries.phase));
-      if (phase === null) return h.div.class("contents");
+      const status = Option.getOrNull(AsyncResult.value(h.queries.phase));
+      if (status === null) return h.div.class("contents");
+      const { phase, loadError } = status;
       const m = messagesFor(h.reads.i18n.locale);
       return h.div
         .attr("role", phase === "failed" ? "alert" : "status")
@@ -1692,7 +1693,19 @@ export const ThreadSyncStatus = Html.component({
         .class(LINE_CLASS, "pb-0")
         .children(
           LucideIcon(h, phase === "failed" ? CircleAlert : RefreshCw).attr("aria-hidden", "true"),
-          h.span.class("truncate").children(syncLabel(phase, m)),
+          // apps/web: a thread that never loaded says why instead of loading forever.
+          loadError === null
+            ? h.span.class("truncate").children(syncLabel(phase, m))
+            : h.span
+                .attr("dir", "auto")
+                .class("min-w-0 wrap-break-word")
+                .children(
+                  m(msg("Could not load conversation")),
+                  " ",
+                  h.span
+                    .class("ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80")
+                    .children(threadErrorText(loadError, m)),
+                ),
         );
     },
   })
