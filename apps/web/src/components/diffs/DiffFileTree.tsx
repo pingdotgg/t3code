@@ -1,4 +1,4 @@
-import type { GitStatusEntry } from "@pierre/trees";
+import type { FileTreeDirectoryHandle, GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { T, useGT } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
@@ -15,6 +15,7 @@ import {
 
 import {
   areAllDirectoriesExpanded,
+  batchDirectoryChanges,
   setAllDirectoriesExpanded,
   subscribeOncePerTask,
 } from "../files/fileTreeExpansion";
@@ -167,9 +168,13 @@ export function DiffFileTree({
       queueMicrotask(() => {
         syncingSelectionRef.current = false;
       });
-      for (const path of collapsedDirectories) {
-        const directory = model.getItem(path);
-        if (directory !== null && "collapse" in directory) directory.collapse();
+      if (collapsedDirectories.length > 0) {
+        batchDirectoryChanges(model, () => {
+          for (const path of collapsedDirectories) {
+            const directory = model.getItem(path);
+            if (directory !== null && "collapse" in directory) directory.collapse();
+          }
+        });
       }
       if (nextFocusedPath !== null && positions.has(nextFocusedPath)) {
         model.focusPath(nextFocusedPath);
@@ -179,12 +184,22 @@ export function DiffFileTree({
       const applied = appliedDirectories.current;
       const shown = applied?.key === expansionKey ? applied.paths : new Set<string>();
       const collapsed = collapsedDirectoriesByExpansionKey.get(expansionKey);
+      const toExpand: FileTreeDirectoryHandle[] = [];
+      const toCollapse: FileTreeDirectoryHandle[] = [];
       for (const path of directoryPaths) {
         if (shown.has(path)) continue;
         const directory = model.getItem(path);
         if (directory === null || !("expand" in directory)) continue;
-        if (collapsed?.has(path)) directory.collapse();
-        else directory.expand();
+        const collapse = collapsed?.has(path) ?? false;
+        if (directory.isExpanded() !== collapse) continue;
+        (collapse ? toCollapse : toExpand).push(directory);
+      }
+      if (toExpand.length > 0 || toCollapse.length > 0) {
+        batchDirectoryChanges(model, () => {
+          // Expanding a folder also opens its ancestors, so collapses come last.
+          for (const directory of toExpand) directory.expand();
+          for (const directory of toCollapse) directory.collapse();
+        });
       }
       appliedDirectories.current = { key: expansionKey, paths: new Set(directoryPaths) };
     }

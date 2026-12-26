@@ -1,3 +1,4 @@
+import type { FileTree } from "@pierre/trees";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 
@@ -81,6 +82,15 @@ export function setAllDirectoriesExpanded(
     if (expanded) item.expand();
     else item.collapse();
   }
+}
+
+/**
+ * Runs expands and collapses as one change. Pierre otherwise rebuilds its visible rows and notifies
+ * its listeners after each of them.
+ */
+export function batchDirectoryChanges(model: Pick<FileTree, "batch">, change: () => void): void {
+  // Pierre's store also takes a callback here; its published types only list operation arrays.
+  (model as unknown as { batch(run: () => void): void }).batch(change);
 }
 
 /** Maps each listed parent path to its only child, or to null when it holds several entries. */
