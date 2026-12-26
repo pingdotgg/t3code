@@ -1168,34 +1168,39 @@ it.each([
 });
 
 it.each([
-  ["* a\n* [x] b", "- a\n* [x] b"],
-  ["* [x] b\n* c", "* [x] b\n- c"],
-  ["* a\n* - -", "- a\n* - -"],
-])("keeps pasted marker when normalizing %j would change item type", async (pasted, items) => {
-  await using screen = await mountEditor("- test\n- \n- test");
-  const { editor } = screen;
-  let emptyItemAt = -1;
-  editor.state.doc.descendants((node, pos) => {
-    if (emptyItemAt === -1 && node.type.name === "paragraph" && node.content.size === 0) {
-      emptyItemAt = pos + 1;
-    }
-  });
-  await act(async () => {
-    editor.commands.setTextSelection(emptyItemAt);
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", pasted);
-    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
-  });
-  const serialized = serializeEditorDoc(editor.state.doc).value;
-  expect(serialized).toBe(`- test\n${items}\n- test`);
-  const rebuilt = editor.schema.nodeFromJSON(buildDocJson(serialized, () => null));
-  expect(editor.state.doc.toString()).toBe(rebuilt.toString());
-  const types: string[] = [];
-  rebuilt.descendants((node) => {
-    if (node.isBlock && node.type.name !== "paragraph") types.push(node.type.name);
-  });
-  expect(types.every((type) => type === "bulletList" || type === "listItem")).toBe(true);
-});
+  ["* a\n* [x] b", "- a\n* [x] b", ""],
+  ["* [x] b\n* c", "* [x] b\n- c", ""],
+  ["* a\n* [x", "- a\n* [x] b", "] b"],
+  ["* a\n* - ", "- a\n* - -", "-"],
+])(
+  "keeps pasted marker when normalizing %j would change item type",
+  async (pasted, items, target) => {
+    await using screen = await mountEditor(`- test\n- ${target}\n- test`);
+    const { editor } = screen;
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (at === -1 && node.type.name === "paragraph" && node.textContent === target) at = pos + 1;
+    });
+    expect(at).toBeGreaterThan(0);
+    await act(async () => {
+      editor.commands.setTextSelection(at);
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    const serialized = serializeEditorDoc(editor.state.doc).value;
+    expect(serialized).toBe(`- test\n${items}\n- test`);
+    const rebuilt = editor.schema.nodeFromJSON(buildDocJson(serialized, () => null));
+    expect(editor.state.doc.toString()).toBe(rebuilt.toString());
+    const types: string[] = [];
+    rebuilt.descendants((node) => {
+      if (node.isBlock && node.type.name !== "paragraph") types.push(node.type.name);
+    });
+    expect(types.every((type) => type === "bulletList" || type === "listItem")).toBe(true);
+  },
+);
 
 it.each([
   ["1. a\n2. b\n   - c", "8. x\n9. \n10. y\n    - z", "8. x\n9. a\n10. b\n    - c\n11. y\n    - z"],

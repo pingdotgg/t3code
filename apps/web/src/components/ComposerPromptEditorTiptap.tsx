@@ -1731,7 +1731,8 @@ function ComposerPromptEditorTiptapInner(
                   const marker = String($at.node(-1).attrs.marker);
                   renumberFollowingItems(tr, listPos, itemIndex, marker);
                 } else if (list.type.name === "bulletList") {
-                  splitBulletListByMarker(tr, listPos, itemIndex, list.firstChild?.attrs.marker);
+                  const marker = String($at.node(-1).attrs.marker ?? "-");
+                  normalizePastedBulletList(tr, listPos, itemIndex, marker, list);
                 }
                 return true;
               }
@@ -2878,18 +2879,6 @@ function listToPaste(
   ) {
     return undefined;
   }
-  if (list.type.name === "bulletList") {
-    const marker = String(item.attrs.marker ?? "-");
-    // Normalize onto the target bulletList marker unless rewriting would re-parse as a task or rule.
-    return {
-      ...pasted,
-      content: pasted.content.map((child) =>
-        keepsBulletItemType(list.type.schema, child, marker)
-          ? { ...child, attrs: { ...child.attrs, marker } }
-          : child,
-      ),
-    };
-  }
   if (list.type.name !== "orderedList") return pasted;
   // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
   const [head, ...rest] = pasted.content;
@@ -2943,45 +2932,47 @@ function indentListItems(node: JSONContent, indent: string, baseIndent?: string)
   };
 }
 
-function keepsBulletItemType(
-  schema: ProseMirrorNode["type"]["schema"],
-  child: JSONContent,
-  marker: string,
-): boolean {
-  if (child.type !== "listItem" || child.attrs?.marker === marker) return true;
-  const paragraph = child.content?.[0];
-  if (paragraph?.type !== "paragraph") return true;
-  const probe = schema.nodeFromJSON({
-    type: "doc",
-    content: [
-      {
-        type: "bulletList",
-        content: [{ ...child, attrs: { ...child.attrs, marker }, content: [paragraph] }],
-      },
-    ],
-  });
+function keepsBulletItemType(child: ProseMirrorNode, marker: string): boolean {
+  const paragraph = child.firstChild;
+  if (child.type.name !== "listItem" || paragraph?.type.name !== "paragraph") return true;
+  const { schema } = child.type;
+  const probe = schema.nodes.doc!.create(
+    null,
+    schema.nodes.bulletList!.create(null, child.type.create({ ...child.attrs, marker }, paragraph)),
+  );
   return buildTiptapContent(serializeEditorDoc(probe).value, () => null)[0]?.type === "bulletList";
 }
 
-/** Split a bulletList when a retained source marker keeps an item from re-parsing as a task or rule. */
-function splitBulletListByMarker(
+/**
+ * Normalize pasted bulletList items onto the target marker unless rewriting an item's joined
+ * paragraph would re-parse as a task item or rule, splitting the list if any source marker stays.
+ */
+function normalizePastedBulletList(
   tr: Transaction,
   listPos: number,
   headIndex: number,
-  headMarker: unknown,
+  targetMarker: string,
+  pasted: ProseMirrorNode,
 ): void {
   let listNode = tr.doc.nodeAt(listPos);
   if (listNode?.type.name !== "bulletList") return;
-  if (typeof headMarker === "string" && headIndex < listNode.childCount) {
-    let headPos = listPos + 1;
-    for (let i = 0; i < headIndex; i += 1) headPos += listNode.child(i).nodeSize;
-    const headItem = listNode.child(headIndex);
-    if (headItem.attrs.marker !== headMarker) {
-      tr.setNodeMarkup(headPos, undefined, { ...headItem.attrs, marker: headMarker });
-      listNode = tr.doc.nodeAt(listPos);
-      if (!listNode) return;
+  let childPos = listPos + 1;
+  const endIndex = Math.min(headIndex + pasted.childCount, listNode.childCount);
+  for (let i = 0; i < endIndex; i += 1) {
+    const child = listNode.child(i);
+    if (i >= headIndex) {
+      const sourceMarker = String(pasted.child(i - headIndex).attrs.marker ?? targetMarker);
+      if (sourceMarker !== targetMarker) {
+        const nextMarker = keepsBulletItemType(child, targetMarker) ? targetMarker : sourceMarker;
+        if (child.attrs.marker !== nextMarker) {
+          tr.setNodeMarkup(childPos, undefined, { ...child.attrs, marker: nextMarker });
+        }
+      }
     }
+    childPos += child.nodeSize;
   }
+  listNode = tr.doc.nodeAt(listPos);
+  if (!listNode) return;
   const runs: ProseMirrorNode[][] = [];
   listNode.forEach((child) => {
     const last = runs.at(-1);
