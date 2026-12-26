@@ -2251,11 +2251,11 @@ describe("AcpAdapter", () => {
                 deltaContent: text,
                 ...(task ? { parentToolCallId: task } : {}),
               }).pipe(Effect.andThen(ctrl.emitSessionUpdate(u.msg(text))));
-            const agentChunk = (text: string, agentId: string) =>
+            const agentChunk = (text: string, agentId: string, messageId?: string) =>
               raw("assistant.message_delta", { deltaContent: text }, agentId).pipe(
                 Effect.andThen(
                   ctrl.emitSessionUpdate(
-                    u.msg(text, undefined, { "github.com/copilot": { agentId } }),
+                    u.msg(text, messageId, { "github.com/copilot": { agentId } }),
                   ),
                 ),
               );
@@ -2315,6 +2315,8 @@ describe("AcpAdapter", () => {
               "b.txt",
               "agent-bg",
             );
+            // The agent's own id may look like a generated one.
+            yield* agentChunk("Named.", "agent-bg", "result:2");
             yield* agentChunk("\n\n    ", "agent-bg");
             yield* agentChunk("const x = ", "agent-bg");
             yield* agentChunk("1;", "agent-bg");
@@ -2361,7 +2363,7 @@ describe("AcpAdapter", () => {
         {
           "task-a": ["completed", "`a.txt` says hello."],
           "task-b": ["completed", "`b.txt` has three lines."],
-          "task-bg": ["completed", "a.txt\n\n    const x = 1;"],
+          "task-bg": ["completed", "a.txtNamed.\n\n    const x = 1;"],
         },
       );
       const background = tasks.get("task-bg");
@@ -2374,7 +2376,7 @@ describe("AcpAdapter", () => {
       );
       assert.deepEqual(
         [...backgroundRows].toSorted(([left], [right]) => left - right).map(([, row]) => row),
-        ["a.txt", "dynamic_tool", "\n\n    const x = 1;", "dynamic_tool"],
+        ["a.txt", "dynamic_tool", "Named.", "\n\n    const x = 1;", "dynamic_tool"],
       );
       assert.equal(background?.result, "a.txt\n\n    const x = 1;");
       for (const [task, title] of [
