@@ -8,7 +8,7 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   XIcon,
   ChevronDownIcon,
@@ -54,7 +54,7 @@ import {
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { IssueGlyph } from "../issue/issuePresentation";
@@ -71,6 +71,7 @@ import {
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   moveSidebarRowToken,
+  moveSidebarRowTokens,
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
@@ -158,8 +159,8 @@ export function SidebarRowLayoutRow() {
               </DialogTitle>
               <DialogDescription>
                 <T>
-                  Select a detail in the preview to edit it. Drag details to reorder them or drop
-                  them on another line.
+                  Click a detail to select it, then drag it to reorder it or drop it on another
+                  line.
                 </T>
               </DialogDescription>
             </DialogHeader>
@@ -190,6 +191,55 @@ export function SidebarRowLayoutRow() {
   );
 }
 
+interface Selection {
+  readonly keys: ReadonlySet<string>;
+  /** Where a Shift range starts. */
+  readonly anchor: string | null;
+}
+const NO_SELECTION: Selection = { keys: new Set(), anchor: null };
+
+interface SelectModifiers {
+  readonly toggle: boolean;
+  readonly range: boolean;
+}
+const PLAIN_SELECT: SelectModifiers = { toggle: false, range: false };
+
+const selectModifiers = (event: {
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+}): SelectModifiers =>
+  event.shiftKey
+    ? { toggle: false, range: true }
+    : event.metaKey || event.ctrlKey
+      ? { toggle: true, range: false }
+      : PLAIN_SELECT;
+
+/** Selecting as a file list does: a press picks one, Cmd or Ctrl adds or drops one, Shift takes a run. */
+function nextSelection(
+  current: Selection,
+  layout: SidebarRowLayout,
+  key: string,
+  { toggle, range }: SelectModifiers,
+): Selection {
+  const reached = findSidebarRowToken(layout, key);
+  const start = current.anchor === null ? null : findSidebarRowToken(layout, current.anchor);
+  if (range && reached && start?.line === reached.line) {
+    const [from, to] = [start.index, reached.index].toSorted((left, right) => left - right);
+    return {
+      keys: new Set(layout[reached.line].slice(from, to! + 1).map((token) => token.key)),
+      anchor: current.anchor,
+    };
+  }
+  if (toggle || range) {
+    const keys = new Set(current.keys);
+    if (toggle && keys.has(key)) keys.delete(key);
+    else keys.add(key);
+    return { keys, anchor: key };
+  }
+  return { keys: new Set([key]), anchor: key };
+}
+
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
 function SidebarRowLayoutEditor({
@@ -204,7 +254,8 @@ function SidebarRowLayoutEditor({
   );
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selection, setSelection] = useState<Selection>(NO_SELECTION);
+  const selected = selection.keys;
   const [openLine, setOpenLine] = useState<SidebarRowLine>(layout.middle.length ? "middle" : "top");
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
@@ -213,12 +264,36 @@ function SidebarRowLayoutEditor({
   const rootRef = useRef<HTMLDivElement>(null);
   const focusKeyRef = useRef<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
-  const targetAt = (key: string, point: { x: number; y: number }) => {
+  const targetAt = (keys: ReadonlySet<string>, point: { x: number; y: number }) => {
     const geometry = geometryRef.current;
-    return geometry
-      ? dropTargetAt(geometry, key, findSidebarRowToken(layout, key)?.token.id, point)
-      : null;
+    return geometry ? dropTargetAt(geometry, layout, keys, point) : null;
   };
+  /** Saves a layout and keeps `keys` selected, since saving renumbers spacers by position. */
+  const commit = (next: SidebarRowLayout, keys: ReadonlySet<string>, focusKey?: string) => {
+    const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next));
+    const savedKey = (key: string) => {
+      const found = findSidebarRowToken(next, key);
+      return found ? saved[found.line][found.index]?.key : undefined;
+    };
+    const kept = [...keys].flatMap((key) => savedKey(key) ?? []);
+    setSelection({ keys: new Set(kept), anchor: kept[0] ?? null });
+    const focus = focusKey === undefined ? undefined : savedKey(focusKey);
+    if (focus !== undefined) focusKeyRef.current = focus;
+    saveLayout(next);
+  };
+  const moveSelected = (line: SidebarRowLine) => {
+    const next = moveSidebarRowTokens(layout, selected, line, Number.POSITIVE_INFINITY);
+    const first = [...selected].find((key) => findSidebarRowToken(next, key)?.line === line);
+    if (line !== "hidden") setOpenLine(line);
+    commit(next, line === "hidden" ? new Set() : selected, line === "hidden" ? undefined : first);
+    setAnnouncement(
+      line === "hidden"
+        ? gt`Removed the selected details.`
+        : gt`Moved the selected details to ${{ line: lineLabels[line] }}.`,
+    );
+  };
+  const select = (key: string, modifiers: SelectModifiers) =>
+    setSelection((current) => nextSelection(current, layout, key, modifiers));
   // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
   // move a focused item directly instead.
   const sensors = useSensors(
@@ -262,24 +337,27 @@ function SidebarRowLayoutEditor({
 
   const handleDragStart = ({ active, activatorEvent }: DragStartEvent) => {
     geometryRef.current = rootRef.current ? measureGeometry(rootRef.current, activatorEvent) : null;
-    updateDrag({ key: String(active.id), target: null });
+    const key = String(active.id);
+    // Dragging something outside the selection moves only that.
+    updateDrag({ key, keys: selected.has(key) ? selected : new Set([key]), target: null });
   };
   const handleDragMove = ({ active, delta }: DragMoveEvent) => {
     const geometry = geometryRef.current;
     if (!geometry) return;
     const key = String(active.id);
-    const target = targetAt(key, {
+    const current = dragRef.current;
+    const keys = current?.keys ?? new Set([key]);
+    const target = targetAt(keys, {
       x: geometry.origin.x + delta.x,
       y: geometry.origin.y + delta.y,
     });
-    const current = dragRef.current;
     if (
       current?.key === key &&
       current.target?.line === target?.line &&
       current.target?.index === target?.index
     )
       return;
-    updateDrag({ key, target });
+    updateDrag({ key, keys, target });
   };
   const endDrag = () => {
     geometryRef.current = null;
@@ -289,11 +367,11 @@ function SidebarRowLayoutEditor({
   const handleDragEnd = () => {
     const current = dragRef.current;
     const release = releaseRef.current;
-    const target = current && release ? targetAt(current.key, release) : current?.target;
+    const target = current && release ? targetAt(current.keys, release) : current?.target;
     if (current && target) {
-      const next = moveSidebarRowToken(layout, current.key, target.line, target.index);
+      const next = moveSidebarRowTokens(layout, current.keys, target.line, target.index);
       if (findSidebarRowToken(next, current.key)) setOpenLine(target.line);
-      saveLayout(next);
+      commit(next, current.keys);
     }
     endDrag();
   };
@@ -309,9 +387,78 @@ function SidebarRowLayoutEditor({
     element.focus({ preventScroll: true });
     element.scrollIntoView({ block: "nearest" });
   });
-  const moveWithKey = (key: string, event: ReactKeyboardEvent) => {
+  const handleItemKey = (key: string, event: ReactKeyboardEvent) => {
     const found = findSidebarRowToken(layout, key);
     if (!found) return;
+    const tokens = layout[found.line];
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      setSelection({ keys: new Set(tokens.map((token) => token.key)), anchor: key });
+      return;
+    }
+    if (event.key === "Escape" && selected.size > 1) {
+      // The first Escape drops the selection, the next one closes the dialog.
+      event.preventDefault();
+      event.stopPropagation();
+      setSelection({ keys: new Set([key]), anchor: key });
+      return;
+    }
+    if (event.key === " ") {
+      event.preventDefault();
+      select(key, { toggle: true, range: false });
+      return;
+    }
+    if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      if (found.line === "hidden") return;
+      const next = moveSidebarRowTokens(
+        layout,
+        selected.has(key) ? selected : new Set([key]),
+        "hidden",
+        0,
+      );
+      const stays = tokens.filter(
+        (token) => findSidebarRowToken(next, token.key)?.line === found.line,
+      );
+      const neighbor = stays[Math.min(found.index, stays.length - 1)]?.key;
+      commit(next, new Set(neighbor === undefined ? [] : [neighbor]), neighbor);
+      setAnnouncement(gt`Removed the selected details.`);
+      return;
+    }
+    if (event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      const reached = tokens[found.index + (event.key === "ArrowUp" ? -1 : 1)];
+      if (!reached) return;
+      select(reached.key, { toggle: false, range: true });
+      focusKeyRef.current = reached.key;
+      return;
+    }
+    if (selected.size > 1 && selected.has(key) && event.key.startsWith("Arrow")) {
+      event.preventDefault();
+      const staying = tokens.filter((token) => !selected.has(token.key));
+      const before = tokens
+        .slice(
+          0,
+          tokens.findIndex((token) => selected.has(token.key)),
+        )
+        .filter((token) => !selected.has(token.key)).length;
+      const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+      const line =
+        step === 0
+          ? LINES[LINES.indexOf(found.line) + (event.key === "ArrowUp" ? -1 : 1)]
+          : found.line;
+      if (!line || (step !== 0 && (before + step < 0 || before + step > staying.length))) return;
+      const next = moveSidebarRowTokens(
+        layout,
+        selected,
+        line,
+        step === 0 ? Number.POSITIVE_INFINITY : before + step,
+      );
+      if (findSidebarRowToken(next, key)) setOpenLine(line);
+      commit(next, selected, key);
+      setAnnouncement(gt`Moved the selected details to ${{ line: lineLabels[line] }}.`);
+      return;
+    }
     const lineIndex = LINES.indexOf(found.line);
     const target: DropTarget | null =
       event.key === "ArrowLeft"
@@ -349,6 +496,8 @@ function SidebarRowLayoutEditor({
       );
     }
     if (findSidebarRowToken(next, key)) setOpenLine(target.line);
+    const focused = focusKeyRef.current;
+    setSelection({ keys: new Set(focused === null ? [] : [focused]), anchor: focused });
     saveLayout(next);
   };
   const draggedToken = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
@@ -393,20 +542,15 @@ function SidebarRowLayoutEditor({
         <div className="grid gap-6 min-[880px]:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
           <section className="flex min-h-0 min-w-0 flex-col gap-3 min-[880px]:min-h-[30rem]">
             <PreviewSidebar
-              selectedKey={drag?.key ?? selectedKey}
+              selectedKeys={drag?.keys ?? selected}
               layout={layout}
-              onSelect={(key) => {
+              onSelect={(key, modifiers) => {
                 const found = findSidebarRowToken(layout, key);
                 if (!found) return;
                 setOpenLine(found.line);
-                setSelectedKey(key);
-                focusKeyRef.current = key;
-                if (openLine === found.line && selectedKey === key) {
-                  rootRef.current
-                    ?.querySelector<HTMLElement>(`[data-layout-key="${CSS.escape(key)}"]`)
-                    ?.focus();
-                  focusKeyRef.current = null;
-                }
+                select(key, modifiers);
+                // Focus selects, so an item just dropped from the selection stays unfocused.
+                if (!(modifiers.toggle && selected.has(key))) focusKeyRef.current = key;
               }}
             />
             <RowHeightChoice layout={layout} />
@@ -423,11 +567,14 @@ function SidebarRowLayoutEditor({
                     "min-h-7 cursor-pointer truncate rounded-md px-1 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     openLine === line && "bg-background text-foreground shadow-xs",
                     drag?.target?.line === line && "ring-2 ring-primary",
-                    line === "hidden" && draggedToken?.id === "title" && "opacity-40",
+                    line === "hidden" &&
+                      draggedToken?.id === "title" &&
+                      drag?.keys.size === 1 &&
+                      "opacity-40",
                   )}
                   onClick={() => {
                     setOpenLine(line);
-                    setSelectedKey(null);
+                    setSelection(NO_SELECTION);
                   }}
                 >
                   <span className="flex items-center justify-center gap-1.5">
@@ -444,12 +591,13 @@ function SidebarRowLayoutEditor({
               labels={lineLabels}
               layout={layout}
               line={openLine}
-              onSelect={setSelectedKey}
-              selectedKey={selectedKey}
+              onSelect={select}
+              onMoveSelected={moveSelected}
+              selectedKeys={selected}
               tokens={layout[openLine]}
-              draggingKey={drag?.key ?? null}
+              draggingKeys={drag?.keys ?? null}
               insertAt={drag?.target?.line === openLine ? drag.target.index : null}
-              onKeyMove={moveWithKey}
+              onItemKey={handleItemKey}
             />
           </section>
         </div>
@@ -458,7 +606,7 @@ function SidebarRowLayoutEditor({
           Outside it, the overlay must let the release through, or the next click closes the dialog. */}
       {createPortal(
         <DragOverlay className="pointer-events-none" dropAnimation={null} zIndex={100}>
-          {draggedToken ? <ItemChip token={draggedToken} lifted /> : null}
+          {draggedToken ? <DraggedItems token={draggedToken} count={drag?.keys.size ?? 1} /> : null}
         </DragOverlay>,
         document.body,
       )}
@@ -470,27 +618,68 @@ const tokenIdOf = (layout: SidebarRowLayout, key: string | number) =>
   findSidebarRowToken(layout, String(key))?.token.id ?? "spacer";
 
 function Lane(props: {
-  onSelect: (key: string) => void;
-  selectedKey: string | null;
+  onSelect: (key: string, modifiers: SelectModifiers) => void;
+  onMoveSelected: (line: SidebarRowLine) => void;
+  selectedKeys: ReadonlySet<string>;
   labels: Record<SidebarRowLine, string>;
   layout: SidebarRowLayout;
   line: SidebarRowLine;
   tokens: ReadonlyArray<SidebarRowToken>;
-  draggingKey: string | null;
+  draggingKeys: ReadonlySet<string> | null;
   insertAt: number | null;
-  onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  onItemKey: (key: string, event: ReactKeyboardEvent) => void;
 }) {
   const gt = useGT();
   const line = props.line;
+  const pressing = useRef(false);
+  const several = props.selectedKeys.size > 1;
   const { layout, tokens } = props;
   const available = LINES.filter((l) => l !== line).flatMap((l) =>
     layout[l].filter((t) => t.id !== "spacer").map((token) => ({ token, from: l })),
   );
+  // The mark sits before the first item that stays past the drop spot.
+  const staying = tokens.filter((token) => !props.draggingKeys?.has(token.key));
+  const markBefore = props.insertAt === null ? undefined : staying[props.insertAt]?.key;
+  const markAfter =
+    props.insertAt !== null && markBefore === undefined ? staying.at(-1)?.key : undefined;
   return (
     <section data-layout-line={line} className="pt-3">
       <div className="flex min-h-9 items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">{props.labels[line]}</h3>
-        {line !== "hidden" ? (
+        <h3 className="text-sm font-medium">
+          {several
+            ? gt`${plural(
+                { count: props.selectedKeys.size },
+                {
+                  one: part`${{ count: props.selectedKeys.size }} selected`,
+                  other: part`${{ count: props.selectedKeys.size }} selected`,
+                },
+              )}`
+            : props.labels[line]}
+        </h3>
+        {several ? (
+          <div className="flex items-center gap-1.5">
+            <Menu>
+              <MenuTrigger render={<Button size="sm" variant="outline" />}>
+                <T>Move to</T>
+                <ChevronDownIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {(["top", "middle", "bottom"] as const)
+                  .filter((target) => target !== line)
+                  .map((target) => (
+                    <MenuItem key={target} onClick={() => props.onMoveSelected(target)}>
+                      {props.labels[target]}
+                    </MenuItem>
+                  ))}
+              </MenuPopup>
+            </Menu>
+            {line !== "hidden" ? (
+              <Button size="sm" variant="outline" onClick={() => props.onMoveSelected("hidden")}>
+                <T>Remove</T>
+              </Button>
+            ) : null}
+          </div>
+        ) : line !== "hidden" ? (
           <Menu>
             <MenuTrigger render={<Button size="sm" variant="outline" />}>
               <PlusIcon />
@@ -523,28 +712,52 @@ function Lane(props: {
         ) : null}
       </div>
       <div className="mt-2 flex flex-col gap-0.5">
-        {tokens.map((token, index) => (
+        {tokens.map((token) => (
           <div
             key={token.key}
-            onFocus={() => props.onSelect(token.key)}
-            onPointerDown={() => props.onSelect(token.key)}
+            onFocus={() => {
+              // A press chooses for itself; focus from the keyboard follows along.
+              const pressed = pressing.current;
+              pressing.current = false;
+              if (!pressed && !props.selectedKeys.has(token.key))
+                props.onSelect(token.key, PLAIN_SELECT);
+            }}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              pressing.current = true;
+              const modifiers = selectModifiers(event);
+              // A plain press on a selected item may start a drag of them all, so it waits for the click.
+              if (modifiers !== PLAIN_SELECT || !props.selectedKeys.has(token.key))
+                props.onSelect(token.key, modifiers);
+            }}
+            onClick={(event) => {
+              pressing.current = false;
+              const onItem = (event.target as Element).closest("[data-layout-key]") !== null;
+              if (several && onItem && selectModifiers(event) === PLAIN_SELECT)
+                props.onSelect(token.key, PLAIN_SELECT);
+            }}
+            onPointerUp={() => {
+              pressing.current = false;
+            }}
+            onPointerCancel={() => {
+              pressing.current = false;
+            }}
             className={cn(
-              "rounded-lg border border-transparent has-[[data-layout-key]:focus-visible]:border-ring",
-              props.selectedKey === token.key && "border-foreground/15 bg-foreground/5",
-              props.insertAt !== null &&
-                index === props.insertAt &&
-                "border-t-2 border-t-foreground",
-              props.insertAt === tokens.length &&
-                index === tokens.length - 1 &&
-                "border-b-2 border-b-foreground",
+              "relative rounded-lg border border-transparent select-none has-[[data-layout-key]:focus-visible]:border-ring",
+              props.selectedKeys.has(token.key) && "border-foreground/15 bg-foreground/5",
+              token.key === markBefore &&
+                "before:absolute before:inset-x-0 before:-top-0.5 before:h-0.5 before:rounded-full before:bg-foreground",
+              token.key === markAfter &&
+                "after:absolute after:inset-x-0 after:-bottom-0.5 after:h-0.5 after:rounded-full after:bg-foreground",
             )}
           >
             <DraggableChip
               layout={layout}
               token={token}
               line={line}
-              dragging={token.key === props.draggingKey}
-              onKeyMove={props.onKeyMove}
+              dragging={props.draggingKeys?.has(token.key) === true}
+              selected={props.selectedKeys.has(token.key)}
+              onItemKey={props.onItemKey}
             />
           </div>
         ))}
@@ -554,6 +767,11 @@ function Lane(props: {
           </p>
         ) : null}
       </div>
+      {tokens.length > 1 ? (
+        <p className="mt-2 px-2 text-xs text-muted-foreground pointer-coarse:hidden">
+          {gt`Hold ${{ key: isMacPlatform(navigator.platform) ? "⌘" : "Ctrl" }} or Shift to select several.`}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -563,7 +781,8 @@ function DraggableChip(props: {
   token: SidebarRowToken;
   line: SidebarRowLine;
   dragging: boolean;
-  onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
+  selected: boolean;
+  onItemKey: (key: string, event: ReactKeyboardEvent) => void;
 }) {
   const gt = useGT();
   const label = useItemLabel();
@@ -575,7 +794,8 @@ function DraggableChip(props: {
         ref={setNodeRef}
         {...attributes}
         {...listeners}
-        onKeyDown={(event) => props.onKeyMove(props.token.key, event)}
+        aria-pressed={props.selected}
+        onKeyDown={(event) => props.onItemKey(props.token.key, event)}
         data-layout-key={props.token.key}
         data-layout-item-line={props.line}
         aria-label={gt`Move ${{ item: name }}`}
@@ -621,6 +841,25 @@ function DraggableChip(props: {
         </Button>
       ) : null}
     </div>
+  );
+}
+
+/** What follows the pointer: the held item, with how many come along. */
+function DraggedItems(props: { token: SidebarRowToken; count: number }) {
+  if (props.count === 1) return <ItemChip token={props.token} lifted />;
+  return (
+    <span className="relative inline-flex max-w-full">
+      <span
+        aria-hidden
+        className="absolute inset-0 translate-x-1 translate-y-1 rounded-md border border-foreground/15 bg-background shadow-xs"
+      />
+      <span className="relative max-w-full">
+        <ItemChip token={props.token} lifted />
+      </span>
+      <span className="absolute -end-2 -top-2 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-foreground px-1 text-2xs font-semibold tabular-nums text-background">
+        {props.count}
+      </span>
+    </span>
   );
 }
 
@@ -772,9 +1011,9 @@ function PreviewWidthHandle(props: {
 
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
 function PreviewSidebar(props: {
-  selectedKey: string | null;
+  selectedKeys: ReadonlySet<string>;
   layout: SidebarRowLayout;
-  onSelect: (key: string) => void;
+  onSelect: (key: string, modifiers: SelectModifiers) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -853,14 +1092,14 @@ function PreviewSidebar(props: {
               any row control (Settle, Snooze, a pull request link) can act on a sample thread. */}
             <ul
               role="presentation"
-              className="flex flex-col p-1"
+              className="flex flex-col p-1 select-none"
               onClickCapture={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
                 const key = (event.target as Element).closest<HTMLElement>("[data-preview-detail]")
                   ?.dataset.previewDetail;
                 if (key) {
-                  props.onSelect(key);
+                  props.onSelect(key, selectModifiers(event));
                   return;
                 }
                 const row = (event.target as Element).closest<HTMLElement>("[data-thread-item]");
@@ -880,7 +1119,7 @@ function PreviewSidebar(props: {
                 <SidebarThreadRow
                   key={sample.thread.id}
                   preview
-                  previewDetail={props.selectedKey}
+                  previewDetails={props.selectedKeys}
                   thread={sample.thread}
                   variant="card"
                   layout={layout}
@@ -1003,7 +1242,7 @@ function RowHeightChoice(props: { layout: SidebarRowLayout }) {
 }
 
 type DropTarget = { line: SidebarRowLine; index: number };
-type Drag = { key: string; target: DropTarget | null };
+type Drag = { key: string; keys: ReadonlySet<string>; target: DropTarget | null };
 
 interface DragGeometry {
   origin: { x: number; y: number };
@@ -1030,8 +1269,8 @@ function measureGeometry(root: HTMLElement, activatorEvent: Event): DragGeometry
 /** The lane under the pointer, and how many of its other items sit before the pointer. */
 function dropTargetAt(
   geometry: DragGeometry,
-  key: string,
-  tokenId: SidebarRowItemId | undefined,
+  layout: SidebarRowLayout,
+  keys: ReadonlySet<string>,
   point: { x: number; y: number },
 ): DropTarget | null {
   const lane = geometry.lines.find(
@@ -1042,10 +1281,15 @@ function dropTargetAt(
       point.y <= rect.bottom,
   );
   if (!lane) return null;
-  if (lane.line === "hidden" && tokenId === "title") return null;
+  if (lane.line === "hidden" && keys.size === 1 && keys.has("title")) return null;
+  // Only the open line's items are on screen. Another line takes the drop at its end.
+  if (!geometry.items.some((item) => item.line === lane.line))
+    return { line: lane.line, index: layout[lane.line].length };
   const index = geometry.items.filter(
     (item) =>
-      item.line === lane.line && item.key !== key && item.rect.top + item.rect.height / 2 < point.y,
+      item.line === lane.line &&
+      !keys.has(item.key) &&
+      item.rect.top + item.rect.height / 2 < point.y,
   ).length;
   return { line: lane.line, index };
 }

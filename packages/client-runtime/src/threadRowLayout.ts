@@ -197,6 +197,28 @@ function withoutToken(layout: SidebarRowLayout, key: string) {
 }
 
 /**
+ * Moves tokens together to `line`, in the order the row shows them. `index` counts only the tokens
+ * that stay put. The limits of `moveSidebarRowToken` apply to each.
+ */
+export function moveSidebarRowTokens(
+  layout: SidebarRowLayout,
+  keys: ReadonlySet<string>,
+  line: SidebarRowLine,
+  index: number,
+): SidebarRowLayout {
+  const moving = SIDEBAR_ROW_LINES.flatMap((from) => layout[from]).filter(
+    (token) => keys.has(token.key) && !(token.id === "title" && line === "hidden"),
+  );
+  const next = mapLines(layout, (tokens) => tokens.filter((token) => !moving.includes(token)));
+  next[line].splice(
+    Math.max(0, Math.min(index, next[line].length)),
+    0,
+    ...moving.filter((token) => token.id !== "spacer" || line !== "hidden"),
+  );
+  return next;
+}
+
+/**
  * Moves a token to `index` of `line`; an index past the end appends. A spacer moved to hidden is
  * removed, and the title cannot be hidden.
  */
@@ -208,10 +230,7 @@ export function moveSidebarRowToken(
 ): SidebarRowLayout {
   const found = findSidebarRowToken(layout, key);
   if (!found || (found.token.id === "title" && line === "hidden")) return layout;
-  const next = withoutToken(layout, key);
-  if (found.token.id === "spacer" && line === "hidden") return next;
-  next[line].splice(Math.max(0, Math.min(index, next[line].length)), 0, found.token);
-  return next;
+  return moveSidebarRowTokens(layout, new Set([key]), line, index);
 }
 
 export function setSidebarRowTokenForm(

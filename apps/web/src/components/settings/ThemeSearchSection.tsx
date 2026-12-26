@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { ExternalLinkIcon, PaletteIcon, SearchIcon } from "lucide-react";
+import { Globe2Icon, PaletteIcon, SearchIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
   importOpenVsxThemeExtension,
@@ -54,7 +54,7 @@ function sourceHost(url: string): string | null {
 function sourceLinkIcon(url: string): ReactNode {
   const host = sourceHost(url);
   const definition = host === null ? undefined : sourceControlClients.findByPublicDomain(host);
-  const Icon = definition ? sourceControlIcon(definition) : ExternalLinkIcon;
+  const Icon = definition ? sourceControlIcon(definition) : Globe2Icon;
   return <Icon className="size-3.5" />;
 }
 

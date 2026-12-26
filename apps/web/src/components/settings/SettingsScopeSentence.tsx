@@ -141,9 +141,9 @@ function ScopeEffect({
   return (
     <span className="min-w-0 ps-1 text-xs text-muted-foreground">
       {projectScoped ? (
-        <T>Unchanged settings follow the environment.</T>
+        <T>Changes here apply only to this project.</T>
       ) : (
-        <T>Other environments keep their own values.</T>
+        <T>Changes here apply only to this machine.</T>
       )}
     </span>
   );

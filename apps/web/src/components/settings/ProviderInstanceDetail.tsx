@@ -40,7 +40,7 @@ import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import type { CustomModelDefinition } from "@t3tools/shared/model";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { CopyIcon, ExternalLinkIcon, MoreVertical } from "lucide-react";
+import { CopyIcon, MoreVertical } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 
@@ -200,6 +200,7 @@ export function ProviderInstanceDetail({
   environmentId,
   instanceId,
   instance,
+  badgeText,
   driverOption,
   provider,
   readOnly,
@@ -226,6 +227,7 @@ export function ProviderInstanceDetail({
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
+  readonly badgeText: string | undefined;
   /** Undefined for a driver this build does not know: its configuration is only preserved. */
   readonly driverOption: ProviderClientDefinition | undefined;
   readonly provider: ServerProvider | undefined;
@@ -397,7 +399,7 @@ export function ProviderInstanceDetail({
         <SettingsDetailHead
           icon={
             <span className={cn(SETTINGS_DETAIL_ICON_CLASS_NAME, !enabled && "opacity-50")}>
-              <ProviderTitleIcon instance={instance} large />
+              <ProviderTitleIcon instance={instance} badgeText={badgeText} large />
             </span>
           }
           name={
@@ -556,11 +558,11 @@ export function ProviderInstanceDetail({
                 <SaveMark status={colorSave.status} />
               </>
             }
-            description={gt`A dot on the logo, to tell accounts apart.`}
+            description={gt`Colors the initials on the logo, to tell accounts apart.`}
             control={
               <div {...inertWhenReadOnly}>
                 <ProviderAccentColorPicker
-                  layout="inline"
+                  layout="swatches"
                   displayName={name}
                   value={normalizeProviderAccentColor(instance.accentColor)}
                   onCommit={(value) =>
@@ -642,7 +644,6 @@ export function ProviderInstanceDetail({
                   variant="outline"
                 >
                   <T>Continue authentication</T>
-                  <ExternalLinkIcon />
                 </Button>
               }
             >

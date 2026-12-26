@@ -979,7 +979,7 @@ function ShortcutRow({
         </div>
         <div className="col-span-2 col-start-1 row-start-2 flex min-w-0 items-center @min-[42rem]/shortcut-row:col-span-1 @min-[42rem]/shortcut-row:col-start-2 @min-[42rem]/shortcut-row:row-start-1">
           {recorded ? (
-            <span className="flex items-center gap-1.5 @min-[42rem]/shortcut-row:ms-auto">
+            <span className="ms-auto flex items-center gap-1.5">
               <Button size="sm" variant="ghost" onClick={() => setRecorded(null)}>
                 <T>Cancel</T>
               </Button>
@@ -992,7 +992,13 @@ function ShortcutRow({
           )}
         </div>
         <div className="col-start-2 row-start-1 flex min-w-0 items-center gap-1 @min-[42rem]/shortcut-row:col-start-3">
-          <div className="flex w-36 min-w-0 justify-end sm:w-44">
+          <div
+            className={cn(
+              "flex w-36 min-w-0 justify-end sm:w-44",
+              // The row's own grid gives Cancel and Save the room beside the keys.
+              recorded && "@min-[42rem]/shortcut-row:w-auto",
+            )}
+          >
             <ShortcutField
               recorded={recorded}
               shortcut={shortcut}

@@ -5,7 +5,6 @@ import {
   type SettingsSecretValue,
 } from "@t3tools/contracts/settingsSecretValue";
 import { T, useGT, Var } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -110,7 +109,6 @@ export function SourceControlTokenSettings({
               }
             >
               <T>Create a token</T>
-              <ExternalLinkIcon aria-hidden className="size-3" />
             </InlineButton>
           ) : null}
         </>

@@ -6,7 +6,6 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { T, Var } from "gt-react";
-import { ExternalLinkIcon } from "lucide-react";
 
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { InlineButton } from "../ui/button";
@@ -35,7 +34,6 @@ export function MultipleAccountsNote({
             render={<a href={MULTIPLE_ACCOUNTS_FAQ_URL} target="_blank" rel="noreferrer" />}
           >
             More info
-            <ExternalLinkIcon aria-hidden className="size-3" />
           </InlineButton>
         </T>
       </p>

@@ -9,7 +9,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { type M, msg, T, useGT, Var, useMessages } from "gt-react";
-import { CheckIcon, ExternalLinkIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, CopyIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { T3AppIcon } from "~/components/T3AppIcon";
@@ -41,7 +41,6 @@ function ExternalLink(props: { readonly href: string; readonly children: ReactNo
   return (
     <InlineButton render={<a href={props.href} target="_blank" rel="noreferrer noopener" />}>
       {props.children}
-      <ExternalLinkIcon aria-hidden className="size-3" />
     </InlineButton>
   );
 }
@@ -237,7 +236,6 @@ export function SourceControlAppSignInSettings({
               onClick={() => copyToClipboard(waiting.userCode, undefined)}
             >
               <T>Copy code and open GitHub</T>
-              <ExternalLinkIcon aria-hidden />
             </Button>
             <p role="status" className="text-xs text-muted-foreground">
               <T>

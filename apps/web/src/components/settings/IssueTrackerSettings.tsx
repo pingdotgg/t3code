@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
-import { ExternalLinkIcon, MoreVertical } from "lucide-react";
+import { MoreVertical } from "lucide-react";
 import { type ElementType, useId, useState } from "react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
@@ -496,7 +496,6 @@ function TrackerCredentialDialog({
                       }
                     >
                       <T>Create one</T>
-                      <ExternalLinkIcon aria-hidden className="size-3" />
                     </InlineButton>
                   </p>
                 ) : null}

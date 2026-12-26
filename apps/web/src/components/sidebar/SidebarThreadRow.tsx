@@ -962,7 +962,7 @@ type SidebarThreadRowProps = {
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
-  previewDetail?: string | null;
+  previewDetails?: ReadonlySet<string>;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -1775,7 +1775,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             data-preview-detail={token.key}
             className={cn(
               "contents",
-              props.previewDetail === token.key
+              props.previewDetails?.has(token.key)
                 ? PREVIEW_DETAIL_SELECTED_CLASS_NAME
                 : PREVIEW_DETAIL_HOVER_CLASS_NAME,
             )}
@@ -2290,7 +2290,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   data-preview-detail={props.preview && timeInStatusSlot ? "time" : undefined}
                   className={cn(
-                    props.previewDetail === "time" &&
+                    props.previewDetails?.has("time") &&
                       timeInStatusSlot &&
                       PREVIEW_STATUS_SELECTED_CLASS_NAME,
                     // With no controls to swap in, the label stays put and hover cannot reflow the title.

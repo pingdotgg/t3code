@@ -2,6 +2,7 @@ import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts/settings";
+import { FlaskConicalIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 
 import {
@@ -50,17 +51,19 @@ function LabsNotice() {
   if (hydrationStatus === "pending" || dismissed) return null;
   return (
     <SettingsNote
+      icon={FlaskConicalIcon}
+      title={<T>Still being tried out</T>}
       action={
         <Button
           onClick={() => void updateClientSettings({ labsWarningAccepted: true })}
           size="sm"
-          variant="ghost"
+          variant="outline"
         >
           <T>Got it</T>
         </Button>
       }
     >
-      <T>These features are still being tried out. They can change, break, or go away.</T>
+      <T>These features can change, break, or go away.</T>
     </SettingsNote>
   );
 }

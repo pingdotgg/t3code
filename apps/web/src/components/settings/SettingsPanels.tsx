@@ -37,7 +37,7 @@ import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cli
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import * as Equal from "effect/Equal";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
-import { AboutVersionTitle } from "./AboutVersionTitle";
+import { AboutApps } from "./AboutApps";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import {
@@ -301,29 +301,29 @@ function AboutVersionSection() {
 
   return (
     <>
-      <SettingsRow
-        id={setting("app-version").id}
-        title={<AboutVersionTitle />}
-        description={description}
-        managed={updatesDenial}
-        control={
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={buttonDisabled || isUpdateActionPending}
-                  onClick={handleButtonClick}
-                >
-                  {buttonLabel}
-                </Button>
-              }
-            />
-            {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
-          </Tooltip>
-        }
-      />
+      <div className="pb-4">
+        <AboutApps
+          id={setting("app-version").id}
+          updateNote={description}
+          updateAction={
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={buttonDisabled || isUpdateActionPending}
+                    onClick={handleButtonClick}
+                  >
+                    {buttonLabel}
+                  </Button>
+                }
+              />
+              {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
+            </Tooltip>
+          }
+        />
+      </div>
       {hasDesktopBridge ? (
         <SettingsRow
           {...setting("update-track")}
@@ -1966,6 +1966,15 @@ export function AboutSettingsPanel() {
   const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
   return (
     <SettingsPageContainer>
+      <SettingsSection title={gt`Versions`} hideTitle variant="plain">
+        {isElectron || HOSTED_APP_CHANNEL ? (
+          <AboutVersionSection />
+        ) : (
+          <div>
+            <AboutApps id={setting("app-version").id} />
+          </div>
+        )}
+      </SettingsSection>
       <SettingsSection id="about" title={gt`App`} hideTitle>
         {primaryPolicy ? (
           <SettingsRow
@@ -1986,11 +1995,6 @@ export function AboutSettingsPanel() {
             }
           />
         ) : null}
-        {isElectron || HOSTED_APP_CHANNEL ? (
-          <AboutVersionSection />
-        ) : (
-          <SettingsRow id={setting("app-version").id} title={<AboutVersionTitle />} />
-        )}
         <MobileAppSettingsRow />
         {primaryEnvironmentId === null ? null : (
           <SettingsRow

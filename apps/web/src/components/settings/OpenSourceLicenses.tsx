@@ -3,7 +3,7 @@ import {
   translatableMessage,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import { ChevronRightIcon, ExternalLinkIcon, SearchIcon } from "lucide-react";
+import { ChevronRightIcon, SearchIcon } from "lucide-react";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -23,7 +23,7 @@ import {
   type ThirdPartyLicenseEntry,
 } from "@t3tools/shared/thirdPartyLicenses";
 
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
@@ -110,21 +110,20 @@ function LicenseNoticeRow({
               {entry.license}, {formatLicenseBundles(entry.bundles, messages)}
             </span>
           </CollapsibleTrigger>
-          {entry.sourceUrl ? (
-            <Button
-              aria-label={gt`View project source for ${{ name: entry.name }}`}
-              className="me-2 shrink-0"
-              render={<a href={entry.sourceUrl} rel="noreferrer noopener" target="_blank" />}
-              size="icon-xs"
-              variant="ghost-muted"
-            >
-              <ExternalLinkIcon aria-hidden />
-            </Button>
-          ) : null}
         </div>
         <CollapsiblePanel>
           {open ? (
             <div className="ps-6 pt-1 pb-4">
+              {entry.sourceUrl ? (
+                <p className="mb-2 text-xs">
+                  <InlineButton
+                    aria-label={gt`View project source for ${{ name: entry.name }}`}
+                    render={<a href={entry.sourceUrl} rel="noreferrer noopener" target="_blank" />}
+                  >
+                    <T>View source</T>
+                  </InlineButton>
+                </p>
+              ) : null}
               <pre className="max-w-[76ch] whitespace-pre-wrap break-words font-mono text-xs/5 text-muted-foreground">
                 {entry.noticeText}
               </pre>

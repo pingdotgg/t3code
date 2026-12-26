@@ -29,7 +29,7 @@ import {
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
@@ -57,6 +57,7 @@ import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { providerClients } from "./providerDriverMeta";
 import { ProviderEnvironmentSection } from "./ProviderEnvironmentSection";
+import { NewProviderPreview } from "./NewProviderPreview";
 import { ProviderTitleIcon } from "./ProviderInstanceParts";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
@@ -205,7 +206,6 @@ function AgentLinks({ agent }: { readonly agent: AcpRegistrySearchAgent }) {
           }
         >
           <T>Docs</T>
-          <ExternalLinkIcon aria-hidden />
         </Button>
       ) : null}
       {agent.repository ? (
@@ -222,7 +222,6 @@ function AgentLinks({ agent }: { readonly agent: AcpRegistrySearchAgent }) {
           }
         >
           {gt({ context: "link to source code" })`Source`}
-          <ExternalLinkIcon aria-hidden />
         </Button>
       ) : null}
     </div>
@@ -497,7 +496,11 @@ export function AddProviderInstanceDialog({
       <WizardPopup
         ref={popupRef}
         size="wide"
-        fixedHeight
+        fixedHeight={
+          step === 0 || created || advancedOpen || (choosesCodexAccount && !usesChatGpt)
+            ? true
+            : "short"
+        }
         initialFocus={(openType) =>
           openType === "touch"
             ? popupRef.current
@@ -527,7 +530,6 @@ export function AddProviderInstanceDialog({
                         instance={{
                           driver,
                           config: draft.config,
-                          ...(draft.accentColor ? { accentColor: draft.accentColor } : {}),
                         }}
                       />
                     </span>
@@ -602,46 +604,62 @@ export function AddProviderInstanceDialog({
 
                 {usesChatGpt ? null : (
                   <>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="add-provider-label">
-                        {gt({ context: "noun, display name" })`Name`}
-                      </Label>
-                      <div className="flex items-center gap-2">
-                        <Input
-                          ref={nameRef}
-                          id="add-provider-label"
-                          aria-describedby={
-                            shownNameProblem
-                              ? "add-provider-label-error"
-                              : "add-provider-label-help"
-                          }
-                          aria-invalid={shownNameProblem !== null}
-                          size="sm"
-                          className="min-w-0 flex-1"
-                          placeholder={gt`e.g. Work`}
-                          value={label}
-                          onChange={(event) => updateDraft({ label: event.target.value })}
-                        />
-                        <ProviderAccentColorPicker
-                          displayName={label || definition.label}
-                          value={draft.accentColor || undefined}
-                          onCommit={(accentColor) => updateDraft({ accentColor })}
-                          layout="inline"
-                        />
-                      </div>
-                      {shownNameProblem ? (
-                        <p
-                          id="add-provider-label-error"
-                          role="alert"
-                          className="text-xs text-destructive"
-                        >
-                          {shownNameProblem}
-                        </p>
-                      ) : (
+                    <div className="grid items-stretch gap-5 sm:grid-cols-[17rem_minmax(0,1fr)] sm:gap-7">
+                      <NewProviderPreview
+                        environmentId={environmentId}
+                        driver={driver}
+                        instanceId={instanceId}
+                        name={label.trim() || choiceName}
+                        brand={choiceName}
+                        accentColor={draft.accentColor}
+                        agentId={choice.kind === "agent" ? choice.agent.id : undefined}
+                        iconUrl={
+                          choice.kind === "agent" ? (choice.agent.icon ?? undefined) : undefined
+                        }
+                      />
+                      <div className="flex min-w-0 flex-col gap-5 max-sm:order-first sm:justify-center sm:pb-6">
+                        <div className="grid gap-1.5">
+                          <Label htmlFor="add-provider-label">
+                            {gt({ context: "noun, display name" })`Name`}
+                          </Label>
+                          <Input
+                            ref={nameRef}
+                            id="add-provider-label"
+                            aria-describedby={
+                              shownNameProblem
+                                ? "add-provider-label-error"
+                                : "add-provider-label-help"
+                            }
+                            aria-invalid={shownNameProblem !== null}
+                            placeholder={gt`e.g. Work`}
+                            value={label}
+                            onChange={(event) => updateDraft({ label: event.target.value })}
+                          />
+                          {shownNameProblem ? (
+                            <p
+                              id="add-provider-label-error"
+                              role="alert"
+                              className="text-xs text-destructive"
+                            >
+                              {shownNameProblem}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="grid gap-2">
+                          <span className="text-sm font-medium">
+                            <T>Color</T>
+                          </span>
+                          <ProviderAccentColorPicker
+                            displayName={label || definition.label}
+                            value={draft.accentColor || undefined}
+                            onCommit={(accentColor) => updateDraft({ accentColor })}
+                            layout="swatches"
+                          />
+                        </div>
                         <p id="add-provider-label-help" className="text-xs text-muted-foreground">
                           <T>The name and color tell this account apart in the model picker.</T>
                         </p>
-                      )}
+                      </div>
                     </div>
                     {choice.kind === "command" || choice.kind === "agentId" ? (
                       <div>

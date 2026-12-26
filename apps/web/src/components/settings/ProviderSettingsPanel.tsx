@@ -73,7 +73,7 @@ import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { SettingsListIntro } from "./SettingsListIntro";
-import { BlocksIcon, PlusIcon } from "lucide-react";
+import { BotIcon, PlusIcon } from "lucide-react";
 import { type ComponentProps, useContext, useRef, useState, type ReactNode } from "react";
 import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
 
@@ -108,7 +108,7 @@ import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceDetail } from "./ProviderInstanceDetail";
-import type { ProjectOverrideControl } from "./ProviderInstanceParts";
+import { type ProjectOverrideControl, providerBadgeTexts } from "./ProviderInstanceParts";
 import { ProviderInstanceRow } from "./ProviderInstanceRow";
 import { useSettingsDetail, useSettingsListReturn } from "./SettingsDetail";
 import { SettingsEmpty } from "./SettingsEmpty";
@@ -542,6 +542,7 @@ export function EnvironmentProviderSettings({
   );
 
   const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId);
+  const badgeTexts = providerBadgeTexts(serverProviders, settings);
   const openRow = rows.find((row) => row.instanceId === openInstanceId);
   const rememberList = useSettingsListReturn(openInstanceId ?? null);
   useSettingsDetail(
@@ -711,6 +712,7 @@ export function EnvironmentProviderSettings({
             environmentId={environmentId}
             environmentLabel={environmentLabel}
             row={openRow}
+            badgeText={badgeTexts.get(openRow.instanceId)}
             readOnly={readOnly}
             canWriteSettings={canWriteSettings}
             liveProvider={serverProviders.find(
@@ -748,6 +750,7 @@ export function EnvironmentProviderSettings({
       key={row.instanceId}
       environmentId={environmentId}
       row={row}
+      badgeText={badgeTexts.get(row.instanceId)}
       readOnly={readOnly}
       liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
       isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
@@ -787,7 +790,7 @@ export function EnvironmentProviderSettings({
       {readOnlyNotice}
       {rows.length > 0 ? (
         <SettingsListIntro
-          icon={<BlocksIcon />}
+          icon={<BotIcon />}
           title={gt`Choose a provider`}
           description={
             projectIds.length > 0 && supportsProjectProviderOverrides
@@ -1083,6 +1086,7 @@ interface ProviderInstanceEntryProps {
   readonly environmentId: EnvironmentId;
   readonly row: ProviderInstanceRowModel;
   readonly readOnly: boolean;
+  readonly badgeText: string | undefined;
   readonly liveProvider: ServerProvider | undefined;
   readonly isUpdateDispatching: boolean;
   readonly projectOverride: ProjectOverrideControl | undefined;
@@ -1118,6 +1122,7 @@ function ProviderInstanceListEntry(
       environmentId={props.environmentId}
       instanceId={row.instanceId}
       instance={instance}
+      badgeText={props.badgeText}
       provider={props.liveProvider}
       projectOverride={
         projectOverride && {
@@ -1262,6 +1267,7 @@ function ProviderInstanceEntry(
       environmentId={environmentId}
       instanceId={instanceId}
       instance={instance}
+      badgeText={props.badgeText}
       driverOption={driverOption}
       provider={liveProvider}
       readOnly={readOnly}

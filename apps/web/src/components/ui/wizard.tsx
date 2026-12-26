@@ -14,15 +14,17 @@ export function WizardPopup({
   ...props
 }: Omit<ComponentProps<typeof DialogPopup>, "className" | "style"> & {
   readonly size?: "default" | "wide";
-  /** Keeps one height for every step, and the panel scrolls. */
-  readonly fixedHeight?: boolean;
+  /** Keeps one height while a step changes, and the panel scrolls. "short" suits a step with little in it. */
+  readonly fixedHeight?: boolean | "short";
 }) {
   return (
     <DialogPopup {...props} className={size === "wide" ? "max-w-3xl" : "max-w-xl"}>
       <div
         className={cn(
           "flex min-h-0 flex-col overflow-x-clip",
-          fixedHeight && "h-[40rem] max-h-full",
+          fixedHeight &&
+            "max-h-full transition-[height] duration-200 ease-out motion-reduce:transition-none",
+          fixedHeight === "short" ? "h-[30rem]" : fixedHeight && "h-[40rem]",
         )}
       >
         {children}

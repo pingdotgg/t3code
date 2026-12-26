@@ -136,7 +136,9 @@ import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { SettingsGroup } from "./SettingsGroup";
+import { SettingsInset } from "./SettingsInset";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
   WEBHOOK_SIGNATURE_DEFAULTS,
@@ -147,7 +149,11 @@ import {
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
   scheduleFromDraft,
+  type IntervalUnit,
+  joinInterval,
+  nextFixedRunAt,
   scheduleLabel,
+  splitInterval,
   weekdayShortLabel,
   taskToDraft,
   unbindDraftFromThread,
@@ -393,6 +399,75 @@ function Field({
         ) : null}
       </Label>
       {children}
+    </div>
+  );
+}
+
+/** One line of the schedule card: what it sets on the left, the control on the right. */
+function ScheduleRow({
+  label,
+  htmlFor,
+  children,
+}: {
+  readonly label: string;
+  readonly htmlFor: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-3 py-2">
+      <Label htmlFor={htmlFor}>{label}</Label>
+      {children}
+    </div>
+  );
+}
+
+function IntervalField({
+  minutes,
+  onChange,
+}: {
+  readonly minutes: string;
+  readonly onChange: (minutes: string) => void;
+}) {
+  const gt = useGT();
+  // Kept as typed: 90 minutes stays 90 minutes, and 60 doesn't turn into an hour mid-edit.
+  const [draft, setDraft] = useState(() => splitInterval(minutes));
+  const change = (next: typeof draft) => {
+    setDraft(next);
+    onChange(joinInterval(next.amount, next.unit));
+  };
+  const units: Record<IntervalUnit, string> = {
+    minutes: gt`minutes`,
+    hours: gt`hours`,
+    days: gt`days`,
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <Input
+        type="number"
+        id="scheduled-task-interval"
+        nativeInput
+        min={draft.unit === "minutes" ? 1 : undefined}
+        step="any"
+        size="sm"
+        className="w-20"
+        value={draft.amount}
+        onChange={(event) => change({ ...draft, amount: event.target.value })}
+      />
+      <Select
+        value={draft.unit}
+        onValueChange={(unit) => change({ ...draft, unit: unit as IntervalUnit })}
+      >
+        <SelectTrigger size="sm" className="w-28" aria-label={gt`Unit`}>
+          <SelectValue>{units[draft.unit]}</SelectValue>
+        </SelectTrigger>
+        <SelectPopup align="end">
+          {(["minutes", "hours", "days"] as const).map((unit) => (
+            <SelectItem key={unit} value={unit}>
+              {units[unit]}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
     </div>
   );
 }
@@ -1742,6 +1817,52 @@ function ScheduledTaskEditorForm({
         preset.days.every((day) => draft.weekdays.has(day)),
     )?.label ?? selectedDays.map((day) => weekdayShortLabel(day, locale)).join(", ");
   const dayNames = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
+  const [openedAt] = useState(() => Date.now());
+  const timeZone = tasksQuery.data?.timeZone;
+  const scheduleSummary = ((): { label: string; detail?: string } | null => {
+    const label = (schedule: ScheduledTask["schedule"]) =>
+      scheduleLabel(schedule, timestampFormat, timeZone, undefined, messages, locale);
+    const nextRun = (runAt: string) =>
+      draft.enabled
+        ? gt`Next run ${{ time: formatUpcomingTimestamp(runAt, timestampFormat, openedAt, timeZone, messages) }}`
+        : gt`Turned off, so it won't run`;
+    if (draft.scheduleMode === "fixed" && draft.timeOfDay) {
+      const runAt = nextFixedRunAt(draft.timeOfDay, draft.weekdays, timeZone, openedAt);
+      return {
+        label: label({
+          type: "fixed_time",
+          timeOfDay: draft.timeOfDay,
+          weekdays: [...draft.weekdays],
+        }),
+        ...(runAt === null ? {} : { detail: nextRun(runAt) }),
+      };
+    }
+    if (draft.scheduleMode === "once" && draft.runAt) {
+      const runAt = new Date(draft.runAt);
+      if (Number.isNaN(runAt.getTime())) return null;
+      return {
+        label: label({ type: "once", runAt: runAt.toISOString() }),
+        detail:
+          runAt.getTime() > openedAt ? gt`Then it turns itself off` : gt`That time has passed`,
+      };
+    }
+    const minutes = Number(draft.intervalMinutes);
+    if (draft.scheduleMode === "interval" && minutes >= 1) {
+      const { amount, unit } = splitInterval(draft.intervalMinutes);
+      const count = Number(amount);
+      const perDay = Math.round(1440 / minutes);
+      return {
+        label:
+          unit === "days"
+            ? gt`${plural({ count }, { one: "Every day", other: part`Every ${{ count }} days` })}`
+            : unit === "hours"
+              ? gt`${plural({ count }, { one: "Every hour", other: part`Every ${{ count }} hours` })}`
+              : gt`${plural({ count }, { one: "Every minute", other: part`Every ${{ count }} minutes` })}`,
+        ...(perDay > 1 ? { detail: gt`About ${{ count: perDay }} runs a day` } : {}),
+      };
+    }
+    return null;
+  })();
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;
@@ -2215,102 +2336,102 @@ function ScheduledTaskEditorForm({
               <Label>
                 <T>Schedule</T>
               </Label>
-              <ToggleGroup
-                className="w-full flex-wrap *:flex-1"
-                aria-label={gt`Schedule type`}
-                value={[draft.scheduleMode]}
-                onValueChange={(values) => {
-                  const mode = values[0] as ScheduleMode | undefined;
-                  if (
-                    mode === "fixed" ||
-                    mode === "once" ||
-                    mode === "interval" ||
-                    mode === "webhook"
+              <SettingsInset divided>
+                <div className="p-1.5">
+                  <ToggleGroup
+                    className="w-full flex-wrap *:flex-1"
+                    aria-label={gt`Schedule type`}
+                    value={[draft.scheduleMode]}
+                    onValueChange={(values) => {
+                      const mode = values[0] as ScheduleMode | undefined;
+                      if (
+                        mode === "fixed" ||
+                        mode === "once" ||
+                        mode === "interval" ||
+                        mode === "webhook"
+                      )
+                        setDraft((current) => {
+                          const suggested =
+                            mode === "once" && !current.runAt ? nextLocalHour(Date.now()) : null;
+                          return {
+                            ...current,
+                            scheduleMode: mode,
+                            // Keep the instant too, so an hour that repeats when clocks go back stays exact.
+                            ...(suggested === null
+                              ? {}
+                              : {
+                                  runAt: toDateTimeLocalValue(suggested),
+                                  savedRunAt: suggested.toISOString(),
+                                }),
+                            prompt:
+                              mode === "webhook" && !current.prompt.trim()
+                                ? DEFAULT_WEBHOOK_PROMPT
+                                : current.prompt,
+                          };
+                        });
+                    }}
+                  >
+                    <Toggle value="fixed">
+                      <T>At a time</T>
+                    </Toggle>
+                    {offersOnce || draft.scheduleMode === "once" ? (
+                      <Toggle value="once">
+                        <T>Once</T>
+                      </Toggle>
+                    ) : null}
+                    <Toggle value="interval">
+                      <T>Interval</T>
+                    </Toggle>
+                    <Toggle
+                      value="webhook"
+                      disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
+                    >
+                      <T>Webhook</T>
+                    </Toggle>
+                  </ToggleGroup>
+                </div>
+                {/* A disabled task still saves, so keep its fields reachable for fixing. */}
+                {draft.scheduleMode === "webhook" ? (
+                  webhookDenial !== undefined && draft.enabled ? null : (
+                    <div className="space-y-2 p-3">
+                      <WebhookEndpointField environmentId={environmentId} task={liveTask} />
+                      <p className="text-xs text-muted-foreground">
+                        {gt`Each request runs the prompt. Use ${{ bodyPath: "{{body.path}}" }}, ${{ headerName: "{{headers.name}}" }}, ${{ queryName: "{{query.name}}" }}, ${{ body: "{{body}}" }} or ${{ request: "{{request}}" }} in the prompt; only what it names reaches the agent.`}
+                      </p>
+                    </div>
                   )
-                    setDraft((current) => {
-                      const suggested =
-                        mode === "once" && !current.runAt ? nextLocalHour(Date.now()) : null;
-                      return {
-                        ...current,
-                        scheduleMode: mode,
-                        // Keep the instant too, so an hour that repeats when clocks go back stays exact.
-                        ...(suggested === null
-                          ? {}
-                          : {
-                              runAt: toDateTimeLocalValue(suggested),
-                              savedRunAt: suggested.toISOString(),
-                            }),
-                        prompt:
-                          mode === "webhook" && !current.prompt.trim()
-                            ? DEFAULT_WEBHOOK_PROMPT
-                            : current.prompt,
-                      };
-                    });
-                }}
-              >
-                <Toggle value="fixed">
-                  <T>At a time</T>
-                </Toggle>
-                {offersOnce || draft.scheduleMode === "once" ? (
-                  <Toggle value="once">
-                    <T>Once</T>
-                  </Toggle>
-                ) : null}
-                <Toggle value="interval">
-                  <T>Interval</T>
-                </Toggle>
-                <Toggle
-                  value="webhook"
-                  disabled={webhookDenial !== undefined && draft.scheduleMode !== "webhook"}
-                >
-                  <T>Webhook</T>
-                </Toggle>
-              </ToggleGroup>
-            </div>
-            {webhookDenial !== undefined ? (
-              <ManagedNotice>
-                {draft.scheduleMode === "webhook"
-                  ? gt`${{ webhookDenial }} Switch this task to a time or an interval, or turn it off, to save it.`
-                  : webhookDenial}
-              </ManagedNotice>
-            ) : null}
-            {/* A disabled task still saves, so keep its fields reachable for fixing. */}
-            {draft.scheduleMode === "webhook" &&
-            webhookDenial !== undefined &&
-            draft.enabled ? null : draft.scheduleMode === "webhook" ? (
-              <div className="space-y-4">
-                <WebhookEndpointField environmentId={environmentId} task={liveTask} />
-                <p className="text-xs text-muted-foreground">
-                  {gt`Each request runs the prompt. Use ${{ bodyPath: "{{body.path}}" }}, ${{ headerName: "{{headers.name}}" }}, ${{ queryName: "{{query.name}}" }}, ${{ body: "{{body}}" }} or ${{ request: "{{request}}" }} in the prompt; only what it names reaches the agent.`}
-                </p>
-              </div>
-            ) : draft.scheduleMode === "once" ? (
-              <div className="flex items-center gap-2">
-                <Label htmlFor="scheduled-task-run-at">
-                  <T context="a date and time">Run on</T>
-                </Label>
-                <Input
-                  type="datetime-local"
-                  id="scheduled-task-run-at"
-                  nativeInput
-                  className="w-56"
-                  value={draft.runAt}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, runAt: event.target.value }))
-                  }
-                />
-              </div>
-            ) : draft.scheduleMode === "fixed" ? (
-              <div className="@container/timing">
-                <div className="grid gap-3 @min-[22rem]/timing:grid-cols-[minmax(0,1fr)_9rem]">
-                  <Field label={gt`Repeat`} htmlFor="scheduled-repeat">
+                ) : draft.scheduleMode === "once" ? (
+                  <ScheduleRow
+                    label={gt({ context: "a date and time" })`Run on`}
+                    htmlFor="scheduled-task-run-at"
+                  >
+                    <Input
+                      type="datetime-local"
+                      id="scheduled-task-run-at"
+                      nativeInput
+                      size="sm"
+                      className="w-56 max-w-full"
+                      value={draft.runAt}
+                      onChange={(event) =>
+                        setDraft((current) => ({ ...current, runAt: event.target.value }))
+                      }
+                    />
+                  </ScheduleRow>
+                ) : draft.scheduleMode === "fixed" ? (
+                  <ScheduleRow label={gt`Repeat`} htmlFor="scheduled-repeat">
                     <Menu>
                       <MenuTrigger
-                        render={<SelectButton id="scheduled-repeat" className="w-full" />}
+                        render={
+                          <SelectButton
+                            size="sm"
+                            id="scheduled-repeat"
+                            className="w-48 max-w-full"
+                          />
+                        }
                       >
                         <span className="truncate">{repeatLabel}</span>
                       </MenuTrigger>
-                      <MenuPopup align="start" className="w-[var(--anchor-width)]">
+                      <MenuPopup align="start" className="w-(--anchor-width)">
                         {dayPresets.map((preset) => (
                           <MenuItem
                             key={preset.label}
@@ -2346,65 +2467,53 @@ function ScheduledTaskEditorForm({
                         ))}
                       </MenuPopup>
                     </Menu>
-                  </Field>
-                  <Field label={gt`Run at`} htmlFor="scheduled-task-time">
+                  </ScheduleRow>
+                ) : (
+                  <ScheduleRow label={gt`Run every`} htmlFor="scheduled-task-interval">
+                    <IntervalField
+                      minutes={draft.intervalMinutes}
+                      onChange={(intervalMinutes) =>
+                        setDraft((current) => ({ ...current, intervalMinutes }))
+                      }
+                    />
+                  </ScheduleRow>
+                )}
+                {draft.scheduleMode === "fixed" ? (
+                  <ScheduleRow label={gt`Run at`} htmlFor="scheduled-task-time">
                     <Input
                       type="time"
                       id="scheduled-task-time"
                       nativeInput
-                      className="w-full"
+                      size="sm"
+                      className="w-48 max-w-full"
                       value={draft.timeOfDay}
                       onChange={(event) =>
                         setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
                       }
                     />
-                  </Field>
-                </div>
-                {draft.timeOfDay ? (
-                  <p role="status" className="mt-2 text-xs text-muted-foreground">
-                    {scheduleLabel(
-                      {
-                        type: "fixed_time",
-                        timeOfDay: draft.timeOfDay,
-                        weekdays: [...draft.weekdays],
-                      },
-                      timestampFormat,
-                      tasksQuery.data?.timeZone,
-                      undefined,
-                      messages,
-                      locale,
-                    )}
-                  </p>
+                  </ScheduleRow>
                 ) : null}
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <Label htmlFor="scheduled-task-interval">
-                  <T>Run every</T>
-                </Label>
-                <Input
-                  type="number"
-                  id="scheduled-task-interval"
-                  nativeInput
-                  min={1}
-                  step="any"
-                  className="w-24"
-                  value={draft.intervalMinutes}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
-                  }
-                />
-                <span className="text-xs text-muted-foreground">
-                  {gt`${plural(
-                    { count: Number(draft.intervalMinutes) },
-                    {
-                      one: "minute",
-                      other: "minutes",
-                    },
-                  )}`}
-                </span>
-              </div>
-            )}
+                {scheduleSummary === null ? null : (
+                  <div
+                    role="status"
+                    className="flex flex-wrap items-center gap-x-2 gap-y-0.5 bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground"
+                  >
+                    <CalendarClockIcon aria-hidden className="size-3.5 shrink-0" />
+                    <span className="font-medium text-foreground">{scheduleSummary.label}</span>
+                    {scheduleSummary.detail ? (
+                      <span className="ms-auto">{scheduleSummary.detail}</span>
+                    ) : null}
+                  </div>
+                )}
+              </SettingsInset>
+            </div>
+            {webhookDenial !== undefined ? (
+              <ManagedNotice>
+                {draft.scheduleMode === "webhook"
+                  ? gt`${{ webhookDenial }} Switch this task to a time or an interval, or turn it off, to save it.`
+                  : webhookDenial}
+              </ManagedNotice>
+            ) : null}
           </section>
 
           <div className="border-t border-border/60 pt-3">

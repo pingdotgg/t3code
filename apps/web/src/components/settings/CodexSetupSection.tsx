@@ -32,7 +32,7 @@ import { isProviderSignInActive, providerNames } from "@t3tools/client-runtime/p
 import { providerVersionState } from "@t3tools/client-runtime/provider-update";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
-import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -795,7 +795,6 @@ function ManagedCodexSetup({
                       }
                     >
                       <T>Open sign-in page</T>
-                      <ExternalLinkIcon />
                     </Button>
                     <CopySignInLinkButton
                       url={signInPageUrl}

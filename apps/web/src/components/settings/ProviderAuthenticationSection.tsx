@@ -30,7 +30,7 @@ import type {
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { CheckIcon, ChevronDownIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CopyIcon } from "lucide-react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useFinishedToast } from "../../hooks/useFinishedToast";
@@ -314,7 +314,7 @@ export function ProviderAuthenticationSection({
                 <>
                   <Button size="sm" disabled={disabled} onClick={() => void openBrowser()}>
                     <T>Open sign-in page</T>
-                    {pending === "open" ? <Spinner aria-hidden /> : <ExternalLinkIcon />}
+                    {pending === "open" ? <Spinner aria-hidden /> : null}
                   </Button>
                   <CopySignInLinkButton
                     url={url}
@@ -353,7 +353,6 @@ export function ProviderAuthenticationSection({
               render={<a href={documentationUrl} target="_blank" rel="noreferrer" />}
             >
               <T>Open docs</T>
-              <ExternalLinkIcon />
             </Button>
           ) : undefined
         ) : (

@@ -16,7 +16,7 @@ import {
   toCommandArgumentRows,
 } from "@t3tools/client-runtime/provider-settings-form";
 import { T, useGT, useMessages } from "gt-react";
-import { ExternalLinkIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 
 import { Button, InlineButton } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
@@ -323,7 +323,6 @@ function ProviderSettingsFieldRow({
               }
             >
               {field.descriptionLink.label}
-              <ExternalLinkIcon aria-hidden className="size-3" />
             </InlineButton>
           </>
         ) : null}

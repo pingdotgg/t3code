@@ -25,6 +25,7 @@ export function ProviderInstanceRow({
   environmentId,
   instanceId,
   instance,
+  badgeText,
   provider,
   projectOverride,
   isUpdateDispatching,
@@ -36,6 +37,7 @@ export function ProviderInstanceRow({
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
   readonly instance: ProviderInstanceConfig;
+  readonly badgeText: string | undefined;
   readonly provider: ServerProvider | undefined;
   readonly projectOverride: ProjectOverrideControl | undefined;
   readonly isUpdateDispatching: boolean;
@@ -68,7 +70,7 @@ export function ProviderInstanceRow({
   return (
     <SettingsItem
       data-settings-list-item={instanceId}
-      icon={<ProviderTitleIcon instance={instance} />}
+      icon={<ProviderTitleIcon instance={instance} badgeText={badgeText} />}
       name={name}
       muted={!enabled}
       badge={
