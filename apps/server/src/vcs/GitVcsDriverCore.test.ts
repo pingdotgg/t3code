@@ -7553,6 +7553,53 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("Windows ref snapshots track custom refs and reject a moving detached HEAD", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const first = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["checkout", "--detach"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "detached"]);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let moveHead = false;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            moveHead &&
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("for-each-ref")
+          ) {
+            moveHead = false;
+            return fs
+              .writeFileString(path.join(cwd, ".git", "HEAD"), first + "\n")
+              .pipe(Effect.andThen(delegate.spawn(command)));
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(HostProcess.Platform, "win32"),
+        );
+        const snapshot = driver.readStatusRefreshRefs(cwd);
+        const before = yield* snapshot;
+        assert.isNotNull(before);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", first]);
+        assert.equal(yield* snapshot, before);
+        yield* git(cwd, ["update-ref", "refs/custom/topic", first]);
+        const loose = yield* snapshot;
+        assert.isNotNull(loose);
+        assert.notEqual(loose, before);
+        yield* git(cwd, ["pack-refs", "--all"]);
+        assert.equal(yield* snapshot, loose);
+        moveHead = true;
+        assert.isNull(yield* snapshot);
+        const after = yield* snapshot;
+        assert.isNotNull(after);
+        assert.notEqual(after, loose);
+      }),
+    );
+
     it.effect("a ref snapshot detects branch identity, ref and ancestry changes", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
