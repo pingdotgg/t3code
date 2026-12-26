@@ -5,6 +5,7 @@ import { part, plural, useGT, useMessages } from "gt-react-native";
 import { Pressable } from "react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { subagentModelChangeLabel } from "@t3tools/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
@@ -71,6 +72,7 @@ export function ThreadSubagentGroup(props: {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
     return {
       ...item,
+      modelLabel: subagentModelChangeLabel(live),
       status: live?.status ?? item.status,
       startedAt: live?.startedAt ?? item.startedAt,
       completedAt: live?.completedAt ?? item.completedAt,
@@ -142,6 +144,11 @@ export function ThreadSubagentGroup(props: {
             >
               {presentation.title}
             </Text>
+            {agent.modelLabel ? (
+              <Text className="max-w-[40%] text-xs text-foreground-muted" numberOfLines={1}>
+                {agent.modelLabel}
+              </Text>
+            ) : null}
             <AgentElapsed environmentId={props.environmentId} agent={agent} />
             <Text className="text-xs text-foreground-muted">{presentation.statusLabel}</Text>
             <SubagentStatusDot tone={presentation.tone} placement="sheet" />

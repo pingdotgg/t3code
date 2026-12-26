@@ -1,4 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { differingExecutedModel } from "@t3tools/shared/model";
 
 import type {
   EventId,
@@ -188,27 +189,16 @@ export function makeSubagentConversationArtifacts(input: {
   return { message, turnItem };
 }
 
-const THINKING_LEVEL_SUFFIXES = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
-
-/** Some agents (e.g. Antigravity) report the model ID with its thinking level appended. */
-function reportsRequestedModel(requestedModel: string, executedModel: string): boolean {
-  if (executedModel === requestedModel) return true;
-  const prefix = `${requestedModel}-`;
-  return (
-    executedModel.startsWith(prefix) &&
-    THINKING_LEVEL_SUFFIXES.has(executedModel.slice(prefix.length))
-  );
-}
-
 /** A delegated result, led by a note when the provider reported running another model than requested. */
 export function withExecutedModelNote(
   result: string,
   requestedModel: string,
   executedModel: string | null | undefined,
 ): string {
-  return executedModel == null || reportsRequestedModel(requestedModel, executedModel)
+  const model = differingExecutedModel(requestedModel, executedModel);
+  return model === undefined
     ? result
-    : `Requested model ${requestedModel}; the provider reported running ${executedModel}.\n\n${result}`;
+    : `Requested model ${requestedModel}; the provider reported running ${model}.\n\n${result}`;
 }
 
 /** Run signal of the notice that carries a provider's stop reason on a completed run. */
@@ -313,12 +303,34 @@ export function delegatedTaskReportRuns(
   return end === -1 ? earlier : earlier.slice(0, end);
 }
 
+type RunProviderRecords = Pick<OrchestrationV2ThreadProjection, "providerTurns"> &
+  Partial<Pick<OrchestrationV2ThreadProjection, "attempts">>;
+
+export function providerTurnForRun(projection: RunProviderRecords, run: OrchestrationV2Run) {
+  if (run.activeAttemptId === null) {
+    return undefined;
+  }
+  const latest = latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId);
+  if (latest !== undefined) {
+    return latest;
+  }
+  const namedTurnId = projection.attempts?.find(
+    (candidate) => candidate.id === run.activeAttemptId,
+  )?.providerTurnId;
+  return namedTurnId === undefined || namedTurnId === null
+    ? undefined
+    : projection.providerTurns.find((turn) => turn.id === namedTurnId);
+}
+
+type SubagentResultRecords = RunProviderRecords &
+  Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">;
+
 /**
  * `runs` scopes where a run that completed without saying anything finds its report, see
  * `delegatedTaskReportRuns`. The projection must hold the assistant records of every run given.
  */
 export function subagentResultForRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns"> & {
+  projection: SubagentResultRecords & {
     readonly runs?: ReadonlyArray<OrchestrationV2Run>;
   },
   run: OrchestrationV2Run,
@@ -342,12 +354,13 @@ export function subagentResultForRun(
 }
 
 function resultOfRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
+  projection: SubagentResultRecords,
   run: OrchestrationV2Run,
 ): {
   readonly text: string;
   readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
   readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
+  readonly executedModel: string | undefined;
 } {
   const turnItem =
     projection.turnItems
@@ -400,17 +413,12 @@ function resultOfRun(
           ? "Child task completed without an assistant result."
           : `Child task ended with status ${run.status}.`),
     );
-  const executedModel = latestProviderTurnForAttempt(
-    projection.providerTurns,
-    run.activeAttemptId,
-  )?.model;
+  const executedModel = trimmed(providerTurnForRun(projection, run)?.model);
   return {
-    text:
-      executedModel === undefined
-        ? text
-        : withExecutedModelNote(text, run.modelSelection.model, executedModel),
+    text: withExecutedModelNote(text, run.modelSelection.model, executedModel),
     messageId: failure === undefined ? (message?.id ?? turnItem?.messageId ?? null) : null,
     turnItemId: failure?.id ?? turnItem?.id ?? null,
+    executedModel,
   };
 }
 

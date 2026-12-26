@@ -157,6 +157,21 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     );
   });
 
+  it("keeps a routed delegate's reported model even if only Auto is in the catalog", () => {
+    const provider = {
+      driver: ProviderDriverKind.make("pi"),
+      models: [{ slug: "router/auto", name: "Auto", isCustom: false, capabilities: null }],
+    };
+    const selected = { model: "router/auto" };
+    const input = { ...selected, modelSelection: selected, provider };
+    const model = "claude-code/claude-sonnet-5-5";
+    expect(resolveSubagentMetadata({ ...input, executedModel: model })).toMatchObject({
+      modelSlug: model,
+      modelLabel: "Claude Sonnet 5.5",
+    });
+    expect(resolveSubagentMetadata({ ...input, executedModel: "  " }).modelLabel).toBe("Auto");
+  });
+
   it.each(["completed"] as const)(
     "settles unfinished members when the coordinator is %s",
     (status) => {

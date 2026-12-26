@@ -36,6 +36,8 @@ import {
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
+  subagentModelChangeLabel,
+  withoutSubagentModelNotice,
 } from "@t3tools/client-runtime/state/subagent-display";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -565,7 +567,9 @@ function SubagentTimelineLink(props: {
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
-  const rawDetail = settled ? result || progress : progress || result;
+  const modelLabel = subagentModelChangeLabel(agent);
+  const preview = modelLabel && result ? withoutSubagentModelNotice(result) : result;
+  const rawDetail = settled ? preview || progress : progress || preview;
   const detail = subagentCardDetail(rawDetail || props.background?.prompt.slice(0, 500));
   const failed = status === "failed";
   const timing = {
@@ -586,7 +590,8 @@ function SubagentTimelineLink(props: {
           />
         ) : null
       }
-      model={agent?.executedModel ?? agent?.model ?? null}
+      model={agent?.model ?? null}
+      executedModel={agent?.executedModel}
       modelSelection={agent?.modelSelection}
       status={liveStatus}
       result={agent?.result ?? props.result}
@@ -680,6 +685,11 @@ function SubagentTimelineLink(props: {
             {gt`on ${{ environment: remote.label }}`}
           </span>
         ) : null}
+        {modelLabel ? (
+          <span className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">
+            {modelLabel}
+          </span>
+        ) : null}
         {attention ? (
           <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
         ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
@@ -753,6 +763,7 @@ function SubagentTimelineLink(props: {
 function SubagentTimelineTooltip(
   props: Parameters<typeof SubagentTimelineLink>[0] & {
     model: string | null;
+    executedModel: OrchestrationV2Subagent["executedModel"];
     modelSelection: OrchestrationV2Subagent["modelSelection"];
     elapsed: ReactNode;
   },
@@ -771,7 +782,9 @@ function SubagentTimelineTooltip(
   const child = useThreadShell(childRef)?.source;
   const modelSelection =
     props.modelSelection ??
-    (props.origin === "app_owned" && !props.model?.trim() ? child?.modelSelection : undefined);
+    (props.origin === "app_owned" && !props.model?.trim() && !props.executedModel?.trim()
+      ? child?.modelSelection
+      : undefined);
   const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
@@ -783,6 +796,7 @@ function SubagentTimelineTooltip(
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
       model={props.model}
+      executedModel={props.executedModel}
       providerInstanceId={providerInstanceId}
       origin={props.origin}
       modelSelection={modelSelection}

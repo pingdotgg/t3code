@@ -1265,6 +1265,7 @@ describe("reconcileProjectedSubagent", () => {
     status: "completed" as const,
     progress: null,
     result: "All metrics verified",
+    executedModel: "gemini-4-neon-high",
     error: null,
     startedAt: "2026-03-29T00:00:01.000Z",
     completedAt: "2026-03-29T00:00:10.000Z",
@@ -1288,5 +1289,6 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
+    expect(reconciled?.executedModel).toBeUndefined();
   });
 });
