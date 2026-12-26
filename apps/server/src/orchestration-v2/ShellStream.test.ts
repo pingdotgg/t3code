@@ -28,6 +28,7 @@ import {
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
   diffThreadShell,
+  groupShellEvents,
   guardShellChains,
   loadSubscriberShellSnapshot,
   omitIdleSubagentShells,
@@ -38,6 +39,7 @@ import {
   shellStreamItemsFromResumeSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
+  toLiveShellEvent,
   toShellApplicationEvent,
 } from "./ShellStream.ts";
 
@@ -148,6 +150,54 @@ describe("subagent shell events", () => {
     expect(subagents.has("new-child")).toBe(true);
   });
 });
+
+it.effect("holds work steps for the next second, but never status changes or their order", () =>
+  Effect.gen(function* () {
+    const source = yield* Queue.unbounded<ApplicationStoredEvent, Cause.Done>();
+    const groups = yield* Queue.unbounded<ReadonlyArray<number>>();
+    yield* Stream.fromQueue(source).pipe(
+      Stream.map(toLiveShellEvent),
+      groupShellEvents,
+      Stream.runForEach((events) =>
+        Queue.offer(
+          groups,
+          events.map((event) => event.sequence),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    const send = (sequence: number, payload: object, type = "turn-item.updated") =>
+      Queue.offer(source, {
+        sequence,
+        event: { threadId: `thread-${sequence}`, type, payload },
+      } as ApplicationStoredEvent);
+    const command = { type: "command_execution" };
+
+    yield* send(1, command);
+    yield* send(2, { type: "dynamic_tool", toolName: "Skill" });
+    yield* TestClock.adjust(Duration.millis(999));
+    expect(yield* Queue.size(groups)).toBe(0);
+    yield* TestClock.adjust(Duration.millis(1));
+    expect(yield* Queue.take(groups)).toEqual([1, 2]);
+
+    yield* send(3, command);
+    yield* send(4, { status: "completed" }, "run.updated");
+    yield* TestClock.adjust(Duration.millis(50));
+    expect(yield* Queue.take(groups)).toEqual([3, 4]);
+
+    yield* send(5, { type: "run_interrupt_request" });
+    yield* TestClock.adjust(Duration.millis(50));
+    expect(yield* Queue.take(groups)).toEqual([5]);
+
+    yield* send(6, { type: "dynamic_tool", toolName: "mcp__t3-code__t3_thread_wait" });
+    yield* TestClock.adjust(Duration.millis(50));
+    expect(yield* Queue.take(groups)).toEqual([6]);
+
+    yield* send(7, command);
+    yield* Queue.end(source);
+    expect(yield* Queue.take(groups)).toEqual([7]);
+  }),
+);
 
 it.effect("coalesces a slow shell subscriber by identity and location in sequence order", () =>
   Effect.gen(function* () {

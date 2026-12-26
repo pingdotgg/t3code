@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
 import type * as Arr from "effect/Array";
@@ -29,6 +30,8 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -627,6 +630,7 @@ export type ShellApplicationEvent =
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
       readonly acknowledgesCommand?: true;
+      readonly workStep?: true;
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
@@ -682,6 +686,27 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
+/**
+ * Work steps whose updates move a running thread's item counts. The other turn items, and T3's
+ * own tools (a thread wait), can change its status, error or pending request.
+ */
+function isWorkStep(event: OrchestrationV2StoredEvent["event"]): boolean {
+  if (event.type !== "turn-item.updated") return false;
+  switch (event.payload.type) {
+    case "assistant_message":
+    case "reasoning":
+    case "command_execution":
+    case "file_change":
+    case "file_search":
+    case "web_search":
+      return true;
+    case "dynamic_tool":
+      return resolveT3McpToolId(event.payload.toolName) === null;
+    default:
+      return false;
+  }
+}
+
 /** Focused subagents and streaming transcript deltas skip full shell rebuilds. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
@@ -719,6 +744,14 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
       };
 }
 
+/** Marks what `groupShellEvents` may hold back. Replayed events carry no mark and never wait. */
+export function toLiveShellEvent(stored: ApplicationStoredEvent): ShellApplicationEvent {
+  const event = toShellApplicationEvent(stored);
+  return "event" in stored && "event" in event && isWorkStep(stored.event)
+    ? { ...event, workStep: true }
+    : event;
+}
+
 export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
   events: ReadonlyArray<A>,
 ): ReadonlyArray<A> {
@@ -740,6 +773,64 @@ export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
     (left, right) => left.sequence - right.sequence,
   );
 }
+
+const SHELL_EVENT_WINDOW_MS = 50;
+const SHELL_WORK_STEP_WINDOW_MS = 1_000;
+
+/**
+ * Each changed row costs a read per subscriber, so work steps wait for the next whole second,
+ * where subscribers share the read. Any other event also sends the waiting ones: clients
+ * ignore a row whose sequence is behind the last one they got.
+ */
+export const groupShellEvents = <E, R>(
+  source: Stream.Stream<ShellApplicationEvent, E, R>,
+): Stream.Stream<ReadonlyArray<ShellApplicationEvent>, E, R> =>
+  Stream.transformPull(source, (pull, scope) =>
+    Effect.sync(() => {
+      let group: Array<ShellApplicationEvent> = [];
+      let dueAt = Number.POSITIVE_INFINITY;
+      let pulling:
+        | Fiber.Fiber<Exit.Exit<Arr.NonEmptyReadonlyArray<ShellApplicationEvent>, E | Cause.Done>>
+        | undefined;
+      let ended: Cause.Cause<E | Cause.Done> | undefined;
+      const take = (): Arr.NonEmptyReadonlyArray<ReadonlyArray<ShellApplicationEvent>> => {
+        const events = group;
+        group = [];
+        dueAt = Number.POSITIVE_INFINITY;
+        return [events];
+      };
+      // Runs for every group of live events; the subscription's span covers it.
+      return Effect.gen(function* () {
+        while (true) {
+          if (ended !== undefined)
+            return group.length > 0 ? take() : yield* Effect.failCause(ended);
+          const now = yield* Clock.currentTimeMillis;
+          if (group.length >= SHELL_EVENT_BATCH_SIZE || now >= dueAt) return take();
+          pulling ??= yield* Effect.forkIn(Effect.exit(pull), scope);
+          const pulled =
+            group.length === 0
+              ? Option.some(yield* Fiber.join(pulling))
+              : yield* Effect.timeoutOption(Fiber.join(pulling), dueAt - now);
+          if (Option.isNone(pulled)) return take();
+          pulling = undefined;
+          if (Exit.isFailure(pulled.value)) {
+            ended = pulled.value.cause;
+            continue;
+          }
+          const pulledAt = yield* Clock.currentTimeMillis;
+          for (const event of pulled.value.value) {
+            group.push(event);
+            dueAt = Math.min(
+              dueAt,
+              "workStep" in event
+                ? (Math.floor(pulledAt / SHELL_WORK_STEP_WINDOW_MS) + 1) * SHELL_WORK_STEP_WINDOW_MS
+                : pulledAt + SHELL_EVENT_WINDOW_MS,
+            );
+          }
+        }
+      });
+    }),
+  );
 
 /** Emit the authoritative initial snapshot before marked enrichment. */
 export function composeShellStreamWithEnrichment<A, E, R, A2, E2, R2, A3, E3, R3>(input: {
