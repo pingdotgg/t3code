@@ -1162,6 +1162,52 @@ it.effect("sends a settle still when a duplicate frame overlaps an in-flight fra
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("refuses a press aimed at a picture of another page size until a new one arrives", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* viewer.input({ type: "takeControl" });
+      const receiveFrame = Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+        Effect.map((frame) => Option.getOrThrow(frame).onReceived?.()),
+      );
+      const resize = (width: number, height: number) =>
+        viewer.input({ type: "viewport", setting: { _tag: "freeform", width, height } });
+      const mouse = (action: "down" | "up" | "move") =>
+        viewer.input({ type: "mouse", action, button: "left", x: 5, y: 5, buttons: 1 });
+      const sentMouse = () =>
+        session.send.mock.calls.flatMap(([method, input]) =>
+          method === "Input.dispatchMouseEvent" ? [(input as { type: string }).type] : [],
+        );
+      yield* receiveFrame;
+      yield* resize(768, 1024);
+      session.emit("Page.screencastFrame", {
+        data: makeJpeg(512, 683),
+        sessionId: 1,
+        metadata: { deviceWidth: 768, deviceHeight: 1024 },
+      });
+      yield* receiveFrame;
+      yield* mouse("down");
+      expect(sentMouse()).toEqual(["mousePressed"]);
+
+      // The same shape, and Chromium draws nothing: only the refused press asks for a picture.
+      yield* resize(540, 720);
+      yield* mouse("up");
+      yield* mouse("down");
+      yield* mouse("move");
+      yield* mouse("up");
+      expect(sentMouse()).toEqual(["mousePressed", "mouseReleased", "mouseMoved"]);
+
+      yield* receiveFrame;
+      yield* mouse("down");
+      expect(sentMouse().at(-1)).toBe("mousePressed");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("caps oversized viewer stills to the viewer's negotiated bounds without clip scale", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2480,13 +2526,13 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         return resolvedEvaluation.promise;
       });
       const blockedAction = yield* broker
-        .invoke({
+        .invoke<void>({
           scope,
           tabId,
           operation: "evaluate",
           input: { expression: 'confirm("Delete row?")' },
         })
-        .pipe(Effect.forkScoped);
+        .pipe(Effect.flip, Effect.forkScoped);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => resolvedEvaluation.resolve({ result: { value: true } })),
       );
@@ -2504,6 +2550,10 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         dismiss: vi.fn(async () => {}),
       };
       page.emit("dialog", dialog);
+      expect(yield* Fiber.join(blockedAction)).toMatchObject({
+        _tag: "PreviewAutomationControlInterruptedError",
+        reason: "dialogPending",
+      });
       page.title.mockClear();
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -2532,7 +2582,6 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
       });
       expect(page.goto).toHaveBeenCalledTimes(1);
       yield* broker.invoke({ scope, tabId, operation: "dialog", input: { accept: true } });
-      expect(yield* Fiber.join(blockedAction)).toBe(true);
       expect(dialog.accept).toHaveBeenCalledTimes(1);
       const resolved = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -3228,6 +3277,79 @@ it.live("a snapshot's console entries include what the page threw and never caug
         { level: "error", text: "Cart failed to load" },
         { level: "error", text: "Uncaught ReferenceError: cart is not defined" },
       ]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live.each([
+  {
+    operation: "navigate" as const,
+    input: { url: "http://preview.test/next" },
+    dialog: "beforeunload",
+  },
+  { operation: "evaluate" as const, input: { expression: "alert('hi')" }, dialog: "alert" },
+])("$operation returns when the page opens a dialog", ({ operation, input, dialog }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { broker, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      yield* Effect.promise(async () => {
+        await context.route("http://preview.test/**", (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: "<input><script>onbeforeunload = (event) => event.preventDefault()</script>",
+          }),
+        );
+        await page.goto("http://preview.test/");
+        // Chromium only asks before leaving a page the user has interacted with.
+        await page.locator("input").press("a");
+      });
+      const outcome = yield* broker
+        .invoke({ scope, tabId, operation, input, timeoutMs: 2_000 })
+        .pipe(Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "returned" }));
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.dialog?.type).toBe(dialog);
+      expect(outcome).not.toBe("PreviewAutomationTimeoutError");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("opening a new tab returns when its page opens a dialog", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      yield* Effect.promise(() =>
+        context.route("http://preview.test/**", (route) =>
+          route.fulfill({ contentType: "text/html", body: "<script>alert('hi')</script>" }),
+        ),
+      );
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* Effect.yieldNow;
+      const opened = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { url: "http://preview.test/", show: false },
+          timeoutMs: 30_000,
+        })
+        .pipe(Effect.timeout("10 seconds"));
+      expect(opened.dialog).toMatchObject({ type: "alert", message: "hi" });
     }),
   ).pipe(Effect.provide(layer)),
 );

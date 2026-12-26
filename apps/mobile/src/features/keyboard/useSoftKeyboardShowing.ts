@@ -1,25 +1,25 @@
 import { useSyncExternalStore } from "react";
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
 
-// `useKeyboardState` only flips on willShow and didHide. This follows the will-events, so a
-// layout that makes room for the keyboard gives it back as soon as the keyboard starts hiding.
-// Android repairs a keyboard that changed without animating (closed under an overlay or a
-// recreated activity) with did-events alone, so those set the state too.
+// Follows the will-events so a layout gives the keyboard's room back as soon as it starts hiding.
+// Android can skip them: a cancelled show ends with didHide alone, and a nonanimated IME change
+// resyncs with a lone did-event, so the did-events settle the state.
+const subscribers = new Set<() => void>();
 let keyboardShowing = KeyboardController.isVisible();
+
+const update = (showing: boolean) => () => {
+  keyboardShowing = showing;
+  for (const subscriber of subscribers) subscriber();
+};
+KeyboardEvents.addListener("keyboardWillShow", update(true));
+KeyboardEvents.addListener("keyboardDidShow", update(true));
+KeyboardEvents.addListener("keyboardWillHide", update(false));
+KeyboardEvents.addListener("keyboardDidHide", update(false));
+
 function subscribeKeyboardShowing(onChange: () => void) {
-  keyboardShowing = KeyboardController.isVisible();
-  const set = (showing: boolean) => () => {
-    keyboardShowing = showing;
-    onChange();
-  };
-  const subscriptions = [
-    KeyboardEvents.addListener("keyboardWillShow", set(true)),
-    KeyboardEvents.addListener("keyboardDidShow", set(true)),
-    KeyboardEvents.addListener("keyboardWillHide", set(false)),
-    KeyboardEvents.addListener("keyboardDidHide", set(false)),
-  ];
+  subscribers.add(onChange);
   return () => {
-    for (const subscription of subscriptions) subscription.remove();
+    subscribers.delete(onChange);
   };
 }
 const getKeyboardShowing = () => keyboardShowing;

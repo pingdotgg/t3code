@@ -4,6 +4,7 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   resolveQueuedEditExit,
+  withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -51,7 +52,10 @@ import {
   clearDraftAttachments,
   type DraftAttachment,
   draftAttachmentKeysAtom,
+  draftImportsPending,
+  draftPastePending,
   moveDraftAttachments,
+  moveDraftImports,
   readDraftAttachments,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
@@ -369,15 +373,20 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const threadDraft = readComposerDraft(key);
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const recoveredText = withoutAttachmentChips(draft.text, edit);
+  const pasting = draftPastePending(editKey);
+  const threadDraftEmpty =
+    isEmptyComposerDraft(threadDraft) &&
+    readDraftAttachments(key).length === 0 &&
+    !draftImportsPending(key);
   const exit = resolveQueuedEditExit({
-    editChanged: draft.text !== edit.originalText || attachments.length > 0,
+    editChanged: draft.text !== edit.originalText || attachments.length > 0 || pasting,
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
-      (recoveredText.trim() !== "" || attachments.length > 0) &&
-      isEmptyComposerDraft(threadDraft) &&
-      readDraftAttachments(key).length === 0,
+      (recoveredText.trim() !== "" || attachments.length > 0 || pasting) && threadDraftEmpty,
   });
   if (exit !== "kept") {
+    // An open picker is no change yet, but what the user picks in it should still arrive.
+    if (exit === "clean" && threadDraftEmpty) moveDraftImports(editKey, key, ref.environmentId);
     discardEditDraft(ref, edit.runId);
     return;
   }
@@ -412,6 +421,7 @@ export function installMovedThreadDrafts(): () => void {
       if (
         !isEmptyComposerDraft(destination) ||
         readDraftAttachments(toKey).length > 0 ||
+        draftImportsPending(toKey) ||
         readPendingReviewComments(to).length > 0
       ) {
         return;
@@ -529,10 +539,10 @@ export async function saveQueuedRunEdit(
   );
   if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
   const attachments = [...keptAttachments, ...uploaded.references];
-  // The composer draft holds the mentions; the message's attachment records stay on edit.context.
+  // The composer sends the mentions its text still names, so only attachment records come from here.
   const keptRecords = (edit.context?.records ?? []).filter(
     (record) =>
-      !("attachmentId" in record) ||
+      "attachmentId" in record &&
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
   const recordsChanged =
@@ -551,13 +561,13 @@ export async function saveQueuedRunEdit(
           ? {
               context: {
                 version: 1,
-                records: [
+                records: withoutRemovedScreenshots([
                   ...new Map(
                     [...keptRecords, ...addedRecords].map(
                       (record) => [record.contextId, record] as const,
                     ),
                   ).values(),
-                ],
+                ]),
               },
             }
           : {}),

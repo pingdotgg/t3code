@@ -1,7 +1,7 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
@@ -48,6 +48,7 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads";
+import { useThreadListActions } from "../home/useThreadListActions";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import {
   buildSubagentProviderLookup,
@@ -310,6 +311,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const messages = useMessages();
+  const { confirmDeleteThread } = useThreadListActions();
 
   useMountThreadFamily(target, "sheet");
   const familyReadState = threadFamilyRead(
@@ -415,6 +417,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     shellsById,
     projectsById,
     onOpen: openChildThread,
+    onDelete: (child) => confirmDeleteThread(scopeThreadShell(target.environmentId, child)),
   };
 
   const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.rows, false);
@@ -521,6 +524,7 @@ type AgentTreeContext = {
   readonly shellsById: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
   readonly projectsById: ReadonlyMap<ProjectId, OrchestrationProjectShell>;
   readonly onOpen: (child: SubagentThreadTarget, title: string | null) => void;
+  readonly onDelete: (child: OrchestrationV2ThreadShell) => void;
 };
 
 function AgentSubtree(props: {
@@ -619,6 +623,7 @@ function AgentRowBody(props: {
   const { row, tree } = props;
   const gt = useGT();
   const messages = useMessages();
+  const { childShell } = row;
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -712,6 +717,14 @@ function AgentRowBody(props: {
             : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
       }
       stop={props.stop}
+      onDelete={
+        childShell === null || row.subtreeActive
+          ? null
+          : {
+              label: gt({ context: "verb, thread action" })`Delete`,
+              onPress: () => tree.onDelete(childShell),
+            }
+      }
     />
   );
 }

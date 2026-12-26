@@ -31,6 +31,8 @@ describe("classifyChangedFile", () => {
     ["Source/WebCore/svg/SVGTests.cpp", "code"],
     ["lldb/source/Utility/FileSpec.cpp", "code"],
     ["clang/unittests/Format/FormatTestComments.cpp", "tests"],
+    ["exercises/practice/bob/BobTests.vb", "tests"],
+    ["src/Latest.vb", "code"],
     ["unittests/README.md", "docs"],
     ["docs/python_unittest.md", "docs"],
     ["test/fixtures/pr.json", "mocks"],

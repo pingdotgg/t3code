@@ -80,12 +80,13 @@ import {
   footerOf,
   providerConfigSections,
   ProviderEnvironmentSection,
-  providerSetupSections,
+  providerSignInKeyRow,
 } from "./ProviderFields.tsx";
 import { ProviderModelsRow } from "./ProviderModelsRow.tsx";
 import { showReason } from "./ProblemRow.tsx";
 import { ProviderProgramSection, ProviderVersionSection } from "./ProviderProgram.tsx";
-import { ProviderAccount } from "./ProvidersScreen.tsx";
+import { ProviderStatusDot } from "./ProviderStatusDot.tsx";
+import { ProviderAccount, ProviderSignInKeySection } from "./ProvidersScreen.tsx";
 import { ProviderUsageAccess } from "./ProviderUsageAccess.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
@@ -228,7 +229,7 @@ function ProviderDetail(props: {
   if (!row) {
     return (
       <ProviderPage>
-        <Note>{m(msg("This provider instance is no longer available on this device."))}</Note>
+        <Note>{m(msg("This provider is no longer available on this device."))}</Note>
       </ProviderPage>
     );
   }
@@ -301,11 +302,13 @@ function ProviderDetail(props: {
   const savedName = savedProviderText(instance, "displayName");
   const canRemove = !row.isDefault || row.explicitInstance !== undefined;
 
-  const status = providerPageStatus(provider, enablement, m);
+  const status = providerPageStatus(provider, enablement, instance.config, m);
   const restartNotice =
     provider && enablement.enabled && !isProviderUpdateActive(provider)
       ? getProviderRestartNotice(provider)
       : null;
+
+  const signInKey = providerSignInKeyRow({ description, disabled, onOpenSecret: openSecret });
 
   // One array, not components of several sections: the page spaces and scrolls to its own children.
   const sections: ReadonlyArray<ReactNode> = [
@@ -336,6 +339,7 @@ function ProviderDetail(props: {
       )}
     >
       <StatusRow
+        mark={<ProviderStatusDot tone={status.dot} />}
         title={status.text}
         value={description.versionLabel ?? undefined}
         line={status.line ?? undefined}
@@ -377,6 +381,109 @@ function ProviderDetail(props: {
         locked={locked}
       />
     ) : null,
+    !locked && provider && canManageProviderAccount(provider) ? (
+      <ProviderAccount
+        key="account"
+        environmentId={environmentId}
+        environmentLabel={environment.label}
+        provider={provider}
+        signInKey={signInKey}
+      />
+    ) : signInKey === null ? null : (
+      <ProviderSignInKeySection key="account" signInKey={signInKey} />
+    ),
+    <ProviderUsageAccess
+      key="usage-access"
+      instance={instance}
+      disabled={disabled}
+      onApply={(next) => void saveNow(next)}
+    />,
+    provider?.nativeSessions?.canList === true ? (
+      <GroupedSection key="sessions">
+        <GroupedRow
+          icon="bubble.left.and.bubble.right"
+          title={m(msg("Native sessions"))}
+          chevron
+          onPress={() =>
+            navigation.push("ProviderSessions", {
+              environmentId,
+              instanceId,
+              ...(projectIds?.[0] === undefined ? {} : { projectId: projectIds[0] }),
+            })
+          }
+        />
+      </GroupedSection>
+    ) : null,
+    managedCodex ? null : (
+      <ProviderProgramSection
+        key="program"
+        environment={environment}
+        provider={provider}
+        config={instance.config}
+        enabled={enablement.enabled}
+        locked={locked}
+      />
+    ),
+    ...(managedCodex
+      ? [
+          <ProviderProgramSection
+            key="runtime"
+            environment={environment}
+            provider={provider}
+            config={instance.config}
+            enabled={enablement.enabled}
+            locked={locked}
+            footer={m(msg("Use the existing CLI to set its path and home folder yourself."))}
+          >
+            <ActionRow
+              icon="terminal"
+              title={m(msg("Use existing CLI"))}
+              disabled={disabled}
+              onPress={() => void saveNow(withCodexSetupMode(instance, "existing"))}
+            />
+          </ProviderProgramSection>,
+        ]
+      : description.definition === undefined
+        ? [
+            <GroupedSection
+              key="runtime"
+              title={m(msg("Runtime"))}
+              footer={
+                (row.driver === "grok" ? provider?.unavailableReason : undefined) ??
+                m(
+                  msg`This provider uses ${{ driver: String(row.driver) }}, which this version of T3 Code doesn't include. Its settings are kept.`,
+                )
+              }
+            >
+              <GroupedRow title={m(msg("Driver"))} detail={String(row.driver)} />
+            </GroupedSection>,
+          ]
+        : providerConfigSections(m, {
+            description,
+            locked: textLocked,
+            disabled,
+            draft,
+            problems,
+            onOpenSecret: openSecret,
+            onChangeText: changeText,
+            onChangeArguments: (rows) =>
+              setDraft((current) => withProviderDraftArguments(current, instance, rows)),
+            onApply: (next) => void saveNow(next),
+          })),
+    <ProviderModelsRow
+      key="models"
+      environment={environment}
+      description={description}
+      providers={providers}
+    />,
+    <ProviderEnvironmentSection
+      key="environment"
+      description={description}
+      disabled={disabled}
+      onOpenVariable={(variable) =>
+        navigation.push("ProviderVariable", { environmentId, instanceId, name: variable })
+      }
+    />,
     <GroupedSection
       key="accentColor"
       title={m(msg("Appearance"))}
@@ -421,113 +528,12 @@ function ProviderDetail(props: {
         />
       )}
     </GroupedSection>,
-    !locked && provider && canManageProviderAccount(provider) ? (
-      <ProviderAccount
-        key="account"
-        environmentId={environmentId}
-        environmentLabel={environment.label}
-        provider={provider}
-      />
-    ) : null,
-    <ProviderUsageAccess
-      key="usage-access"
-      instance={instance}
-      disabled={disabled}
-      onApply={(next) => void saveNow(next)}
-    />,
-    provider?.nativeSessions?.canList === true ? (
-      <GroupedSection key="sessions">
-        <GroupedRow
-          icon="bubble.left.and.bubble.right"
-          title={m(msg("Native sessions"))}
-          chevron
-          onPress={() =>
-            navigation.push("ProviderSessions", {
-              environmentId,
-              instanceId,
-              ...(projectIds?.[0] === undefined ? {} : { projectId: projectIds[0] }),
-            })
-          }
-        />
-      </GroupedSection>
-    ) : null,
-    managedCodex ? null : (
-      <ProviderProgramSection
-        key="program"
-        environment={environment}
-        provider={provider}
-        config={instance.config}
-        enabled={enablement.enabled}
-        locked={locked}
-      />
-    ),
-    ...providerSetupSections(m, { description, disabled, onOpenSecret: openSecret }),
-    ...(managedCodex
-      ? [
-          <ProviderProgramSection
-            key="runtime"
-            environment={environment}
-            provider={provider}
-            config={instance.config}
-            enabled={enablement.enabled}
-            locked={locked}
-            footer={m(msg("Use the existing CLI to set its path and home folder yourself."))}
-          >
-            <ActionRow
-              icon="terminal"
-              title={m(msg("Use existing CLI"))}
-              disabled={disabled}
-              onPress={() => void saveNow(withCodexSetupMode(instance, "existing"))}
-            />
-          </ProviderProgramSection>,
-        ]
-      : description.definition === undefined
-        ? [
-            <GroupedSection
-              key="runtime"
-              title={m(msg("Runtime"))}
-              footer={
-                (row.driver === "grok" ? provider?.unavailableReason : undefined) ??
-                m(
-                  msg`This instance uses ${{ driver: String(row.driver) }}, which is not available in this build. Its configuration is preserved.`,
-                )
-              }
-            >
-              <GroupedRow title={m(msg("Driver"))} detail={String(row.driver)} />
-            </GroupedSection>,
-          ]
-        : providerConfigSections(m, {
-            description,
-            locked: textLocked,
-            disabled,
-            draft,
-            problems,
-            onOpenSecret: openSecret,
-            onChangeText: changeText,
-            onChangeArguments: (rows) =>
-              setDraft((current) => withProviderDraftArguments(current, instance, rows)),
-            onApply: (next) => void saveNow(next),
-          })),
-    <ProviderModelsRow
-      key="models"
-      environment={environment}
-      description={description}
-      providers={providers}
-    />,
-    <ProviderEnvironmentSection
-      key="environment"
-      description={description}
-      disabled={disabled}
-      onOpenVariable={(variable) =>
-        navigation.push("ProviderVariable", { environmentId, instanceId, name: variable })
-      }
-    />,
     canRemove ? (
       <GroupedSection key="remove" {...footerOf(description.removalDenial)}>
         <ActionRow
           icon={row.isDefault ? "arrow.uturn.backward" : "trash"}
           destructive
-          title={row.isDefault ? m(msg("Reset to defaults")) : m(msg("Delete provider"))}
+          title={row.isDefault ? m(msg("Reset to defaults")) : m(msg("Remove provider"))}
           disabled={disabled || description.removalDenial !== undefined}
           onPress={() => void confirmRemoval()}
         />

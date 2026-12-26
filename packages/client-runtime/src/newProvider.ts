@@ -188,6 +188,16 @@ export function newProviderInstanceId(
   );
 }
 
+/** A free name to start from: the provider's own, or "Claude 2" when that account is taken. */
+export function defaultNewProviderName(
+  driver: ProviderDriverKind,
+  taken: ReadonlySet<string>,
+): string {
+  const label = providerName(driver);
+  const id = newProviderInstanceId({ driver, label, instanceIdOverride: null }, taken);
+  return `${label}${id.slice(driver.length).replace("_", " ")}`;
+}
+
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 
 export function newProviderInstanceIdProblem(
@@ -195,14 +205,14 @@ export function newProviderInstanceIdProblem(
   taken: ReadonlySet<string>,
   resolve: M = mSource,
 ): string | null {
-  if (id.length === 0) return resolve(msg("Instance ID is required."));
-  if (id.length > 64) return resolve(msg("Instance ID must be 64 characters or fewer."));
+  if (id.length === 0) return resolve(msg("Enter an ID."));
+  if (id.length > 64) return resolve(msg("Use 64 characters or fewer for the ID."));
   if (!INSTANCE_ID_PATTERN.test(id)) {
-    return resolve(
-      msg("Instance ID must start with a letter and use only letters, digits, '-', or '_'."),
-    );
+    return resolve(msg("Start the ID with a letter, then use only letters, digits, '-', or '_'."));
   }
-  return taken.has(id) ? resolve(msg`An instance named '${{ id }}' already exists.`) : null;
+  return taken.has(id)
+    ? resolve(msg`Another provider already uses the ID ${{ id }}. Choose a different one.`)
+    : null;
 }
 
 const CHATGPT_NAME_PREFIX = "ChatGPT - ";
@@ -500,7 +510,9 @@ export function addProviderTo(
     const denial = managedInstanceDenial(config?.managedPolicy, instanceId);
     if (denial !== null) return { refused: denial };
     if (currentInstances(environmentId)?.[instanceId] !== undefined) {
-      return { refused: msg`An instance named '${{ id: instanceId }}' already exists.` };
+      return {
+        refused: msg`Another provider already uses the ID ${{ id: instanceId }}. Choose a different one.`,
+      };
     }
     const agentId = acpAgentToPrepare(instance);
     if (agentId !== null) {
@@ -785,7 +797,9 @@ export const updateNewProviderArguments = (
 const ACP_AGENT_ID = /^[a-z0-9][a-z0-9._-]*$/;
 
 /** What an agent entered by hand still lacks: its registry ID, or the command it runs. */
-function acpManualProblems({ config }: ProviderInstanceConfig): ReadonlyArray<ProviderTextId> {
+export function acpManualProblems({
+  config,
+}: Pick<ProviderInstanceConfig, "config">): ReadonlyArray<ProviderTextId> {
   if (readProviderConfigText(config, "source") === "local") {
     return readProviderConfigText(config, "commandPath") === null ? ["config.commandPath"] : [];
   }
@@ -893,14 +907,14 @@ export type NewProviderProblem = "name" | "id" | "variables" | ProviderTextId;
  * The provider's own name is ignored for another account, which then goes by its ID. So the form
  * asks for one that the lists show as it is.
  */
-function newProviderNameProblem(
+export function newProviderNameProblem(
   { driver, label, chatGptId }: Pick<NewProviderDraft, "driver" | "label" | "chatGptId">,
   instanceId: ProviderInstanceId,
   resolve: M,
 ): string | null {
   const name = label.trim();
   if (instanceId === defaultInstanceIdForDriver(driver)) return null;
-  if (name === "") return resolve(msg("Enter a name for this account."));
+  if (name === "") return resolve(msg("Enter a name."));
   // A ChatGPT account's name is added to "ChatGPT", so any will do.
   if (chatGptId !== undefined) return null;
   return resolveProviderInstanceDisplayName({ instanceId, driver, displayName: name }) === name
