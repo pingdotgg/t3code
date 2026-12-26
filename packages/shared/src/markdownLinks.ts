@@ -1115,16 +1115,21 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
+export function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
   // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
   const delimiter = /[\x01-\x20\x7f()\\]/g;
   delimiter.lastIndex = start;
+  // As Words' `windowsPaths` reads it, a drive path's backslash is a separator that escapes no
+  // parenthesis, so `C:\app\(group)\a.ts` stays whole. A `\)` with none open is still an escape.
+  const drive = isWindowsDrivePath(markdown.slice(start, start + 3));
   let depth = 0;
   while (true) {
     const index = delimiter.exec(markdown)?.index ?? markdown.length;
     const char = markdown[index];
     if (char === "\\") {
-      if (/[()\\]/.test(markdown[index + 1] ?? "")) delimiter.lastIndex = index + 2;
+      const next = markdown[index + 1] ?? "";
+      const separator = drive && (next === "(" || (next === ")" && depth > 0));
+      if (!separator && /[()\\]/.test(next)) delimiter.lastIndex = index + 2;
     } else if (char === "(") {
       if (depth === MAX_BARE_DESTINATION_PAREN_DEPTH) return null;
       depth += 1;
@@ -1193,7 +1198,14 @@ const INLINE_TOKEN_PATTERN = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/;
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (
+    href: string,
+    from: number,
+    to: number,
+    start: number,
+    image: boolean,
+    hrefStart: number,
+  ) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
 ) {
@@ -1252,7 +1264,7 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start, image, destination.hrefStart);
     }
   }
 }
@@ -1303,6 +1315,28 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
     if (href) hrefs.push({ href, offset: from });
   });
   return hrefs.map(({ href }) => href);
+}
+
+/**
+ * Native parsers read the `\(` in `[a](C:\app\(group)\a.ts)` as an escape and cut the link after
+ * `group`. An angle destination keeps the path whole: `escapeBackslashes` for a parser that decodes
+ * escapes inside `<…>` (md4c), raw for one that does not.
+ */
+export function markdownWithAngledWindowsGroupDestinations(
+  text: string,
+  escapeBackslashes: boolean,
+): string {
+  if (!text.includes("\\(") || !text.includes("](")) return text;
+  let out = "";
+  let cursor = 0;
+  visitLinkTails(text, (href, _from, _to, _start, _image, hrefStart) => {
+    if (text[hrefStart - 1] === "<" || !href.includes("\\(") || /[<>]/.test(href)) return;
+    if (!isWindowsDrivePath(href.slice(0, 3))) return;
+    const destination = escapeBackslashes ? href.replaceAll("\\", "\\\\") : href;
+    out += `${text.slice(cursor, hrefStart)}<${destination}>`;
+    cursor = hrefStart + href.length;
+  });
+  return cursor === 0 ? text : out + text.slice(cursor);
 }
 
 export function resolveMarkdownFileLinkTarget(

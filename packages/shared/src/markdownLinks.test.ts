@@ -3,6 +3,7 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  markdownWithAngledWindowsGroupDestinations,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -226,8 +227,22 @@ describe("extractMarkdownLinkHrefs", () => {
       "[a](/x/app/(a)/page.tsx) [b](/x/app/(b)/page.tsx)",
       ["/x/app/(a)/page.tsx", "/x/app/(b)/page.tsx"],
     ],
+    [String.raw`[a](C:\app\(a)\page.tsx) [b](C:\b\)`, [String.raw`C:\app\(a)\page.tsx`]],
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
+  });
+});
+
+describe("markdownWithAngledWindowsGroupDestinations", () => {
+  const markdown = String.raw`[a](C:\app\(g)\a.ts:4) [b](</x/\(y\)>) [c](/x/(y)/c.ts) \(z\)`;
+
+  it("angles a drive path destination a native parser would cut at its folder group", () => {
+    expect(markdownWithAngledWindowsGroupDestinations(markdown, true)).toBe(
+      String.raw`[a](<C:\\app\\(g)\\a.ts:4>) [b](</x/\(y\)>) [c](/x/(y)/c.ts) \(z\)`,
+    );
+    expect(markdownWithAngledWindowsGroupDestinations(markdown, false)).toBe(
+      String.raw`[a](<C:\app\(g)\a.ts:4>) [b](</x/\(y\)>) [c](/x/(y)/c.ts) \(z\)`,
+    );
   });
 });
 

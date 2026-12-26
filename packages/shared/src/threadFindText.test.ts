@@ -395,6 +395,18 @@ it("skips the hidden delimiter row of a one-column table without pipes", () => {
   ).toEqual(["Name", "Ada"]);
 });
 
+it("keeps a parenthesized drive folder in a link inside an insight and before an indented line", () => {
+  const insight = "★ Insight ─────\nCheck [page](C:\\app\\(group)\\page.tsx) now\n─────";
+  expect(searchableMessageSegments({ role: "assistant", text: insight, streaming: false })).toEqual(
+    ["Check page now"],
+  );
+  const user = "See [page](C:\\app\\(group)\\page.tsx)\n  next line";
+  expect(searchableMessageSegments({ role: "user", text: user, streaming: false })).toEqual([
+    "See page",
+    "   next line",
+  ]);
+});
+
 it("keeps inline and prose drive paths as written on a host that cannot open them", () => {
   const message = {
     role: "assistant",

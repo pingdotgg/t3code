@@ -248,6 +248,7 @@ describe("Windows paths in native Markdown", () => {
     const image = String.raw`C:\work\.t3\_build\shot.png`;
     const link = String.raw`\\server\share\.t3\notes.md`;
     const ampLeaf = String.raw`C:\work\&report.pdf`;
+    const group = String.raw`C:\app\(group)\page.tsx`;
     const htmlAmpLeaf = String.raw`C:\work\&report.png`;
     const htmlLeadingNewlineAmp = String.raw`C:\work\a&b.png`;
     const markdown = [
@@ -255,6 +256,7 @@ describe("Windows paths in native Markdown", () => {
       String.raw`![paren](C:\a\)b.png)`,
       `[notes](<${link}>)`,
       `[Report](${ampLeaf})`,
+      `[page](${group})`,
       `<img src="${image}">`,
       String.raw`![amp](C:\R&D\.t3\a&amp;b.png)`,
       String.raw`<img src="C:\R&amp;D\.t3\b.png">`,
@@ -280,6 +282,7 @@ describe("Windows paths in native Markdown", () => {
       paren,
       link,
       ampLeaf,
+      group,
       image,
       amp,
       htmlAmp,
@@ -295,6 +298,13 @@ describe("Windows paths in native Markdown", () => {
       htmlAmpLeaf,
       htmlLeadingNewlineAmp,
     ]);
+    // A streaming reply can stop right after the group, before the rest of the path.
+    expect(
+      markdownForNativeRendering(
+        String.raw`[page](C:\app\(group)`,
+        ENRICHED_INLINE_FILE_LINK_REGEX,
+      ),
+    ).toBe(String.raw`[page](<C:\\app\\(group>)`);
   });
 });
 

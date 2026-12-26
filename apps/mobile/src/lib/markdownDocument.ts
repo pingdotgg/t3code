@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
   absoluteFilePathMatches,
+  bareMarkdownLinkDestinationEnd,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   parseMarkdownFileLink,
@@ -702,19 +703,24 @@ function markdownWithWindowsPathDestinations(markdown: string): string {
   if (!WINDOWS_DESTINATION.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
-  function record(
-    this: { resume(): string; sliceSerialize(token: DestinationToken): string },
-    token: DestinationToken,
-  ) {
+  function record(this: { resume(): string }, token: DestinationToken) {
     this.resume();
-    const authored = this.sliceSerialize(token);
+    const start = token.start.offset;
+    const angled = source[start - 1] === "<";
+    // micromark ends `C:\app\(group)\a.ts` at the `)` after `group`, where web keeps the path.
+    const grouped = angled ? null : bareMarkdownLinkDestinationEnd(source, start);
+    // Text that ends inside the group, as a streaming reply does, keeps the link's own `)`.
+    const end =
+      grouped !== null && grouped < source.length
+        ? Math.max(token.end.offset, grouped)
+        : token.end.offset;
+    const authored = source.slice(start, end);
     if (!isWindowsAbsolutePath(authored) || !authored.includes("\\") || /[<>]/.test(authored))
       return;
-    const start = token.start.offset;
-    const end = token.end.offset;
+    // The rest of a cut destination parsed as text, so a destination found there is not one.
+    if (start < (edits.at(-1)?.end ?? 0)) return;
     const escaped = authored.replaceAll("\\", "\\\\");
     // A bare destination ends at an unescaped `)`, so wrap it to keep `\)` inside.
-    const angled = source[start - 1] === "<";
     edits.push({ start, end, content: angled ? escaped : `<${escaped}>` });
   }
   unified()
