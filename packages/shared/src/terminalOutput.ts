@@ -215,8 +215,12 @@ export function terminalOutputConceals(text: string): boolean {
   return false;
 }
 
-/** Whether raw output is concealed at `end`, read back from there to the escape that decides it. */
-export function terminalOutputConcealedAt(text: string, end: number = text.length): boolean {
+/** Whether raw output is concealed (SGR 8) at `end`, read back from there to the escape that
+ * decides it; undefined when none does, so the text keeps the state it started in. */
+export function terminalOutputConcealAfter(
+  text: string,
+  end: number = text.length,
+): boolean | undefined {
   let index = text.lastIndexOf(`${ESC}[`, end - 1);
   while (index !== -1) {
     SGR_AT.lastIndex = index;
@@ -226,7 +230,32 @@ export function terminalOutputConcealedAt(text: string, end: number = text.lengt
     if (concealed !== undefined) return concealed;
     index = index === 0 ? -1 : text.lastIndexOf(`${ESC}[`, index - 1);
   }
-  return false;
+  return undefined;
+}
+
+/** How far back a cut looks for the start of an escape it landed inside. */
+const MAX_SPLIT_SGR_CHARS = 64;
+
+/** Moves a cut out of an SGR sequence or surrogate pair it landed inside. */
+function wholeFrom(text: string, start: number): number {
+  const near = Math.max(0, start - MAX_SPLIT_SGR_CHARS);
+  const escape = text.slice(near, start).lastIndexOf(ESC);
+  if (escape !== -1) {
+    SGR_AT.lastIndex = near + escape;
+    const end = SGR_AT.exec(text) === null ? start : SGR_AT.lastIndex;
+    if (end > start) return end;
+  }
+  return /[\udc00-\udfff]/u.test(text[start] ?? "") ? start + 1 : start;
+}
+
+/** The last `maxChars` of raw output at most, still concealed (SGR 8) where the whole output was. */
+export function terminalOutputRawTail(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const conceal = `${ESC}[8m`;
+  const start = wholeFrom(text, text.length - maxChars);
+  if (!terminalOutputConcealAfter(text, start)) return text.slice(start);
+  const shorter = wholeFrom(text, Math.min(text.length, start + conceal.length));
+  return (terminalOutputConcealAfter(text, shorter) ? conceal : "") + text.slice(shorter);
 }
 
 export function terminalOutputPlainText(text: string): string {

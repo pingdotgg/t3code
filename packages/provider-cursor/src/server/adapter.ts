@@ -8,8 +8,8 @@ import type {
   SettingSource,
   ToolCall,
 } from "@cursor/sdk";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { terminalOutputRawTail } from "@t3tools/shared/terminalOutput";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
@@ -924,8 +924,7 @@ interface CursorProjectionTarget {
 const MAX_CURSOR_STREAMED_OUTPUT_CHARS = 256 * 1024;
 
 function streamedOutputTail(output: string): string {
-  const start = Math.max(0, output.length - MAX_CURSOR_STREAMED_OUTPUT_CHARS);
-  return output.slice(splitsSurrogatePair(output, start) ? start + 1 : start);
+  return terminalOutputRawTail(output, MAX_CURSOR_STREAMED_OUTPUT_CHARS);
 }
 // After a turn ends, a retryable stream error can make Cursor's SDK resume from
 // an older checkpoint inside the same run. When those resumes save nothing, it

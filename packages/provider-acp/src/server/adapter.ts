@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
+import { terminalOutputRawTail } from "@t3tools/shared/terminalOutput";
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import type {
   MessageId,
@@ -6432,7 +6433,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const output = unknownRecord(toolCall.data.rawOutput);
           if (output?.type === "Text" && typeof output.text === "string") {
             return output.text.length > threshold
-              ? setToolOutputText(toolCall, output.text.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS))
+              ? setToolOutputText(
+                  toolCall,
+                  terminalOutputRawTail(output.text, MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                )
               : toolCall;
           }
           // Content chunks extend only the last text block. Keep terminal links and other blocks.
@@ -6449,7 +6453,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return toolCall;
           const tail = {
             ...last,
-            content: { ...block, text: block.text.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS) },
+            content: {
+              ...block,
+              text: terminalOutputRawTail(block.text, MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+            },
           };
           return {
             ...toolCall,
@@ -7232,7 +7239,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 driver,
                 threadId: turnItem.threadId,
                 itemId: turnItem.id,
-                chunk: (turnItem.output ?? "").slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                chunk: terminalOutputRawTail(
+                  turnItem.output ?? "",
+                  MAX_AGENT_TERMINAL_OUTPUT_CHARS,
+                ),
                 replace: true,
               });
             }
@@ -7265,11 +7275,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const row = context.liveCommandRows.get(toolCall.toolCallId);
           if (row === undefined) return false;
           const snapshot = () =>
-            (
+            terminalOutputRawTail(
               textFromUnknown(toolCall.data.rawOutput) ||
-              textFromUnknown(toolCall.data.content) ||
-              ""
-            ).slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+                textFromUnknown(toolCall.data.content) ||
+                "",
+              MAX_AGENT_TERMINAL_OUTPUT_CHARS,
+            );
           context.tools.set(toolCall.toolCallId, toolCall);
           context.liveCommandRows.set(toolCall.toolCallId, "streaming");
           yield* emitProviderEvent({
@@ -7946,7 +7957,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ) {
               context.tools.set(
                 toolCallId,
-                setToolOutputText(existing, next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS)),
+                setToolOutputText(
+                  existing,
+                  terminalOutputRawTail(next.output, MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                ),
               );
               yield* rearmDeferredFinalize(context);
               continue;
@@ -7970,7 +7984,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: (linked ? existing?.status : undefined) ?? status,
                   ...(next.command === undefined ? {} : { command: next.command }),
                 },
-                next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                terminalOutputRawTail(next.output, MAX_AGENT_TERMINAL_OUTPUT_CHARS),
               ),
               // A deferred finalize can have closed the row while the terminal still prints.
               context.finalized &&

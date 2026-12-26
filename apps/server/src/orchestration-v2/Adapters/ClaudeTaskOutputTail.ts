@@ -1,3 +1,4 @@
+import { terminalOutputConcealAfter } from "@t3tools/shared/terminalOutput";
 import * as Deferred from "effect/Deferred";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
@@ -13,6 +14,12 @@ const CLAUDE_TASK_OUTPUT_POLL_MS = 250;
 const MAX_LOCATE_ATTEMPTS = 40;
 /** Skip ahead of fast writers; only the tail is displayed. */
 const MAX_READ_BYTES = 256 * 1024;
+const SKIP_SCAN_BLOCK_BYTES = 64 * 1024;
+/** How far back skipped output is searched for the start of a concealed run (SGR 8). */
+const MAX_SKIP_SCAN_BYTES = 1024 * 1024;
+/** An escape may straddle two blocks, or the cut. */
+const MAX_SPLIT_ESCAPE_BYTES = 64;
+const UNFINISHED_SGR = /\u001b(?:\[[\d;:]*)?$/u;
 
 /** Claude Code's per-user temp root, or none where it has no uid (Windows). */
 export function claudeTaskOutputRoot(
@@ -86,6 +93,7 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
   const filePath = file.value;
   let decoder = new TextDecoder("utf-8", { fatal: false });
   let offset = 0;
+  let concealed = false;
   let last = yield* Deferred.isDone(input.stop);
   while (true) {
     const size = yield* fileSystem.stat(filePath).pipe(
@@ -98,17 +106,42 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
     }
     if (size > offset) {
       const start = size - offset > MAX_READ_BYTES ? size - MAX_READ_BYTES : offset;
+      const skipped = start > offset;
+      const from = offset;
+      const wasConcealed = concealed;
+      // The escape that sets conceal (SGR 8) as the skipped output left it, then a new line and
+      // the start of an escape the cut split.
+      let joint = "\n";
       const bytes = yield* Effect.scoped(
         Effect.gen(function* () {
           const handle = yield* fileSystem.open(filePath, { flag: "r" });
+          // Read back from the cut to the escape that decides it. A run that was concealed is
+          // followed to its end, so output after it is never blanked by mistake.
+          let end = start;
+          let next = "";
+          let conceal: boolean | undefined;
+          while (
+            end > from &&
+            conceal === undefined &&
+            (wasConcealed || start - end < MAX_SKIP_SCAN_BYTES)
+          ) {
+            const begin = Math.max(from, end - SKIP_SCAN_BLOCK_BYTES);
+            yield* handle.seek(BigInt(begin), "start");
+            const block = yield* handle.readAlloc(end - begin);
+            if (Option.isNone(block)) break;
+            const text = Buffer.from(block.value).toString("latin1");
+            if (end === start) joint += UNFINISHED_SGR.exec(text)?.[0] ?? "";
+            conceal = terminalOutputConcealAfter(text + next);
+            next = text.slice(0, MAX_SPLIT_ESCAPE_BYTES);
+            end = begin;
+          }
+          if (conceal !== undefined) joint = `\u001b[${conceal ? 8 : 28}m${joint}`;
           yield* handle.seek(BigInt(start), "start");
           return yield* handle.readAlloc(size - start);
         }),
       ).pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
       if (Option.isSome(bytes)) {
-        // Skipped output must not splice two unrelated lines together, and may have ended
-        // a concealed run (SGR 8) that would otherwise blank everything after the cut.
-        const skipped = start > offset;
+        // Skipped output must not splice two unrelated lines together.
         let first = 0;
         if (skipped) {
           // Reset partial UTF-8 bytes, and skip the rest of a code point the cut landed inside.
@@ -117,8 +150,8 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
         }
         offset = start + bytes.value.byteLength;
         const text =
-          (skipped ? "\u001b[28m\n" : "") +
-          decoder.decode(bytes.value.subarray(first), { stream: true });
+          (skipped ? joint : "") + decoder.decode(bytes.value.subarray(first), { stream: true });
+        concealed = terminalOutputConcealAfter(text) ?? concealed;
         if (text.length > 0) yield* input.onChunk(text);
       }
     }

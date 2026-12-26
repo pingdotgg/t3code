@@ -9,6 +9,7 @@ import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
   normalizeTerminalOutput,
+  terminalOutputConcealAfter,
   type TerminalOutputState,
   TERMINAL_OUTPUT_TAIL_CHARS,
 } from "@t3tools/shared/terminalOutput";
@@ -87,16 +88,18 @@ function persistedCommandOutput(output: string | undefined): {
   let source = output;
   if (output.length > MAX_FINAL_SOURCE_CHARS) {
     // Cut at a newline to avoid splitting escape sequences.
-    source = output.slice(output.length - MAX_FINAL_SOURCE_CHARS);
-    const newline = source.indexOf("\n");
-    if (newline !== -1 && source.length - (newline + 1) >= TERMINAL_OUTPUT_TAIL_CHARS) {
-      source = source.slice(newline + 1);
+    let start = output.length - MAX_FINAL_SOURCE_CHARS;
+    const newline = output.indexOf("\n", start);
+    if (newline !== -1 && output.length - (newline + 1) >= TERMINAL_OUTPUT_TAIL_CHARS) {
+      start = newline + 1;
     }
+    // The cut may drop the escape that conceals what follows it.
+    source = (terminalOutputConcealAfter(output, start) ? "\u001b[8m" : "") + output.slice(start);
   }
   const normalized = normalizeTerminalOutput(source);
   return {
     text: normalized.text,
-    truncated: normalized.truncated || source.length !== output.length,
+    truncated: normalized.truncated || source !== output,
   };
 }
 

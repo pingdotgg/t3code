@@ -81,6 +81,49 @@ describe("tailClaudeTaskOutput", () => {
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.live.each([
+    {
+      name: "a concealed run goes on",
+      start: "\u001b[8mstart\n",
+      flood: `${"x".repeat(300_000)}SECRET\u001b[28mOK\n`,
+    },
+    {
+      name: "a concealed run starts",
+      start: "start\n",
+      flood: `\u001b[8m${"x".repeat(300_000)}SECRET\u001b[28mOK\n`,
+    },
+    {
+      name: "the cut splits the escape",
+      start: "start\n",
+      flood: `\u001b[8m${"x".repeat(262_139)}SECRET\u001b[28mOK\n`,
+    },
+  ])("keeps skipped output hidden when $name", ({ start, flood }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { root, tasks, file } = yield* makeTaskFile;
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(file, start);
+        const chunks = yield* Queue.unbounded<string>();
+        yield* tailClaudeTaskOutput({
+          root,
+          sessionId: SESSION_ID,
+          taskId: TASK_ID,
+          stop: yield* Deferred.make<void>(),
+          onChunk: (chunk) => Queue.offer(chunks, chunk),
+        }).pipe(Effect.forkScoped);
+        assert.equal(yield* Queue.take(chunks), start);
+
+        yield* fileSystem.writeFileString(file, start + flood);
+        const flooded = yield* Queue.take(chunks);
+        const shown = terminalOutputPlainText(normalizeTerminalOutput(start + flooded).text);
+        assert.isTrue(shown.endsWith(" OK\n"));
+        assert.notInclude(shown, "SECRET");
+        assert.notInclude(shown, "x");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("claudeTaskOutputRoot", () => {

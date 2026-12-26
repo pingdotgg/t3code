@@ -4,6 +4,7 @@ import {
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import { terminalOutputRawTail } from "@t3tools/shared/terminalOutput";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -137,7 +138,7 @@ function appendTerminalOutput(
   // Bytes equal code units only for ASCII, where every unit is one byte.
   if (combinedBytes === combined.length) {
     const start = excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES;
-    return { output: combined.slice(start), outputBytes: combinedBytes - start };
+    return trimmedTerminalOutput(combined, start, combinedBytes - start);
   }
   let start = 0;
   let dropped = 0;
@@ -146,7 +147,18 @@ function appendTerminalOutput(
     dropped += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
     start += codePoint < 0x10000 ? 1 : 2;
   }
-  return { output: combined.slice(start), outputBytes: combinedBytes - dropped };
+  return trimmedTerminalOutput(combined, start, combinedBytes - dropped);
+}
+
+/** Drops the text before `start`; what stays is still concealed (SGR 8) if it was. */
+function trimmedTerminalOutput(
+  combined: string,
+  start: number,
+  bytes: number,
+): Pick<AcpAgentTerminalState, "output" | "outputBytes"> {
+  const output = terminalOutputRawTail(combined, combined.length - start);
+  const cutAsAsked = output.length === combined.length - start;
+  return { output, outputBytes: cutAsAsked ? bytes : Buffer.byteLength(output, "utf8") };
 }
 
 export function applyAcpAgentTerminalUpdate(

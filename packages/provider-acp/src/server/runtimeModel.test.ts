@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type * as EffectAcpSchema from "effect-acp/compat";
+import { terminalOutputPlainText, terminalOutputRawTail } from "@t3tools/shared/terminalOutput";
 
 import {
   applyAcpAgentTerminalUpdate,
@@ -1000,6 +1001,27 @@ describe("AcpRuntimeModel", () => {
     expect(state!.outputBytes).toBeLessThanOrEqual(4 * projectedChars);
     expect(state!.outputBytes).toBe(Buffer.byteLength(state!.output));
     expect(state!.output.slice(-projectedChars)).toBe(full.slice(-projectedChars));
+  });
+
+  it("keeps a concealed run hidden from the live terminal buffer to the settled tail", () => {
+    let state: ReturnType<typeof applyAcpAgentTerminalUpdate> | undefined;
+    // The buffer trims the opener away long before the run ends.
+    const chunks = [
+      "\u001b[8m",
+      ..."x".repeat(1_600_000).match(/.{1,65536}/gu)!,
+      "SECRET\u001b[28mOK",
+    ];
+    for (const text of chunks) {
+      state = applyAcpAgentTerminalUpdate(state, {
+        sessionUpdate: "terminal_output_chunk",
+        terminalId: "terminal-concealed",
+        data: Buffer.from(text).toString("base64"),
+      });
+    }
+    expect(state!.outputBytes).toBe(Buffer.byteLength(state!.output));
+    const settled = terminalOutputRawTail(state!.output, 320 * 1024);
+    expect(settled.length).toBeLessThanOrEqual(320 * 1024);
+    expect(terminalOutputPlainText(settled)).toMatch(/^ + OK$/u);
   });
 
   it("projects binary ACP content without retaining encoded payloads", () => {

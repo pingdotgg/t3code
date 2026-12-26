@@ -55,6 +55,9 @@ describe("capToolItemForStorage", () => {
     );
     expect(concealed).toMatch(/ OK$/u);
     expect(concealed).not.toContain("SECRET");
+    // The kept end starts inside the escape that conceals SECRET.
+    const split = shown(`${"a".repeat(70_000)}\u001b[8m${"x".repeat(65_489)}SECRET\u001b[28mOK`);
+    expect(split).toMatch(/characters removed\]\n +OK$/u);
   });
 
   it("keeps a long thread read parseable, because its row shows that thread's title", () => {

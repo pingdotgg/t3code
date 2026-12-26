@@ -6,7 +6,7 @@ import {
   compactDynamicToolOutput,
   readToolOutputImage,
 } from "@t3tools/shared/toolOutput";
-import { terminalOutputConcealedAt } from "@t3tools/shared/terminalOutput";
+import { terminalOutputConcealAfter, terminalOutputRawTail } from "@t3tools/shared/terminalOutput";
 import * as Predicate from "effect/Predicate";
 
 type ToolItem = Extract<
@@ -26,12 +26,14 @@ function keepEnds(text: string, max: number, terminal = false): string {
   if (text.length <= max) return text;
   const side = Math.floor((max - REMOVED_MARKER_LENGTH) / 2);
   const head = text.slice(0, side).replace(/[\uD800-\uDBFF]$/u, "");
-  const tail = text.slice(-side).replace(/^[\uDC00-\uDFFF]/u, "");
-  const reveal = terminal && terminalOutputConcealedAt(head) ? "\u001b[28m" : "";
-  const conceal =
-    terminal && terminalOutputConcealedAt(text, text.length - tail.length) ? "\u001b[8m" : "";
-  const removed = text.length - head.length - tail.length;
-  return `${head}${reveal}\n[${removed} characters removed]\n${conceal}${tail}`;
+  if (!terminal) {
+    const tail = text.slice(-side).replace(/^[\uDC00-\uDFFF]/u, "");
+    return `${head}\n[${text.length - head.length - tail.length} characters removed]\n${tail}`;
+  }
+  const tail = terminalOutputRawTail(text, side);
+  const reveal = terminalOutputConcealAfter(head) ? "\u001b[28m" : "";
+  const removed = text.length - head.length - side;
+  return `${head}${reveal}\n[${removed} characters removed]\n${tail}`;
 }
 
 /** Caps each string inside a tool value and keeps its JSON shape. Half an image is useless, so images stay whole. */

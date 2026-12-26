@@ -6,6 +6,7 @@ import {
   normalizeTerminalOutput,
   TERMINAL_PALETTES,
   terminalOutputPlainText,
+  terminalOutputRawTail,
   terminalOutputSpans,
   type TerminalOutputState,
 } from "./terminalOutput.ts";
@@ -114,6 +115,31 @@ describe("appendTerminalOutput", () => {
           .join(""),
       ).toMatch(/^a*b*c+$/u);
     }
+  });
+});
+
+describe("terminalOutputRawTail", () => {
+  const shown = (text: string) => terminalOutputPlainText(text);
+
+  it.each([
+    ["drops the escape that conceals", `\u001b[8m${"x".repeat(50)}SECRET\u001b[28mOK`],
+    ["lands inside the escape that conceals", `${"a".repeat(41)}\u001b[8mxxxxxSECRET\u001b[28mOK`],
+    ["lands inside a colour's own 8", `\u001b[8m${"x".repeat(33)}\u001b[38;5;8mSECRET\u001b[28mOK`],
+  ])("keeps text hidden when the cut %s", (_name, raw) => {
+    const tail = terminalOutputRawTail(raw, 20);
+    expect(tail.length).toBeLessThanOrEqual(20);
+    expect(shown(tail)).toMatch(/^ + OK$/u);
+    // Buffers are trimmed again and again.
+    expect(shown(terminalOutputRawTail(`${tail}\nmore`, 12))).toMatch(/OK\nmore$/u);
+  });
+
+  it("returns shown text as it was, whole escapes and characters only", () => {
+    expect(terminalOutputRawTail("abc", 3)).toBe("abc");
+    expect(terminalOutputRawTail(`\u001b[8mhid\u001b[0m${"y".repeat(30)}`, 20)).toBe(
+      "y".repeat(20),
+    );
+    expect(terminalOutputRawTail(`aaaa\u001b[31mred`, 6)).toBe("red");
+    expect(terminalOutputRawTail("aaaa😀b", 2)).toBe("b");
   });
 });
 
