@@ -72,16 +72,18 @@ const decodeFailure = Schema.decodeUnknownOption(
   ),
 );
 
-const NOTHING_SENT =
-  "The call did not run there. Retry once in a moment; if it fails again, tell the user instead of retrying.";
-const OUTCOME_UNKNOWN =
-  "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
-const UNREACHABLE =
+const RETRY_ONCE = "Retry once in a moment; if it fails again, tell the user instead of retrying.";
+const RETRY_READS_ONLY =
+  "Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
+const TRY_LATER =
   "Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.";
 
-/** A `transportFailure` message as a user reads it, without what it tells an agent to do next. */
+const NOTHING_SENT = `The call did not run there. ${RETRY_ONCE}`;
+const OUTCOME_UNKNOWN = `The call may still have run there. ${RETRY_READS_ONLY}`;
+
+/** A `transportFailure` message as a user reads it: what happened, without what an agent should do next. */
 export const withoutAgentAdvice = (message: string) =>
-  [NOTHING_SENT, OUTCOME_UNKNOWN, UNREACHABLE].reduce(
+  [RETRY_ONCE, RETRY_READS_ONLY, TRY_LATER].reduce(
     (text, advice) => text.replace(` ${advice}`, ""),
     message,
   );
@@ -96,7 +98,7 @@ export const transportFailure = {
   unreachable: (didNotAnswer: string) =>
     new OrchestratorMcpFailure({
       code: "orchestration_error",
-      message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. ${UNREACHABLE}`,
+      message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. ${TRY_LATER}`,
     }),
   /** The peer answered the reachability check, then no session started. */
   sessionNotStarted: new OrchestratorMcpFailure({

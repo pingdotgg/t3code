@@ -31,6 +31,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -189,9 +190,17 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
       ? "Update T3 Code on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
         ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-        : cause.message,
+        : withoutAgentAdvice(cause.message),
     cause,
   });
+
+const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
+
+/** The error as an agent hears it, with the advice `fromRemote` left out for the user. */
+const messageForAgent = ({ message, cause }: ThreadHandoffError) =>
+  isOrchestratorMcpFailure(cause) && withoutAgentAdvice(cause.message) === message
+    ? cause.message
+    : message;
 
 const checkoutReport = (moved: HandoffGit.HandoffExtra | undefined) => {
   if (moved === undefined) return undefined;
@@ -292,20 +301,16 @@ const make = Effect.gen(function* () {
 
   /**
    * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
-   * the move, so it is woken with the reason, as a link request's answer wakes its agent. Only
-   * that message keeps the advice for an agent: clients show the stored failure to the user.
+   * the move, so it is woken with the reason, as a link request's answer wakes its agent.
+   * `agentError` is that reason when it says more than the stored one, which clients show the user.
    */
   const failMove = Effect.fnUntraced(function* (
     threadId: ThreadId,
     expected: HandoffState,
     failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
+    agentError = failed.lastError,
   ) {
-    yield* setHandoff(
-      threadId,
-      expected,
-      { ...failed, lastError: withoutAgentAdvice(failed.lastError) },
-      "failed",
-    );
+    yield* setHandoff(threadId, expected, failed, "failed");
     yield* Effect.gen(function* () {
       const records = yield* threads.getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["handoff_request"],
@@ -325,7 +330,7 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`command:handoff:${threadId}:${failed.handoffId}:tell-agent`),
         threadId,
         messageId: MessageId.make(`message:handoff-failed:${failed.handoffId}`),
-        text: `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
+        text: `The user accepted moving this thread to ${failed.label}, but the move failed: ${agentError} The thread stays here.`,
         notification: {
           source: { kind: "background_task" },
           outcome: "failed",
@@ -1036,13 +1041,18 @@ const make = Effect.gen(function* () {
     }
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;
-      yield* failMove(threadId, "departing", {
-        state: "failed",
-        handoffId: handoff.handoffId,
-        environmentId: handoff.environmentId,
-        label: handoff.label,
-        lastError: result.failure.message,
-      });
+      yield* failMove(
+        threadId,
+        "departing",
+        {
+          state: "failed",
+          handoffId: handoff.handoffId,
+          environmentId: handoff.environmentId,
+          label: handoff.label,
+          lastError: result.failure.message,
+        },
+        messageForAgent(result.failure),
+      );
       stopRecovering();
       return yield* result.failure;
     }
@@ -1167,11 +1177,7 @@ const make = Effect.gen(function* () {
             ).pipe(
               Effect.map((match) => ({ ...destination, ...match })),
               Effect.catch((error) =>
-                Effect.succeed({
-                  ...destination,
-                  projectId: null,
-                  reason: withoutAgentAdvice(error.message),
-                }),
+                Effect.succeed({ ...destination, projectId: null, reason: error.message }),
               ),
             );
           }),
@@ -1434,12 +1440,6 @@ const make = Effect.gen(function* () {
         return (yield* depart(input.threadId)) ?? moving;
       }).pipe(Effect.forkIn(handoffs), Effect.flatMap(Fiber.join));
     },
-    Effect.mapError((error) => {
-      const message = withoutAgentAdvice(error.message);
-      return message === error.message
-        ? error
-        : new ThreadHandoffError({ reason: error.reason, message, cause: error });
-    }),
   );
 
   const cancel: ThreadHandoff["Service"]["cancel"] = Effect.fn("ThreadHandoff.cancel")(
