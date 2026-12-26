@@ -72,21 +72,62 @@ const decodeFailure = Schema.decodeUnknownOption(
   ),
 );
 
-const RETRY_ONCE = "Retry once in a moment; if it fails again, tell the user instead of retrying.";
-const RETRY_READS_ONLY =
-  "Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
-const TRY_LATER =
-  "Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.";
+/** What is known about a lost transport. `noAnswer` is why no address answered, as `PeerLinks` found it. */
+const TransportLoss = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("unreachable"), noAnswer: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("sessionNotStarted") }),
+  Schema.Struct({ kind: Schema.Literal("replyLost") }),
+  Schema.Struct({
+    kind: Schema.Literal("gateway"),
+    status: Schema.Number,
+    toolRequestSent: Schema.Boolean,
+  }),
+]);
+type TransportLoss = typeof TransportLoss.Type;
 
-const NOTHING_SENT = `The call did not run there. ${RETRY_ONCE}`;
-const OUTCOME_UNKNOWN = `The call may still have run there. ${RETRY_READS_ONLY}`;
+const NOT_RUN = "The call did not run there.";
+const MAY_HAVE_RUN = "The call may still have run there.";
 
-/** A `transportFailure` message as a user reads it: what happened, without what an agent should do next. */
-export const withoutAgentAdvice = (message: string) =>
-  [RETRY_ONCE, RETRY_READS_ONLY, TRY_LATER].reduce(
-    (text, advice) => text.replace(` ${advice}`, ""),
-    message,
-  );
+/** What happened and whether the call can have run there, as anyone reads it. */
+const diagnose = (loss: TransportLoss) => {
+  switch (loss.kind) {
+    case "unreachable":
+      return `${loss.noAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there.`;
+    case "sessionNotStarted":
+      return `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOT_RUN}`;
+    case "replyLost":
+      return `The connection to the linked environment dropped before its reply arrived. ${MAY_HAVE_RUN}`;
+    case "gateway":
+      return `The linked environment's address answered HTTP ${loss.status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${loss.toolRequestSent ? MAY_HAVE_RUN : NOT_RUN}`;
+  }
+};
+
+/** What an agent should do about it. */
+const advise = (loss: TransportLoss) => {
+  if (loss.kind === "unreachable") {
+    return "Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.";
+  }
+  return loss.kind === "replyLost" || (loss.kind === "gateway" && loss.toolRequestSent)
+    ? "Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown."
+    : "Retry once in a moment; if it fails again, tell the user instead of retrying.";
+};
+
+/** A lost transport. Its `message` is for the agent that asked; `diagnosis` is for a user. */
+class PeerTransportFailure extends OrchestratorMcpFailure.extend<PeerTransportFailure>(
+  "PeerTransportFailure",
+)({ loss: TransportLoss }) {
+  static from(loss: TransportLoss) {
+    return new PeerTransportFailure({
+      code: "orchestration_error",
+      message: `${diagnose(loss)} ${advise(loss)}`,
+      loss,
+    });
+  }
+  get diagnosis() {
+    return diagnose(this.loss);
+  }
+}
+export const isPeerTransportFailure = Schema.is(PeerTransportFailure);
 
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
@@ -95,27 +136,14 @@ export const withoutAgentAdvice = (message: string) =>
  */
 export const transportFailure = {
   /** No address answered as this peer, so the token never left. */
-  unreachable: (didNotAnswer: string) =>
-    new OrchestratorMcpFailure({
-      code: "orchestration_error",
-      message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. ${TRY_LATER}`,
-    }),
+  unreachable: (noAnswer: string) => PeerTransportFailure.from({ kind: "unreachable", noAnswer }),
   /** The peer answered the reachability check, then no session started. */
-  sessionNotStarted: new OrchestratorMcpFailure({
-    code: "orchestration_error",
-    message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
-  }),
+  sessionNotStarted: PeerTransportFailure.from({ kind: "sessionNotStarted" }),
   /** The tool request left and no reply came back. */
-  replyLost: new OrchestratorMcpFailure({
-    code: "orchestration_error",
-    message: `The connection to the linked environment dropped before its reply arrived. ${OUTCOME_UNKNOWN}`,
-  }),
+  replyLost: PeerTransportFailure.from({ kind: "replyLost" }),
   /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
   gateway: (status: number, toolRequestSent: boolean) =>
-    new OrchestratorMcpFailure({
-      code: "orchestration_error",
-      message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
-    }),
+    PeerTransportFailure.from({ kind: "gateway", status, toolRequestSent }),
 };
 
 /** The handshake's own transport failure, kept apart from one after the tool request left. */

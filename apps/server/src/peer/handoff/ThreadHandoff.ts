@@ -31,7 +31,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -55,7 +54,7 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
-import { withoutAgentAdvice } from "../PeerMcpClient.ts";
+import { isPeerTransportFailure } from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -190,17 +189,15 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
       ? "Update T3 Code on the other machine before moving a No project thread."
       : refusesArgument(cause, "subagentBranches")
         ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-        : withoutAgentAdvice(cause.message),
+        : isPeerTransportFailure(cause)
+          ? cause.diagnosis
+          : cause.message,
     cause,
   });
 
-const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
-
-/** The error as an agent hears it, with the advice `fromRemote` left out for the user. */
+/** The error as an agent hears it: a lost transport also says what to do next. */
 const messageForAgent = ({ message, cause }: ThreadHandoffError) =>
-  isOrchestratorMcpFailure(cause) && withoutAgentAdvice(cause.message) === message
-    ? cause.message
-    : message;
+  isPeerTransportFailure(cause) ? cause.message : message;
 
 const checkoutReport = (moved: HandoffGit.HandoffExtra | undefined) => {
   if (moved === undefined) return undefined;
