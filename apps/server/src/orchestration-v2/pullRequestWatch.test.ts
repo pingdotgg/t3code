@@ -886,6 +886,21 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("reports a remark by a deleted author even when the detail read has no viewer", () => {
+    // A host could not name the remark's author (deleted account) and the watch's detail
+    // read carries no viewer or author either: the remark is not the agent's own, so the
+    // `undefined !== undefined` comparison must not drop it.
+    const ghost: PullRequestComment = {
+      ...remark("reviewer", "2026-10-02T12:06:00Z"),
+      author: null,
+    };
+    const anonymous = detail({ viewer: undefined, author: null });
+    const report = evaluatePullRequestWatch(watch(), anonymous, [ghost]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [ghost] }]);
+    assert.equal(report.next.remarksThrough, "2026-10-02T12:06:00Z");
+    assert.deepEqual(evaluatePullRequestWatch(report.next, anonymous, [ghost]).changes, []);
+  });
+
   it("records Codex progress without waking the agent and reports findings and the edited result", () => {
     const codexSummary = (
       status: "running" | "completed",

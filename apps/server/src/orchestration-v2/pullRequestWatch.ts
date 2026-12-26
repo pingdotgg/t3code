@@ -354,11 +354,13 @@ export function evaluatePullRequestWatch(
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  // A remark whose author the host could not name is not the viewer's, even when the watch's
+  // detail read carries no viewer either (`undefined !== undefined` would drop it here).
   const fresh = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
+      (remark.author == null || remark.author.login.toLowerCase() !== own)
     );
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
