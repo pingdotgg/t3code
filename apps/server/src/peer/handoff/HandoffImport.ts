@@ -1,4 +1,7 @@
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
@@ -25,6 +28,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
+import { matchHandoffProvider } from "./providerAccount.ts";
 
 export const UPLOAD_OWNER_REFUSAL = "Only the caller that prepared a pending upload can import it.";
 
@@ -45,6 +49,15 @@ export class HandoffImport extends Context.Service<
       OrchestratorMcpFailure,
       ManagedProjectFolders.ManagedProjectFolders
     >;
+    /** The provider instance here that continues the thread. Only for a move not imported yet. */
+    readonly providerInstance: (
+      input: Pick<
+        OrchestratorMcpThreadImportInput,
+        "source" | "modelSelection" | "providerAccount"
+      >,
+      projectId: ProjectId,
+      providers: ReadonlyArray<ServerProvider>,
+    ) => Effect.Effect<ProviderInstanceId, OrchestratorMcpFailure>;
     readonly applyBundle: (input: {
       readonly projectId: ProjectId;
       readonly repoRoot: string;
@@ -155,6 +168,42 @@ const make = Effect.gen(function* () {
     return { projectId, workspace };
   });
 
+  const providerInstance: HandoffImport["Service"]["providerInstance"] = Effect.fn(
+    "HandoffImport.providerInstance",
+  )(function* (input, projectId, providers) {
+    const currentSettings = yield* settings.getSettings.pipe(
+      Effect.mapError(
+        () =>
+          // oxlint-disable-next-line t3code/require-error-cause -- MCP wire failure with no cause field; the settings read error is not shown to the agent
+          new OrchestratorMcpFailure({
+            code: "thread_not_found",
+            message: "Could not read server settings for this project. Try moving again.",
+          }),
+      ),
+    );
+    const match = matchHandoffProvider(
+      input.source.handoffId,
+      input.modelSelection.instanceId,
+      input.providerAccount,
+      providers.filter(
+        (provider) =>
+          provider.enabled &&
+          provider.installed &&
+          isProviderAvailable(provider) &&
+          provider.auth.status !== "unauthenticated" &&
+          resolveProjectProviderInstanceEnabled(currentSettings, projectId, provider.instanceId),
+      ),
+    );
+    if (match === undefined)
+      return yield* new OrchestratorMcpFailure({
+        // Tells a retrying sender that nothing was imported, so it releases the source thread.
+        code: "thread_not_found",
+        message:
+          "This thread's provider is not available on the other machine. Enable it for the project there, or switch this thread's provider before moving.",
+      });
+    return match.instanceId;
+  });
+
   const applyBundle: HandoffImport["Service"]["applyBundle"] = Effect.fn(
     "HandoffImport.applyBundle",
   )(function* (input) {
@@ -233,7 +282,7 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
-  return HandoffImport.of({ applyBundle, destination });
+  return HandoffImport.of({ applyBundle, destination, providerInstance });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(
