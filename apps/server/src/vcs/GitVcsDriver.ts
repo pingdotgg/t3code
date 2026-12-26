@@ -70,6 +70,7 @@ import {
 } from "./gitIndexStat.ts";
 import * as CheckpointTargetedRestore from "./checkpointTargetedRestore.ts";
 import { releaseIndexLock } from "./gitIndexLock.ts";
+import { EXCLUDE_NUL_FILES, isNulFileFailure } from "./gitNulFiles.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import type { PreparedCheckout } from "./worktreeCheckoutCache.ts";
@@ -1308,12 +1309,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // Checkpoints must handle existing paths beyond Windows MAX_PATH, even when
   // core.longpaths is disabled in the user's Git configuration.
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
-  // `> NUL` in a POSIX shell creates a real file on Windows that Git can neither open nor remove,
-  // which fails all of `git add` and `git clean`. Git matches a pathspec against every path, so
-  // only folders where staging has failed on such a file pay for one.
+  // Folders where staging has failed on a file named NUL; only they pay for its exclusion.
   const nulFileFolders = new Set<string>();
-  // Keep the wildcard: add fails on an ignored path that a literal pathspec names, even to exclude it.
-  const excludeNulFiles = ":(exclude,icase,glob)**/nul";
   // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
   const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
@@ -2449,15 +2446,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--",
               ".",
               ...exclusionPathspecs,
-              ...(nulFileFolders.has(input.cwd) ? [excludeNulFiles] : []),
+              ...(nulFileFolders.has(input.cwd) ? [EXCLUDE_NUL_FILES] : []),
               ...exclusions,
             ],
             {
               env: commitEnv,
               ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
               classifyFailure: (stderr) => {
-                if (hostPlatform === "win32" && /["'/]nul["']/i.test(stderr))
-                  nulFileFolders.add(input.cwd);
+                if (isNulFileFailure(stderr, hostPlatform)) nulFileFolders.add(input.cwd);
                 return null;
               },
             },
