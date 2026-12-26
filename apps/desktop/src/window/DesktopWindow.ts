@@ -217,11 +217,11 @@ function overlapArea(left: DisplayBounds, right: DisplayBounds): number {
   return width > 0 && height > 0 ? width * height : 0;
 }
 
-function displayMatching(
+function displayMatching<Display extends DisplayBounds>(
   bounds: DisplayBounds,
-  displays: readonly DisplayBounds[],
-): DisplayBounds | undefined {
-  let match: DisplayBounds | undefined;
+  displays: readonly Display[],
+): Display | undefined {
+  let match: Display | undefined;
   let matchArea = 0;
   for (const display of displays) {
     const area = overlapArea(bounds, display);
@@ -255,9 +255,9 @@ function normalBoundsOnWindowDisplay(
   };
 }
 
-function readDisplayBoundsOrEmpty(): readonly DisplayBounds[] {
+function readDisplayBoundsOrEmpty(): readonly (DisplayBounds & Pick<Electron.Display, "id">)[] {
   try {
-    return Electron.screen.getAllDisplays().map((display) => display.bounds);
+    return Electron.screen.getAllDisplays().map(({ bounds, id }) => ({ ...bounds, id }));
   } catch {
     return [];
   }
@@ -278,6 +278,8 @@ function windowBoundsEqual(
 type WindowState = {
   readonly bounds: DesktopAppSettings.DesktopWindowBounds;
   readonly isMaximized: boolean;
+  /** Known only while the window is maximized or fullscreen. */
+  readonly displayId?: number | undefined;
 };
 
 export function resolveInitialMainWindowBounds(
@@ -322,21 +324,21 @@ function makeWindowStateReader(
       return lastState;
     }
     const isMaximized = window.isMaximized();
-    const bounds =
-      window.isFullScreen() || isMaximized
-        ? normalBoundsOnWindowDisplay(
-            window.getNormalBounds(),
-            window.getBounds(),
-            readDisplayBoundsOrEmpty(),
-          )
-        : window.getBounds();
+    let bounds = window.getBounds();
+    let displayId: number | undefined;
+    if (window.isFullScreen() || isMaximized) {
+      const displays = readDisplayBoundsOrEmpty();
+      displayId = displayMatching(bounds, displays)?.id;
+      bounds = normalBoundsOnWindowDisplay(window.getNormalBounds(), bounds, displays);
+    }
     const normalizedBounds = DesktopAppSettings.normalizeMainWindowBounds({
       x: Math.round(bounds.x),
       y: Math.round(bounds.y),
       width: Math.round(bounds.width),
       height: Math.round(bounds.height),
     });
-    lastState = normalizedBounds === null ? null : { bounds: normalizedBounds, isMaximized };
+    lastState =
+      normalizedBounds === null ? null : { bounds: normalizedBounds, isMaximized, displayId };
     return lastState;
   };
 }
@@ -373,22 +375,25 @@ function returnToDisplayAfterRestore(
   });
 }
 
-// macOS can un-maximize a window to a frame from a display that was removed meanwhile. A frame that
-// hangs off a display still in place is where the user left it, so it is kept.
-function fitUnmaximizedWindowAfterDisplayRemoval(window: Electron.BrowserWindow): void {
-  let maximizedAmong: readonly DisplayBounds[] | null = null;
+// macOS can un-maximize a window to a frame from a display that was removed meanwhile. A window whose
+// own display is still connected returns to where the user left it, so its frame is kept.
+function fitUnmaximizedWindowAfterDisplayRemoval(
+  window: Electron.BrowserWindow,
+  readDisplayId: () => number | undefined,
+): void {
+  let maximizedDisplayId: number | undefined;
+  const isDisplayConnected = (id: number) =>
+    readDisplayBoundsOrEmpty().some((display) => display.id === id);
   window.on("maximize", () => {
-    maximizedAmong = readDisplayBoundsOrEmpty();
+    // Losing its display can emit maximize again, on the display macOS moved the window to.
+    if (maximizedDisplayId === undefined || isDisplayConnected(maximizedDisplayId)) {
+      maximizedDisplayId = readDisplayId();
+    }
   });
   window.on("unmaximize", () => {
-    const displays = readDisplayBoundsOrEmpty();
-    if (
-      maximizedAmong?.every((previous) =>
-        displays.some((display) => windowBoundsEqual(previous, display)),
-      )
-    ) {
-      return;
-    }
+    const displayId = maximizedDisplayId;
+    maximizedDisplayId = undefined;
+    if (displayId !== undefined && isDisplayConnected(displayId)) return;
     const bounds = window.getBounds();
     const { workArea } = Electron.screen.getDisplayMatching(bounds);
     const fitted = normalBoundsOnWindowDisplay(bounds, workArea, [workArea]);
@@ -698,8 +703,10 @@ export const make = Effect.gen(function* () {
       );
       return pendingBoundsPersistFiber;
     };
+    let lastDisplayId: number | undefined;
     const scheduleBoundsPersist = () => {
       const state = readPersistableState();
+      lastDisplayId = state?.displayId;
       if (
         !boundsPersistenceEnabled &&
         (state === null ||
@@ -1019,7 +1026,10 @@ export const make = Effect.gen(function* () {
             window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
           }
         });
-        fitUnmaximizedWindowAfterDisplayRemoval(popout);
+        fitUnmaximizedWindowAfterDisplayRemoval(
+          popout,
+          () => Electron.screen.getDisplayMatching(popout.getBounds()).id,
+        );
         popout.on("leave-full-screen", () => {
           syncMacosWindowButtons(popout);
           if (!window.isDestroyed()) {
@@ -1204,7 +1214,8 @@ export const make = Effect.gen(function* () {
     window.on("show", sendHiddenState);
 
     if (environment.platform === "darwin") {
-      fitUnmaximizedWindowAfterDisplayRemoval(window);
+      // scheduleBoundsPersist has just read the display for the same maximize event.
+      fitUnmaximizedWindowAfterDisplayRemoval(window, () => lastDisplayId);
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
         const history = window.webContents.navigationHistory;

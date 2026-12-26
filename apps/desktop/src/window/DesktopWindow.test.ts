@@ -819,14 +819,16 @@ describe("DesktopWindow", () => {
     () =>
       Effect.gen(function* () {
         const workArea = { x: 0, y: 33, width: 1512, height: 949 };
-        const display = { bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea };
+        const display = { id: 1, bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea };
+        const removedBounds = { x: 0, y: -1080, width: 1920, height: 1080 };
+        const removedDisplay = { id: 2, bounds: removedBounds, workArea: removedBounds };
         const getAllDisplays = vi.mocked(Electron.screen.getAllDisplays);
         const getDisplayMatching = vi.mocked(Electron.screen.getDisplayMatching);
         const initialDisplayMatching = getDisplayMatching.getMockImplementation()!;
-        getAllDisplays.mockReturnValue([display] as unknown as Electron.Display[]);
+        getAllDisplays.mockReturnValue([display, removedDisplay] as unknown as Electron.Display[]);
         getDisplayMatching.mockReturnValue(display as unknown as Electron.Display);
         const fakeWindow = makeFakeBrowserWindow();
-        let bounds: Electron.Rectangle = workArea;
+        let bounds: Electron.Rectangle = removedBounds;
         fakeWindow.getBounds.mockImplementation(() => bounds);
         fakeWindow.setBounds.mockImplementation((next: Partial<Electron.Rectangle>) => {
           bounds = { ...bounds, ...next };
@@ -845,6 +847,11 @@ describe("DesktopWindow", () => {
         yield* Effect.gen(function* () {
           const desktopWindow = yield* DesktopWindow.DesktopWindow;
           yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          fakeWindow.windowListeners.get("maximize")?.();
+          getAllDisplays.mockReturnValue([display] as unknown as Electron.Display[]);
+          bounds = workArea;
+          fakeWindow.windowListeners.get("maximize")?.();
 
           // macOS restores the removed display's frame, limiting its height but not its width.
           fakeWindow.isMaximized.mockReturnValue(false);
