@@ -185,7 +185,7 @@ const ZoomableImage = Mount.makeStream(
 
 export const ImageLightboxMessage = UiSchema.TaggedEnum({
   ReceivedGallery: { gallery: LightboxGallery },
-  /** `escape` when it was the Escape key, which a drawing takes first. */
+  /** `escape` when it was the Escape key or Android's Back, which a drawing takes first. */
   RequestedCloseLightbox: { escape: Schema.Boolean, closeButton: Schema.Boolean },
   PressedPreviousMedia: {},
   PressedNextMedia: {},
@@ -910,7 +910,8 @@ export const ImageLightboxRelay = Html.component({
         onEmit: (event) =>
           event._tag === "RequestedClose"
             ? Msg.RequestedCloseLightbox({
-                escape: event.reason === "escape-key",
+                // Android's Back leaves a label or a drawing first, as Escape does.
+                escape: event.reason === "escape-key" || event.reason === "close-watcher",
                 closeButton: event.reason === "close-press",
               })
             : undefined,
