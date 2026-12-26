@@ -8,8 +8,12 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as Clock from "effect/Clock";
@@ -20,6 +24,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -27,9 +32,11 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -82,6 +89,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       baseRuntime,
       observedProjectionStore,
       Scheduler.layer,
+      ProviderRegistry.layerEmpty,
       ServerSettings.layerTest(settings),
     );
 
@@ -167,6 +175,229 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       // A streaming item does not wake the worker; the failed run does on the 95s tick.
       assert.equal(yield* Queue.take(queries), 95_000);
     }).pipe(Effect.provide(workerDeps));
+  }),
+);
+
+it.effect.each([
+  {
+    name: "resumes early on up to three refills while a refusal repeats the reset",
+    readings: [[100], [0]],
+  },
+  {
+    name: "resumes early, then keeps its reset when a refusal has none",
+    readings: [[100], [0]],
+    refusedWithoutReset: true,
+  },
+  {
+    name: "resumes early again when the resumed run uses up the new allowance",
+    readings: [[100], [0]],
+    newLimit: true,
+  },
+  {
+    name: "resumes early when the window runs out and refills between two sweeps",
+    readings: [[100], [20]],
+    betweenSweeps: true,
+  },
+  { name: "waits while the window stays near its limit", readings: [[100], [99]], waits: true },
+  { name: "waits when the readings miss the limit", readings: [[40], [41]], waits: true },
+  {
+    name: "waits while a reading omits another used-up window",
+    readings: [[100, 100], [0]],
+    waits: true,
+  },
+  {
+    name: "waits when the user snoozed it before the automatic arm",
+    readings: [[100], [20]],
+    manualSnooze: true,
+    waits: true,
+  },
+])("a thread armed until the reset $name", (row) =>
+  Effect.gen(function* () {
+    const { readings, refusedWithoutReset, newLimit, manualSnooze, betweenSweeps, waits } = row;
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
+    const driver = ProviderDriverKind.make("codex");
+    const instanceId = ProviderInstanceId.make("codex");
+    const usage = yield* SubscriptionRef.make<ReadonlyArray<ServerProvider>>([]);
+    const read = Effect.fnUntraced(function* (usedPercents: ReadonlyArray<number>) {
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* SubscriptionRef.set(usage, [
+        {
+          instanceId,
+          driver,
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits: {
+            checkedAt,
+            windows: usedPercents.map((usedPercent, index) => ({
+              id: index === 0 ? "primary" : "secondary",
+              kind: index === 0 ? ("session" as const) : ("weekly" as const),
+              label: index === 0 ? "Session" : "Weekly",
+              usedPercent,
+              resetsAt: resetAt,
+            })),
+          },
+        },
+      ]);
+      if (!betweenSweeps) yield* TestClock.adjust("10 seconds");
+    });
+    const layerRegistry = Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (empty) => ({
+        ...empty,
+        getProviders: SubscriptionRef.get(usage),
+        streamChanges: SubscriptionRef.changes(usage),
+      })),
+    ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+    const layerTest = Layer.mergeAll(
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "usage-limit-early-refill" },
+        ProviderAdapterRegistry.layerSingle(
+          McpToolkitSupport.makeScriptedProviderAdapter({
+            instanceId,
+            driver,
+            model: "gpt-5.4",
+            cwd: process.cwd(),
+            capabilities: CodexProviderCapabilities,
+            turns: [],
+          }),
+        ),
+        { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+      ),
+      layerRegistry,
+      Scheduler.layer,
+      ServerSettings.layerTest({ autoResumeLimitedThreads: true, snoozeLimitedThreads: true }),
+    );
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:early-refill");
+      const getThread = orchestrator.getThreadProjection(threadId);
+      const hitLimit = Effect.fnUntraced(function* (
+        run: OrchestrationV2Run,
+        failureResetAt: string | null = resetAt,
+      ) {
+        const at = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            runEvent(
+              `event:${run.id}:failed`,
+              "run.updated",
+              { ...run, status: "failed", completedAt: at },
+              at,
+            ),
+            turnItemUpdatedEvent(
+              `event:${run.id}:error`,
+              {
+                id: TurnItemId.make(`item:${run.id}:error`),
+                type: "error",
+                threadId,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "failed",
+                title: "Usage limit reached",
+                startedAt: at,
+                completedAt: at,
+                updatedAt: at,
+                failure: {
+                  class: "usage_limit",
+                  message: "Limit reached.",
+                  code: null,
+                  retryable: null,
+                  resetAt: failureResetAt,
+                },
+              },
+              at,
+            ),
+          ],
+        });
+      });
+      const run = makeRun(threadId, RunId.make("run:early-refill"), now, { status: "running" });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("event:early-refill:thread", makeThread(threadId, now), now),
+          runEvent("event:early-refill:run", "run.created", run, now),
+        ],
+      });
+      yield* hitLimit(run);
+      const arm = (runId: RunId, armedResetAt: string) =>
+        orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`early-refill:arm:${runId}`),
+          threadId,
+          limitRecovery: { runId, resetAt: armedResetAt, autoResume: true, snooze: true },
+        });
+      const snoozedUntil = DateTime.add(now, { hours: 1 });
+      if (manualSnooze) {
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("early-refill:manual-snooze"),
+          threadId,
+          snoozedUntil: DateTime.formatIso(snoozedUntil),
+        });
+      } else if (!betweenSweeps) yield* arm(run.id, resetAt);
+      yield* Layer.build(UsageLimitRecoveryWorker.layer);
+      // The sweep at startup arms the thread; the next is due after both readings are in.
+      yield* TestClock.adjust(betweenSweeps ? "1 second" : "1 minute");
+      assert.isTrue((yield* getThread).thread.limitRecovery?.autoResume);
+      for (const usedPercents of readings) yield* read(usedPercents);
+      if (betweenSweeps) yield* TestClock.adjust("10 seconds");
+      const { runs, thread } = yield* getThread;
+      assert.lengthOf(runs, waits ? 1 : 2);
+      if (manualSnooze) {
+        assert.deepInclude(thread.limitRecovery, { autoResume: true, snooze: false });
+        assert.deepEqual(thread.snoozedUntil, snoozedUntil);
+      }
+      if (waits) return;
+      assert.isNull(thread.snoozedUntil);
+      if (betweenSweeps) return;
+
+      if (newLimit) {
+        yield* TestClock.adjust("1 hour");
+        const newResetAt = DateTime.formatIso(DateTime.add(now, { hours: 6 }));
+        yield* hitLimit(runs[1]!, newResetAt);
+        yield* arm(runs[1]!.id, newResetAt);
+        yield* read([100]);
+        yield* read([0]);
+        assert.lengthOf((yield* getThread).runs, 3);
+        return;
+      }
+
+      // Codex reports the same reset a second apart.
+      const repeatedResetAt = DateTime.formatIso(DateTime.add(now, { hours: 4, seconds: 1 }));
+      const earlyTries = refusedWithoutReset ? 1 : 3;
+      for (let tries = 1; tries <= earlyTries; tries++) {
+        const latest = (yield* getThread).runs;
+        assert.lengthOf(latest, 1 + tries);
+        yield* TestClock.adjust("30 seconds");
+        yield* hitLimit(latest[tries]!, refusedWithoutReset ? null : repeatedResetAt);
+        yield* read([100]);
+        assert.lengthOf((yield* getThread).runs, 1 + tries);
+        yield* read([1]);
+      }
+      yield* TestClock.setTime(Date.parse(resetAt) - 1);
+      assert.lengthOf((yield* getThread).runs, 1 + earlyTries);
+      yield* TestClock.adjust("6 seconds");
+      const resumed = (yield* getThread).runs;
+      assert.lengthOf(resumed, 2 + earlyTries);
+
+      // The early refusals used up none of the 2, 5 and 15 minute retries.
+      yield* hitLimit(resumed[1 + earlyTries]!, null);
+      yield* TestClock.adjust("130 seconds");
+      assert.lengthOf((yield* getThread).runs, 3 + earlyTries);
+    }).pipe(Effect.provide(layerTest));
   }),
 );
 
