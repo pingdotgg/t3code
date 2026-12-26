@@ -648,7 +648,7 @@ export function ProviderAccount(props: {
           reason={failure}
         />
       )}
-      {install?.kind === "running" && install.percent !== null ? (
+      {install?.kind === "running" ? (
         <InstallProgress key="progress" percent={install.percent} />
       ) : null}
       {agentAction ? (
@@ -788,19 +788,27 @@ export function ProviderSignInKeySection(props: {
   );
 }
 
-export function InstallProgress({ percent }: { readonly percent: number }) {
+export function InstallProgress({ percent }: { readonly percent: number | null }) {
   const theme = useTheme();
   return (
     <View layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
-      <View
-        layout={{ height: 4, flexDirection: "row" }}
-        style={{ background: theme.border, cornerRadius: 2 }}
-      >
+      {percent === null ? (
+        // An install that reports no percent: apps/mobile's still bar, so nothing repaints.
         <View
-          layout={{ width: `${percent}%`, height: 4 }}
-          style={{ background: theme.primary, cornerRadius: 2 }}
+          layout={{ height: 4 }}
+          style={{ background: theme.primary, cornerRadius: 2, opacity: 0.3 }}
         />
-      </View>
+      ) : (
+        <View
+          layout={{ height: 4, flexDirection: "row" }}
+          style={{ background: theme.border, cornerRadius: 2 }}
+        >
+          <View
+            layout={{ width: `${percent}%`, height: 4 }}
+            style={{ background: theme.primary, cornerRadius: 2 }}
+          />
+        </View>
+      )}
     </View>
   );
 }

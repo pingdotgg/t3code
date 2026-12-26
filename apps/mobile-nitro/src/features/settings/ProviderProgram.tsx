@@ -218,7 +218,7 @@ export function ProviderProgramSection({
       {problem === null ? null : (
         <ProblemRow key="problem" title={m(msg("Something went wrong"))} reason={problem} />
       )}
-      {program?.running && program.running.percent !== null ? (
+      {program?.running ? (
         <InstallProgress key="progress" percent={program.running.percent} />
       ) : null}
       {operationId ? (
