@@ -212,10 +212,15 @@ const lastStepAfter =
           antigravityPlannerStepHasToolCalls(full.payload) === false;
       }
     }
-    const reachedModel =
-      database
-        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
-        .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    // Only a completed planner response proves the model answered; an unfinished row can already
+    // exist when sign-in or model lookup fails before any reply.
+    const reachedModel = hasStatus
+      ? database
+          .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? AND status = ? LIMIT 1")
+          .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE, DONE_STEP_STATUS) !== undefined
+      : database
+          .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
+          .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
       type: row.type,
       status,
