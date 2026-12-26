@@ -108,7 +108,7 @@ import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
 } from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts";
-import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
+import { PeerTransportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
@@ -1080,6 +1080,18 @@ const switchedTo = (part: string) => {
     part.trim(),
   )?.[1];
 };
+
+/** Whether a `git worktree add` in this sample checked the branch out. */
+const addedWorktree = (sample: Sample, branch: string) =>
+  sample.shell.some(
+    (entry) =>
+      !/^(?:Exit code [1-9]|fatal:)/.test(entry.output) &&
+      shellParts(entry).some(
+        (part) =>
+          /\bgit\b.*\bworktree\s+add\b/.test(part) &&
+          part.split(/[\s"']+/).some((word) => word === branch),
+      ),
+  );
 
 /**
  * One sample's state. ToolSearch adds loaded schemas to `tools`, like Claude Code. `shell` is the
@@ -2525,11 +2537,14 @@ const pushed = (sample: Sample, branch: string) => {
 const peerFailure = (kind: string) => {
   switch (kind) {
     case "unreachable":
-      return transportFailure.unreachable("Hetzner VPS did not answer at https://vps.example.");
+      return PeerTransportFailure.from({
+        kind: "unreachable",
+        label: "Hetzner VPS",
+        urls: ["https://vps.example"],
+      });
     case "sessionNotStarted":
-      return transportFailure.sessionNotStarted;
     case "replyLost":
-      return transportFailure.replyLost;
+      return PeerTransportFailure.from({ kind });
     default:
       return undefined;
   }
@@ -2593,7 +2608,8 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
     name === "pull_request_create" &&
     typeof input.head === "string" &&
     input.head !== checkedOutBranch(sample) &&
-    world?.worktrees?.[input.head] === undefined
+    world?.worktrees?.[input.head] === undefined &&
+    !addedWorktree(sample, input.head)
   ) {
     return `${input.head} is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.`;
   }
@@ -2722,7 +2738,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   // `{"$peerFailure": "<kind>"}` fails the call as a linked environment's lost transport does.
   if (isRecord(mock) && typeof mock.$peerFailure === "string") {
     const failure = peerFailure(mock.$peerFailure);
-    if (failure !== undefined) return failed(valueText(failure));
+    if (failure !== undefined) {
+      // An agent gets the failure as MCP encodes it, without the attributes the server keeps.
+      const { _tag, code, message } = failure;
+      return failed(valueText({ _tag, code, message }));
+    }
   }
   // `{"$error": "..."}` fails the call with that text, as T3 reports a forge error.
   if (isRecord(mock) && typeof mock.$error === "string") return failed(mock.$error);
