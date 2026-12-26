@@ -111,6 +111,10 @@ const HOLD_SCRIPT = [
 ].join("\n");
 // SD_MESSAGE_UNIT_OOMD_KILL, which the user manager logs for a unit systemd-oomd killed.
 const OOMD_KILL_MESSAGE_ID = "d989611b15e44c9dbf31e3c81256e4ed";
+// The desktop app and the service launcher SIGKILL the server 5 s after asking it to quit.
+const SHUTDOWN_STOP_GRACE = "2 seconds";
+// Past TimeoutStopSec, when systemd has killed whatever ignored the stop.
+const STOPPED_UNIT_RETENTION = "15 seconds";
 const STOP_RETRY_INTERVAL = "5 seconds";
 const STOP_RETRY_ATTEMPTS = 5;
 const STOPPING_POLL_INTERVAL = "100 millis";
@@ -362,6 +366,31 @@ export const make = Effect.gen(function* () {
       ? Effect.undefined
       : Fiber.join(yield* setUpScopes(found).pipe(Effect.forkIn(layerScope)));
 
+  // By unit, not by slice: another server sharing this home has its agents in the slice too.
+  const launchedUnits = new Set<string>();
+  const stopLaunchedAgents = Effect.fn("agentScope.stopLaunchedAgents")(function* (
+    systemctl: string,
+  ) {
+    if (launchedUnits.size === 0) return;
+    const units = [...launchedUnits];
+    const stopped = yield* runner
+      .run({
+        command: systemctl,
+        args: ["--user", "stop", ...units],
+        timeout: SHUTDOWN_STOP_GRACE,
+      })
+      .pipe(Effect.option);
+    if (stopped._tag === "Some") return;
+    yield* run(systemctl, ["--user", "kill", "--signal=SIGKILL", ...units]);
+  });
+  if (found !== undefined) {
+    // Its own fiber: a finalizer is uninterruptible, so timeouts could not end a wait in it, and
+    // making it interruptible would cancel it at once when a signal interrupted the server.
+    yield* Effect.addFinalizer(() =>
+      stopLaunchedAgents(found.systemctl).pipe(Effect.forkDetach, Effect.flatMap(Fiber.await)),
+    );
+  }
+
   // `shared` scopes serve other threads too: tracked only for OOM diagnosis on old systemd.
   interface TrackedScope {
     readonly unit: string;
@@ -582,13 +611,23 @@ export const make = Effect.gen(function* () {
     if (!unit.startsWith("t3code-") || !unit.endsWith(".scope")) return;
     const scope = yield* systemd;
     if (scope === undefined) return;
-    if (yield* stopExited(scope, unit, options)) return;
+    const forgetLaunched = Effect.sync(() => launchedUnits.delete(unit)).pipe(
+      Effect.delay(STOPPED_UNIT_RETENTION),
+      Effect.forkIn(layerScope),
+    );
+    if (yield* stopExited(scope, unit, options)) {
+      yield* forgetLaunched;
+      return;
+    }
     yield* Effect.logWarning("Could not stop an exited agent's scope; retrying", { unit });
     // Nothing else ends the holder before the next server start.
     yield* Effect.gen(function* () {
       for (let attempt = 0; attempt < STOP_RETRY_ATTEMPTS; attempt++) {
         yield* Effect.sleep(STOP_RETRY_INTERVAL);
-        if (yield* stopExited(scope, unit, options)) return;
+        if (yield* stopExited(scope, unit, options)) {
+          yield* forgetLaunched;
+          return;
+        }
       }
       yield* Effect.logWarning("Gave up stopping an exited agent's scope", { unit });
     }).pipe(Effect.forkIn(layerScope));
@@ -688,6 +727,7 @@ export const make = Effect.gen(function* () {
       if (scope === undefined) return agentScopeCommand({ command: resolved, args, shell });
       yield* scope.applyMemoryLimits;
       const unit = unitName(name, "scope");
+      if (survivesRestart !== true) launchedUnits.add(unit);
       // An agent outlives a tool's OOM kill. Terminals and preview browsers have no agent to spare.
       const continuing = scope.supportsOomPolicy && (shared === true || threadId !== undefined);
       // A continuing shared scope cannot attribute a tool's OOM to one thread.

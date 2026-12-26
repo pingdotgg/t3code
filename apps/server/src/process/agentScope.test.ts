@@ -39,6 +39,8 @@ const withFakeSystemd = <A, E>(
     /** The calls that have exited. */
     readonly completed: ReadonlyArray<ReadonlyArray<string>>;
     readonly failingVerbs: Set<string>;
+    /** Verbs systemctl is still waiting on when its timeout ends. */
+    readonly timingOutVerbs: Set<string>;
     /** Units the journal records as killed by systemd-oomd. */
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
@@ -70,6 +72,8 @@ const withFakeSystemd = <A, E>(
     const completed: Array<ReadonlyArray<string>> = [];
     const firstCall = yield* Deferred.make<void>();
     const failingVerbs = new Set<string>();
+    const timingOutVerbs = new Set<string>();
+    let bodyDone = false;
     const oomdKills = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
@@ -83,9 +87,16 @@ const withFakeSystemd = <A, E>(
       stderrInvalidUtf8: false,
     });
     const runner = ProcessRunner.ProcessRunner.of({
-      run: ({ args }) =>
-        Effect.sync(() => {
+      run: ({ command, args }) =>
+        Effect.gen(function* () {
           calls.push(args);
+          if (timingOutVerbs.has(args[1]!)) {
+            return yield* new ProcessRunner.ProcessTimeoutError({
+              command,
+              argumentCount: args.length,
+              timeoutMs: 0,
+            });
+          }
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
             return output("", 1);
           }
@@ -105,7 +116,7 @@ const withFakeSystemd = <A, E>(
           );
         }).pipe(
           Effect.tap(() => Deferred.succeed(firstCall, undefined)),
-          Effect.tap(() => (slow ? Effect.sleep("1 second") : Effect.void)),
+          Effect.tap(() => (slow && !bodyDone ? Effect.sleep("1 second") : Effect.void)),
           Effect.tap(() => Effect.sync(() => completed.push(args))),
         ),
     });
@@ -148,12 +159,15 @@ const withFakeSystemd = <A, E>(
           calls,
           completed,
           failingVerbs,
+          timingOutVerbs,
           oomdKills,
           stateDir,
           cgroupRoot,
           memory,
         }),
       ),
+      // The layer closes after the test clock has stopped advancing.
+      Effect.ensuring(Effect.sync(() => (bodyDone = true))),
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
     if (!slow) return yield* running;
@@ -538,6 +552,37 @@ describe("AgentScope service", () => {
         }),
       );
       expect(stopsOf(calls).flat(), "units stopped once the layer has closed").toContain(unit);
+    }),
+  );
+
+  it.effect("kills agents that ignore the shutdown stop, but not a terminal", () =>
+    Effect.gen(function* () {
+      const running = yield* Deferred.make<{
+        readonly unit: string;
+        readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+      }>();
+      const server = withFakeSystemd(({ scope, calls, timingOutVerbs }) =>
+        Effect.gen(function* () {
+          const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+          yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "terminal",
+            survivesRestart: true,
+          });
+          timingOutVerbs.add("stop");
+          yield* Deferred.succeed(running, { unit: unitOf(agent), calls });
+          return yield* Effect.never;
+        }),
+      );
+      const fiber = yield* Effect.forkChild(server);
+      const { unit, calls } = yield* Deferred.await(running);
+      // A quit signal interrupts the server.
+      yield* Fiber.interrupt(fiber);
+      expect(calls.slice(-2)).toEqual([
+        ["--user", "stop", unit],
+        ["--user", "kill", "--signal=SIGKILL", unit],
+      ]);
     }),
   );
 
