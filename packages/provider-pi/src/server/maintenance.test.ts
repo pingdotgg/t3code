@@ -73,4 +73,33 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         assert.deepEqual(configured.update?.args, ["update", "--self"]);
       }).pipe(Effect.scoped),
   );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "does not offer a self-update for a project-local npm install behind a shell script",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-maintenance-" });
+        const packageDir = path.join(root, "node_modules", "@earendil-works", "pi-coding-agent");
+        const cli = path.join(packageDir, "dist", "bundle", "cli.js");
+        yield* fileSystem.makeDirectory(path.dirname(cli), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(packageDir, "package.json"),
+          JSON.stringify({ name: "@earendil-works/pi-coding-agent", version: "1.10.0" }),
+        );
+        yield* fileSystem.writeFileString(cli, "#!/usr/bin/env node\n");
+        const binaryPath = path.join(root, "bin", "pi");
+        yield* fileSystem.makeDirectory(path.dirname(binaryPath));
+        yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\nexec node ${cli} "$@"\n`);
+        yield* fileSystem.chmod(binaryPath, 0o755);
+
+        const pi = yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
+          binaryPath,
+          env: { PATH: "", PI_CODING_AGENT_DIR: path.join(root, "agent") },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+
+        assert.isNull(pi.update);
+      }).pipe(Effect.scoped),
+  );
 });
