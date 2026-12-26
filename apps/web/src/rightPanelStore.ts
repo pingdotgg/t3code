@@ -11,6 +11,7 @@ import { persist } from "zustand/middleware";
 import { useClosedViewStore } from "./closedViewStore";
 import { createTabMergedStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
+import { lastViewedTabId, nextRecentTabIds } from "@t3tools/client-runtime/recent-tabs";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   decodeLinkedThreadSurface,
@@ -170,6 +171,8 @@ export interface ThreadRightPanelState {
   isOpen: boolean;
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
+  /** Open tabs viewed before the active one, most recent last. */
+  recentSurfaceIds?: string[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
@@ -527,13 +530,39 @@ const upsertSurface = (
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
 });
 
+const openSurfaceIds = (surfaces: readonly RightPanelSurface[]): ReadonlySet<string> =>
+  new Set(surfaces.map((surface) => surface.id));
+
+const withRecentSurfaces = (
+  current: ThreadRightPanelState,
+  next: ThreadRightPanelState,
+): ThreadRightPanelState => {
+  if (next.activeSurfaceId === current.activeSurfaceId && next.surfaces === current.surfaces) {
+    return next;
+  }
+  const { recentSurfaceIds = [], ...rest } = next;
+  const recent = nextRecentTabIds(
+    recentSurfaceIds,
+    current.activeSurfaceId,
+    next.activeSurfaceId,
+    openSurfaceIds(next.surfaces),
+  );
+  return recent.length > 0 ? { ...rest, recentSurfaceIds: recent } : rest;
+};
+
+const lastViewedSurfaceId = (
+  current: ThreadRightPanelState,
+  surfaces: readonly RightPanelSurface[],
+): string | undefined => lastViewedTabId(current.recentSurfaceIds ?? [], openSurfaceIds(surfaces));
+
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): Record<string, ThreadRightPanelState> => {
   const current = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const next = updater(current);
+  const updated = updater(current);
+  const next = updated === current ? current : withRecentSurfaces(current, updated);
   if (
     !next.isOpen &&
     next.activeSurfaceId === null &&
@@ -753,7 +782,10 @@ const withoutSurfaces = (
     const fallbackIndex = current.surfaces
       .slice(0, activeIndex)
       .filter((surface) => !closing.has(surface.id)).length;
-    activeSurfaceId = surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? null;
+    activeSurfaceId =
+      lastViewedSurfaceId(current, surfaces) ??
+      surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ??
+      null;
   }
   return {
     ...current,
@@ -776,13 +808,15 @@ const withoutTerminal = (
   if (terminalIds.length === 0) {
     const index = current.surfaces.findIndex((entry) => entry.id === surfaceId);
     const surfaces = current.surfaces.filter((entry) => entry.id !== surfaceId);
-    const fallback = surfaces[Math.min(index, surfaces.length - 1)] ?? null;
+    const fallbackId =
+      lastViewedSurfaceId(current, surfaces) ??
+      surfaces[Math.min(index, surfaces.length - 1)]?.id ??
+      null;
     return {
       ...current,
       isOpen: surfaces.length > 0 && current.isOpen,
       surfaces,
-      activeSurfaceId:
-        current.activeSurfaceId === surfaceId ? (fallback?.id ?? null) : current.activeSurfaceId,
+      activeSurfaceId: current.activeSurfaceId === surfaceId ? fallbackId : current.activeSurfaceId,
     };
   }
   return {
@@ -1655,10 +1689,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             closedActive?.kind === "preview" && closedActive.resourceId
               ? openerTabIds?.get(closedActive.resourceId)
               : undefined;
-          const fallbackBrowser =
-            surfaces.find(
-              (surface) => surface.kind === "preview" && surface.resourceId === openerTabId,
-            ) ?? surfaces.find((surface) => surface.kind === "preview");
+          const openerSurface = surfaces.find(
+            (surface) => surface.kind === "preview" && surface.resourceId === openerTabId,
+          );
           // A closed session tab was the last surface: hide the panel rather than leave it on
           // the empty picker, as a user close would. A dropped `browser:new` placeholder does not count.
           const closedLastSessionTab =
@@ -1670,7 +1703,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             surfaces,
             activeSurfaceId: activeStillExists
               ? current.activeSurfaceId
-              : (fallbackBrowser?.id ?? surfaces[0]?.id ?? null),
+              : (openerSurface?.id ??
+                lastViewedSurfaceId(current, surfaces) ??
+                surfaces.find((surface) => surface.kind === "preview")?.id ??
+                surfaces[0]?.id ??
+                null),
           };
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
@@ -1694,7 +1731,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             surfaces,
             activeSurfaceId: activeStillExists
               ? current.activeSurfaceId
-              : (surfaces.at(-1)?.id ?? null),
+              : (lastViewedSurfaceId(current, surfaces) ?? surfaces.at(-1)?.id ?? null),
           };
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
