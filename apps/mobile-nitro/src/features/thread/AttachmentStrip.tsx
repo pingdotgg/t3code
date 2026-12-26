@@ -8,7 +8,7 @@ import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { useImageAssetUrlState } from "../../state/assets.ts";
 import {
   type DraftAttachment,
   retryAttachmentUpload,
@@ -306,7 +306,7 @@ function QueuedTile(props: {
     mimeType: attachment.mimeType,
     disposition: "inline",
   } as const;
-  const state = useAssetUrlState(props.environmentId, resource);
+  const state = useImageAssetUrlState(props.environmentId, resource);
   // By the file's own key, so a URL minted again after a reconnect downloads nothing.
   const loader = useAssetImageLoader(props.environmentId, resource, isImage ? state : null);
   const duration = voiceMessageDuration(attachment);

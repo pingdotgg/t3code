@@ -502,7 +502,7 @@ function inferredImageMimeType(title: string, url: string | null): string {
 
 /** Long press offers `urlMenuItems` for media in a feed, which shows no buttons of its own. */
 export function MediaMenu(props: {
-  readonly url: string;
+  readonly url: string | null;
   readonly media: UrlMediaInfo;
   readonly children: ReactNode;
 }) {

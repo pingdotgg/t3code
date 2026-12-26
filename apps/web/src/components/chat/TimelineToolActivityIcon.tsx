@@ -24,7 +24,7 @@ import {
   XIcon,
   ZapIcon,
 } from "lucide-react";
-import { useAssetUrlState } from "../../assets/assetUrls";
+import { useAssetUrlState, useShownImageAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx } from "./timelineRowContext";
 
@@ -114,10 +114,12 @@ function NativeAppToolActivityIcon(props: {
   muted: boolean;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
-  const asset = useAssetUrlState(activeThreadEnvironmentId, {
-    _tag: "native-app-icon",
-    app: props.app,
-  });
+  const resource = { _tag: "native-app-icon", app: props.app } as const;
+  const asset = useShownImageAssetUrlState(
+    activeThreadEnvironmentId,
+    resource,
+    useAssetUrlState(activeThreadEnvironmentId, resource),
+  );
   if (asset._tag !== "Success") {
     return (
       <WorkEntryIcon
