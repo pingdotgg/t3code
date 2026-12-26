@@ -1767,6 +1767,33 @@ describe("MessagesTimeline citations", () => {
 
     await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
   });
+
+  it("copies every row of a selection that reaches rows not mounted yet", async () => {
+    setup();
+    const entries = Array.from({ length: 200 }, (_, index) =>
+      message(`Note ${index}.`, { role: index % 2 ? "assistant" : "user" }, `copy-${index}`),
+    );
+    await using screen = await renderTimeline(entries);
+    const row = (index: number) =>
+      screen.container.querySelector(`[data-timeline-row-id="entry-copy-${index}"]`);
+    await vi.waitFor(() => expect(row(199)).not.toBeNull());
+    expect(row(100)).toBeNull();
+
+    const copied = new Promise<string>((resolve) =>
+      window.addEventListener("copy", () => resolve(String(getSelection())), { once: true }),
+    );
+    getSelection()!.setBaseAndExtent(row(199)!, row(199)!.childNodes.length, row(0)!, 0);
+    await new Promise((resolve) =>
+      document.addEventListener("selectionchange", resolve, { once: true }),
+    );
+    await vi.waitFor(() => expect(row(1)).not.toBeNull());
+    expect(row(100)).toBeNull();
+
+    await userEvent.keyboard("{Control>}c{/Control}");
+    expect((await copied).match(/Note \d+\./g)).toEqual(
+      entries.map((_, index) => `Note ${index}.`),
+    );
+  });
 });
 
 describe("MessagesTimeline automation prompts", () => {

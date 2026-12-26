@@ -52,6 +52,7 @@ import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRunt
 import { flushSync } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
+import { useSelectedRowIndices } from "~/hooks/useSelectedRowIndices";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
@@ -1005,11 +1006,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
     setFullscreenAppRowId((current) => (fullscreen ? rowId : current === rowId ? null : current));
   };
-  const selectedRowIds = useSelectedTimelineRowIds(timelineViewportElement);
-  const alwaysRenderIndices = [
-    ...(restoringAlwaysRender?.indices ?? []),
-    ...timelineRowSpanIndices(rows, selectedRowIds),
-  ];
+  const selectedRowIndices = useSelectedRowIndices({
+    container: timelineViewportElement,
+    attribute: "data-timeline-row-id",
+    rows,
+    rowId: timelineRowId,
+  });
+  const alwaysRenderIndices = [...(restoringAlwaysRender?.indices ?? []), ...selectedRowIndices];
   // Screen readers can only reach headings in the DOM. Keeping the first and
   // last messages mounted lets heading navigation wrap to either end.
   const firstMessageRow = rows.find(isMessageRow);
@@ -2102,52 +2105,8 @@ function isMessageRow(row: MessagesTimelineRow) {
   return row.kind === "message" && row.message.role !== "system";
 }
 
-// LegendList recycles a row's container once it leaves the draw buffer, which
-// moves a native selection's ends onto other rows. Pin the selected rows.
-function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
-  const [rowIds, setRowIds] = useState<ReadonlyArray<string>>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
-  useEffect(() => {
-    if (!viewport) return;
-    // A thread pop-out shows the timeline in another window than the one running this code.
-    const viewportDocument = viewport.ownerDocument;
-    const update = () => {
-      const selection = viewportDocument.getSelection();
-      const range =
-        selection && !selection.isCollapsed && selection.rangeCount > 0
-          ? selection.getRangeAt(0)
-          : null;
-      const next: string[] = [];
-      if (range?.intersectsNode(viewport)) {
-        for (const row of viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]")) {
-          const rowId = row.dataset.timelineRowId;
-          if (rowId && range.intersectsNode(row)) next.push(rowId);
-        }
-      }
-      setRowIds((current) =>
-        current.length === next.length && current.every((id, i) => id === next[i]) ? current : next,
-      );
-    };
-    viewportDocument.addEventListener("selectionchange", update);
-    return () => {
-      viewportDocument.removeEventListener("selectionchange", update);
-      setRowIds([]);
-    };
-  }, [viewport]);
-  return rowIds;
-}
-
-// Rows between the selected ones are covered too, even if not mounted right now.
-function timelineRowSpanIndices(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-  rowIds: ReadonlyArray<string>,
-): number[] {
-  if (rowIds.length === 0) return [];
-  const selected = new Set(rowIds);
-  const first = rows.findIndex((row) => selected.has(row.id));
-  const last = rows.findLastIndex((row) => selected.has(row.id));
-  if (first < 0) return [];
-  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+function timelineRowId(row: MessagesTimelineRow) {
+  return row.id;
 }
 
 function createTimelineKeyExtractor() {

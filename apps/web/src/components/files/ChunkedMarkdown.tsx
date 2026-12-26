@@ -5,9 +5,10 @@ import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/
 import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import type { Nodes, Root } from "hast";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { markdownFileChips, type MarkdownLinkBase } from "~/components/chat/markdownFileChips";
+import { useSelectedRowIndices } from "~/hooks/useSelectedRowIndices";
 import { renderedMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
@@ -176,45 +177,8 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
   event.clipboardData.setData("text/plain", text);
 }
 
-// LegendList unmounts rows that leave its draw distance, which moves the start of a selection
-// dragged past them. Keep the selected rows, and every row between them, mounted.
-function useSelectedRowIndices(container: HTMLElement | null) {
-  const [span, setSpan] = useState<readonly [number, number] | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which rows a native selection covers
-  useEffect(() => {
-    if (!container) return;
-    const { ownerDocument } = container;
-    const update = () => {
-      const selection = ownerDocument.getSelection();
-      const range =
-        selection && !selection.isCollapsed && selection.rangeCount > 0
-          ? selection.getRangeAt(0)
-          : null;
-      let first = Infinity;
-      let last = -Infinity;
-      if (range?.intersectsNode(container)) {
-        for (const row of container.querySelectorAll<HTMLElement>("[data-markdown-find-row]")) {
-          if (!range.intersectsNode(row)) continue;
-          const index = Number(row.dataset.markdownFindRow);
-          first = Math.min(first, index);
-          last = Math.max(last, index);
-        }
-      }
-      setSpan((current) =>
-        first > last
-          ? null
-          : current?.[0] === first && current[1] === last
-            ? current
-            : [first, last],
-      );
-    };
-    ownerDocument.addEventListener("selectionchange", update);
-    return () => {
-      ownerDocument.removeEventListener("selectionchange", update);
-      setSpan(null);
-    };
-  }, [container]);
-  return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
+function markdownRowId(_piece: MarkdownPiece, index: number) {
+  return String(index);
 }
 
 /** Renders a Markdown file's pieces in a virtualized list; task offsets are file offsets. */
@@ -235,7 +199,12 @@ export function ChunkedMarkdown(props: {
   const { text, pieces } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const selectedRows = useSelectedRowIndices(container);
+  const selectedRows = useSelectedRowIndices({
+    container,
+    attribute: "data-markdown-find-row",
+    rows: pieces,
+    rowId: markdownRowId,
+  });
   const listRef = useRef<LegendListRef | null>(null);
   const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
   const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
@@ -354,7 +323,7 @@ export function ChunkedMarkdown(props: {
         }}
         // Rows re-render only when this changes; a new workspace revision re-mints their images.
         extraData={props.workspaceMutationId}
-        {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
+        {...(selectedRows.length > 0 && { alwaysRender: { indices: selectedRows } })}
         keyExtractor={(_piece, index) => String(index)}
         estimatedItemSize={
           ((countLineBreaks(text) + 1) / Math.max(pieces.length, 1)) * ESTIMATED_LINE_PX
