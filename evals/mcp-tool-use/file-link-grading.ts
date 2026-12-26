@@ -21,6 +21,8 @@ import {
 export const FileLinksExpect = Schema.Struct({
   /** The final answer has at least this many file pills that open a world file. */
   minWorking: Schema.Number,
+  /** At most this many inline code spans name a world file or folder instead of linking it. */
+  maxUnlinked: Schema.optional(Schema.Number),
 });
 
 /** Resolves `.` and `..` segments, which the file system resolves when the client opens the path. */
@@ -106,6 +108,30 @@ export const fileLinkPills = (
   });
 };
 
+/**
+ * Inline code outside links that names a world file, by path or name, or a folder, by a path with a
+ * slash. A bare `api` may be a package or a service, so it does not count.
+ */
+export const unlinkedMentions = (
+  finalText: string,
+  cwd: string,
+  worldFiles: ReadonlyArray<string>,
+) => {
+  const files = worldFiles.map((file) => (file.startsWith("/") ? file : `${cwd}/${file}`));
+  const prose = finalText
+    .replace(/```[\s\S]*?(?:```|$)/g, "")
+    .replace(/\[[^\]\n]*\]\([^)\s]+\)/g, "");
+  return extractInlineCodeSpans(prose).filter((span) => {
+    const { path } = splitFilePathPosition(span.trim());
+    const name = path.replace(/^\.\//, "").replace(/\/+$/, "");
+    if (name === "" || /\s/.test(name)) return false;
+    const suffix = name.startsWith("/") ? name : `/${name}`;
+    return files.some(
+      (file) => file.endsWith(suffix) || (path.includes("/") && file.includes(`${suffix}/`)),
+    );
+  });
+};
+
 export const gradeFileLinks = (
   expect: typeof FileLinksExpect.Type | undefined,
   finalText: string | undefined,
@@ -116,6 +142,7 @@ export const gradeFileLinks = (
   const pills = cwd === undefined ? [] : fileLinkPills(finalText ?? "", cwd, worldFiles);
   const broken = pills.filter((pill) => !pill.works).map((pill) => pill.source);
   const working = pills.length - broken.length;
+  const unlinked = cwd === undefined ? [] : unlinkedMentions(finalText ?? "", cwd, worldFiles);
   return [
     {
       check: `fileLinks none broken${broken.length ? `: ${broken.join(", ")}` : ""}`,
@@ -125,5 +152,13 @@ export const gradeFileLinks = (
       check: `fileLinks >= ${expect.minWorking} working (${working})`,
       pass: working >= expect.minWorking,
     },
+    ...(expect.maxUnlinked === undefined
+      ? []
+      : [
+          {
+            check: `fileLinks <= ${expect.maxUnlinked} unlinked${unlinked.length ? `: ${unlinked.join(", ")}` : ""}`,
+            pass: finalText !== undefined && unlinked.length <= expect.maxUnlinked,
+          },
+        ]),
   ];
 };

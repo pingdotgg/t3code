@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
-import { fileLinkPills } from "./file-link-grading.ts";
+import { fileLinkPills, unlinkedMentions } from "./file-link-grading.ts";
 
 const cwd = "/home/user/app";
 const files = [
@@ -45,4 +45,20 @@ it("grades pills the way chat resolves them against the thread cwd", () => {
     "/home/user/app/packages/server/src/ws.ts": true,
     "src/worker.ts": false,
   });
+});
+
+// regression: #65842 repeats and folders left as inline code passed the eval
+it("finds files and folders named without a link", () => {
+  const text = [
+    "[`ws.ts`](/home/user/app/packages/server/src/ws.ts) then `ws.ts:3` and `packages/server/`",
+    "`./packages/server/src/ws.ts`, `/home/user/app/packages/server/src/ws.ts`",
+    "`server`, `ws`, `pnpm start`, `docs/missing.md`",
+    "```sh\ncat `packages/server/src/ws.ts`\n```",
+  ].join("\n");
+  assert.deepStrictEqual(unlinkedMentions(text, cwd, files), [
+    "ws.ts:3",
+    "packages/server/",
+    "./packages/server/src/ws.ts",
+    "/home/user/app/packages/server/src/ws.ts",
+  ]);
 });
