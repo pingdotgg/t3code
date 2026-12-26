@@ -35,6 +35,7 @@ vi.mock("expo-device", () => ({}));
 
 vi.mock("./remoteRegistration", () => ({
   updateAgentAwarenessRegistrationPreferences: vi.fn(() => Effect.void),
+  withPendingLiveActivityPreference: (_enabled: boolean, update: Effect.Effect<unknown>) => update,
 }));
 
 const updateEnvironment = vi.fn<
