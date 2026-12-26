@@ -946,7 +946,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   let nativeGoalSupport: boolean | undefined;
   /** Shared by this server's provider sessions: when each stored thread was last loaded. */
   const latestLoads = new Map<string, DateTime.Utc>();
-  type SettledShell = "reported" | { missingIn: string };
+  type SettledShell = "reported" | { missingIn: ReadonlyArray<string> };
   const settledShells = new Map<string, SettledShell>();
   const rememberShell = (id: string, result: SettledShell) => {
     settledShells.set(id, result);
@@ -2275,9 +2275,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const lookupShell = Effect.fn("OpenCode2Adapter.lookupShell")(function* (
       id: string,
       shell: TrackedShell,
+      missingIn?: string[],
     ) {
       const get = (directory: string) =>
-        client.shell.get({ id: Shell.ID.make(id), location: { directory } });
+        client.shell.get({ id: Shell.ID.make(id), location: { directory } }).pipe(
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              if (isMissingShell(error)) missingIn?.push(directory);
+            }),
+          ),
+        );
       const found = yield* get(shell.directory).pipe(
         Effect.catchIf(
           isMissingShell,
@@ -2444,7 +2451,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       shell.published = true;
       if (status === "running") settledShells.delete(id);
-      else if (shell.finalOutputRead) rememberShell(id, "reported");
+      else if (shell.finalOutputRead) {
+        rememberShell(id, "reported");
+        pendingShells.delete(id);
+      }
     });
 
     const stopScript = Effect.fn("OpenCode2Adapter.stopScript")(function* (
@@ -2492,12 +2502,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(shell.state);
     });
 
-    const listShells = (directory: string) =>
-      client.shell.list({ location: { directory } }).pipe(
-        Effect.map(({ data }) => data.map((info) => ({ ...info, directory }))),
-        Effect.catchIf(isMissingShell, () => Effect.succeed([])),
-      );
-
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
       function* ({
         state,
@@ -2507,11 +2511,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         nativeDirectory?: string;
       }) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
+        const directories = new Set([nativeDirectory, state.directory]);
+        // Leave time in the recovery budget for the other folder and its shell lookups.
+        const inventoryTimeout = directories.size > 1 ? "2 seconds" : INVENTORY_TIMEOUT;
         const jobs =
           compareSemverVersions(connection.version, "2.2.6") >= 0 &&
           connection.shellJobs !== undefined
-            ? yield* connection.shellJobs(state.sessionId).pipe(Effect.option)
+            ? yield* connection
+                .shellJobs(state.sessionId)
+                .pipe(Effect.timeout(inventoryTimeout), Effect.option)
             : undefined;
+        const listShells = (directory: string) =>
+          client.shell.list({ location: { directory } }).pipe(
+            Effect.timeout(inventoryTimeout),
+            Effect.map(({ data }) => data.map((info) => ({ ...info, directory }))),
+            Effect.catch((cause) =>
+              Effect.logDebug("Could not list OpenCode shells.", directory, cause).pipe(
+                Effect.as([]),
+              ),
+            ),
+          );
         const data =
           jobs?._tag === "Some"
             ? jobs.value.data.map((job) => ({
@@ -2522,8 +2541,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 directory: undefined,
               }))
             : [
-                ...(yield* listShells(nativeDirectory)),
-                ...(nativeDirectory === state.directory ? [] : yield* listShells(state.directory)),
+                ...(yield* Effect.forEach(directories, listShells, { concurrency: 2 })).flat(),
                 // shell.list sees only one directory. A move can precede the launch's tool result.
                 ...[...shellInfo.values()].filter(
                   (info) =>
@@ -2564,7 +2582,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (
               settled &&
               (previous === "reported" ||
-                (!directoryUnconfirmed && previous?.missingIn === directory))
+                (owner.directoryInvalidation === undefined &&
+                  previous?.missingIn.includes(directory) &&
+                  (!directoryUnconfirmed || previous.missingIn.includes(owner.directory))))
             )
               continue;
             if (state.active === undefined && !hasBackground(state)) {
@@ -2621,19 +2641,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 sessionId: origin.sessionId,
                 shell: { ...snapshot, recoveredThread: { id, appThreadId } },
               });
-              if (pendingShells.size > 128)
-                pendingShells.delete(pendingShells.keys().next().value!);
             }
-          } else {
+          } else if (info.status === "running") {
             delete shell.settledStatus;
             pendingShells.delete(info.id);
           }
         }
         for (const [id, shell] of shells) {
           if (!shell.running || !sessions.includes(shell.state)) continue;
-          pendingShells.delete(id);
+          const pending = pendingShells.get(id);
+          if (pending !== undefined) {
+            // One slow lookup can consume the whole pass. Retry it after unvisited shells.
+            pendingShells.delete(id);
+            pendingShells.set(id, pending);
+          }
           yield* Effect.gen(function* () {
-            const info = yield* lookupShell(id, shell).pipe(
+            const missingIn: string[] = [];
+            const info = yield* lookupShell(id, shell, missingIn).pipe(
               Effect.catchIf(isMissingShell, () => Effect.undefined),
               Effect.retry({
                 times: 1,
@@ -2645,12 +2669,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shellInfo.delete(id);
               shell.running = false;
               yield* emitShell(id, "interrupted");
-              if (shell.settledStatus !== undefined && !shell.directoryUnconfirmed)
-                rememberShell(id, { missingIn: shell.directory });
+              if (shell.settledStatus !== undefined && missingIn.length > 0) {
+                rememberShell(id, { missingIn });
+                pendingShells.delete(id);
+              }
               shells.delete(id);
               return;
             }
-            if (info.status === "running") delete shell.settledStatus;
+            if (info.status === "running") {
+              delete shell.settledStatus;
+              pendingShells.delete(id);
+            }
             shell.startedAt = DateTime.makeUnsafe(info.time.started);
             const fromStart = shell.cursor === 0;
             const delta = yield* readShellDelta(id, info.status !== "running");

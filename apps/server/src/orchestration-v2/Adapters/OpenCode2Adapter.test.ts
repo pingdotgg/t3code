@@ -1420,6 +1420,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const id = "sh_gone";
       const kept = shellInfo("sh_kept", { status: "exited", exit: 0 });
+      const slow = shellInfo("sh_slow", { status: "exited", exit: 0 });
       const later = shellInfo("sh_later", { status: "exited", exit: 0 });
       const jobs = (...ids: string[]) =>
         reqData(
@@ -1447,16 +1448,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         [
           ...opening,
           ...resume,
-          ...jobs(id, kept.id, "sh_slow", later.id),
+          ...jobs(id, kept.id, slow.id, later.id),
           ...req("shell.get", { id }, { status: 404, body: {} }),
           ...req("shell.get", { id: kept.id }, dirResp(kept)),
           ...shellOut("retained", 8, 8, { id: kept.id }),
-          ...req("shell.get", { id: "sh_slow" }, "<hang>"),
+          ...req("shell.get", { id: slow.id }, "<hang>"),
           ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "lookup"),
           ...resume,
           ...jobs(id, kept.id),
           ...req("shell.get", { id: later.id }, dirResp(later)),
           ...shellOut("later", 5, 5, { id: later.id }),
+          ...req("shell.get", { id: slow.id }, dirResp(slow)),
+          ...shellOut("slow", 4, 4, { id: slow.id }),
         ],
         { version: "2.2.6", external: true, replayGate: gate },
       );
@@ -1482,6 +1485,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       yield* session.unloadThread!({ providerThread });
       const resumed = yield* session.resumeThread({ providerThread });
       assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(resumed));
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "slow",
+      );
       yield* harness.awaitEventOf(
         "turn_item.updated",
         (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "later",
@@ -1525,7 +1532,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ]
               : [
                   ...req("job.list", { kind: "shell" }, { status: 404, body: {} }),
-                  ...emptyShells,
+                  ...req("shell.list", { "location[directory]": WORK }, { status: 503, body: {} }),
                   ...req(
                     "shell.list",
                     { "location[directory]": directory },
