@@ -3856,6 +3856,44 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  it.effect("keeps the detail when only a check's workflow run is refused", () =>
+    Effect.gen(function* () {
+      const contexts = {
+        nodes: [
+          checkRun({ name: "lint", conclusion: "SUCCESS" }),
+          checkRun({ name: "build", conclusion: "FAILURE" }),
+        ],
+        pageInfo: lastPage,
+      };
+      const refused = {
+        ...coreResponse({
+          body: "Keep the description",
+          commits: {
+            nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts } } }],
+          },
+        }),
+        errors: [
+          refusedChecks(
+            ["nodes", 1, "checkSuite", "workflowRun"],
+            "Resource not accessible by integration",
+          ),
+        ],
+      };
+      mockedExecute.mockImplementation((call) => {
+        const variables = call.kind === "graphql" ? call.variables : undefined;
+        const readsChecks = matches(call, "contexts(") && variables?.["detailedChecks"] !== false;
+        return Effect.succeed(output(encodeJson(readsChecks ? refused : aggregateOnly("FAILURE"))));
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail({
+        ...pullRequestInput,
+        repository: "acme/workflow-run-refused",
+      });
+      expect(detail).toMatchObject({ body: "Keep the description", checksState: "failing" });
+      expect(detail.checks).not.toEqual([]);
+    }),
+  );
+
   it.effect.each([
     { name: "generic-forbidden", errors: [refusedChecks([], "Forbidden")] },
     { name: "unrelated-path", errors: [refusedChecks(["totalCount"])] },
