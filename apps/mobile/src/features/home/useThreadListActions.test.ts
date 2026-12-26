@@ -775,7 +775,7 @@ describe("bulk thread actions", () => {
     dismissThreadUndoNotice();
     state.heldActions.clear();
 
-    // 2. Bulk snooze on A + C (with C still pending) retires A's Unpin claim while keeping B undoable.
+    // 2. Bulk snooze on A + C offers its Undo at once, before C's reply, in place of the Unpinned one.
     expect(await actions.unpinThreads([threadA, threadB])).toBe(2);
     const unpinNotice = readThreadUndoNotice();
     expect(unpinNotice).toMatchObject({ action: "Unpinned", count: 2 });
@@ -788,14 +788,21 @@ describe("bulk thread actions", () => {
       }),
     );
     const pendingSnooze = actions.snoozeThreads([threadA, threadC], "2099-01-01T09:00:00.000Z");
+    const snoozeNotice = readThreadUndoNotice();
+    expect(snoozeNotice).toMatchObject({ action: "Snoozed", count: 2 });
     state.requests = [];
     await unpinNotice!.undo();
-    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
-      "pin:race-b",
-    ]);
+    expect(state.requests).toEqual([]);
 
+    // Undo asked for before C's reply reverses C only once its snooze is saved.
+    const undone = snoozeNotice!.undo();
+    await Promise.resolve();
+    const sent = () => state.requests.map(({ action, input }) => `${action}:${input.threadId}`);
+    expect(sent()).not.toContain("unsnooze:race-c");
     releaseSlowSnooze!();
     expect(await pendingSnooze).toBe(2);
+    await undone;
+    expect(sent()).toContain("unsnooze:race-c");
   });
 
   it("checks permissions and reports failures in markThreadsUnread", async () => {

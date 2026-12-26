@@ -10,8 +10,16 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  type AtomCommandResult,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  canSnooze,
+  parkShowsBeforeReply,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -1047,23 +1055,34 @@ export function useThreadActions() {
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
     const action = ThreadUndo.begin("settle", scopedThreadKey(target));
-    const result = await settleThreadMutation({
+    const reply = settleThreadMutation({
       environmentId: target.environmentId,
       input: { threadId: target.threadId },
     });
-    if (result._tag !== "Success") {
-      action.finish();
-      return result;
-    }
-    if (wokeAt !== null) {
+    const sent = sentPark("settle", target, reply);
+    const offered = ThreadUndo.offerParkUndo(
+      [
+        {
+          claim: action,
+          early:
+            resolved !== null &&
+            parkShowsBeforeReply(resolved.thread, { type: "settle" }, { now: nowIso }),
+          sent,
+        },
+      ],
+      () =>
+        showThreadUndoNotice({
+          action: "Settled",
+          claim: action,
+          undo: () => undoOnceSaved(sent, target, undoPlan),
+          failureTitle: msg("Failed to undo settle"),
+        }),
+    );
+    const result = await reply;
+    if (result._tag === "Success" && wokeAt !== null) {
       markThreadVisited(scopedThreadKey(target), wokeAt);
     }
-    showThreadUndoNotice({
-      action: "Settled",
-      claim: action,
-      undo: () => runUndoPlan(target, undoPlan),
-      failureTitle: msg("Failed to undo settle"),
-    });
+    await offered;
     return result;
   };
 
@@ -1201,25 +1220,60 @@ export function useThreadActions() {
     // Read before the snooze replaces it: Undo puts an earlier wake time back.
     const undoPlan = ThreadUndo.planThreadUndo("snooze", resolved?.thread);
     const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
-    const result = await snoozeThreadMutation({
+    const reply = snoozeThreadMutation({
       environmentId: target.environmentId,
       input: { threadId: target.threadId, snoozedUntil },
     });
-    if (result._tag !== "Success") {
-      action.finish();
-      return result;
-    }
-    showThreadUndoNotice({
-      action: "Snoozed",
-      claim: action,
-      undo: () => runUndoPlan(target, undoPlan),
-      failureTitle:
-        undoPlan[0].action === "snooze"
-          ? msg("Failed to undo snooze")
-          : msg("Failed to wake thread"),
-    });
+    const sent = sentPark("snooze", target, reply);
+    const offered = ThreadUndo.offerParkUndo(
+      [
+        {
+          claim: action,
+          early:
+            resolved !== null &&
+            parkShowsBeforeReply(
+              resolved.thread,
+              { type: "snooze", snoozedUntil },
+              { now: new Date().toISOString() },
+            ),
+          sent,
+        },
+      ],
+      () =>
+        showThreadUndoNotice({
+          action: "Snoozed",
+          claim: action,
+          undo: () => undoOnceSaved(sent, target, undoPlan),
+          failureTitle:
+            undoPlan[0].action === "snooze"
+              ? msg("Failed to undo snooze")
+              : msg("Failed to wake thread"),
+        }),
+    );
+    const result = await reply;
+    await offered;
     return result;
   };
+
+  const sentPark = (
+    kind: ThreadUndo.SentThreadPark["kind"],
+    target: ScopedThreadRef,
+    reply: Promise<AtomCommandResult<unknown, unknown>>,
+  ): ThreadUndo.SentThreadPark => ({
+    kind,
+    threadKey: scopedThreadKey(target),
+    saved: reply.then((result) => result._tag === "Success"),
+  });
+
+  // Undo is offered while the park is still being saved, and reverses it once it has been.
+  const undoOnceSaved = async (
+    sent: ThreadUndo.SentThreadPark,
+    target: ScopedThreadRef,
+    plan: ThreadUndo.ThreadUndoPlan,
+  ): Promise<AtomCommandResult<unknown, unknown>> =>
+    (await ThreadUndo.canUndoOnceSaved(sent))
+      ? runUndoPlan(target, plan)
+      : AsyncResult.failure(Cause.interrupt());
 
   const runUndoPlan = (target: ScopedThreadRef, plan: ThreadUndo.ThreadUndoPlan) => {
     let cancelledOnDevice = false;

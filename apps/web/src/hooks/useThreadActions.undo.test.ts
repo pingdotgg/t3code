@@ -79,6 +79,9 @@ const threadShell = vi.hoisted(() => ({
   projectId: "project",
   environmentId: "undo-env",
   session: null,
+  hasPendingApprovals: false,
+  hasPendingUserInput: false,
+  source: { status: "idle", pendingRuntimeRequest: null },
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
@@ -168,6 +171,54 @@ describe("unpin Undo", () => {
     expect(commands.pin.mock.invocationCallOrder[0]).toBeLessThan(
       commands.snooze.mock.invocationCallOrder[0]!,
     );
+  });
+});
+
+describe("settle and snooze Undo before the server answers", () => {
+  it.each([
+    [
+      "settle",
+      "Settled",
+      (actions: ReturnType<typeof useThreadActions>) => actions.settleThread(target),
+      "unsettle",
+    ],
+    [
+      "snooze",
+      "Snoozed",
+      (actions: ReturnType<typeof useThreadActions>) =>
+        actions.snoozeThread(target, "2030-01-01T09:00:00.000Z"),
+      "unsnooze",
+    ],
+  ] as const)(
+    "offers Undo for a %s at once and reverses it once saved",
+    async (kind, action, park, reverse) => {
+      const reply = Promise.withResolvers<{ _tag: "Success"; value: undefined }>();
+      commands[kind].mockReturnValue(reply.promise);
+      const parked = park(useThreadActions());
+      expect(useThreadUndoNotice.getState().notice).toMatchObject({ action, count: 1 });
+
+      const undone = currentUndo()();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(commands[reverse]).not.toHaveBeenCalled();
+
+      reply.resolve({ _tag: "Success", value: undefined });
+      await parked;
+      await undone;
+      expect(commands[reverse]).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("drops an Undo asked for a settle the server then refuses", async () => {
+    const reply = Promise.withResolvers<AsyncResult.AsyncResult<never, Error>>();
+    commands.settle.mockReturnValue(reply.promise);
+    const settled = useThreadActions().settleThread(target);
+    const undone = currentUndo()();
+
+    reply.resolve(AsyncResult.failure(Cause.fail(new Error("Still working"))));
+    await settled;
+    await undone;
+    expect(commands.unsettle).not.toHaveBeenCalled();
+    expect(useThreadUndoNotice.getState().notice).toBeNull();
   });
 });
 

@@ -161,10 +161,12 @@ vi.mock("../state/vcs", () => ({
 }));
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
-  readThreadShell: (ref: ScopedThreadRef) =>
-    state.threads.find(
+  readThreadShell: (ref: ScopedThreadRef) => {
+    const thread = state.threads.find(
       (thread) => thread.environmentId === ref.environmentId && thread.id === ref.threadId,
-    ) ?? null,
+    );
+    return thread ? { source: { status: "idle", pendingRuntimeRequest: null }, ...thread } : null;
+  },
   readThreadShells: () => state.threads,
   readEnvironmentThreadRefs: (environmentId: EnvironmentId) =>
     state.threads

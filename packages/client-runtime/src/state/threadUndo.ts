@@ -47,6 +47,57 @@ export function invalidate(kind: string, threadKey: string) {
   notify();
 }
 
+/** A settle or snooze that was sent; `saved` resolves with whether the server took it. */
+export type SentThreadPark = {
+  readonly kind: "settle" | "snooze";
+  readonly threadKey: string;
+  readonly saved: Promise<boolean>;
+};
+
+/**
+ * An Undo can be asked for before the server has answered the park it reverses. Resolves once
+ * the answer is in: `false` when the park was refused or a newer one replaced it meanwhile.
+ */
+export async function canUndoOnceSaved(sent: SentThreadPark): Promise<boolean> {
+  const claim = begin(sent.kind, sent.threadKey);
+  const saved = await sent.saved;
+  const current = claim.isCurrent();
+  claim.finish();
+  return saved && current;
+}
+
+/**
+ * Offers the Undo for the parks sent together: at once when every row shows its park before
+ * the reply (`early`), otherwise when the replies are in and for the saved ones only. A batch
+ * offered at once is offered again without the threads the server then refused. Resolves with
+ * the entries that were saved.
+ */
+export async function offerParkUndo<
+  Entry extends {
+    readonly claim: ReturnType<typeof begin>;
+    readonly early: boolean;
+    readonly sent: SentThreadPark;
+  },
+>(entries: readonly Entry[], offer: (entries: readonly Entry[]) => void): Promise<Entry[]> {
+  const early = entries.length > 0 && entries.every((entry) => entry.early);
+  if (early) offer(entries);
+  const results = await Promise.all(entries.map((entry) => entry.sent.saved));
+  const saved = entries.filter((_, index) => results[index]);
+  for (const entry of entries) if (!saved.includes(entry)) entry.claim.finish();
+  if (!early) {
+    if (saved.length > 0) offer(saved);
+    return saved;
+  }
+  const current = saved.filter((entry) => entry.claim.isCurrent());
+  if (saved.length < entries.length && current.length > 0) {
+    // Replacing a notice ends its claims, so the new one needs its own.
+    offer(
+      current.map((entry) => ({ ...entry, claim: begin(entry.sent.kind, entry.sent.threadKey) })),
+    );
+  }
+  return saved;
+}
+
 export type ThreadUndoStep =
   | { readonly action: "unsettle"; readonly restoreUnsettledAt?: string | null }
   | { readonly action: "unsnooze" }

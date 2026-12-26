@@ -5,7 +5,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze, parkShowsBeforeReply } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
@@ -415,12 +415,15 @@ export function useThreadListActions(): {
     claim: ReturnType<typeof ThreadUndo.begin>,
     plan: ThreadUndo.ThreadUndoPlan,
     sequence: number,
+    sent?: ThreadUndo.SentThreadPark,
   ) =>
     showThreadUndoNotice({
       action,
       sequence,
       claim,
       undo: async () => {
+        // Offered while the park is still being saved; it is reversed once it has been.
+        if (sent && !(await ThreadUndo.canUndoOnceSaved(sent))) return;
         try {
           await runUndoPlan(thread, action, plan);
         } catch (error) {
@@ -438,6 +441,7 @@ export function useThreadListActions(): {
       readonly thread: EnvironmentThreadShell;
       readonly claim: ReturnType<typeof ThreadUndo.begin>;
       readonly plan: ThreadUndo.ThreadUndoPlan;
+      readonly sent?: ThreadUndo.SentThreadPark;
     }>,
     action: "Settled" | "Snoozed" | "Unpinned",
     sequence: number,
@@ -446,7 +450,7 @@ export function useThreadListActions(): {
     if (currentEntries.length === 0) return;
     if (currentEntries.length === 1) {
       const only = currentEntries[0]!;
-      offerUndo(only.thread, action, only.claim, only.plan, sequence);
+      offerUndo(only.thread, action, only.claim, only.plan, sequence, only.sent);
       return;
     }
     let activeEntries = currentEntries;
@@ -465,7 +469,10 @@ export function useThreadListActions(): {
       undo: async () => {
         try {
           await Promise.all(
-            activeEntries.map((entry) => runUndoPlan(entry.thread, action, entry.plan)),
+            activeEntries.map(async (entry) => {
+              if (entry.sent && !(await ThreadUndo.canUndoOnceSaved(entry.sent))) return;
+              await runUndoPlan(entry.thread, action, entry.plan);
+            }),
           );
         } catch (error) {
           Dialog.alert(
@@ -482,17 +489,26 @@ export function useThreadListActions(): {
     const key = scopedThreadKey(thread.environmentId, thread.id);
     const plan = ThreadUndo.planThreadUndo("settle", thread);
     const sequence = ThreadUndo.nextSequence();
-    let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
-    const succeeded = await executeAction("settle", thread, () => {
+    const started: { claim?: ReturnType<typeof ThreadUndo.begin> } = {};
+    // Runs up to the send before it returns, so the claim is there when the Undo is offered.
+    const saved = executeAction("settle", thread, () => {
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("snooze", key);
-      claim = ThreadUndo.begin("settle", key);
+      started.claim = ThreadUndo.begin("settle", key);
     });
+    const { claim } = started;
     if (claim) {
-      if (succeeded) offerUndo(thread, "Settled", claim, plan, sequence);
-      else claim.finish();
+      const sent = { kind: "settle", threadKey: key, saved } as const;
+      const early = parkShowsBeforeReply(
+        thread,
+        { type: "settle" },
+        { now: new Date().toISOString() },
+      );
+      await ThreadUndo.offerParkUndo([{ claim, early, sent }], ([entry]) => {
+        if (entry) offerUndo(thread, "Settled", entry.claim, plan, sequence, sent);
+      });
     }
-    return succeeded;
+    return saved;
   };
   const snoozeThread = async (thread: EnvironmentThreadShell, snoozedUntil: string) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not snooze thread")), true)) {
@@ -536,7 +552,7 @@ export function useThreadListActions(): {
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("settle", key);
       const claim = ThreadUndo.begin("snooze", key);
-      const result = await withThreadDismissal(
+      const reply = withThreadDismissal(
         key,
         () =>
           snoozeMutation({
@@ -548,8 +564,22 @@ export function useThreadListActions(): {
           }),
         (result) => result._tag === "Success",
       );
+      const sent = {
+        kind: "snooze",
+        threadKey: key,
+        saved: reply.then((result) => result._tag === "Success"),
+      } as const;
+      const early = parkShowsBeforeReply(
+        thread,
+        { type: "snooze", snoozedUntil },
+        { now: new Date().toISOString() },
+      );
+      const offered = ThreadUndo.offerParkUndo([{ claim, early, sent }], ([entry]) => {
+        if (entry) offerUndo(thread, "Snoozed", entry.claim, plan, sequence, sent);
+      });
+      const result = await reply;
+      await offered;
       if (result._tag === "Failure") {
-        claim.finish();
         const error = Cause.squash(result.cause);
         Dialog.alert(
           m(msg("Could not snooze thread")),
@@ -559,7 +589,6 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, plan, sequence);
       return true;
     })().finally(() => {
       snoozeInFlightThreadKeys.current.delete(key);
@@ -1012,31 +1041,32 @@ export function useThreadListActions(): {
     }
     if (eligible.length > 0) selectionHaptic();
     const sequence = ThreadUndo.nextSequence();
-    const succeeded: {
-      readonly thread: EnvironmentThreadShell;
-      readonly claim: ReturnType<typeof ThreadUndo.begin>;
-      readonly plan: ThreadUndo.ThreadUndoPlan;
-    }[] = [];
-    await Promise.all(
-      eligible.map(async (thread) => {
+    const nowIso = new Date().toISOString();
+    const saved = await ThreadUndo.offerParkUndo(
+      eligible.map((thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         const plan = ThreadUndo.planThreadUndo("settle", thread);
         ThreadUndo.invalidate("pin", key);
         ThreadUndo.invalidate("snooze", key);
         const claim = ThreadUndo.begin("settle", key);
-        const result = await settleMutation({
+        const saved = settleMutation({
           environmentId: thread.environmentId,
           input: { threadId: thread.id },
-        });
-        if (result._tag === "Failure") {
-          claim.finish();
+        }).then((result) => {
+          if (result._tag === "Success") return true;
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.settle), m));
-          return;
-        }
-        succeeded.push({ thread, claim, plan });
+          return false;
+        });
+        return {
+          thread,
+          claim,
+          plan,
+          early: parkShowsBeforeReply(thread, { type: "settle" }, { now: nowIso }),
+          sent: { kind: "settle", threadKey: key, saved } as const,
+        };
       }),
+      (entries) => offerBulkUndo(entries, "Settled", sequence),
     );
-    if (succeeded.length > 0) offerBulkUndo(succeeded, "Settled", sequence);
     if (failures.length > 0) {
       const count = failures.length;
       Dialog.alert(
@@ -1054,7 +1084,7 @@ export function useThreadListActions(): {
         failures[0]!,
       );
     }
-    return succeeded.length;
+    return saved.length;
   };
 
   const unsettleThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {
@@ -1159,37 +1189,37 @@ export function useThreadListActions(): {
     }
     if (eligible.length > 0) selectionHaptic();
     const sequence = ThreadUndo.nextSequence();
-    const succeeded: {
-      readonly thread: EnvironmentThreadShell;
-      readonly claim: ReturnType<typeof ThreadUndo.begin>;
-      readonly plan: ThreadUndo.ThreadUndoPlan;
-    }[] = [];
-    await Promise.all(
+    const saved = await ThreadUndo.offerParkUndo(
       eligible.map((thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         const plan = ThreadUndo.planThreadUndo("snooze", thread);
         ThreadUndo.invalidate("pin", key);
         ThreadUndo.invalidate("settle", key);
         const claim = ThreadUndo.begin("snooze", key);
-        return (async () => {
-          const result = await snoozeMutation({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id, snoozedUntil },
-          });
-          if (result._tag === "Failure") {
-            claim.finish();
+        const saved = snoozeMutation({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id, snoozedUntil },
+        })
+          .then((result) => {
+            if (result._tag === "Success") return true;
             failures.push(
               causeErrorText(result.cause, m(msg("The thread could not be snoozed.")), m),
             );
-            return;
-          }
-          succeeded.push({ thread, claim, plan });
-        })().finally(() => {
-          snoozeInFlightThreadKeys.current.delete(key);
-        });
+            return false;
+          })
+          .finally(() => {
+            snoozeInFlightThreadKeys.current.delete(key);
+          });
+        return {
+          thread,
+          claim,
+          plan,
+          early: parkShowsBeforeReply(thread, { type: "snooze", snoozedUntil }, { now: nowIso }),
+          sent: { kind: "snooze", threadKey: key, saved } as const,
+        };
       }),
+      (entries) => offerBulkUndo(entries, "Snoozed", sequence),
     );
-    if (succeeded.length > 0) offerBulkUndo(succeeded, "Snoozed", sequence);
     if (failures.length > 0) {
       const count = failures.length;
       Dialog.alert(
@@ -1207,7 +1237,7 @@ export function useThreadListActions(): {
         failures[0]!,
       );
     }
-    return succeeded.length;
+    return saved.length;
   };
 
   const unsnoozeThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {

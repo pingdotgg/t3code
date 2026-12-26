@@ -50,6 +50,9 @@ import { useEnvironmentIdentities } from "../state/environments";
 import { settleAndAdvance } from "../settleAndAdvance";
 import { toastManager } from "./ui/toast";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { useAtomCommand } from "../state/use-atom-command";
+import { readEnvironmentScope } from "../state/session";
+import { threadEnvironment } from "../state/threads";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -75,6 +78,7 @@ vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
+vi.mock("../state/use-atom-command", { spy: true });
 vi.mock("../localApi", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
@@ -884,11 +888,32 @@ describe("sidebar settle and advance", () => {
   ])("opens the next thread before the server answers and %s", async (_name, moved, ends) => {
     const reply = Promise.withResolvers<AsyncResult.Failure<never, Error>>();
     const activeProject = project("active");
-    const threads = [threadShell(activeProject.id, 0), threadShell(activeProject.id, 1)];
+    const threads = [
+      threadShell(activeProject.id, 0),
+      {
+        ...threadShell(activeProject.id, 1),
+        lastVisitedAt: "2026-06-20T00:00:00.000Z",
+        latestRun: {
+          runId: RunId.make("run-done"),
+          status: "completed" as const,
+          requestedAt: "2026-06-20T00:01:00.000Z",
+          startedAt: "2026-06-20T00:01:00.000Z",
+          completedAt: "2026-06-20T00:02:00.000Z",
+          assistantMessageId: null,
+        },
+      },
+    ];
     const refs = threads.map((thread) => scopeThreadRef(thread.environmentId, thread.id));
+    const markUnread = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    const otherCommand = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
     using stack = new DisposableStack();
     stack.defer(() => ThreadUndo.invalidate("settle", scopedThreadKey(refs[0]!)));
     for (const mock of [
+      vi.mocked(readEnvironmentScope).mockReturnValue(true),
+      vi
+        .mocked(useAtomCommand)
+        .mockImplementation(((command: unknown) =>
+          command === threadEnvironment.markUnread ? markUnread : otherCommand) as never),
       vi.mocked(useProjects).mockReturnValue([activeProject]),
       vi.mocked(useQuietThreadShells).mockReturnValue(threads),
       vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: refs[0]! }),
@@ -933,6 +958,12 @@ describe("sidebar settle and advance", () => {
     });
     await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
     await expect.poll(() => router.state.location.pathname).toBe(ends);
+    // Opening the unread next thread read it; coming back makes it unread again.
+    expect(markUnread.mock.calls).toEqual(
+      moved
+        ? []
+        : [[{ environmentId: refs[1]!.environmentId, input: { threadId: refs[1]!.threadId } }]],
+    );
   });
 });
 

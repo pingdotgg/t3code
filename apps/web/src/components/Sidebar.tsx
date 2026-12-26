@@ -54,6 +54,7 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import {
   pinnedThreadsByGroup,
   threadGroupDestinations,
@@ -225,6 +226,7 @@ import {
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarReorderableThreadKeys,
+  resolveThreadLastVisitedAt,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
@@ -1921,7 +1923,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threadKey: string,
     coParkingKeys?: ReadonlySet<string>,
     wrap = true,
-  ): ((only?: "thread") => boolean) | null => {
+  ): ((only?: "thread") => ScopedThreadRef | null) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
     const orderedKeys = orderedThreadKeysRef.current;
@@ -1944,7 +1946,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ? [scopeThreadRef(thread.environmentId, thread.id)]
               : [];
           });
-    // `only: "thread"` moves to a next thread or not at all; false when it did not move.
+    // `only: "thread"` moves to a next thread or not at all; the thread it opened, if one.
     return (only) => {
       // Another client can delete, settle or snooze a candidate while the park is pending.
       const now = new Date().toISOString();
@@ -1957,13 +1959,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       });
       if (nextRef) void navigateToThread(nextRef);
-      else if (only === "thread") return false;
+      else if (only === "thread") return null;
       else if (shell) {
         void handleNewThread(
           readNewThreadProjectRef(scopeProjectRef(shell.environmentId, shell.projectId)),
         );
       } else void router.navigate({ to: "/" });
-      return true;
+      return nextRef ?? null;
     };
   };
 
@@ -1981,17 +1983,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (navigate) departRouteThread(threadKey);
     const shell = readThreadShell(threadRef);
     const reply = send();
-    const advanced =
+    const early =
       navigate !== null &&
       shell !== null &&
-      parkShowsBeforeReply(shell, park, { now: new Date().toISOString() }) &&
-      navigate("thread");
+      parkShowsBeforeReply(shell, park, { now: new Date().toISOString() });
+    const nextRef = early ? navigate("thread") : null;
+    const advanced = nextRef !== null;
+    // Read before the next thread's view mounts and records the visit.
+    const next = nextRef === null ? null : readThreadShell(nextRef);
+    const nextWasUnread =
+      nextRef !== null &&
+      next !== null &&
+      hasUnseenCompletion({
+        ...next,
+        lastVisitedAt: resolveThreadLastVisitedAt(
+          next.lastVisitedAt,
+          useUiStateStore.getState().threadLastVisitedAtById[scopedThreadKey(nextRef)],
+        ),
+      });
     const arrivedAt = router.history.location.href;
     const result = await reply;
     if (result._tag === "Failure") {
       stayOnRouteThread(threadKey);
       // Refused after all: back to the thread, unless the user has gone elsewhere since.
-      if (advanced && router.history.location.href === arrivedAt) void navigateToThread(threadRef);
+      if (advanced && router.history.location.href === arrivedAt) {
+        void navigateToThread(threadRef);
+        // Opening the next thread read it, which the user never chose to do.
+        if (nextRef !== null && nextWasUnread) markThreadUnread(nextRef);
+      }
     } else if (!advanced) {
       if (
         shouldNavigateAfterThreadPark({

@@ -14,7 +14,14 @@ import {
   isThreadWokeUnseen,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
-import { isExpiredSnoozeRestoreFailure, planThreadUndo, restoreSnooze } from "./threadUndo.ts";
+import {
+  begin,
+  canUndoOnceSaved,
+  isExpiredSnoozeRestoreFailure,
+  offerParkUndo,
+  planThreadUndo,
+  restoreSnooze,
+} from "./threadUndo.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
@@ -422,5 +429,46 @@ describe("parkShowsBeforeReply", () => {
     expect(
       parkShowsBeforeReply({ ...makeShell({}), ...shell, source } as never, park, { now: NOW }),
     ).toBe(shows);
+  });
+});
+
+describe("offerParkUndo", () => {
+  const batch = (saved: readonly Promise<boolean>[], early: boolean) =>
+    saved.map((saved, index) => {
+      const threadKey = `batch-${early}-${index}`;
+      return {
+        claim: begin("settle", threadKey),
+        early,
+        sent: { kind: "settle", threadKey, saved },
+      } as const;
+    });
+  const current = (entries: Readonly<ReturnType<typeof batch>>) =>
+    entries.filter(({ claim }) => claim.isCurrent()).map(({ sent }) => sent.threadKey);
+
+  it("offers a batch before the replies and again without a thread the server refuses", async () => {
+    const reply = Promise.withResolvers<boolean>();
+    const offers: string[][] = [];
+    const entries = batch([Promise.resolve(true), reply.promise], true);
+
+    const done = offerParkUndo(entries, (offered) => offers.push(current(offered)));
+    expect(offers).toEqual([["batch-true-0", "batch-true-1"]]);
+
+    const undo = canUndoOnceSaved(entries[1]!.sent);
+    reply.resolve(false);
+    expect(await undo).toBe(false);
+    await done;
+    expect(offers).toEqual([["batch-true-0", "batch-true-1"], ["batch-true-0"]]);
+  });
+
+  it("waits for the replies when a row does not show its park yet", async () => {
+    const reply = Promise.withResolvers<boolean>();
+    const offers: string[][] = [];
+    const entries = batch([Promise.resolve(true), reply.promise], false);
+
+    const done = offerParkUndo(entries, (offered) => offers.push(current(offered)));
+    expect(offers).toEqual([]);
+    reply.resolve(false);
+    await done;
+    expect(offers).toEqual([["batch-false-0"]]);
   });
 });
