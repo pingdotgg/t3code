@@ -4514,6 +4514,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
 
+  // regression: #66252 the pending start still ran a full turn on the archived thread
+  it.effect("archive ends a starting run", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-layer-archive-starting-thread");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("work", "user", true);
+      assert.equal((yield* thread.runFor("work")).status, "starting");
+
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("archive-starting-archive"),
+        threadId,
+      });
+
+      const run = yield* thread.runFor("work");
+      assert.include(["cancelled", "interrupted"], run.status);
+      assert.isNotNull(run.completedAt);
+    }),
+  );
+
   it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
