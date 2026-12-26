@@ -137,7 +137,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
   }
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
-const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
+const CACHED_ENDPOINT_PATIENCE_MS = 3_000;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const CLOUD_SESSION_LOAD_GRACE_NANOS = 30_000_000_000n;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
@@ -148,6 +148,10 @@ const NEARBY_DESCRIPTOR_TIMEOUT_MS = 3_000;
 interface IssuedDpopToken {
   readonly token: TokenStore.RemoteDpopAccessToken;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+}
+
+interface TokenHedge {
+  readonly cachedAccessToken: string;
 }
 
 const pendingTokenKey = (environmentId: EnvironmentId, directHttpBaseUrl: string | undefined) =>
@@ -221,7 +225,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly id: object;
       readonly identity: ClientCapabilities.CloudSessionIdentity;
       readonly thumbprint: string;
-      readonly issued: Effect.Effect<IssuedDpopToken, ConnectionAttemptError>;
+      readonly fiber: Fiber.Fiber<IssuedDpopToken, ConnectionAttemptError>;
+      // A normal caller needs the renewal even when every speculative caller leaves.
+      hedges: Set<TokenHedge> | undefined;
     }
   >();
 
@@ -487,6 +493,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
+    hedge?: TokenHedge,
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
@@ -518,6 +525,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           token.dpopThumbprint === thumbprint &&
           token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
           token.accessToken !== input.rejectedAccessToken &&
+          token.accessToken !== hedge?.cachedAccessToken &&
           (owner?.accessToken !== token.accessToken || owner.identity === identity),
       );
     });
@@ -541,7 +549,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         const key = pendingTokenKey(input.expectedEnvironmentId, input.directHttpBaseUrl);
         const pending = pendingTokens.get(key);
         if (pending?.identity === identity && pending.thumbprint === thumbprint) {
-          return { issued: pending.issued, fromCache: false };
+          if (hedge === undefined) pending.hedges = undefined;
+          else pending.hedges?.add(hedge);
+          return { issued: Fiber.join(pending.fiber), fromCache: false };
         }
 
         const startVersion = tokenCacheVersions.get(input.expectedEnvironmentId) ?? 0;
@@ -607,9 +617,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           // One caller's timeout must not cancel renewal for other HTTP requests.
           Effect.forkIn(serviceScope),
         );
-        const issued = Fiber.join(fiber);
-        pendingTokens.set(key, { id, identity, thumbprint, issued });
-        return { issued, fromCache: false };
+        pendingTokens.set(key, {
+          id,
+          identity,
+          thumbprint,
+          fiber,
+          hedges: hedge === undefined ? undefined : new Set([hedge]),
+        });
+        return { issued: Fiber.join(fiber), fromCache: false };
       }),
     );
     yield* Effect.annotateCurrentSpan({
@@ -619,6 +634,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     yield* assertSession(identity);
     return { ...issued, fromCache: selected.fromCache, identity };
   });
+
+  // Each exchange creates a host session. Stop the last speculative caller's exchange.
+  const abandonHedge = (environmentId: EnvironmentId, hedge: TokenHedge) =>
+    tokenLock.withPermits(1)(
+      Effect.sync(() => {
+        const key = pendingTokenKey(environmentId, undefined);
+        const pending = pendingTokens.get(key);
+        if (pending?.hedges?.delete(hedge) && pending.hedges.size === 0) {
+          pendingTokens.delete(key);
+          pending.fiber.interruptUnsafe();
+        }
+      }),
+    );
 
   const proofError = (detail: string) => () =>
     new ConnectionBlockedError({ reason: "configuration", ...translatableDetail(detail) });
@@ -778,12 +806,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       ReturnType<typeof authorized>,
       RemoteEnvironmentAuthError | ConnectionAttemptError
     >;
-    let staleRelayDescriptor = false;
+    let staleRelayDescriptor: ConnectionBlockedError | undefined;
     const openSocket = Effect.fnUntraced(function* (
       issued: IssuedDpopToken,
       timeoutMs?: number,
     ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
-      staleRelayDescriptor = false;
       const socket = createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
       const known = issued.descriptor ?? directDescriptor;
       if (known !== undefined) {
@@ -800,13 +827,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
       const descriptor = yield* Fiber.join(reading);
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
-        staleRelayDescriptor = true;
-        return Result.fail(
-          environmentMismatchError({
-            expected: input.expectedEnvironmentId,
-            actual: descriptor.environmentId,
-          }),
-        );
+        staleRelayDescriptor = environmentMismatchError({
+          expected: input.expectedEnvironmentId,
+          actual: descriptor.environmentId,
+        });
+        return Result.fail(staleRelayDescriptor);
       }
       return Result.succeed(authorized(issued.token, opened.success, descriptor));
     });
@@ -814,38 +839,92 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       expectedEnvironmentId: input.expectedEnvironmentId,
       ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
     };
-    let selected = yield* getDpopToken(request);
-    if (selected.fromCache) {
-      const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
-      if (Result.isSuccess(cachedSocket)) {
-        yield* assertSession(selected.identity);
-        return cachedSocket.success;
-      }
-      if (cachedSocket.failure._tag === "ConnectionBlockedError" && !staleRelayDescriptor) {
-        return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
-      }
-      // An unreachable direct address says nothing about the token, so keep
-      // it for the T3 Connect route rather than forcing a relay round trip.
-      if (endpoint !== undefined && cachedSocket.failure._tag !== "EnvironmentAuthInvalidError") {
-        return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
+    // A winning ticket must not interrupt the other credential's storage write.
+    const evict = (accessToken: string) =>
+      tokenLock
+        .withPermits(1)(removeRejectedToken(input.expectedEnvironmentId, accessToken))
+        .pipe(Effect.uninterruptible);
+    const openRenewed = Effect.fnUntraced(function* (
+      selected: Effect.Success<ReturnType<typeof getDpopToken>>,
+    ) {
+      const socket = yield* openSocket(selected);
+      if (Result.isFailure(socket)) {
+        if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
+          yield* evict(selected.token.accessToken);
+        }
+        return yield* mapDpopSocketError(socket.failure, connectionMethod);
       }
       yield* assertSession(selected.identity);
-      selected = yield* getDpopToken({
-        ...request,
-        rejectedAccessToken: selected.token.accessToken,
-      });
+      return socket.success;
+    });
+    const initial = yield* getDpopToken(request);
+    if (!initial.fromCache) return yield* openRenewed(initial);
+
+    let renewalRequired = false;
+    const cachedRequest = yield* openSocket(
+      initial,
+      endpoint === undefined ? undefined : CACHED_ENDPOINT_PATIENCE_MS,
+    ).pipe(
+      Effect.flatMap(Effect.fromResult),
+      Effect.tapError((error) => {
+        // Once the cached route fails, the next retry needs this renewal even if setup expires.
+        renewalRequired = error._tag !== "ConnectionBlockedError" || error === staleRelayDescriptor;
+        return error._tag === "EnvironmentAuthInvalidError" || error === staleRelayDescriptor
+          ? evict(initial.token.accessToken)
+          : Effect.void;
+      }),
+      Effect.result,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+
+    // A stale tunnel and a slow connection look alike. Give the cached request
+    // its full timeout while the relay checks for a replacement.
+    const refreshAlongside = Effect.gen(function* () {
+      yield* assertSession(initial.identity);
+      const hedge = { cachedAccessToken: initial.token.accessToken };
+      return yield* Effect.raceFirst(
+        Fiber.join(cachedRequest).pipe(
+          Effect.flatMap(() => (renewalRequired ? Effect.never : Effect.void)),
+        ),
+        getDpopToken(request, hedge).pipe(
+          Effect.onInterrupt(() =>
+            renewalRequired ? Effect.void : abandonHedge(input.expectedEnvironmentId, hedge),
+          ),
+          Effect.flatMap(openRenewed),
+          Effect.result,
+        ),
+      );
+    });
+    const refreshed =
+      endpoint === undefined
+        ? yield* Fiber.join(cachedRequest).pipe(
+            Effect.asVoid,
+            Effect.timeoutOrElse({
+              duration: CACHED_ENDPOINT_PATIENCE_MS,
+              orElse: () => refreshAlongside,
+            }),
+          )
+        : undefined;
+    if (refreshed && Result.isSuccess(refreshed)) return refreshed.success;
+    if (refreshed) yield* assertSession(initial.identity);
+    const cached = yield* Fiber.join(cachedRequest);
+    if (Result.isSuccess(cached)) {
+      yield* assertSession(initial.identity);
+      return cached.success;
     }
-    const socket = yield* openSocket(selected);
-    if (Result.isFailure(socket)) {
-      if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
-        yield* tokenLock.withPermits(1)(
-          removeRejectedToken(input.expectedEnvironmentId, selected.token.accessToken),
-        );
-      }
-      return yield* mapDpopSocketError(socket.failure, connectionMethod);
+    // A failed direct route says nothing about the token on the tunnel.
+    if (
+      !renewalRequired ||
+      (endpoint !== undefined && cached.failure._tag !== "EnvironmentAuthInvalidError")
+    ) {
+      return yield* mapDpopSocketError(cached.failure, connectionMethod);
     }
-    yield* assertSession(selected.identity);
-    return socket.success;
+    if (refreshed) return yield* refreshed.failure;
+    yield* assertSession(initial.identity);
+    return yield* getDpopToken({
+      ...request,
+      rejectedAccessToken: initial.token.accessToken,
+    }).pipe(Effect.flatMap(openRenewed));
   });
 
   return RemoteEnvironmentAuthorization.of({
@@ -862,7 +941,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       });
     }),
     authorizeDpop: Effect.fn("environment.authorization")(function (input) {
-      return authorizeDpop(input);
+      return Effect.scoped(authorizeDpop(input));
     }),
     authorizeDirectDpop,
     authorizeDirectDpopHttp: Effect.fn("environment.authorization.directHttp")(

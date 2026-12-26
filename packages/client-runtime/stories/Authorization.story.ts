@@ -472,6 +472,51 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
+  it.effect("reconnects through a slow cached tunnel and still recovers a silent one", () => {
+    const origin = "https://slow.example.test";
+    const rotated = "https://rotated.example.test";
+    const box = Story.Host.define("env-slow-relay", {
+      label: "Slow relay",
+      httpBaseUrl: origin,
+      aliasOrigins: [rotated],
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "slow-cached-relay",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.Relay.linkHost(box),
+      Story.Client.registerRelay(box),
+      Story.Client.awaitConnected(box),
+      Auth.saveRelayToken(box, "original"),
+      Auth.rememberCounts(box),
+      Story.Connection.setEndpoint(box, { httpDelay: "6 seconds" }),
+      Story.Client.restart(),
+      Story.settle(),
+      Story.advance("2 seconds"),
+      Auth.expectCounts(box, { relayConnectsDelta: 0 }),
+      Story.advance("1 second"),
+      Auth.expectCounts(box, { relayConnectsDelta: 1 }),
+      Auth.expectDpopCache(box, { relaySameAs: "original" }),
+      Story.advance("3 seconds"),
+      Story.Client.awaitConnected(box),
+      Story.advance("10 seconds"),
+      Auth.expectCounts(box, { tokenExchangesDelta: 0 }),
+      Auth.expectDpopCache(box, { relaySameAs: "original" }),
+
+      Story.Host.setHttpSilent(box, true, origin),
+      Auth.setRelay(box, {
+        endpoint: { httpBaseUrl: rotated, wsBaseUrl: "wss://rotated.example.test" },
+      }),
+      Auth.rememberCounts(box),
+      Story.Client.restart(),
+      Story.advance("3 seconds"),
+      Story.Client.awaitConnected(box),
+      Auth.expectCounts(box, { relayConnectsDelta: 1, tokenExchangesDelta: 1 }),
+    );
+  });
+
   it.effect(
     "recovers from cached relay 401 eviction and 503 rotated tunnel refresh, and blocks wrong-envId relay connect",
     () => {
