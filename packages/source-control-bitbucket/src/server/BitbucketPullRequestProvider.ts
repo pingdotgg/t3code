@@ -21,6 +21,7 @@ import {
   type ProviderChangeRequestActivity,
   type ProviderChangeRequestDetail,
   type ProviderChangeRequestSummary,
+  type ProviderListCursor,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type { BitbucketPullRequest } from "./bitbucketPullRequestJson.ts";
@@ -131,6 +132,44 @@ function viewerRole(input: {
       input.viewer.toLowerCase()
     ? "author"
     : undefined;
+}
+
+/** Dropped IDs a resume point names; more would outgrow the list cursor, which allows 128 characters. */
+const RESUME_IDS = 10;
+
+function resumeCursor(cursor: ProviderListCursor | undefined): ProviderListCursor | undefined {
+  if (cursor?.resumeAfter === undefined) return cursor;
+  const [updatedBefore = cursor.updatedBefore, ...dropped] = cursor.resumeAfter.split("~");
+  return { ...cursor, updatedBefore, seenAt: [...(cursor.seenAt ?? []), ...dropped.map(Number)] };
+}
+
+/**
+ * Bitbucket's reviewer filter also answers with pull requests the viewer has voted on. Dropping
+ * them can take the oldest row, which the list cursor resumes from, so the page names it instead.
+ */
+function awaitingReview(
+  rows: ReadonlyArray<BitbucketPullRequest>,
+  viewer: string,
+  cursor: ProviderListCursor | undefined,
+) {
+  const login = viewer.toLowerCase();
+  const isAwaited = (row: BitbucketPullRequest) =>
+    row.reviewRequestLogins.some((requested) => requested.toLowerCase() === login);
+  const items = rows.filter(isAwaited);
+  const updatedAt = rows.at(-1)?.updatedAt;
+  if (items.length === rows.length || updatedAt === undefined) return { items };
+  const [previous, ...dropped] = cursor?.resumeAfter?.split("~") ?? [];
+  const ids = [
+    ...rows.flatMap((row) =>
+      row.updatedAt === updatedAt && !isAwaited(row) ? [String(row.number)] : [],
+    ),
+    ...(previous === updatedAt ? dropped : []),
+  ];
+  return {
+    items,
+    thinned: true,
+    resumeAfter: [updatedAt, ...ids.slice(0, RESUME_IDS)].join("~"),
+  };
 }
 
 function toChangeRequest(pullRequest: BitbucketPullRequest): ProviderChangeRequest {
@@ -265,17 +304,24 @@ export const make = Effect.gen(function* () {
           state: input.state,
           limit: input.limit,
           query: input.query,
-          cursor: input.cursor,
+          cursor: resumeCursor(input.cursor),
           viewerAs: viewerRole(input),
           draft: input.filters?.draft === undefined ? undefined : input.filters.draft === "only",
         })
         .pipe(
           Effect.mapError(fail("listChangeRequests")),
-          Effect.map((batch) => ({
-            items: batch.items.map(toChangeRequest),
-            truncated: batch.truncated,
-            continues: true,
-          })),
+          Effect.map((batch) => {
+            const page =
+              input.involvement === "reviewing"
+                ? awaitingReview(batch.items, input.viewer, input.cursor)
+                : { items: batch.items };
+            return {
+              ...page,
+              items: page.items.map(toChangeRequest),
+              truncated: batch.truncated,
+              continues: true,
+            };
+          }),
         ),
 
     getChangeRequestChecks: (input) =>

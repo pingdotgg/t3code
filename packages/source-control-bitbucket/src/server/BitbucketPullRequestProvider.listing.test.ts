@@ -121,27 +121,57 @@ it.effect("requests a review only from reviewers who have not voted", () =>
         },
       ],
     };
-    const row = {
-      id: 1,
+    const votedOn = {
+      ...onRequest,
+      participants: [
+        { user: user("waiting"), role: "REVIEWER", approved: true, state: "approved" },
+      ],
+    };
+    const row = (id: number, updated_on: string) => ({
+      id,
       title: "Add a page",
       state: "OPEN",
       created_on: "2026-12-20T00:00:00Z",
-      updated_on: "2026-12-21T00:00:00Z",
+      updated_on,
       source: { branch: { name: "feat/page" } },
       destination: { branch: { name: "main" } },
-      links: { html: { href: "https://bitbucket.org/acme/web/pull-requests/1" } },
-    };
+      links: { html: { href: `https://bitbucket.org/acme/web/pull-requests/${id}` } },
+    });
+    const rows = [
+      { row: row(2, "2026-12-22T00:00:00Z"), people: votedOn },
+      { row: row(1, "2026-12-21T00:00:00Z"), people: onRequest },
+    ];
     const provider = yield* BitbucketPullRequestProvider.make.pipe(
       Effect.provide(
         BitbucketPullRequestApi.layer.pipe(
           Layer.provide(
             Layer.mock(BitbucketApi.BitbucketApi)({
               request: ({ url }) => {
-                const fields = new URL(url, "https://api.bitbucket.org").searchParams.get("fields");
-                const extra = Object.entries(onRequest).filter(([name]) =>
-                  fields?.split(",").includes(`+values.${name}`),
+                if (url === "/user") {
+                  return Effect.succeed({
+                    body: JSON.stringify(user("waiting")),
+                    truncated: false,
+                  });
+                }
+                const params = new URL(url, "https://api.bitbucket.org").searchParams;
+                const fields = params.get("fields")?.split(",") ?? [];
+                const query = params.get("q") ?? "";
+                const before = /updated_on < (\S+)/.exec(query)?.[1];
+                const values = rows.flatMap(({ row, people }) =>
+                  query.includes(`id != ${row.id}`) ||
+                  (before !== undefined && Date.parse(row.updated_on) >= Date.parse(before))
+                    ? []
+                    : [
+                        {
+                          ...row,
+                          ...Object.fromEntries(
+                            Object.entries(people).filter(([name]) =>
+                              fields.includes(`+values.${name}`),
+                            ),
+                          ),
+                        },
+                      ],
                 );
-                const values = [{ ...row, ...Object.fromEntries(extra) }];
                 return Effect.succeed({ body: JSON.stringify({ values }), truncated: false });
               },
             }),
@@ -149,15 +179,40 @@ it.effect("requests a review only from reviewers who have not voted", () =>
         ),
       ),
     );
-    const { items } = yield* provider.listChangeRequests({
+    const input = {
       cwd: "/w",
       repository: "acme/web",
       host: "bitbucket.org",
       state: "open",
-      involvement: "all",
       viewer: "waiting",
-      limit: 10,
+    } as const;
+    const all = yield* provider.listChangeRequests({ ...input, involvement: "all", limit: 10 });
+    assert.deepStrictEqual(
+      all.items.map((item) => [item.number, item.reviewRequestLogins]),
+      [
+        [2, ["approver", "objector"]],
+        [1, ["waiting"]],
+      ],
+    );
+
+    // Each slice reads one row, so the first holds only the pull request the viewer voted on.
+    const reviewing = { ...input, involvement: "reviewing", limit: 1 } as const;
+    const first = yield* provider.listChangeRequests(reviewing);
+    assert.deepStrictEqual(first.items, []);
+    assert.isTrue(first.truncated);
+    assert.isTrue(first.thinned);
+    const second = yield* provider.listChangeRequests({
+      ...reviewing,
+      cursor: {
+        updatedBefore: "1970-01-01T00:00:00.000Z",
+        delivered: 0,
+        seenAt: [],
+        resumeAfter: first.resumeAfter,
+      },
     });
-    assert.deepStrictEqual(items[0]?.reviewRequestLogins, ["waiting"]);
+    assert.deepStrictEqual(
+      second.items.map((item) => item.number),
+      [1],
+    );
   }),
 );
