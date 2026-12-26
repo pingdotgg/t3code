@@ -3,6 +3,7 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { resolveModelAliases } from "@t3tools/shared/model";
 import {
   WRAPPED_MODEL_NAMES_VERSION,
   type WrappedHistory,
@@ -65,7 +66,7 @@ const readShells = Effect.fnUntraced(function* () {
   ]) {
     shells.set(shell.id, shell);
   }
-  return shells;
+  return { shells, receivedSnapshot: Option.isSome(active) };
 });
 
 /** Null for a thread the server cannot load, such as one deleted since it was listed. */
@@ -78,7 +79,8 @@ const readThread = (threadId: OrchestrationV2ThreadShell["id"]) =>
     Effect.catchTags({ OrchestrationV2GetThreadProjectionError: () => Effect.succeed(null) }),
   );
 
-function makeModels(providers: ServerConfig["providers"]) {
+function makeModels({ providers, settings }: ServerConfig) {
+  const aliases = resolveModelAliases(settings.usageModelAliases);
   const drivers = new Map<string, string>(
     providers.map((provider) => [provider.instanceId, provider.driver]),
   );
@@ -96,7 +98,8 @@ function makeModels(providers: ServerConfig["providers"]) {
   return {
     models,
     driverOf: (instanceId: string) => drivers.get(instanceId) ?? null,
-    indexOf: (driver: string | null, id: string) => {
+    indexOf: (driver: string | null, rawId: string) => {
+      const id = aliases.get(rawId) ?? rawId;
       const name =
         WRAPPED_OPENCODE_GO_MODELS.get(id) ??
         names.get(id) ??
@@ -116,11 +119,14 @@ function makeModels(providers: ServerConfig["providers"]) {
  * and all but the last turn of threads the user never wrote in. Null when the server is too old to
  * send parts of a thread.
  */
-export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(function* () {
-  const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
+export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(function* (input: {
+  readonly refreshing: boolean;
+}) {
+  const [config, listing] = yield* Effect.all([getInitialServerConfig(), readShells()], {
     concurrency: 2,
   });
-  const { models, driverOf, indexOf } = makeModels(providers);
+  if (input.refreshing && !listing.receivedSnapshot) return null;
+  const { models, driverOf, indexOf } = makeModels(config);
   const threads = new Map<string, number>();
   const thread = (id: string) => {
     const index = threads.get(id) ?? threads.size;
@@ -141,7 +147,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   };
 
   const own: Array<OrchestrationV2ThreadShell["id"]> = [];
-  for (const shell of shells.values()) {
+  for (const shell of listing.shells.values()) {
     const settledAt = millis(shell.settledAt);
     if (within(settledAt, FROM)) settled.push([thread(shell.id), settledAt]);
     const wroteAt = millis(shell.latestUserAuthoredMessageAt);
@@ -151,7 +157,8 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
 
   const read = Effect.fnUntraced(function* (id: OrchestrationV2ThreadShell["id"]) {
     const projection = yield* readThread(id);
-    if (projection === null) return true;
+    // First reads can skip a missing thread. A refresh would make that gap permanent.
+    if (projection === null) return !input.refreshing;
     // A server that does not know `fields` sends the thread itself, which is far too much to read.
     if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) return false;
     const runs = new Map(projection.runs.map((run) => [run.id, run]));
@@ -164,7 +171,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       prompts.push({
         t: thread(id),
         at,
-        f: wrappedFamilyOf(driver, run.modelSelection.model),
+        f: m === undefined ? wrappedFamilyOf(driver, run.modelSelection.model) : models[m]!.family,
         ...(m === undefined ? {} : { m }),
       });
     }
@@ -185,7 +192,11 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   });
   const [first, ...rest] = own;
   if (first !== undefined && !(yield* read(first))) return null;
-  yield* Effect.forEach(rest, read, { concurrency: THREADS_AT_ONCE, discard: true });
+  const results = yield* Effect.forEach(rest, read, {
+    concurrency: THREADS_AT_ONCE,
+    discard: !input.refreshing,
+  });
+  if (results !== undefined && results.includes(false)) return null;
 
   return {
     threads: Array.from(threads.keys()),

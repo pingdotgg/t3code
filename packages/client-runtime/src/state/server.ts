@@ -262,6 +262,9 @@ export function mergeIncrementalDiagnosticsBuckets<
   return merged;
 }
 
+const hasCompleteWrappedSpend = (history: WrappedHistory) =>
+  history.spend?.byDay !== undefined && history.spend.items.every(({ d }) => d !== undefined);
+
 /** A server older than Wrapped rejects the method with this defect (effect RpcServer). */
 export function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
   return cause.reasons.some((reason) => {
@@ -1885,19 +1888,17 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:wrapped-history",
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
-      execute: (input, _emit, saved) => {
+      execute: Effect.fn("serverEnvironment.wrappedHistory")(function (
+        input: EnvironmentRpcInput<typeof WS_METHODS.serverGetWrappedHistory>,
+        _emit: (value: WrappedHistory) => Effect.Effect<void>,
+        saved: Option.Option<WrappedHistory>,
+      ) {
         const old = Option.getOrNull(saved);
         const refreshNames =
           old !== null &&
           (old.modelNamesVersion ?? 0) < WRAPPED_MODEL_NAMES_VERSION &&
           old.prompts.some(({ m, f }) => m === undefined && (f === "opencode" || f === "other"));
-        if (
-          old !== null &&
-          !refreshNames &&
-          old.fromThreads !== 1 &&
-          old.spend?.byDay !== undefined &&
-          old.spend.items.every(({ d }) => d !== undefined)
-        )
+        if (old !== null && !refreshNames && old.fromThreads !== 1 && hasCompleteWrappedSpend(old))
           return Effect.succeed(old);
         const read = request(WS_METHODS.serverGetWrappedHistory, input).pipe(
           Effect.catchCauseIf(
@@ -1905,7 +1906,7 @@ export function createServerEnvironmentAtoms<R, E>(
             (cause) =>
               old !== null && (!refreshNames || old.fromThreads !== 1)
                 ? Effect.succeed(old)
-                : readWrappedThreadHistory().pipe(
+                : readWrappedThreadHistory({ refreshing: old !== null }).pipe(
                     Effect.mapError((error) =>
                       isEnvironmentRpcUnavailable(error)
                         ? error
@@ -1922,8 +1923,15 @@ export function createServerEnvironmentAtoms<R, E>(
             orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
           }),
         );
-        return refreshNames ? read.pipe(Effect.orElseSucceed(() => old)) : read;
-      },
+        if (!refreshNames) return read;
+        return read.pipe(
+          // Spend indexes the original threads and models. Keep the whole year until rates return.
+          Effect.map((next) =>
+            old.spend !== undefined && !hasCompleteWrappedSpend(next) ? old : next,
+          ),
+          Effect.orElseSucceed(() => old),
+        );
+      }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
