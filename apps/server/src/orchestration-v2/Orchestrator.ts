@@ -1930,9 +1930,39 @@ function askingScheduledSession(
 }
 
 /**
- * Wakes and fresh starts act on the active session; a message continues the conversation. A
- * delegated task's completion goes back to the session its dispatching run ran on, and a resumed
- * run stays on its own.
+ * The session a wake came from, while it is one of the thread's own on the run's provider and in
+ * its current context. Any other wake acts on the active session.
+ */
+function wakingProviderThread(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
+  continuationProviderThreadId: ProviderThreadId | undefined,
+  providerInstanceId: ProviderInstanceId,
+): OrchestrationV2ProviderThread | undefined {
+  if (
+    continuationProviderThreadId === undefined ||
+    continuationProviderThreadId === projection.thread.activeProviderThreadId
+  ) {
+    return undefined;
+  }
+  const waking = projection.providerThreads.find(
+    (candidate) => candidate.id === continuationProviderThreadId,
+  );
+  return waking !== undefined &&
+    waking.appThreadId === projection.thread.id &&
+    waking.ownerNodeId === null &&
+    waking.providerInstanceId === providerInstanceId &&
+    !providerThreadPredatesBoundary(waking, contextBoundaryOrdinal(projection))
+    ? waking
+    : undefined;
+}
+
+/**
+ * Fresh starts act on the active session, and so does a wake unless another session of the run's
+ * provider sent it; a message continues the conversation. A delegated task's completion goes back
+ * to the session its dispatching run ran on, and a resumed run stays on its own.
  */
 function dispatchProviderThread(
   projection: Pick<
@@ -1941,14 +1971,27 @@ function dispatchProviderThread(
   >,
   message: Pick<
     OrchestrationV2ConversationMessage,
-    "notification" | "delegatedCompletion" | "askingProviderThreadId"
+    | "notification"
+    | "delegatedCompletion"
+    | "askingProviderThreadId"
+    | "continuationProviderThreadId"
   > &
     Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "usageLimitContinuationOfRunId">,
   freshContext: boolean,
+  providerInstanceId: ProviderInstanceId,
 ): OrchestrationV2ProviderThread | undefined {
   if (freshContext || message.notification !== undefined) {
-    return projection.providerThreads.find(
-      (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+    return (
+      (freshContext
+        ? undefined
+        : wakingProviderThread(
+            projection,
+            message.continuationProviderThreadId,
+            providerInstanceId,
+          )) ??
+      projection.providerThreads.find(
+        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+      )
     );
   }
   const asking = askingScheduledSession(projection, message.askingProviderThreadId);
@@ -3440,6 +3483,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           usageLimitContinuationOfRunId: queuedRun.usageLimitContinuationOfRunId,
         },
         freshContext,
+        queuedRun.providerInstanceId,
       );
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
       // Read at delivery: another instance may have compacted since this run reserved its session.
@@ -9047,7 +9091,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) ||
         [
           askingSession ??
-            dispatchProviderThread(projection, command, command.freshContext === true),
+            dispatchProviderThread(
+              projection,
+              command,
+              command.freshContext === true,
+              destination.instanceId,
+            ),
           projection.providerThreads.find(
             (candidate) => candidate.id === projection.thread.activeProviderThreadId,
           ),
@@ -9916,7 +9965,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The session was checked above; the projection may have been read again since.
     const activeProviderThread =
       askingProviderThreadId === undefined
-        ? dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext)
+        ? dispatchProviderThread(
+            projection,
+            { ...command, delegatedCompletion },
+            freshContext,
+            modelSelection.instanceId,
+          )
         : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId);
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
@@ -10296,6 +10350,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(delegatedCompletion === undefined ? {} : { delegatedCompletion }),
         ...(askingProviderThreadId === undefined ? {} : { askingProviderThreadId }),
         ...(notification === undefined ? {} : { notification }),
+        ...(notification === undefined || command.continuationProviderThreadId === undefined
+          ? {}
+          : { continuationProviderThreadId: command.continuationProviderThreadId }),
       };
       const emitEvent = emit(events, command);
       if (targetProviderThread === undefined) {

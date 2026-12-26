@@ -1071,6 +1071,7 @@ export const layer = Layer.effect(
         ? yield* threadManagement.getThreadRecords(threadId, ["runs", "providerThreads"], {
             runStatuses: ["queued"],
             providerThreadsWithPendingBackgroundTasksOnly: true,
+            omitEndedSessionProviderThreads: true,
           })
         : {
             ...(yield* threadManagement.getThreadRecords(threadId, ["runs"], {
@@ -1080,7 +1081,7 @@ export const layer = Layer.effect(
           };
       const queued = queuedRuns.filter((run) => run.status === "queued");
       // A fresh session leaves the previous one alive, so an occurrence still waiting on its
-      // background work would resume beside the next one.
+      // background work would resume beside the next one. An ended session resumes nothing.
       const awaitingRunIds = new Set(
         freshSession
           ? providerThreads.flatMap((providerThread) =>

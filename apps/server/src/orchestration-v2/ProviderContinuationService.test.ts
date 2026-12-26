@@ -7,12 +7,15 @@ import {
   ProjectId,
   ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import type {
+  OrchestrationV2Command,
   OrchestrationV2DomainEvent,
   OrchestrationV2Notification,
+  OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
@@ -658,5 +661,87 @@ describe("ProviderContinuationService", () => {
         }
         assert.deepEqual(yield* statuses, ["completed", "starting", "queued"]);
       }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
+  );
+
+  it.effect("[#63693] a wake runs on the session it came from, not the active one", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      const send = (
+        name: string,
+        options: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = {},
+      ) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`dispatch:${name}`),
+          threadId,
+          messageId: MessageId.make(`message:${name}`),
+          text: name,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+          ...options,
+        });
+      const completeRun = Effect.fnUntraced(function* (ordinal: number) {
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        const run = runs.find((candidate) => candidate.ordinal === ordinal)!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`evt:complete-run-${ordinal}`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        return run;
+      });
+      const awaitRun = (ordinal: number, status: OrchestrationV2Run["status"]) =>
+        awaitEvent(
+          (event) =>
+            (event.type === "run.created" || event.type === "run.updated") &&
+            event.payload.ordinal === ordinal &&
+            event.payload.status === status,
+        );
+
+      yield* createThread(threadId);
+      yield* send("main-1");
+      const main = (yield* completeRun(1)).providerThreadId!;
+      yield* send("schedule-2", {
+        freshContext: true,
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:fresh"),
+        creationSource: "server",
+      });
+      const schedule = (yield* completeRun(2)).providerThreadId!;
+      assert.notEqual(schedule, main);
+
+      const started = yield* awaitRun(3, "starting");
+      yield* requests.offer({ threadId, providerThreadId: main, driver, detail: null });
+      yield* Fiber.join(started);
+      assert.equal((yield* completeRun(3)).providerThreadId, main);
+
+      // A wake that waits behind a turn on the other session keeps its own.
+      yield* send("main-4");
+      const queued = yield* awaitRun(5, "queued");
+      yield* requests.offer({
+        threadId,
+        providerThreadId: schedule,
+        driver,
+        detail: "Monitor reported new output",
+        notification: { source: { kind: "monitor" }, outcome: "updated", summary: "Monitor" },
+        delivery: "message_text",
+      });
+      yield* Fiber.join(queued);
+      const queuedStarted = yield* awaitRun(5, "starting");
+      yield* completeRun(4);
+      yield* Fiber.join(queuedStarted);
+      assert.equal((yield* completeRun(5)).providerThreadId, schedule);
+    }).pipe(Effect.provide(harnessLayer("continuation-owning-session")), Effect.scoped),
   );
 });

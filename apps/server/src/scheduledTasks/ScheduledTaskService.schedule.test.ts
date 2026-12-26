@@ -4,6 +4,7 @@ import {
   EventId,
   MessageId,
   ProjectId,
+  ProviderSessionId,
   ProviderThreadId,
   RunId,
   ScheduledTaskId,
@@ -35,6 +36,7 @@ import {
 } from "../../testkit/CapturingCodexAdapter.ts";
 import {
   makeMessage,
+  makeProviderSession,
   makeProviderThread,
   makeRun,
   makeThread,
@@ -530,6 +532,7 @@ it.effect(
       const previousRunId = RunId.make("run:previous");
       const previousMessageId = MessageId.make("message:previous");
       const providerThreadId = ProviderThreadId.make("provider-thread:previous");
+      const providerSessionId = ProviderSessionId.make("provider-session:previous");
 
       const sends = yield* Ref.make(0);
       const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
@@ -562,6 +565,10 @@ it.effect(
         // Seed the previous occurrence that ended its turn while awaiting a running background command.
         const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
         const claudeModel = { instanceId: claudeInstanceId, model: "claude-haiku-4-5" };
+        const session = makeProviderSession(providerSessionId, startAt, {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: claudeInstanceId,
+        });
         yield* eventSink.write({
           events: [
             {
@@ -577,6 +584,13 @@ it.effect(
               }),
             },
             {
+              id: EventId.make("seed:awaiting:provider-session"),
+              type: "provider-session.attached",
+              threadId,
+              occurredAt: startAt,
+              payload: session,
+            },
+            {
               id: EventId.make("seed:awaiting:provider-thread"),
               type: "provider-thread.updated",
               threadId,
@@ -584,6 +598,7 @@ it.effect(
               payload: makeProviderThread(threadId, providerThreadId, startAt, {
                 driver: ProviderDriverKind.make("claudeAgent"),
                 providerInstanceId: claudeInstanceId,
+                providerSessionId,
                 status: "idle",
                 pendingBackgroundTasks: [
                   {
@@ -644,6 +659,30 @@ it.effect(
         yield* Effect.flatten(Ref.get(runDueWork));
 
         expect(yield* Ref.get(sends)).toBe(0);
+
+        // The session ends with the command still listed, then is detached: nothing clears the list.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("seed:awaiting:session-stopped"),
+              type: "provider-session.updated",
+              threadId,
+              occurredAt: startAt,
+              payload: { ...session, status: "stopped" },
+            },
+            {
+              id: EventId.make("seed:awaiting:session-detached"),
+              type: "provider-session.detached",
+              threadId,
+              occurredAt: startAt,
+              payload: { providerSessionId, detachedAt: startAt, reason: "Restarted" },
+            },
+          ],
+        });
+        yield* TestClock.adjust("61 seconds");
+        yield* Effect.flatten(Ref.get(runDueWork));
+
+        expect(yield* Ref.get(sends)).toBe(1);
       }).pipe(Effect.provide(serviceLayer));
     }),
 );

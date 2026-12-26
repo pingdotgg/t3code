@@ -663,6 +663,8 @@ export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   /** Only provider threads visible to this thread with pending background tasks. */
   readonly providerThreadsWithPendingBackgroundTasksOnly?: true;
+  /** With the filter above, leaves out a stopped or failed session's threads: nothing clears their tasks. */
+  readonly omitEndedSessionProviderThreads?: true;
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
   /** A null attempt selects runless provider turns. */
   readonly providerTurnAttemptId?: RunAttemptId | null;
@@ -6700,7 +6702,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ) AS matched
             CROSS JOIN orchestration_v2_projection_provider_threads AS pt
               ON pt.rowid = matched.rowid
-            ${filter.providerThreadIds === undefined ? sql`` : sql`WHERE pt.provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerThreadIds)}))`}
+            WHERE ${
+              filter.omitEndedSessionProviderThreads === true
+                ? // Read by id: detaching a session removes its binding and keeps its record.
+                  sql`NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_provider_sessions AS ended
+                WHERE ended.provider_session_id = pt.provider_session_id
+                  AND ended.status IN ('stopped', 'error')
+              )`
+                : sql`1`
+            }
+            ${filter.providerThreadIds === undefined ? sql`` : sql`AND pt.provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerThreadIds)}))`}
             ORDER BY COALESCE(pt.first_run_ordinal, 0), pt.provider_thread_id ASC
           `
                 : sql<PayloadRow>`

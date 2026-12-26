@@ -280,6 +280,7 @@ export const layer = Layer.effectDiscard(
             threadId: request.threadId,
             messageId,
             text: request.delivery === "message_text" ? detail : bufferedWakeText(detail),
+            continuationProviderThreadId: request.providerThreadId,
             notification: request.notification ?? {
               source: { kind: "background_task" },
               outcome: "updated",
