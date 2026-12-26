@@ -1918,6 +1918,42 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       diffStr: "--- /workspace/list.txt\n+++ /workspace/list.txt\n@@ -1,2 +1,4 @@\n a\n b\n+c\n+\n",
     },
     {
+      // An oversized preview says so first and keeps both ends; storage cuts the panel's copy.
+      case: "Edit replacing an embedded image with a link",
+      toolName: "Edit",
+      toolInput: {
+        file_path: "/workspace/AGENTS.md",
+        old_string: `![diagram](data:image/png;base64,${"A".repeat(34_000)})`,
+        new_string: "![diagram](docs/diagram.png)",
+      },
+      expected: [
+        "Preview shortened. Whole change: 1 line removed, 1 added.\n--- /workspace/AGENTS.md\n",
+        "characters are not shown\n####\nAAAA",
+        "AAAA)\n+![diagram](docs/diagram.png)\n",
+      ],
+      diffStr: `--- /workspace/AGENTS.md\n+++ /workspace/AGENTS.md\n@@ -1,1 +1,1 @@\n-![diagram](data:image/png;base64,${"A".repeat(34_000)})\n+![diagram](docs/diagram.png)\n`,
+    },
+    {
+      // Many lines: the cut falls on line breaks.
+      case: "Edit replacing many lines with one",
+      toolName: "Edit",
+      toolInput: {
+        file_path: "/workspace/notes.md",
+        old_string: Array.from(
+          { length: 1_500 },
+          (_, index) => `old line ${index} of the notes`,
+        ).join("\n"),
+        new_string: "one line",
+      },
+      expected: [
+        "Preview shortened. Whole change: 1,500 lines removed, 1 added.\n",
+        "\n-old line 0 of the notes\n",
+        " lines are not shown\n####\n-old line ",
+        "\n-old line 1499 of the notes\n+one line\n",
+      ],
+      diffStr: `--- /workspace/notes.md\n+++ /workspace/notes.md\n@@ -1,1500 +1,1 @@\n${Array.from({ length: 1_500 }, (_, index) => `-old line ${index} of the notes\n`).join("")}+one line\n`,
+    },
+    {
       case: "declined Write",
       toolName: "Write",
       toolInput: { file_path: "/workspace/notes.md", content: "# Notes\nSome body.\n" },

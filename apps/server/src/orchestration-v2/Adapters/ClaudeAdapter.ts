@@ -5185,28 +5185,47 @@ const decodeClaudeWriteInput = Schema.decodeUnknownOption(
   Schema.Struct({ file_path: Schema.String, content: Schema.String }),
 );
 
-function boundProposedFileChange(text: string): string {
+const countOf = (count: number, unit: string) =>
+  `${count.toLocaleString("en-US")} ${unit}${count === 1 ? "" : "s"}`;
+
+// A shortened preview says so on its first line and keeps both ends, so a long deletion can't
+// hide the lines added after it. The cut falls on line breaks when there are any near it.
+function boundProposedFileChange(text: string, summary = ""): string {
   if (text.length <= MAX_PROPOSED_FILE_CHANGE_LENGTH) return text;
-  const notice = (omitted: number) =>
-    `\n… ${omitted.toLocaleString("en-US")} more characters are not shown`;
-  // The notice counts toward the cap: reserve room for it at the largest count it can show.
-  const kept = withoutTrailingHighSurrogate(
-    text.slice(0, MAX_PROPOSED_FILE_CHANGE_LENGTH - notice(text.length).length),
+  const notice = `Preview shortened.${summary}\n`;
+  const frame = (hidden: string) => `####\n${hidden} not shown\n####\n`;
+  // Room for the frame at the largest count it can show.
+  const half = Math.floor(
+    (MAX_PROPOSED_FILE_CHANGE_LENGTH -
+      notice.length -
+      frame(countOf(text.length, "character")).length -
+      1) /
+      2,
   );
-  return `${kept}${notice(text.length - kept.length)}`;
+  const headBreak = text.lastIndexOf("\n", half - 1);
+  const tailBreak = text.indexOf("\n", text.length - half);
+  const onLines = headBreak > half / 2 && tailBreak >= 0 && tailBreak < text.length - half / 2;
+  const head = withoutTrailingHighSurrogate(text.slice(0, onLines ? headBreak + 1 : half));
+  let tail = text.slice(onLines ? tailBreak + 1 : text.length - half);
+  // A code-unit slice can split a surrogate pair; drop the lone low half it leaves.
+  if (/^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1);
+  const hidden = text.slice(head.length, text.length - tail.length);
+  const n = onLines ? hidden.split("\n").length - 1 : hidden.length;
+  const count = `${countOf(n, onLines ? "line" : "character")} ${n === 1 ? "is" : "are"}`;
+  return `${notice}${head}${onLines ? "" : "\n"}${frame(count)}${tail}`;
 }
 
-// Every line of a Write's body is added, so the patch needs no diff.
+// Every line of a Write's body is added, so the patch needs no diff. Storage cuts an oversized
+// patch with a marker, for which the Diff panel shows its size-limit banner.
 function claudeWritePatch(filePath: string, content: string): string | undefined {
-  if (content.length === 0 || content.length > MAX_PROPOSED_FILE_CHANGE_LENGTH) return undefined;
+  if (content.length === 0) return undefined;
   const lines = content.split("\n");
   const endsWithNewline = lines.at(-1) === "";
   if (endsWithNewline) lines.pop();
   const body = lines.map((line) => `+${line}\n`).join("");
-  const patch = `--- ${filePath}\n+++ ${filePath}\n@@ -0,0 +1,${lines.length} @@\n${body}${
+  return `--- ${filePath}\n+++ ${filePath}\n@@ -0,0 +1,${lines.length} @@\n${body}${
     endsWithNewline ? "" : "\\ No newline at end of file\n"
   }`;
-  return patch.length <= MAX_PROPOSED_FILE_CHANGE_LENGTH ? patch : undefined;
 }
 
 /** The change an Edit or Write asks to make, for the approval card (`prompt`) and the Diff panel. */
@@ -5254,10 +5273,11 @@ function claudeProposedFileChange(
   }
   if (patch.hunks.length === 0) return undefined;
   const diffStr = formatPatch(patch, FILE_HEADERS_ONLY);
-  return {
-    prompt: boundProposedFileChange(`${scope}${diffStr}`),
-    diffStr: diffStr.length <= MAX_PROPOSED_FILE_CHANGE_LENGTH ? diffStr : undefined,
-  };
+  const changed = (sign: string) =>
+    patch.hunks.reduce((sum, hunk) => sum + hunk.lines.filter((l) => l.startsWith(sign)).length, 0);
+  const summary = ` Whole change: ${countOf(changed("-"), "line")} removed, ${changed("+").toLocaleString("en-US")} added.`;
+  // Storage cuts an oversized diff for the Diff panel, with its size-limit banner.
+  return { prompt: boundProposedFileChange(`${scope}${diffStr}`, summary), diffStr };
 }
 
 const isClaudeCommandResult = Schema.is(
