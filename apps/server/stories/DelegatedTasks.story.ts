@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -725,6 +726,144 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           const task = p.subagents[0];
           assert.isDefined(task);
           assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66258] keeps a delegated result undelivered while background work refuses every wake",
+    () => {
+      const parent = Thread.ref("wake-refused-parent");
+      const child = Thread.ref("wake-refused-child");
+      const refusedStory = Story.make({ name: "delegated-wake-background-refusal" });
+      const refuseWake = [
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+        ),
+      ] as const;
+      return refusedStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        ...refuseWake,
+        Story.advance("5 seconds"),
+        ...refuseWake,
+        Story.advance("30 seconds"),
+        ...refuseWake,
+
+        Story.projection(parent, (p) => {
+          assert.notEqual(p.subagents[0]?.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  const releases: ReadonlyArray<
+    "refusal-clears" | "work-ends" | "turn-starts" | "sibling-finishes"
+  > = ["refusal-clears", "work-ends", "turn-starts", "sibling-finishes"];
+  it.effect.each(releases)(
+    "[#66258] delivers a wake refused for background work once when %s",
+    (release) => {
+      const parent = Thread.ref(`wake-held-${release}-parent`);
+      const child = Thread.ref(`wake-held-${release}-child`);
+      const sibling = Thread.ref(`wake-held-${release}-sibling`);
+      let working = true;
+      const heldStory = Story.make({
+        name: `delegated-wake-held-${release}`,
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+            hasPendingBackgroundWork: Effect.sync(() => working),
+          },
+        },
+      });
+      const refuseWake = [
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+        ),
+      ] as const;
+      const heldAfterRetries = [
+        ...refuseWake,
+        Story.advance("30 seconds"),
+        ...refuseWake,
+        // Out of timed retries with the work still running, so nothing is tried on a timer.
+        Story.advance("10 minutes"),
+        Story.runs(parent, ["completed", "failed", "failed", "failed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "claimed");
+          if (release === "work-ends") working = false;
+        }),
+      ] as const;
+      return heldStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        ...(release === "sibling-finishes"
+          ? [
+              Story.when(
+                Thread.delegate(parent, "Run lint", { as: sibling, completionWake: "always" }),
+              ),
+              Story.turnStarts(sibling, /Run lint/),
+            ]
+          : []),
+        Story.emit(Provider.backgroundTasks(parent, [{ taskId: "build", kind: "command" }])),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        ...refuseWake,
+        Story.advance("5 seconds"),
+        ...(release === "refusal-clears"
+          ? // A restored setting lets the live process take the wake while its work still runs.
+            [Story.turnStarts(parent, /CHECKS_PASSED/)]
+          : release === "work-ends"
+            ? [
+                ...heldAfterRetries,
+                Story.emit(Provider.backgroundTasks(parent, [])),
+                Story.turnStarts(parent, /CHECKS_PASSED/),
+              ]
+            : release === "sibling-finishes"
+              ? [
+                  ...heldAfterRetries,
+                  // A new result is tried at once, with its own retries, and carries the held one.
+                  Story.emit(Provider.assistantMessage(sibling, "LINT_PASSED")),
+                  Story.emit(Provider.turnCompleted(sibling)),
+                  Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+                  Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+                  Story.advance("5 seconds"),
+                  Story.turnStarts(parent, /CHECKS_PASSED[^]*LINT_PASSED/),
+                ]
+              : [
+                  ...heldAfterRetries,
+                  Story.when(Thread.send(parent, "How is it going?")),
+                  Story.turnStarts(parent, /How is it going\?/),
+                  Story.call(Provider.steerTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+                  Story.succeed(Provider.steerTurn),
+                ]),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(
+          parent,
+          release === "refusal-clears"
+            ? ["completed", "failed", "completed"]
+            : release === "sibling-finishes"
+              ? ["completed", "failed", "failed", "failed", "failed", "completed"]
+              : ["completed", "failed", "failed", "failed", "completed"],
+        ),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.completionDelivery?.state),
+            release === "sibling-finishes" ? ["delivered", "delivered"] : ["delivered"],
+          );
         }),
       );
     },
