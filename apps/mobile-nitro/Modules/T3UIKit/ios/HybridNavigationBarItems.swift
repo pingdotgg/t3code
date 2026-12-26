@@ -638,6 +638,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     }
 
     applyTitle(item)
+    if item.titleMenuProvider != nil, let bar = controller.navigationController?.navigationBar {
+      TitleMenuTapArea.install(in: bar)
+    }
     applyBackground(item)
     applyMinimization(item, controller: controller)
 
