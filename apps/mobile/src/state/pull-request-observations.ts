@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  comparePullRequestSummaries,
+  newestPullRequestSummary,
+  nextObservedPullRequestStatus,
   reconcileThreadPullRequestSnapshots,
   type ObservedPullRequestStatus,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -35,14 +36,31 @@ export function observePullRequestSummary(
   const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
   if (link === undefined) return;
   const key = observationKey(environmentId, link);
-  const { state, isDraft, title, updatedAt } = summary;
   registry.update(pullRequestObservationsAtom, (current) => {
-    const previous = current.get(key);
-    // A late answer read before a merge must not reopen it.
-    return previous !== undefined && comparePullRequestSummaries(previous, summary) < 0
-      ? current
-      : rememberBounded(current, key, { state, isDraft, title, updatedAt }, MAX_OBSERVATIONS);
+    const held = current.get(key);
+    const next = nextObservedPullRequestStatus(held, summary);
+    return next === held ? current : rememberBounded(current, key, next, MAX_OBSERVATIONS);
   });
+}
+
+/** `summary` with any newer host answer for the same pull request laid over it. */
+export function useReconciledPullRequestSummary(
+  environmentId: EnvironmentId | null,
+  summary: PullRequestSummary | undefined,
+): PullRequestSummary | undefined {
+  const link =
+    summary === undefined
+      ? undefined
+      : sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
+  const key =
+    environmentId === null || link === undefined ? null : observationKey(environmentId, link);
+  // Selects one entry, so answers for other pull requests do not re-render the row.
+  const observed = useAtomValue(pullRequestObservationsAtom, (observations) =>
+    key === null ? undefined : observations.get(key),
+  );
+  return summary === undefined || observed === undefined
+    ? summary
+    : (newestPullRequestSummary({ ...summary, ...observed }, summary) ?? summary);
 }
 
 /** The thread's links with each saved snapshot overlaid by any newer host answer. */

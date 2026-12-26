@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  comparePullRequestSummaries,
+  nextObservedPullRequestStatus,
   type ObservedPullRequestStatus,
   reconcileThreadPullRequestSnapshots,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -13,8 +13,6 @@ import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useCallback } from "react";
 
-import { appAtomRegistry } from "./registry.ts";
-
 const MAX_OBSERVATIONS = 500;
 const NO_LINKS: ReadonlyArray<ThreadPullRequestLink> = [];
 
@@ -25,6 +23,9 @@ const pullRequestObservationsAtom = Atom.make<Observations>(new Map()).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:pull-request-observations"),
 );
+
+// Most list rows link no pull request, so they must not wake on every answer.
+const noObservationsAtom = Atom.make<Observations>(new Map());
 
 const observationKey = (
   environmentId: EnvironmentId,
@@ -40,16 +41,13 @@ export function observePullRequestSummary(
   const link = sourceControlClients.parseChangeRequestUrl(summary.url)?.link;
   if (link === undefined) return;
   const key = observationKey(environmentId, link);
-  const { state, isDraft, title, updatedAt } = summary;
   registry.update(pullRequestObservationsAtom, (current) => {
-    const previous = current.get(key);
-    // A late answer read before a merge must not reopen it.
-    if (previous !== undefined && comparePullRequestSummaries(previous, summary) < 0) {
-      return current;
-    }
+    const held = current.get(key);
+    const status = nextObservedPullRequestStatus(held, summary);
+    if (status === held) return current;
     const next = new Map(current);
     next.delete(key);
-    next.set(key, { state, isDraft, title, updatedAt });
+    next.set(key, status);
     for (const oldest of next.keys()) {
       if (next.size <= MAX_OBSERVATIONS) break;
       next.delete(oldest);
@@ -71,19 +69,7 @@ function reconcile(
       );
 }
 
-/** The links with each saved snapshot overlaid by any newer host answer, as held right now. */
-export function reconciledThreadPullRequests(
-  environmentId: EnvironmentId,
-  links: ReadonlyArray<ThreadPullRequestLink> | undefined,
-): ReadonlyArray<ThreadPullRequestLink> {
-  return reconcile(
-    appAtomRegistry.get(pullRequestObservationsAtom),
-    environmentId,
-    links ?? NO_LINKS,
-  );
-}
-
-/** Like `reconciledThreadPullRequests`, re-rendering when an answer changes one of these links. */
+/** The thread's links with each saved snapshot overlaid by any newer host answer. */
 export function useReconciledThreadPullRequests(
   environmentId: EnvironmentId | null,
   links: ReadonlyArray<ThreadPullRequestLink> | undefined,
@@ -95,5 +81,5 @@ export function useReconciledThreadPullRequests(
     (observations: Observations) => reconcile(observations, environmentId, held),
     [environmentId, held],
   );
-  return useAtomValue(pullRequestObservationsAtom, select);
+  return useAtomValue(held.length === 0 ? noObservationsAtom : pullRequestObservationsAtom, select);
 }

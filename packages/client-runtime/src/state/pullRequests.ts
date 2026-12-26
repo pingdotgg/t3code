@@ -68,6 +68,7 @@ import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
+import { resolvePullRequestDetailChecks } from "../pullRequestChecks.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -516,6 +517,27 @@ export type ObservedPullRequestStatus = Pick<
   PullRequestSummary,
   "state" | "isDraft" | "title" | "updatedAt"
 >;
+
+/**
+ * The status to hold after a host answer: `held` itself when the answer is older or changes
+ * nothing, so a periodic re-read does not wake every row that follows held statuses.
+ */
+export function nextObservedPullRequestStatus(
+  held: ObservedPullRequestStatus | undefined,
+  { state, isDraft, title, updatedAt, observedAt }: PullRequestSummary,
+): ObservedPullRequestStatus {
+  if (
+    held !== undefined &&
+    // A late answer read before a merge must not reopen it.
+    (comparePullRequestSummaries(held, { state, updatedAt, observedAt }) < 0 ||
+      (held.state === state &&
+        held.isDraft === isDraft &&
+        held.title === title &&
+        held.updatedAt === updatedAt))
+  )
+    return held;
+  return { state, isDraft, title, updatedAt };
+}
 
 /**
  * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
@@ -1893,6 +1915,24 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       );
     }
   });
+  // The header shows a merge the checks read found first, so tabs and badges must learn it too.
+  // Only a merge is final: a published open or closed state could outlive the next checks answer.
+  const announceChecksMerge: QueryAnswerHandler<PullRequestRef, PullRequestChecks | null> =
+    Effect.fnUntraced(function* (target, value, registry) {
+      if (value?.state !== "merged" || onAnswer.detail === undefined) return;
+      for (const reader of loadedDetails(registry, target)) {
+        const held = Option.getOrNull(
+          loadedValue<PullRequestDetail>(registry, pullRequestHostAnswer(reader)),
+        );
+        const resolved = resolvePullRequestDetailChecks(held, value, true);
+        if (resolved === null || resolved.state === held?.state) continue;
+        yield* onAnswer.detail(
+          target,
+          value.observedAt === undefined ? resolved : { ...resolved, observedAt: value.observedAt },
+          registry,
+        );
+      }
+    });
   const checksLabel = "environment-data:pull-requests:checks";
   const checksPersistence = persistQuery(Schema.NullOr(PullRequestChecks));
   // Panels take the state from the newest of detail and checks, so checks show writes too.
@@ -1905,7 +1945,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         execute: (input) => routedRequest(WS_METHODS.pullRequestsChecks, input),
         staleTimeMs: 45_000,
         refreshTrigger: refRefreshTrigger,
-        ...(onAnswer.checks === undefined ? {} : { onAnswer: onAnswer.checks }),
+        onAnswer: (target, value, registry) =>
+          Effect.andThen(onAnswer.checks?.(target, value, registry) ?? Effect.void, () =>
+            announceChecksMerge(target, value, registry),
+          ),
       }),
       {
         label: checksLabel,
