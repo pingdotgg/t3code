@@ -817,6 +817,20 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
     assert.include(singlePlan, "SEARCH t USING INDEX");
     assert.notInclude(singlePlan, "TEMP B-TREE");
 
+    const providerThreadQuery = statements.find((statement) =>
+      statement.includes("FROM orchestration_v2_projection_provider_threads"),
+    )!;
+    const providerThreadPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${providerThreadQuery}`,
+      ["[]"],
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(
+      providerThreadPlan,
+      "orchestration_v2_projection_provider_threads_pending_tasks_idx",
+    );
+
     assert.deepEqual(
       sweep.map((thread) => thread.id),
       [older, newer],

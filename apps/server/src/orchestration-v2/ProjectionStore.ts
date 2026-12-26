@@ -13687,6 +13687,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE totals.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
       `;
 
+    // Matches migration 098's partial index on provider threads with pending background tasks.
+    const providerThreadHasPendingTasksSql = sql`
+      CASE WHEN json_valid(provider_thread.payload_json)
+        THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+        ELSE 0 END
+    `;
+
     const selectShellProviderThreadRows = (threadIds?: ReadonlyArray<ThreadId>) =>
       threadIds === undefined
         ? sql<PayloadRow & { readonly thread_id: string }>`
@@ -13699,6 +13706,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM orchestration_v2_projection_provider_threads
             WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
           `;
+
+    // Only for callers that consume pendingBackgroundTasks, not providerInstanceHistory or goal.
+    const selectShellPendingProviderThreadRows = (threadIds: ReadonlyArray<ThreadId>) =>
+      sql<PayloadRow & { readonly thread_id: string }>`
+        SELECT provider_thread.thread_id, provider_thread.payload_json
+        FROM orchestration_v2_projection_provider_threads provider_thread
+          INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
+        WHERE ${providerThreadHasPendingTasksSql}
+          AND provider_thread.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
+      `;
 
     const selectShellPendingTurnItemRows = (
       threadIds?: ReadonlyArray<ThreadId>,
@@ -13974,7 +13991,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const threadIds = rows.map((row) => ThreadId.make(row.thread_id));
             const { providerThreadsByThreadId, pendingTurnItemsByThreadId } =
               yield* pendingBackgroundDataByThreadId({
-                providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
+                providerThreadRows: yield* selectShellPendingProviderThreadRows(threadIds),
                 pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds),
               });
             return yield* Effect.forEach(rows, (row) =>
@@ -14532,12 +14549,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const PENDING_ITEMS_INDEX = sql.literal(
       "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",
     );
-    // Matches migration 098's partial index on provider threads with pending background tasks.
-    const providerThreadHasPendingTasksSql = sql`
-      CASE WHEN json_valid(provider_thread.payload_json)
-        THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
-        ELSE 0 END
-    `;
     const mayBeLiveSql = sql`
       t.thread_id IN (${liveRunThreadIds})
       -- Matches migration 079's partial index: an open delegated completion delivery can hold a
@@ -14686,7 +14697,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             const ids = threadRows.map((row) => ThreadId.make(row.thread_id));
             const providerThreadRows =
-              ids.length === 0 ? [] : yield* selectShellProviderThreadRows(ids);
+              ids.length === 0 ? [] : yield* selectShellPendingProviderThreadRows(ids);
             const pendingTurnItemRows =
               ids.length === 0
                 ? []
