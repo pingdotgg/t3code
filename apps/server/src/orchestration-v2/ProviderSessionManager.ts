@@ -1569,7 +1569,7 @@ export const layerWithOptions = (
       // replacement session.
       const writeReleasedToolCallEvents = Effect.fn(
         "ProviderSessionManager.writeReleasedToolCallEvents",
-      )(function* (released: ReleasedProviderThread, releasedAt: DateTime.Utc, wake = true) {
+      )(function* (released: ReleasedProviderThread, releasedAt: DateTime.Utc) {
         const { threadId, providerSessionId, providerThreadId, driver } = released;
         const readCutOff = projectionStore
           .getThreadRecords(threadId, ["turnItems"], {
@@ -1588,7 +1588,6 @@ export const layerWithOptions = (
         // One write per item: a late completion from the dead session's queued events rejects
         // only the interrupt of its own item, and that item then is no longer open. Read again
         // after each pass: queued events can also store more cut-off items.
-        const lateItems: Array<OrchestrationV2TurnItem> = [];
         let pending = yield* readCutOff;
         for (let pass = 0; pass < 3 && pending.length > 0; pass++) {
           const { nodes } = yield* projectionStore.getThreadRecords(threadId, ["nodes"], {
@@ -1624,15 +1623,16 @@ export const layerWithOptions = (
               expected: item,
               events,
             });
-            if (committed && !released.lostItems.some(({ id }) => id === item.id)) {
-              lateItems.push(item);
+            // Queued events can store an item after the release listed what it would end.
+            if (
+              committed &&
+              released.noteOnRun &&
+              !released.lostItems.some(({ id }) => id === item.id)
+            ) {
+              released.lostItems.push(item);
             }
           }
           pending = yield* readCutOff;
-        }
-        // Queued events stored these after the release read what it would end.
-        if (released.noteOnRun && lateItems.length > 0) {
-          yield* writeReleasedWorkNote({ ...released, lostTasks: [], lostItems: lateItems }, wake);
         }
         if (pending.length === 0) return;
         yield* Effect.logWarning("orchestration-v2.provider-session-release-tool-call-conflict", {
@@ -1828,7 +1828,6 @@ export const layerWithOptions = (
 
       // Like restart recovery: an unexpected exit records the work it cancelled on the run that
       // started it and wakes that run, so the agent restarts awaited work instead of waiting on it.
-      const workNotePermit = Semaphore.makeUnsafe(1);
       const writeReleasedWorkNote = Effect.fn("ProviderSessionManager.writeReleasedWorkNote")(
         function* (
           released: Pick<
@@ -1901,8 +1900,6 @@ export const layerWithOptions = (
           }
           yield* eventSink.writeWithEffects({ events, effects });
         },
-        // Two sweeps of one release can each add work to the same run.
-        (effect) => workNotePermit.withPermits(1)(effect),
       );
 
       const writeReleasedBackgroundWorkEvents = (
@@ -1914,7 +1911,7 @@ export const layerWithOptions = (
           released,
           (providerThread) =>
             writeReleasedRosterEvents(providerThread).pipe(
-              Effect.andThen(writeReleasedToolCallEvents(providerThread, releasedAt, wake)),
+              Effect.andThen(writeReleasedToolCallEvents(providerThread, releasedAt)),
               Effect.andThen(writeReleasedSubagentEvents(providerThread, releasedAt)),
               Effect.andThen(writeReleasedWorkNote(providerThread, wake)),
             ),
@@ -2124,6 +2121,10 @@ export const layerWithOptions = (
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
                   }
+                  const drained = yield* Deferred.make<void>();
+                  const awaitsDrain =
+                    releasedProviderThreads.some(({ noteOnRun }) => noteOnRun) &&
+                    (yield* Ref.get(entry.eventSubscribers)).size > 0;
                   const afterDrain = Effect.forEach(
                     releasedProviderThreads,
                     (thread) =>
@@ -2131,7 +2132,10 @@ export const layerWithOptions = (
                         Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
                       ),
                     { discard: true },
-                  ).pipe(logReleaseFailure(input.providerSessionId));
+                  ).pipe(
+                    logReleaseFailure(input.providerSessionId),
+                    Effect.ensuring(Deferred.succeed(drained, undefined)),
+                  );
                   if (input.gracefulSubscribers === true) {
                     yield* endSubscribers(entry, afterDrain);
                   } else if (input.reason === "server_shutdown") {
@@ -2157,6 +2161,12 @@ export const layerWithOptions = (
                     releasedAt,
                     ...detachedThread,
                   };
+                  // A run is woken once, so its note has to name late items too.
+                  if (awaitsDrain) {
+                    yield* Deferred.await(drained).pipe(
+                      Effect.timeoutOption(RELEASE_SCOPE_CLOSE_TIMEOUT_MS),
+                    );
+                  }
                   const recorded = yield* Effect.exit(writeReleaseRecords(records));
                   if (Exit.isFailure(recorded)) {
                     yield* retryReleaseRecords(records);
@@ -4193,6 +4203,7 @@ export const layerWithOptions = (
                   detail: workspaceChanged
                     ? "The thread's working directory changed."
                     : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
+                  noteLostWork: yield* hasReplacedSettings(existing),
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
