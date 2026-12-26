@@ -237,3 +237,73 @@ it.effect("find loads the rows a long turn skipped, then jumps straight to an ol
     ),
   ),
 );
+
+it.effect(
+  "a finished run the loaded history starts inside counts its time from when it began [#64903]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Ship it", { exact: false })).toExist();
+      // Run-1 began at 0s; only its last rows, from 40s on, are loaded.
+      yield* play.expect(HtmlLocator.role("button", { name: /^Worked for 45s/ })).toExist();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: {
+              timelines: {
+                [THREAD]: {
+                  projection: {
+                    ...clampTurn,
+                    runs: [
+                      Turns.run("run-1", 1, "completed", "msg-user", {
+                        completedAt: Turns.at(45),
+                      }),
+                      Turns.run("run-2", 2, "completed", "msg-ship", {
+                        startedAt: Turns.at(50),
+                        completedAt: Turns.at(52),
+                      }),
+                    ],
+                    visibleTurnItems: [
+                      command(40, "cmd-late", "npm test"),
+                      Turns.item(45, {
+                        id: "answer-1",
+                        type: "assistant_message",
+                        messageId: "msg-answer",
+                        text: "Added clamp to src/math.ts.",
+                        streaming: false,
+                      }),
+                      Turns.item(50, {
+                        id: "user-ship",
+                        type: "user_message",
+                        messageId: "msg-ship",
+                        inputIntent: "turn_start",
+                        text: "Ship it",
+                        attachments: [],
+                        createdBy: "user",
+                        creationSource: "web",
+                        runId: "run-2",
+                      }),
+                      Turns.item(51, {
+                        id: "answer-2",
+                        type: "assistant_message",
+                        messageId: "msg-shipped",
+                        text: "Shipped.",
+                        streaming: false,
+                        runId: "run-2",
+                      }),
+                    ],
+                  },
+                  earlier: [{ items: [userPrompt(0, "user-1", "Add a clamp helper")] }],
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);
