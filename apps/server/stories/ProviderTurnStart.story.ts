@@ -483,12 +483,26 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
-  it.effect("[#59206] Codex does not get another thread's full message as user input", () => {
+  it.effect.each([
+    {
+      name: "long message by reference",
+      body: `MARKER_UPDATE_BODY ${"recognizable update text ".repeat(80)}`,
+      expected:
+        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
+      attachesMessageText: false,
+    },
+    {
+      name: "short message intact",
+      // Shorter than a read notice. Codex needs the original input to resolve the skill.
+      body: "Please check the results from the latest build and then run $zebra-probe",
+      expected: /then run \$zebra-probe$/,
+      attachesMessageText: true,
+    },
+  ])("[#59206] Codex gets a $name", ({ body, expected, attachesMessageText }) => {
     const thread = Thread.ref("inter-thread-receiver");
-    const body = `MARKER_UPDATE_BODY ${"recognizable update text ".repeat(80)}`;
     return Story.make({
       name: "inter-thread-receiver",
-      providers: { codex: { prefersMessageReferences: true } },
+      providers: { codex: { prefersMessageReferences: true, attachesMessageText } },
     })(
       Story.runningTurn(thread, "Baseline"),
       Story.emit(Provider.turnCompleted(thread)),
@@ -499,11 +513,7 @@ describe("Regressions: Provider turn startup", () => {
           senderThreadId: Thread.ref("inter-thread-sender"),
         }),
       ),
-      // Codex keeps every user message verbatim across compactions, so the body must not be one.
-      Story.turnStarts(
-        thread,
-        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
-      ),
+      Story.turnStarts(thread, expected),
     );
   });
 });

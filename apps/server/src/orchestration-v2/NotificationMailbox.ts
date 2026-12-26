@@ -62,17 +62,19 @@ export function withMessageReferences<Message extends PromptMessage>(
   opensThread: boolean,
   deliveryId: RunAttemptId | ProviderTurnId,
 ): Message & Pick<ProviderAdapterTurnMessage, "attachedTexts"> {
-  const withText = (text: string, attachedTexts?: ProviderAdapterTurnMessage["attachedTexts"]) => {
-    const replaced: Message = { ...message, text };
-    return { ...replaced, attachedTexts };
-  };
-  const whole = withText(message.text);
-  if (session.prefersMessageReferences !== true) return whole;
+  if (session.prefersMessageReferences !== true) return message;
   const taskIds =
     "delegatedCompletion" in message ? message.delegatedCompletion?.taskIds : undefined;
-  if (taskIds === undefined && !isThreadMessage(message, opensThread)) return whole;
+  if (taskIds === undefined && !isThreadMessage(message, opensThread)) return message;
   const reference =
     taskIds === undefined ? threadMessageReference(message) : delegatedCompletionText(taskIds);
+  // Keep short messages in the prompt so the adapter still sees inline skill mentions.
+  if (taskIds === undefined && reference.length >= message.text.length) return message;
+  const withText = (text: string, attachedTexts?: ProviderAdapterTurnMessage["attachedTexts"]) => ({
+    ...message,
+    text,
+    attachedTexts,
+  });
   // A recovered completion already is the reference.
   if (message.text !== reference && session.canAttachMessageText?.(message.text) === true) {
     const key = `t3_message_${NodeCrypto.createHash("sha256")
@@ -84,13 +86,9 @@ export function withMessageReferences<Message extends PromptMessage>(
         ? "The full message is"
         : `Delegated ${taskIds.length === 1 ? "task" : "tasks"} finished. Details are`
     } attached above as ${key}.`;
-    return text.length < message.text.length
-      ? withText(text, [{ key, text: message.text }])
-      : whole;
+    return withText(text, [{ key, text: message.text }]);
   }
-  return taskIds !== undefined || reference.length < message.text.length
-    ? withText(reference)
-    : whole;
+  return withText(reference);
 }
 
 export function isLaunchCompletion(

@@ -1616,7 +1616,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             ),
         },
       });
-      const body = "状态正常 ok\n".repeat(1_000);
+      // A four-byte character straddles the 4,000-byte limit.
+      const prefix = "a".repeat(3_999);
+      const body = `${prefix}🌍`;
       const appContext = [{ key: "mcp_app_todos", text: "Filtered to overdue" }];
       const turn = yield* thread.startTurn("Attached.", {
         appContext,
@@ -1633,39 +1635,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const contexts = controller
         .requests()
         .filter(({ method }) => method === "turn/start" || method === "turn/steer")
-        .map(
-          ({ params }) =>
-            (
-              params as {
-                readonly additionalContext?: Record<
-                  string,
-                  { readonly kind: string; readonly value: string }
-                >;
-              }
-            ).additionalContext,
-        );
-      assert.lengthOf(contexts, 4);
-      // Leaving the map out keeps the thread's entries from Codex 0.173; earlier versions clear them.
-      assert.isUndefined(contexts[3]);
-      for (const [index, key] of ["one", "two", "three"].entries()) {
-        const { mcp_app_todos: note, ...parts } = contexts[index] ?? {};
-        assert.deepEqual(note, { kind: "untrusted", value: "Filtered to overdue" });
-        assert.isTrue(Object.keys(parts).every((name) => name.startsWith(`t3_message_${key}_`)));
-        assert.isTrue(
-          Object.values(parts).every(
-            ({ kind, value }) => kind === "untrusted" && Buffer.byteLength(value) <= 4_000,
-          ),
-        );
-        assert.equal(
-          Object.entries(parts)
-            .toSorted(([left], [right]) => (left < right ? -1 : 1))
-            .map(([, { value }]) => value)
-            .join(""),
-          body,
-        );
-      }
-      assert.isTrue(harness.session.canAttachMessageText?.(body));
-      assert.isFalse(harness.session.canAttachMessageText?.(body.repeat(3)));
+        .map(({ params }) => (params as { additionalContext?: unknown }).additionalContext);
+      const expected = (key: string) => ({
+        mcp_app_todos: { kind: "untrusted", value: "Filtered to overdue" },
+        [`t3_message_${key}_01`]: { kind: "untrusted", value: prefix },
+        [`t3_message_${key}_02`]: { kind: "untrusted", value: "🌍" },
+      });
+      assert.deepEqual(contexts, [expected("one"), expected("two"), expected("three"), undefined]);
+      assert.isTrue(harness.session.canAttachMessageText?.("a".repeat(40_000)));
+      assert.isFalse(harness.session.canAttachMessageText?.(body.repeat(10)));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

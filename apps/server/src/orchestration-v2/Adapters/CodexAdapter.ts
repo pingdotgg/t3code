@@ -9646,26 +9646,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(yield* Ref.get(settledTurns)),
               ...(yield* Ref.get(activeTurns)),
             ]);
-            // Left out of additionalContextByThread: restoring it after compaction would keep the text.
-            // A start without a prompt continues one Codex already recorded, with its text.
-            const attachedContext =
-              codexInput.length === 0
-                ? {}
-                : buildCodexAttachedTextContext(turnInput.message.attachedTexts);
-            return {
-              pendingTurn,
-              turnStartParams:
-                Object.keys(attachedContext).length === 0
-                  ? turnStartParams
-                  : {
-                      ...turnStartParams,
-                      additionalContext: {
-                        ...turnStartParams.additionalContext,
-                        ...attachedContext,
-                      },
-                    },
-              previousTurns,
-            };
+            return { pendingTurn, turnStartParams, previousTurns };
           },
           (effect, threadId) => withRetryDeadline(effect, threadId),
         );
@@ -9735,6 +9716,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               .request("turn/start", {
                 ...turnStartParams,
                 input,
+                // Keep attachments out of the compaction cache and off retries without a prompt.
+                ...(input.length && turnInput.message.attachedTexts?.length
+                  ? {
+                      additionalContext: {
+                        ...turnStartParams.additionalContext,
+                        ...buildCodexAttachedTextContext(turnInput.message.attachedTexts),
+                      },
+                    }
+                  : {}),
                 ...(turnTrigger === undefined ? {} : { turnTrigger }),
                 // Retries and continuations resend no prompt, so they carry no steers to confirm.
                 ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
