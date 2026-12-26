@@ -17,6 +17,106 @@ describe("Spec: Provider turn startup", () => {
     providers: { codex: { supportsResumeTurn: true } },
   });
 
+  // regression: #24131 a provider may act on what the user typed, so T3's own text must not count
+  it.effect("tells the provider which prompts the user typed alone", () => {
+    const thread = Thread.ref("typed-prompts");
+    const starts = (
+      text: string | RegExp,
+      seen: { typedByUser: boolean; inlineContext: boolean },
+    ) =>
+      [
+        Story.call(Provider.startTurn, { threadId: thread, text, ...seen }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+      ] as const;
+    return story(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "typed")),
+      starts("typed", { typedByUser: true, inlineContext: false }),
+      Story.when(Thread.steer(thread, "typed while running")),
+      Story.call(Provider.steerTurn, { text: "typed while running", typedByUser: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(
+        Thread.steer(thread, "sent by an agent", { createdBy: "agent", creationSource: "mcp" }),
+      ),
+      Story.call(Provider.steerTurn, { text: /sent by an agent/, typedByUser: false }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(
+        Provider.commandItem(thread, { id: "watch", command: "npm run watch", status: "running" }),
+      ),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      // The next prompt carries the note about the command the restart cancelled.
+      Story.reconcile("startup"),
+      Story.when(Thread.send(thread, "typed after a restart")),
+      starts(/npm run watch[\s\S]*typed after a restart$/, {
+        typedByUser: true,
+        inlineContext: true,
+      }),
+    );
+  });
+
+  // regression: #24131 these prompts hold more than the message the user just sent
+  it.effect("tells the provider when a resend or restart adds words the user did not type", () => {
+    const resent = Thread.ref("resent-agent-command");
+    const output = Thread.ref("restarted-output");
+    const steered = Thread.ref("restarted-steer");
+    const joined = Thread.ref("joined-steer");
+    const starts = (thread: ThreadId, text: string | RegExp, typedByUser: boolean) =>
+      [
+        Story.call(Provider.startTurn, { threadId: thread, text, typedByUser }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+      ] as const;
+    return story(
+      // Continuing sends the agent's command again, which never reached the provider.
+      Story.when(Thread.create(resent)),
+      Story.when(
+        Thread.send(resent, "/review agent text", { createdBy: "agent", creationSource: "mcp" }),
+      ),
+      starts(resent, "/review agent text", false),
+      Story.emit(Provider.turnInterrupted(resent, { promptDropped: true })),
+      Story.when(Thread.continue(resent)),
+      starts(resent, "/review agent text", false),
+
+      // The run still owes a program its result, so T3 adds instructions to the user's message.
+      Story.when(Thread.create(output)),
+      Story.when(
+        Thread.send(output, "Count the files", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          outputSchema: { type: "object" },
+        }),
+      ),
+      starts(output, /t3_submit_output/, false),
+      Story.when(Thread.restart(output, "Only the tests")),
+      Story.turnInterrupts(output),
+      starts(output, /^Only the tests[\s\S]*t3_submit_output/, false),
+
+      // An agent's steer the provider never read rides along with the user's restart.
+      Story.when(Thread.create(steered)),
+      Story.when(Thread.send(steered, "Fix the login page")),
+      starts(steered, "Fix the login page", true),
+      Story.when(
+        Thread.steer(steered, "sent by an agent", { createdBy: "agent", creationSource: "mcp" }),
+      ),
+      Story.call(Provider.steerTurn, { text: /sent by an agent/, typedByUser: false }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(steered, { status: "pending" })),
+      Story.when(Thread.restart(steered, "Only the form")),
+      Story.turnInterrupts(steered),
+      starts(steered, /sent by an agent[\s\S]*Only the form$/, false),
+
+      // An agent's steer that arrives before the first prompt joins it.
+      Story.when(Thread.create(joined)),
+      Story.when(
+        Thread.send(joined, "Fix the login page"),
+        Thread.steer(joined, "sent by an agent", { createdBy: "agent", creationSource: "mcp" }),
+      ),
+      starts(joined, /^Fix the login page[\s\S]*sent by an agent$/, false),
+    );
+  });
+
   it.effect.each([true, false])(
     "continues the original request with native acceptance = %s",
     (accepted) => {

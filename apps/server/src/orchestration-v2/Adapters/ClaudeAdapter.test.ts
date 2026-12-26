@@ -226,6 +226,7 @@ interface ClaudeTurnOptions {
   readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
   readonly inlineContextLength?: number;
   readonly createdBy?: ProviderAdapter.ProviderAdapterTurnMessage["createdBy"];
+  readonly typedByUser?: true;
   readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
 }
 
@@ -347,6 +348,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
         message: {
           createdBy: opts.createdBy ?? "user",
           creationSource: opts.creationSource ?? "web",
+          ...(opts.typedByUser === undefined ? {} : { typedByUser: opts.typedByUser }),
           messageId: MessageId.make(`message-${attemptId}`),
           text,
           attachments: opts.attachments ?? [],
@@ -382,6 +384,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
       readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
+      readonly typedByUser?: true;
       readonly scheduledTaskId?: ScheduledTaskId;
       readonly requeuedIfUnread?: boolean;
     } = {},
@@ -398,6 +401,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       message: {
         createdBy: "user",
         creationSource: opts.creationSource ?? "web",
+        ...(opts.typedByUser === undefined ? {} : { typedByUser: opts.typedByUser }),
         ...(opts.scheduledTaskId === undefined ? {} : { scheduledTaskId: opts.scheduledTaskId }),
         messageId:
           opts.messageId ??
@@ -4837,6 +4841,34 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
       yield* TestClock.adjust("10 seconds");
       assert.deepEqual(moves, []);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #24131 Claude Code arms artifact auto-replies and `ultracode` only for human-origin turns
+  it.effect("marks a prompt human only when the user typed all of it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const typedByUser = true as const;
+      const appContext = [{ key: "app", text: "Written by an app." }];
+      const turn = yield* h.startTurn("typed", { typedByUser });
+      yield* h.steerTurn(turn, "typed while running", { typedByUser });
+      yield* h.steerTurn(turn, "typed, with an app's note", { typedByUser, appContext });
+      yield* h.steerTurn(turn, "not typed");
+      yield* h.finishTurn();
+      yield* h.startTurn("not typed");
+      yield* h.finishTurn();
+      const typed = "typed after a restart";
+      const text = withInlineContext("Note: the T3 server restarted.", typed);
+      yield* h.startTurn(text, {
+        typedByUser,
+        inlineContextLength: text.length - typed.length,
+      });
+
+      const human = { kind: "human" };
+      assert.deepEqual(
+        h.claude.offers().map((message) => message.origin),
+        [human, human, undefined, undefined, undefined, undefined],
+      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

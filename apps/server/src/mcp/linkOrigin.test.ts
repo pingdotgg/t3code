@@ -772,6 +772,41 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
+  // regression: #24131 an agent's words in a queued message must not reach Claude Code as typed
+  it.effect("stops calling a queued message typed once an agent edits it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* usersOwnThread;
+      for (const name of ["running", "queued"]) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`send:${name}`),
+          threadId,
+          messageId: MessageId.make(`message:${name}`),
+          text: name,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+      const queuedRunId = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!.id;
+      const edited = yield* call(claudeCode, "t3_queue", {
+        action: "edit",
+        threadId,
+        queuedRunId,
+        text: "written by an agent",
+      });
+      assert.equal(edited.isError, false, JSON.stringify(edited.content));
+
+      const { messages } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepInclude(messages.at(-1), {
+        text: "written by an agent",
+        creationSource: "mcp",
+      });
+    }),
+  );
+
   it.effect("records an agent's answer to a live question as the agent's, not the user's", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

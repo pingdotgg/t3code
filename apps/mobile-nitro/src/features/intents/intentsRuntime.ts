@@ -1,6 +1,8 @@
 import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  MessageId,
+  NOT_TYPED_MESSAGE_ID_PREFIX,
   ProjectId,
   ScheduledTaskId,
   ThreadId,
@@ -121,6 +123,9 @@ const expiredReply = (): Reply => ({
   message: m(msg("That took too long, so T3 Code didn't do it. Try again.")),
 });
 
+// A shortcut or a widget button may send text the user did not write.
+const notTypedMessageId = () => MessageId.make(`${NOT_TYPED_MESSAGE_ID_PREFIX}${randomUUID()}`);
+
 async function perform(request: IntentRequest, expiresAt: number | undefined): Promise<Reply> {
   const expired = () => expiresAt !== undefined && Date.now() >= expiresAt;
   switch (request.action) {
@@ -142,6 +147,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         ...ref,
         text: request.text,
         canSteer: readThreadCanSteer(ref),
+        messageId: notTypedMessageId(),
       });
       if (outcome?._tag === "Failure") {
         return { ok: false, message: atomCommandFailureMessage(outcome, m) };
@@ -190,6 +196,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
           repositories: null,
         },
         text: request.text,
+        messageId: notTypedMessageId(),
         attachments: [],
         currentBranch: refs.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null,
         isGitRepo: refs.isRepo,

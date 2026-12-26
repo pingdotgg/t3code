@@ -448,6 +448,8 @@ export async function startNewChat(input: {
   readonly isGitRepo: boolean | null;
   /** A non-Git project folder whose tracked Git repositories can still get a worktree. */
   readonly tracksGitRepositories: boolean;
+  /** For text the user did not type, an ID that says so. */
+  readonly messageId?: MessageId;
 }): Promise<
   | { readonly failure: string; readonly discardDraft?: boolean }
   | { readonly failure: null; readonly queued: boolean }
@@ -497,7 +499,7 @@ export async function startNewChat(input: {
   const outcome = await enqueueNewChat({
     environmentId,
     threadId: draft.threadId,
-    messageId: MessageId.make(randomUUID()),
+    messageId: input.messageId ?? MessageId.make(randomUUID()),
     commandId: CommandId.make(randomUUID()),
     text: chips.text,
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),

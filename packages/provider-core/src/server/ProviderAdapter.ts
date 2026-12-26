@@ -137,6 +137,8 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   delegatedCompletion: OrchestrationV2ConversationMessage.fields.delegatedCompletion,
   scheduledTaskId: OrchestrationV2ConversationMessage.fields.scheduledTaskId,
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
+  /** Set only when the user wrote all of the stored message; T3 may still add context to `text`. */
+  typedByUser: Schema.optional(Schema.Literal(true)),
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
 });

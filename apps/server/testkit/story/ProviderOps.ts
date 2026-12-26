@@ -49,6 +49,9 @@ export interface StartTurnCallView extends CallViewBase {
   readonly messageId: MessageId;
   readonly text: string;
   readonly attachments: ReadonlyArray<string>;
+  readonly typedByUser: boolean;
+  /** T3 put its own notes or earlier history ahead of the message. */
+  readonly inlineContext: boolean;
   readonly model: string;
   readonly cwd: string | null;
   readonly providerThreadId: ProviderThreadId;
@@ -68,6 +71,7 @@ export interface SteerTurnCallView extends CallViewBase {
   readonly providerTurnId: ProviderTurnId;
   readonly messageId: MessageId;
   readonly text: string;
+  readonly typedByUser: boolean;
   readonly requeuedIfUnread: boolean;
   readonly delegatedCompletion: boolean;
   readonly raw: ProviderAdapter.ProviderAdapterSteerInput;

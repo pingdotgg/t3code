@@ -11,7 +11,13 @@ import {
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import { type EnvironmentId, type TurnItemId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type EnvironmentId,
+  MessageId,
+  NOT_TYPED_MESSAGE_ID_PREFIX,
+  ThreadId,
+  type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   clampMcpAppHeight,
   mcpAppAllowAttribute,
@@ -425,6 +431,7 @@ export function McpAppFrame(props: {
           environmentId: latest.current.props.environmentId,
           threadId: latest.current.props.conversationThreadId,
           text,
+          messageId: MessageId.make(`${NOT_TYPED_MESSAGE_ID_PREFIX}${randomUUID()}`),
           followUp: "queue",
         });
         if (result === null) throw new McpAppHostRefusal({ message: "Request failed." });

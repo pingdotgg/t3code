@@ -326,6 +326,8 @@ export const EventId = makeEntityId("EventId");
 export type EventId = typeof EventId.Type;
 export const MessageId = makeEntityId("MessageId");
 export type MessageId = typeof MessageId.Type;
+/** Starts the ID of a message a client sends on the user's behalf without them typing it. */
+export const NOT_TYPED_MESSAGE_ID_PREFIX = "not-typed:";
 export const TurnId = makeEntityId("TurnId");
 export type TurnId = typeof TurnId.Type;
 export const RunId = makeEntityId("RunId");
