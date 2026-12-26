@@ -116,7 +116,12 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
 /** A change the project's rules refuse, such as an invalid script ID: the caller's input is wrong, nothing failed. */
 export class ProjectInvalidError extends Schema.TaggedError<ProjectInvalidError>()(
   "ProjectInvalidError",
-  { projectId: ProjectId, detail: Schema.String },
+  {
+    projectId: ProjectId,
+    detail: Schema.String,
+    /** The registered project the refused folder is a worktree of. */
+    worktreeOf: Schema.optional(ProjectId),
+  },
 ) {
   override get message(): string {
     return this.detail;
@@ -366,6 +371,7 @@ export const make = Effect.gen(function* () {
       if ((yield* worktreeLinks.gitDir(owner.workspaceRoot)) !== commonDir) continue;
       return yield* new ProjectInvalidError({
         projectId,
+        worktreeOf: owner.projectId,
         detail: `This folder is a git worktree of project "${owner.title}" (${owner.projectId}). No project was created. Start work there with t3_thread_launch, that projectId and workspaceStrategy: {type: "existing_worktree", worktreePath}.`,
       });
     }

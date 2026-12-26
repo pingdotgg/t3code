@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
@@ -19,6 +19,7 @@ import * as PeerNameLookup from "../peer/PeerNameLookup.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
+import type { AgentLaunch } from "./WorkflowAgents.ts";
 
 const isFailure = Schema.is(OrchestratorMcpFailure);
 
@@ -294,6 +295,48 @@ it.effect("registers a folder that is not a project there yet", () =>
         ],
       );
     }
+  }),
+);
+
+it.effect("starts in the project that owns a worktree there, without registering it", () =>
+  Effect.gen(function* () {
+    const worktreePath = "/work/app-feature";
+    const start = (workspace?: AgentLaunch["workspace"]) => {
+      const there = peer({
+        t3_project_list: [{ projects: [project("p-app", "/work/app")], nextCursor: null }],
+        t3_project_create: [
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "This folder is a git worktree.",
+            projectId: ProjectId.make("p-app"),
+          }),
+        ],
+        t3_thread_launch: [launched],
+      });
+      return Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(
+          { ...input, project: worktreePath, launch: { workspace } },
+          "env-b",
+          "workflow:k",
+          EnvironmentId.make("env-a"),
+        ),
+      ).pipe(
+        Effect.map(() => there.calls.at(-1)?.arguments),
+        Effect.provide(there.layer),
+      );
+    };
+    assert.deepInclude(yield* start(), {
+      projectId: "p-app",
+      workspaceStrategy: { type: "existing_worktree", worktreePath },
+    });
+    const branched = { type: "worktree", baseRef: "origin/main" } as const;
+    assert.deepInclude(yield* start(branched), {
+      projectId: "p-app",
+      workspaceStrategy: branched,
+    });
+    // HEAD there is the project's checkout, not the worktree the step named.
+    const error = yield* start({ type: "worktree", baseRef: "HEAD" }).pipe(Effect.flip);
+    assert.include(error.reason, "Name a branch or commit");
   }),
 );
 

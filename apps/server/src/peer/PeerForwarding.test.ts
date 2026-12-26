@@ -322,7 +322,9 @@ const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
     ),
   );
 
-/** B clones and registers whatever it is asked to, and records it. */
+const boxWorktree = "/home/box/feature";
+
+/** B clones and registers whatever it is asked to but a project's worktree, and records it. */
 const wrapBoxProjects = (seen: Ref.Ref<Seen>) =>
   Layer.merge(
     Layer.effect(
@@ -331,21 +333,29 @@ const wrapBoxProjects = (seen: Ref.Ref<Seen>) =>
         ProjectService.ProjectService.of({
           ...real,
           create: (input) =>
-            Ref.update(seen, (current) => ({
-              ...current,
-              projects: [...current.projects, input],
-            })).pipe(
-              Effect.as({
-                id: input.projectId,
-                title: input.title,
-                workspaceRoot: input.workspaceRoot,
-                defaultModelSelection: null,
-                scripts: [],
-                createdAt: "2026-10-18T00:00:00.000Z",
-                updatedAt: "2026-10-18T00:00:00.000Z",
-                deletedAt: null,
-              }),
-            ),
+            input.workspaceRoot === boxWorktree
+              ? Effect.fail(
+                  new ProjectService.ProjectInvalidError({
+                    projectId: input.projectId,
+                    detail: "This folder is a git worktree.",
+                    worktreeOf: boxProject,
+                  }),
+                )
+              : Ref.update(seen, (current) => ({
+                  ...current,
+                  projects: [...current.projects, input],
+                })).pipe(
+                  Effect.as({
+                    id: input.projectId,
+                    title: input.title,
+                    workspaceRoot: input.workspaceRoot,
+                    defaultModelSelection: null,
+                    scripts: [],
+                    createdAt: "2026-10-18T00:00:00.000Z",
+                    updatedAt: "2026-10-18T00:00:00.000Z",
+                    deletedAt: null,
+                  }),
+                ),
         }),
       ),
     ),
@@ -923,6 +933,14 @@ it.effect("brings a repository to a linked environment, only through full access
       expect(created.structuredContent).toMatchObject(register);
       expect((yield* Ref.get(seen)).clones).toEqual([clone]);
       expect((yield* Ref.get(seen)).projects).toMatchObject([register]);
+
+      // A workflow step here starts in the project the refusal names.
+      const worktree = yield* a.call("thread:laptop-full", "t3_project_create", {
+        environmentId: box.environmentId,
+        title: "feature",
+        workspaceRoot: boxWorktree,
+      });
+      expect(failureOf(worktree)).toMatchObject({ code: "invalid_request", projectId: boxProject });
 
       // A plan-mode agent here may not, and nothing leaves.
       yield* Ref.set(b.bearers, []);

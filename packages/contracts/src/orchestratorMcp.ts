@@ -1320,5 +1320,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
     ]),
     message: Schema.String,
+    /** The registered project to use instead, when a refused folder is one of its worktrees. */
+    projectId: Schema.optional(ProjectId),
   },
 ) {}
