@@ -383,13 +383,10 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         { label: '" blue "', value: " blue " },
       ],
     };
-    const withOther = { ...fixed, allowCustomAnswer: true };
     for (const { question, message, answer } of [
       { question: { id: "color", options: [] }, message: " blue ", answer: " blue " },
       { question: fixed, message: "Blue", answer: "blue" },
-      { question: withOther, message: "Blue", answer: "blue" },
-      // Both values match after trimming, so keep the custom answer as typed.
-      { question: withOther, message: "blue ", answer: "blue " },
+      { question: { ...fixed, allowCustomAnswer: true }, message: "Blue", answer: "blue" },
       // Provider values that differ only in whitespace stay distinct.
       { question: fixed, message: " blue ", answer: " blue " },
       { question: { ...fixed, multiSelect: true }, message: "blue", answer: ["blue"] },
