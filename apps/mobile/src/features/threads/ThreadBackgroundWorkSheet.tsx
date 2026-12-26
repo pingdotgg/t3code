@@ -27,7 +27,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { useChildThreadInputs } from "../../state/entities";
+import { useChildThreadInputs, useRepositoryLabel } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
@@ -384,14 +384,15 @@ function WatchRow({
       : null;
   const reviewLabel =
     pr?.reviewDecision === "changes-requested" ? review?.accessibleLabel : review?.label;
-  const title = pr?.title ?? `${link.repository} #${link.number}`;
+  const repository = useRepositoryLabel()(link.host, link.repository);
+  const title = pr?.title ?? `${repository} #${link.number}`;
   return (
     <Pressable
       accessibilityRole="button"
       onPress={() => void onOpen(link.url)}
       accessibilityLabel={[
         title,
-        link.repository,
+        repository,
         state?.label,
         conflict?.label,
         review?.accessibleLabel,
@@ -420,7 +421,7 @@ function WatchRow({
           />
           {showRepository && pr?.title ? (
             <Text className="shrink text-2xs text-foreground-muted" numberOfLines={1}>
-              {link.repository}
+              {repository}
             </Text>
           ) : null}
           {conflict || review ? (

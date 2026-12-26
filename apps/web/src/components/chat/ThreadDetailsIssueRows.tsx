@@ -9,7 +9,7 @@ import { memo, type MouseEvent } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useThreadIssueLinks } from "~/state/entities";
+import { useRepositoryLabel, useThreadIssueLinks } from "~/state/entities";
 import { useLinkedIssueDetail } from "~/state/issues";
 import { environmentPresentations } from "~/state/presentation";
 import { textDirection } from "~/textDirection";
@@ -49,6 +49,7 @@ function LinkedIssueRow({
   const gt = useGT();
   const locale = useLocale();
   const formattingLocale = useFormattingLocale();
+  const repositoryLabel = useRepositoryLabel();
   const offersIssues = useAtomValue(
     environmentPresentations.serverConfigsAtom,
     (configs) => configs.get(threadRef.environmentId)?.environment.capabilities.issues === true,
@@ -155,7 +156,7 @@ function LinkedIssueRow({
               <PullRequestActorLabel actor={detail.author} tooltip={false} />
             ) : null}
             {trackerIcon}
-            <span className="truncate">{link.scope}</span>
+            <span className="truncate">{repositoryLabel(link.host, link.scope)}</span>
           </>
         }
         updatedAt={detail?.updatedAt ?? link.linkedAt}

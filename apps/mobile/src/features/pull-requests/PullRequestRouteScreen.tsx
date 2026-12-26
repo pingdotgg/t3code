@@ -109,7 +109,7 @@ import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
 import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestReactions } from "./PullRequestReactions";
 import { composerPullRequests } from "../../state/pull-requests";
-import { useProject } from "../../state/entities";
+import { useProject, useRepositoryLabel } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { SourceControlAppAccessNotice } from "./SourceControlAppAccessNotice";
 import { usePullToRefresh } from "../../state/use-pull-to-refresh";
@@ -760,13 +760,15 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const descriptionY = useRef(0);
   const pendingDescriptionJump = useRef(false);
   const pendingFilesJump = useRef(false);
+  const repositoryLabel = useRepositoryLabel();
+  const repository = repositoryLabel(params.host, params.repository);
   const link =
     identity ??
     (routeLink.provider && routeLink.url
       ? {
           provider: routeLink.provider,
           url: routeLink.url,
-          title: `${params.repository}#${params.number}`,
+          title: `${repository}#${params.number}`,
         }
       : null);
   const definition = sourceControlClients.get(identity?.provider);
@@ -791,7 +793,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     action.confirm(
       "delete-branch",
       pullRequestActionLabel("delete-branch", terminology, messages),
-      gt`Delete ${{ branch: pr.headBranch }} from ${{ repository: pr.headRepositoryNameWithOwner ?? pr.repository }}? Local branches and worktrees are not changed.`,
+      gt`Delete ${{ branch: pr.headBranch }} from ${{ repository: pr.headRepositoryNameWithOwner ?? repositoryLabel(params.host, pr.repository) }}? Local branches and worktrees are not changed.`,
     );
   const stack = usePullRequestStack(params, pr);
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
@@ -1035,9 +1037,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       <View className="flex-1 android:bg-header ios:bg-screen">
         <AppBar
           title={`#${params.number}`}
-          subtitle={
-            connected ? params.repository : gt`${{ repository: params.repository }} · Offline`
-          }
+          subtitle={connected ? repository : gt`${{ repository }} · Offline`}
           onBack={layout.usesSplitView ? undefined : returnToList}
           menus={verticalControls ? undefined : [pullRequestMenu]}
         />

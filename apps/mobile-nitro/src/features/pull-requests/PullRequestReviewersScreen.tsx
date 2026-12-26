@@ -26,6 +26,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -67,6 +68,7 @@ const NO_CANDIDATES = Atom.make(
 export function PullRequestReviewersScreen() {
   const theme = useTheme();
   const m = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const params = useRoute().params as DetailRoutes["PullRequestReviewers"];
   const target = pullRequestTarget(params);
   const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
@@ -169,7 +171,7 @@ export function PullRequestReviewersScreen() {
       <NavigationBar
         title={{
           text: m(msg("Request review")),
-          subtitle: `#${params.number} · ${params.repository}`,
+          subtitle: `#${params.number} · ${repositoryLabel(params.host, params.repository)}`,
         }}
         {...(listCandidates
           ? {

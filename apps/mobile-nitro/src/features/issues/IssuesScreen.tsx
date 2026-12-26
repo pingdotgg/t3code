@@ -48,6 +48,7 @@ import {
   formatQueryError,
   mergedIssueLists,
 } from "../../state/forge.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -109,6 +110,7 @@ function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
+  const repositoryLabel = useRepositoryLabel();
   const { entry } = props;
   const status = issueStatus(entry.state);
   const keyNamesScope = issueKeyIncludesScope(entry);
@@ -117,7 +119,7 @@ function IssueRow(props: Rows["issue"]) {
       icon={status.icon}
       iconColor={status.tone === "muted" ? theme.iconMuted : toneColor(theme, status.tone)}
       author={entry.author}
-      scope={keyNamesScope ? entry.displayKey : entry.scope}
+      scope={keyNamesScope ? entry.displayKey : repositoryLabel(entry.host, entry.scope)}
       {...(keyNamesScope ? {} : { number: entry.displayKey })}
       updatedAt={entry.updatedAt}
       title={entry.title}

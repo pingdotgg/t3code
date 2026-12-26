@@ -14,6 +14,7 @@ import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -36,6 +37,7 @@ export function LabelDot(props: { readonly color: string | null }) {
 export function IssueLabelsScreen() {
   const m = useMessages();
   const params = useRoute().params as DetailRoutes["IssueLabels"];
+  const repositoryLabel = useRepositoryLabel();
   const [query, setQuery] = useState("");
   const picker = useIssuePicker({
     params,
@@ -53,7 +55,7 @@ export function IssueLabelsScreen() {
   return (
     <IssueCandidatesScreen
       title={m(msg("Labels"))}
-      subtitle={`${detail?.displayKey ?? params.issueKey} · ${params.scope}`}
+      subtitle={`${detail?.displayKey ?? params.issueKey} · ${repositoryLabel(params.host, params.scope)}`}
       noun="labels"
       query={query}
       onQueryChange={setQuery}
@@ -87,6 +89,7 @@ export function IssueAssigneesScreen() {
   const m = useMessages();
   const theme = useTheme();
   const params = useRoute().params as DetailRoutes["IssueAssignees"];
+  const repositoryLabel = useRepositoryLabel();
   const [query, setQuery] = useState("");
   const picker = useIssuePicker({
     params,
@@ -105,7 +108,7 @@ export function IssueAssigneesScreen() {
   return (
     <IssueCandidatesScreen
       title={m(msg("Assignees"))}
-      subtitle={`${detail?.displayKey ?? params.issueKey} · ${params.scope}`}
+      subtitle={`${detail?.displayKey ?? params.issueKey} · ${repositoryLabel(params.host, params.scope)}`}
       noun="people"
       query={query}
       onQueryChange={setQuery}

@@ -11,6 +11,7 @@ import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { repositoryLabel } from "@t3tools/contracts/environment";
 import {
   IssueOperationError,
   IssueTrackerKind,
@@ -320,10 +321,13 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(project.repositoryIdentity)
       : repositoryIdentities.resolve(project.workspaceRoot).pipe(Effect.orElseSucceed(() => null))
     ).pipe(
-      Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
-        ...standalone,
-        ...resolveGitHostBindings({ ...project, repositoryIdentity }),
-      ]),
+      Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => {
+        const resolved = { ...project, repositoryIdentity };
+        return [...standalone, ...resolveGitHostBindings(resolved)].map((candidate) => ({
+          project: resolved,
+          ...candidate,
+        }));
+      }),
     );
 
   const listProjects = (filter: {
@@ -365,12 +369,7 @@ const make = Effect.gen(function* () {
           );
           return yield* Effect.forEach(
             shells,
-            (project) =>
-              resolveProjectTracker(project, bound.get(project.id)).pipe(
-                Effect.map((candidates) =>
-                  candidates.map((candidate) => ({ project, ...candidate })),
-                ),
-              ),
+            (project) => resolveProjectTracker(project, bound.get(project.id)),
             { concurrency: SCOPE_CONCURRENCY },
           );
         }),
@@ -613,7 +612,7 @@ const make = Effect.gen(function* () {
             errors.push({
               projectId: project.project.id,
               projectTitle: forked
-                ? `${project.project.title} (${project.scope})`
+                ? `${project.project.title} (${repositoryLabel(project.scope, project.project.repositoryIdentity?.serverPath)})`
                 : project.project.title,
               message: trackerDetail(page.failure),
             });

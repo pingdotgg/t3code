@@ -13,6 +13,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, formatQueryError, pullRequests } from "../../state/forge.ts";
 import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -40,6 +41,7 @@ const VERDICTS = [
 export function PullRequestReviewScreen() {
   const theme = useTheme();
   const m = useMessages();
+  const repositoryLabel = useRepositoryLabel();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestReview"];
   const target = pullRequestTarget(params);
@@ -160,7 +162,7 @@ export function PullRequestReviewScreen() {
           subtitle: `#${params.number} · ${
             reviewing && reviewedHeadSha
               ? m(msg`reviewing ${{ sha: reviewedHeadSha.slice(0, 7) }}`)
-              : params.repository
+              : repositoryLabel(params.host, params.repository)
           }`,
         }}
       />

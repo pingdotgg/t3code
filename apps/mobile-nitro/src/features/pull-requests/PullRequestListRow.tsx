@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ForgeListRow } from "../forge/ForgeListRow.tsx";
@@ -74,6 +75,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const repositoryLabel = useRepositoryLabel();
   const { entry } = props;
   const status = pullRequestStatus(entry);
   const checks = pullRequestListChecks(entry.checksState);
@@ -95,7 +97,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
         ) : undefined
       }
       author={entry.author}
-      scope={entry.repository}
+      scope={repositoryLabel(entry.host, entry.repository)}
       number={`#${entry.number}`}
       meta={
         <>

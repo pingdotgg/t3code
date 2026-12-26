@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { useRepositoryLabel } from "../../state/entities";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -17,6 +18,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const m = useMessages();
   const params = route.params;
   const gt = useGT();
+  const repositoryLabel = useRepositoryLabel();
   const navigation = useNavigation();
   const target = issueTarget(params);
   const detailQuery = useEnvironmentQuery(issueEnvironment.detail(target));
@@ -58,7 +60,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
     <PullRequestSheetContent
       busy={busy}
       title={isTitle ? gt`Edit title` : gt`Edit description`}
-      subtitle={`${detail?.displayKey ?? params.issueKey} · ${params.scope}`}
+      subtitle={`${detail?.displayKey ?? params.issueKey} · ${repositoryLabel(params.host, params.scope)}`}
       footer={
         <Button
           fullWidth

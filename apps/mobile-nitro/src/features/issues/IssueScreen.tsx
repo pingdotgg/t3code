@@ -33,6 +33,7 @@ import {
   formatQueryError,
   issues,
 } from "../../state/forge.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -428,6 +429,7 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = useIssueContext();
+  const repositoryLabel = useRepositoryLabel();
   // Only a git host's tracker shares its host with the change request it links.
   const sameHost = sourceControlClients.find(params.tracker) !== undefined;
   return (
@@ -441,7 +443,7 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
             icon={status.icon}
             iconColor={toneColor(theme, status.tone)}
             title={link.title}
-            subtitle={`${link.repository}#${link.number}${link.closesIssue ? ` · ${m(msg({ context: "the pull request closes this issue" })`closes`)}` : ""}`}
+            subtitle={`${repositoryLabel(params.host, link.repository)}#${link.number}${link.closesIssue ? ` · ${m(msg({ context: "the pull request closes this issue" })`closes`)}` : ""}`}
             onPress={() =>
               sameHost
                 ? navigation.push("PullRequest", {
@@ -733,6 +735,7 @@ export function IssueScreen() {
 
 function IssueRoute(props: { readonly params: IssueParams }) {
   const m = useMessages();
+  const scopeName = useRepositoryLabel()(props.params.host, props.params.scope);
   const theme = useTheme();
   const insets = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
@@ -1004,7 +1007,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
           <NavigationBar
             title={{
               text: detail?.displayKey ?? params.issueKey,
-              subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
+              subtitle: connected ? scopeName : m(msg`${{ scope: scopeName }} · Offline`),
             }}
             {...(canUseInspector && detail !== null
               ? {

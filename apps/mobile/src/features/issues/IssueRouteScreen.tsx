@@ -43,7 +43,7 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useEnvironmentServerConfig } from "../../state/entities";
+import { useEnvironmentServerConfig, useRepositoryLabel } from "../../state/entities";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentThreadShells } from "../../state/threads";
@@ -242,6 +242,7 @@ function LinkedPullRequests(props: {
   const m = useMessages();
   const gt = useGT();
   const navigation = useNavigation();
+  const repositoryLabel = useRepositoryLabel();
   // Only a git host's tracker shares its host with the change request it links.
   const sameHost = sourceControlClients.find(props.params.tracker) !== undefined;
   return (
@@ -277,7 +278,7 @@ function LinkedPullRequests(props: {
                 {link.title}
               </Text>
               <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
-                {link.repository}#{link.number}
+                {repositoryLabel(props.params.host, link.repository)}#{link.number}
                 {link.closesIssue
                   ? ` · ${gt({ context: "the pull request closes this issue" })`closes`}`
                   : ""}
@@ -596,6 +597,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
         ? CHAT_CONTENT_MAX_WIDTH
         : undefined;
   const url = issue?.url ?? params.url;
+  const scopeName = useRepositoryLabel()(params.host, params.scope);
   return (
     <PullRequestMarkdownRepository
       params={{
@@ -609,7 +611,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       <View className="flex-1 bg-screen">
         <AppBar
           title={issue?.displayKey ?? params.issueKey}
-          subtitle={connected ? params.scope : gt`${{ scope: params.scope }} · Offline`}
+          subtitle={connected ? scopeName : gt`${{ scope: scopeName }} · Offline`}
           onBack={layout.usesSplitView ? undefined : returnToList}
           menus={[
             {
