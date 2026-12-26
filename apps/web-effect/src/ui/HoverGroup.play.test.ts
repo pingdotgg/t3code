@@ -80,7 +80,7 @@ it.effect.each([
       });
     }
     yield* TestClock.adjust("600 millis");
-    yield* play.expect(Locator.text("t3 tip")).toExist();
+    yield* play.expect(Locator.text("t3 tip", { exact: false })).toExist();
     const redrawn = [...redrawnAfter(play.root.log(), from)];
     assert.isTrue(redrawn.length > 0);
     assert.deepStrictEqual(
@@ -137,12 +137,12 @@ it.effect("a hover card opens at once within 400ms of the shared popup closing",
     const play = yield* HtmlPlay.make(Rows, {});
     yield* play.fire(row("row-a"), "pointerenter", enter);
     yield* TestClock.adjust("600 millis");
-    yield* play.expect(Locator.text("Card for row-a")).toExist();
+    yield* play.expect(Locator.text("Card for row-a", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Close card" }));
-    yield* play.expect(Locator.text("Card for row-a")).toBeAbsent();
+    yield* play.expect(Locator.text("Card for row-a", { exact: false })).toBeAbsent();
     yield* TestClock.adjust("300 millis");
     yield* play.fire(row("row-b"), "pointerenter", enter);
-    yield* play.expect(Locator.text("Card for row-b")).toExist();
+    yield* play.expect(Locator.text("Card for row-b", { exact: false })).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 

@@ -59,14 +59,14 @@ const Rows = Html.component({
 it.effect("a hover card crossed toward diagonally stays on its row, then follows the pointer", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(Rows, {});
-    yield* play.expect(Locator.text("Card for row-a")).toExist();
+    yield* play.expect(Locator.text("Card for row-a", { exact: false })).toExist();
     // The pointer leaves Row A into the safe polygon and passes over Row B on its way.
     yield* play.mounted(TrackHoverIntent, HoverIntent.Departed());
     yield* play.fire(HtmlLocator.role("link", { name: "Row B" }), "pointerenter", hover);
-    yield* play.expect(Locator.text("Card for row-a")).toExist();
+    yield* play.expect(Locator.text("Card for row-a", { exact: false })).toExist();
     // It left the polygon while resting on Row B, which takes the card.
     yield* play.mounted(TrackHoverIntent, HoverIntent.Left({ over: "row-b" }));
-    yield* play.expect(Locator.text("Card for row-b")).toExist();
+    yield* play.expect(Locator.text("Card for row-b", { exact: false })).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -75,6 +75,6 @@ it.effect("a hover card closes once the pointer leaves the safe polygon over not
     const play = yield* HtmlPlay.make(Rows, {});
     yield* play.mounted(TrackHoverIntent, HoverIntent.Departed());
     yield* play.mounted(TrackHoverIntent, HoverIntent.Left({ over: null }));
-    yield* play.expect(Locator.text("Card for")).toBeAbsent();
+    yield* play.expect(Locator.text("Card for", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
 );

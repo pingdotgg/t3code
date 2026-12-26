@@ -141,9 +141,9 @@ it.effect(
       assert.match(voices[0]?.config.sessionId ?? "", /^[0-9a-f-]{36}$/);
 
       yield* play.click(HtmlLocator.role("button", { name: "Capture screenshot" }));
-      yield* play.expect(Locator.text("Screenshot saved")).toExist();
+      yield* play.expect(Locator.text("Screenshot saved", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Attach to chat" }));
-      yield* play.expect(Locator.text("Unable to add to chat")).toBeAbsent();
+      yield* play.expect(Locator.text("Unable to add to chat", { exact: false })).toBeAbsent();
       yield* play.expect(HtmlLocator.role("button", { name: "Remove shot-1.png" })).toExist();
 
       // Mod+F finds in the page the desktop draws, and Escape closes it.
@@ -299,8 +299,8 @@ it.effect(
       yield* play.press("b", { ...mod(), alt: true });
       yield* play.click(HtmlLocator.role("button", { name: /^Browser/ }));
       // apps/web's tabs visited these pages for the project's repository.
-      yield* play.expect(Locator.text("Recently used")).toExist();
-      yield* play.expect(Locator.text("Acme dashboard")).toExist();
+      yield* play.expect(Locator.text("Recently used", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Acme dashboard", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("listitem", { name: "localhost:5173" }));
       yield* play.expect(Locator.attr("src", favicon.dataUrl)).toExist();
       // Kept by the thread's project at once, without waiting on the thread's links.

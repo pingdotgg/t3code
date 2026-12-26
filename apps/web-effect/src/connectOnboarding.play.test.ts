@@ -98,16 +98,18 @@ it.effect("opens after a fresh sign-in and stays closed once dismissed for good"
     const auth = yield* SubscriptionRef.make(SIGNED_OUT);
     yield* Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Hosted, {});
-      const title = Locator.text("Set up T3 Connect");
+      const title = Locator.text("Set up T3 Connect", { exact: false });
       const signIn = (accountId: string) => SubscriptionRef.set(auth, signedIn(accountId));
 
       yield* signIn("user_1");
       yield* play.expect(title).toExist();
-      yield* play.expect(Locator.text("Publish agent activity")).toExist();
-      yield* play.expect(Locator.text("Require approval for new devices")).toExist();
+      yield* play.expect(Locator.text("Publish agent activity", { exact: false })).toExist();
+      yield* play
+        .expect(Locator.text("Require approval for new devices", { exact: false }))
+        .toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "Not now" }));
-      yield* play.expect(Locator.text("Publish agent activity")).toBeAbsent();
+      yield* play.expect(Locator.text("Publish agent activity", { exact: false })).toBeAbsent();
       yield* play.click(HtmlLocator.role("checkbox", { name: "Don't show this again" }));
       yield* play.click(HtmlLocator.role("button", { name: "Done" }));
       yield* play.expect(title).toBeAbsent();
@@ -153,9 +155,9 @@ it.effect("a link state the sign-in could not read is read again, and its error 
     yield* Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Hosted, {});
       yield* SubscriptionRef.set(auth, signedIn("user_1"));
-      yield* play.expect(Locator.text("Set up T3 Connect")).toExist();
-      yield* play.expect(Locator.text("The relay did not answer.")).toBeAbsent();
-      yield* play.expect(Locator.text("Publish agent activity")).toExist();
+      yield* play.expect(Locator.text("Set up T3 Connect", { exact: false })).toExist();
+      yield* play.expect(Locator.text("The relay did not answer.", { exact: false })).toBeAbsent();
+      yield* play.expect(Locator.text("Publish agent activity", { exact: false })).toExist();
     }).pipe(
       Effect.provide(
         Layer.merge(cloudAuthFrom(auth), FlakyLink.pipe(Layer.provide(RelayManager))).pipe(

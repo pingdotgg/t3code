@@ -45,20 +45,26 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.expect(destination).toHaveText(/Not set/);
       yield* play.click(destination);
-      yield* play.click(Locator.inside(popup, Locator.text("Off", { exact: true })));
+      yield* play.click(Locator.inside(popup, Locator.text("Off")));
       yield* play.expect(destination).toHaveText(/Off/);
 
       yield* play.click(destination);
-      yield* play.expect(Locator.inside(popup, Locator.text("Cloud via Local"))).toExist();
-      yield* play.expect(Locator.inside(popup, Locator.text("Cloud via Studio"))).toExist();
-      yield* play.expect(Locator.inside(popup, Locator.text("Laptop", { exact: true }))).toExist();
-      yield* play.expect(Locator.inside(popup, Locator.text("Cloud via Laptop"))).toBeAbsent();
+      yield* play
+        .expect(Locator.inside(popup, Locator.text("Cloud via Local", { exact: false })))
+        .toExist();
+      yield* play
+        .expect(Locator.inside(popup, Locator.text("Cloud via Studio", { exact: false })))
+        .toExist();
+      yield* play.expect(Locator.inside(popup, Locator.text("Laptop"))).toExist();
+      yield* play
+        .expect(Locator.inside(popup, Locator.text("Cloud via Laptop", { exact: false })))
+        .toBeAbsent();
 
       // Studio has no OpenAI key yet: saving one there enables it for this device.
       yield* play.click(HtmlLocator.label("OpenAI via Studio"));
-      yield* play.expect(Locator.text("Use OpenAI for dictation?")).toExist();
+      yield* play.expect(Locator.text("Use OpenAI for dictation?", { exact: false })).toExist();
       yield* play.type(HtmlLocator.label("OpenAI API key"), "sk-studio-test-key");
-      yield* play.click(Locator.text("Save and enable", { exact: true }));
+      yield* play.click(Locator.text("Save and enable"));
       yield* play.expect(destination).toHaveText(/OpenAI via Studio/);
       yield* play.expect(HtmlLocator.label("Manage key")).toExist();
       const servers = yield* PlayServers;
@@ -66,9 +72,13 @@ it.effect(
       assert.lengthOf(servers.primary.voice.cloudKeyWrites, 0);
 
       yield* play.click(destination);
-      yield* play.click(Locator.inside(popup, Locator.text("Studio", { exact: true })));
+      yield* play.click(Locator.inside(popup, Locator.text("Studio")));
       yield* play
-        .expect(Locator.text("Studio can’t transcribe audio locally. Choose another destination."))
+        .expect(
+          Locator.text("Studio can’t transcribe audio locally. Choose another destination.", {
+            exact: false,
+          }),
+        )
         .toExist();
     }).pipe(Effect.provide(voiceApp)),
 );
@@ -83,31 +93,27 @@ it.effect(
 
       // The page is scoped to this browser's server; Laptop's own catalog shows.
       yield* play.click(destination);
-      yield* play.click(Locator.inside(popup, Locator.text("Laptop", { exact: true })));
+      yield* play.click(Locator.inside(popup, Locator.text("Laptop")));
       yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
-      yield* play
-        .expect(Locator.inside(models, Locator.text("Laptop Turbo", { exact: true })))
-        .toExist();
-      yield* play.click(Locator.inside(models, Locator.text("Download", { exact: true })));
-      yield* play.click(Locator.inside(models, Locator.text("Use model", { exact: true })));
-      yield* play
-        .expect(Locator.inside(models, Locator.text("Download", { exact: true })))
-        .toBeAbsent();
+      yield* play.expect(Locator.inside(models, Locator.text("Laptop Turbo"))).toExist();
+      yield* play.click(Locator.inside(models, Locator.text("Download")));
+      yield* play.click(Locator.inside(models, Locator.text("Use model")));
+      yield* play.expect(Locator.inside(models, Locator.text("Download"))).toBeAbsent();
       assert.deepStrictEqual(
         servers.get(LAPTOP).voice.selections.map(({ body }) => body),
         [`{"modelId":"laptop-turbo"}`],
       );
       assert.lengthOf(servers.primary.voice.downloads, 0);
 
-      yield* play.expect(Locator.text("Model memory")).toExist();
-      yield* play.click(Locator.text("Unload now", { exact: true }));
-      yield* play.expect(Locator.text("No speech model is loaded.")).toExist();
+      yield* play.expect(Locator.text("Model memory", { exact: false })).toExist();
+      yield* play.click(Locator.text("Unload now"));
+      yield* play.expect(Locator.text("No speech model is loaded.", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Unload now" })).toBeDisabled();
 
       // A machine that can't transcribe offers no model rows.
       yield* play.click(destination);
-      yield* play.click(Locator.inside(popup, Locator.text("Studio", { exact: true })));
-      yield* play.expect(Locator.text("Laptop Turbo", { exact: true })).toBeAbsent();
+      yield* play.click(Locator.inside(popup, Locator.text("Studio")));
+      yield* play.expect(Locator.text("Laptop Turbo")).toBeAbsent();
       yield* play.expect(HtmlLocator.label("Transcription language")).toBeAbsent();
     }).pipe(Effect.provide(voiceApp)),
 );
@@ -116,16 +122,19 @@ it.effect("linking a model file that matches no supported model says why (#63646
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(destination);
-    yield* play.click(Locator.inside(popup, Locator.text("Local", { exact: true })));
+    yield* play.click(Locator.inside(popup, Locator.text("Local")));
     yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
     const path = HtmlLocator.label("Path to a model file or folder already on this environment");
     yield* play.type(path, "/models/unknown.bin");
     yield* play.submit(path);
-    yield* play.expect(Locator.text("Could not use a model from that path")).toExist();
+    yield* play
+      .expect(Locator.text("Could not use a model from that path", { exact: false }))
+      .toExist();
     yield* play
       .expect(
         Locator.text(
           "No file at that path matches a supported model variant that is not installed yet.",
+          { exact: false },
         ),
       )
       .toExist();

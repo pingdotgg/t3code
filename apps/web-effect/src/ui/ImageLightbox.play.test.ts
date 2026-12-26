@@ -69,7 +69,11 @@ it.effect("disables Draw on image when an editable image fails to load, as apps/
     const play = yield* HtmlPlay.make(Preview, {});
     yield* play.click(HtmlLocator.role("button", { name: "Editable preview" }));
     yield* play
-      .expect(Locator.text("Image unavailable. The file may have been moved or deleted."))
+      .expect(
+        Locator.text("Image unavailable. The file may have been moved or deleted.", {
+          exact: false,
+        }),
+      )
       .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Draw on image" })).toBeDisabled();
   }).pipe(Effect.provide(testLayer)),
@@ -82,7 +86,9 @@ it.effect(
       const play = yield* HtmlPlay.make(Preview, {});
       yield* play.click(HtmlLocator.role("button", { name: "Editable preview" }));
       const header = Locator.attr("data-lightbox-header", "");
-      yield* play.expect(Locator.inside(header, Locator.text("shot.png"))).toExist();
+      yield* play
+        .expect(Locator.inside(header, Locator.text("shot.png", { exact: false })))
+        .toExist();
       yield* play
         .expect(Locator.inside(header, HtmlLocator.role("button", { name: "Draw on image" })))
         .toExist();

@@ -68,14 +68,14 @@ it.effect(
       yield* play.press("b", togglePanel);
       yield* play.click(HtmlLocator.role("button", { name: /^Device/ }));
 
-      yield* play.expect(Locator.text("Set up devices")).toExist();
+      yield* play.expect(Locator.text("Set up devices", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Continue" }));
-      yield* play.expect(Locator.text("Check simulator support")).toExist();
+      yield* play.expect(Locator.text("Check simulator support", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Continue" }));
-      yield* play.expect(Locator.text("Allow agent control")).toExist();
+      yield* play.expect(Locator.text("Allow agent control", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Done" }));
 
-      yield* play.expect(Locator.text("iOS Simulators")).toExist();
+      yield* play.expect(Locator.text("iOS Simulators", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Start iPhone SE" })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Open iPhone 17 Pro" }));
       // The picking tab becomes the device's.
@@ -85,9 +85,9 @@ it.effect(
         .expect(HtmlLocator.role("application", { name: "iOS Simulator screen" }))
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Device tools" }));
-      yield* play.expect(Locator.text("Overlay element frames")).toExist();
+      yield* play.expect(Locator.text("Overlay element frames", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Close tools" }));
-      yield* play.expect(Locator.text("Overlay element frames")).toBeAbsent();
+      yield* play.expect(Locator.text("Overlay element frames", { exact: false })).toBeAbsent();
 
       yield* play.click(HtmlLocator.role("button", { name: "Close iPhone 17 Pro" }));
       yield* play.expect(HtmlLocator.role("tab", { name: "iPhone 17 Pro" })).toBeAbsent();

@@ -142,7 +142,7 @@ const DraftComposerPage = Html.component({
   .pipe(Component.provide([Confirmations.layer, Toaster.layer]));
 
 const startVoice = HtmlLocator.role("button", { name: "Start voice input" });
-const voiceSetup = Locator.text("Set up voice input");
+const voiceSetup = Locator.text("Set up voice input", { exact: false });
 
 it.effect("a software keyboard's Enter leaves the newline to the editor, as apps/web", () =>
   Effect.gen(function* () {
@@ -218,7 +218,7 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
       yield* speak;
       yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
-      yield* play.expect(Locator.text("Cleaning up…")).toExist();
+      yield* play.expect(Locator.text("Cleaning up…", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Skip" }));
       yield* expectDraft(play, "hello world");
       yield* play.expect(dictationPill).toBeAbsent();
@@ -256,7 +256,7 @@ it.effect(
       yield* play.click(startVoice);
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
       mic.interrupt("microphone-disconnected");
-      yield* play.expect(Locator.text("Mic disconnected")).toExist();
+      yield* play.expect(Locator.text("Mic disconnected", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toBeAbsent();
       assert.lengthOf((yield* PlayServers).primary.voice.transcriptions, 0);
 
@@ -268,7 +268,9 @@ it.effect(
       draft.root.setProps({ shown: false });
       yield* draft.expect(indicator).toExist();
       mic.interrupt("microphone-disconnected");
-      yield* draft.expect(Locator.inside(indicator, Locator.text("Mic disconnected"))).toExist();
+      yield* draft
+        .expect(Locator.inside(indicator, Locator.text("Mic disconnected", { exact: false })))
+        .toExist();
       yield* draft
         .expect(Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })))
         .toBeAbsent();
@@ -447,7 +449,7 @@ it.effect(
       yield* play.click(
         Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
       );
-      yield* play.expect(Locator.text("Transcript cleanup failed")).toExist();
+      yield* play.expect(Locator.text("Transcript cleanup failed", { exact: false })).toExist();
       yield* play.expect(indicator).toBeAbsent();
       const stored = yield* api.loadDraft("draft:draft-1");
       assert.strictEqual(Option.getOrNull(stored)?.text, "hello world");
@@ -498,7 +500,7 @@ it.effect("a failed transcription offers Retry, which transcribes the kept recor
     yield* speak;
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
 
-    yield* play.expect(Locator.text("Transcription failed")).toExist();
+    yield* play.expect(Locator.text("Transcription failed", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Record again" })).toBeAbsent();
     // The failure floats above the mic, which now retries the kept recording too.
     yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
@@ -512,7 +514,7 @@ it.effect("a failed transcription offers Retry, which transcribes the kept recor
     yield* expectDraft(play, "hello world");
     assert.strictEqual(server.voice.transcriptions.length, 2);
     assert.strictEqual(microphone.opened(), 1);
-    yield* play.expect(Locator.text("Transcription failed")).toBeAbsent();
+    yield* play.expect(Locator.text("Transcription failed", { exact: false })).toBeAbsent();
   }).pipe(
     Effect.provide(
       playComposer({
@@ -532,12 +534,12 @@ it.effect("a microphone that failed to open offers Record again, which records a
     microphone.failNextOpen("NotAllowedError");
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
-    yield* play.expect(Locator.text("Mic blocked")).toExist();
+    yield* play.expect(Locator.text("Mic blocked", { exact: false })).toExist();
     assert.strictEqual(microphone.opened(), 0);
     yield* play.click(HtmlLocator.role("button", { name: "Record again" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
     assert.strictEqual(microphone.opened(), 1);
-    yield* play.expect(Locator.text("Mic blocked")).toBeAbsent();
+    yield* play.expect(Locator.text("Mic blocked", { exact: false })).toBeAbsent();
     // A thread's recording outlives its composer, so stop it before this one unmounts.
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
   }).pipe(Effect.provide(playComposer())),
@@ -549,7 +551,7 @@ it.effect("a missing microphone says so and offers Voice settings, as apps/web [
     (yield* FakeMicrophone.FakeMicrophone).failNextOpen("NotFoundError");
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
-    yield* play.expect(Locator.text("No mic found")).toExist();
+    yield* play.expect(Locator.text("No mic found", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("status", { name: "No microphone found." })).toExist();
     yield* play
       .expect(HtmlLocator.role("link", { name: "Open voice settings" }))
@@ -574,7 +576,7 @@ it.effect("a cloud choice records at once and transcribes with that provider", (
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
     yield* expectDraft(play, "hello world");
     // No status probe, so no "Set up voice input" model download.
-    yield* play.expect(Locator.text("Set up voice input")).toBeAbsent();
+    yield* play.expect(Locator.text("Set up voice input", { exact: false })).toBeAbsent();
     assert.strictEqual(server.voice.statusReads.length, 0);
     assert.strictEqual(server.voice.cloudKeyReads.length, 1);
     assert.deepStrictEqual(
@@ -755,7 +757,7 @@ it.effect(
       yield* play.expect(HtmlLocator.label("Microphone")).toHaveValue("device:usb-mic-1");
       yield* play.expect(HtmlLocator.role("option", { name: "USB Mic" })).toExist();
       yield* play
-        .expect(Locator.text("That microphone is unplugged. Pick another one."))
+        .expect(Locator.text("That microphone is unplugged. Pick another one.", { exact: false }))
         .toBeAbsent();
     }).pipe(Effect.provide(playComposer({ voice: { model: "missing" } }))),
 );
@@ -835,7 +837,7 @@ it.effect.each([
       yield* chooseEnvironmentVoice;
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* play.click(startVoice);
-      yield* play.expect(Locator.text("Starting…")).toExist();
+      yield* play.expect(Locator.text("Starting…", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
       yield* play.expect(HtmlLocator.role("button", { name: "Cancel download" })).toExist();
       yield* Deferred.fail(download, new FakeUnavailable());
@@ -870,10 +872,10 @@ it.effect("a dictation that heard nothing shows a quiet note that clears itself,
     yield* speak;
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
     // Silence is not a failure, so there is nothing to retry.
-    yield* play.expect(Locator.text("No speech heard")).toExist();
+    yield* play.expect(Locator.text("No speech heard", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Record again" })).toBeAbsent();
     yield* TestClock.adjust(`${QUIET_NO_SPEECH_MS} millis`);
-    yield* play.expect(Locator.text("No speech heard")).toBeAbsent();
+    yield* play.expect(Locator.text("No speech heard", { exact: false })).toBeAbsent();
     yield* play.expect(startVoice).toExist();
   }).pipe(Effect.provide(playComposer({ voice: { transcribe: () => Effect.succeed("  ") } }))),
 );
@@ -927,6 +929,7 @@ it.effect(
       yield* chooseEnvironmentVoice;
       const hint = Locator.text(
         "This model accepts audio. You can turn on raw audio in Voice settings.",
+        { exact: false },
       );
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* play.click(startVoice);
@@ -959,7 +962,7 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
       yield* play.click(retry);
       // The second failure still holds the audio, so Retry needs no new recording.
-      yield* play.expect(Locator.text("Transcription failed")).toExist();
+      yield* play.expect(Locator.text("Transcription failed", { exact: false })).toExist();
       yield* play.click(retry);
       yield* expectDraft(play, "hello world");
       assert.strictEqual(server.voice.transcriptions.length, 3);

@@ -34,7 +34,7 @@ const appWith = (primary: NonNullable<PlayAppOptions["primary"]> = {}) =>
 const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
 const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
 const moveItem = HtmlLocator.role("menuitem", { name: "Move to project…" });
-const dialogTitle = Locator.text("Move thread to project");
+const dialogTitle = Locator.text("Move thread to project", { exact: false });
 
 const openThreadMenu = Effect.fn("openThreadMenu")(function* (title: string) {
   const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -51,7 +51,7 @@ it.effect(
       const play = yield* openThreadMenu("Port the sidebar");
       yield* play.click(moveItem);
       yield* play.expect(dialogTitle).toExist();
-      yield* play.expect(Locator.text(HEBREW)).toHaveAttribute("dir", "rtl");
+      yield* play.expect(Locator.text(HEBREW, { exact: false })).toHaveAttribute("dir", "rtl");
 
       const search = HtmlLocator.role("searchbox", { name: "Search projects" });
       yield* play.expect(HtmlLocator.role("radio", { name: "No project" })).toExist();
@@ -65,7 +65,7 @@ it.effect(
       yield* play.type(search, "cafe");
       yield* play.expect(HtmlLocator.role("radio", { name: "café" })).toExist();
       yield* play.type(search, "nothing here");
-      yield* play.expect(Locator.text("No matching projects.")).toExist();
+      yield* play.expect(Locator.text("No matching projects.", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Move thread" })).toBeDisabled();
       // Escape clears the search before it closes the dialog, as apps/web.
       yield* play.keydown(search, "Escape");
@@ -73,7 +73,7 @@ it.effect(
 
       yield* play.click(HtmlLocator.role("radio", { name: "docs-site" }));
       yield* play.click(HtmlLocator.role("button", { name: "Move thread" }));
-      yield* play.expect(Locator.text("Thread workspace updated")).toExist();
+      yield* play.expect(Locator.text("Thread workspace updated", { exact: false })).toExist();
       yield* play.expect(dialogTitle).toBeAbsent();
       assert.deepStrictEqual(server.commands.workspaceMoves, [
         {
@@ -126,8 +126,8 @@ it.effect(
     Effect.gen(function* () {
       const server = (yield* PlayServers).primary;
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Workspace folder missing")).toExist();
-      yield* play.expect(Locator.text("/repo")).toExist();
+      yield* play.expect(Locator.text("Workspace folder missing", { exact: false })).toExist();
+      yield* play.expect(Locator.text("/repo", { exact: false })).toExist();
       yield* play
         .expect(HtmlLocator.role("button", { name: "Workspace folder missing" }))
         .toBeDisabled();
@@ -149,14 +149,14 @@ it.effect(
       yield* play.click(changeFolder);
       yield* play.type(search, "/repo-restored");
       yield* play.keydown(search, "Enter");
-      yield* play.expect(Locator.text("Project folder updated")).toExist();
+      yield* play.expect(Locator.text("Project folder updated", { exact: false })).toExist();
       assert.deepStrictEqual(server.commands.workspaceMoves, [
         {
           threadId: ThreadId.make("thread-1"),
           target: { type: "project-directory", path: "/repo-restored" },
         },
       ]);
-      yield* play.expect(Locator.text("Workspace folder missing")).toBeAbsent();
+      yield* play.expect(Locator.text("Workspace folder missing", { exact: false })).toBeAbsent();
     }).pipe(
       Effect.provide(
         appWith({

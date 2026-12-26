@@ -50,21 +50,21 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Machine over SSH" }));
       yield* play.expect(saveHost).toHaveAttribute("disabled");
-      yield* play.expect(Locator.text("Check access before saving")).toExist();
+      yield* play.expect(Locator.text("Check access before saving", { exact: false })).toExist();
       yield* play.type(HtmlLocator.label("SSH target"), "me@unreachable-mac");
       yield* play.click(HtmlLocator.role("button", { name: "Test connection" }));
-      yield* play.expect(Locator.text("1 of 1 failed")).toExist();
+      yield* play.expect(Locator.text("1 of 1 failed", { exact: false })).toExist();
       // A new target hasn't been checked yet.
       yield* play.type(HtmlLocator.label("SSH target"), "me@mac-mini");
-      yield* play.expect(Locator.text("Check access before saving")).toExist();
+      yield* play.expect(Locator.text("Check access before saving", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Test connection" }));
-      yield* play.expect(Locator.text("Connection checks passed")).toExist();
-      yield* play.expect(Locator.text("iOS available")).toExist();
-      yield* play.expect(Locator.text("Android unavailable")).toExist();
+      yield* play.expect(Locator.text("Connection checks passed", { exact: false })).toExist();
+      yield* play.expect(Locator.text("iOS available", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Android unavailable", { exact: false })).toExist();
       yield* play.expect(saveHost).toHaveAttribute("disabled");
       yield* play.type(HtmlLocator.label("Name"), "Mac mini");
       yield* play.click(saveHost);
-      yield* play.expect(Locator.text("me@mac-mini")).toExist();
+      yield* play.expect(Locator.text("me@mac-mini", { exact: false })).toExist();
       assert.deepStrictEqual(
         host.serverConfig.settings.deviceHosts.map(({ id, target }) => [id, target]),
         [["mac-mini", "me@mac-mini"]],
@@ -76,7 +76,7 @@ it.effect(
       assert.strictEqual(host.serverConfig.settings.deviceHosts[0]?.port, 2222);
       yield* play.click(HtmlLocator.role("button", { name: "More" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Remove" }));
-      yield* play.expect(Locator.text("Mac mini")).toHaveCount(0);
+      yield* play.expect(Locator.text("Mac mini", { exact: false })).toHaveCount(0);
     }).pipe(Effect.provide(devicesApp())),
 );
 
@@ -84,7 +84,11 @@ it.effect("device sources say why they are locked while a project is picked (#60
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play
-      .expect(Locator.text("Environment-wide setting. Select All projects to change it."))
+      .expect(
+        Locator.text("Environment-wide setting. Select All projects to change it.", {
+          exact: false,
+        }),
+      )
       .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Add source" })).toBeDisabled();
   }).pipe(Effect.provide(devicesApp({ url: "/settings/devices?project=github.com%2Facme%2Fapp" }))),
@@ -102,6 +106,7 @@ it.effect(
         .expect(
           Locator.text(
             "Connect from 2 selected environments. Hosts on the same machine are skipped.",
+            { exact: false },
           ),
         )
         .toExist();
@@ -109,7 +114,7 @@ it.effect(
       yield* play.type(HtmlLocator.label("SSH target"), "me@mac-mini");
       yield* play.click(HtmlLocator.role("button", { name: "Test connection" }));
       // Studio can't reach it; the per-machine list names why.
-      yield* play.expect(Locator.text("1 of 2 failed")).toExist();
+      yield* play.expect(Locator.text("1 of 2 failed", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
       yield* play.expect(HtmlLocator.label("SSH target")).toBeAbsent();
 
@@ -119,10 +124,10 @@ it.effect(
       yield* play.type(HtmlLocator.label("Name"), "Build Mac");
       yield* play.type(HtmlLocator.label("SSH target"), "me@build-mac");
       yield* play.click(saveHost);
-      yield* play.expect(Locator.text("me@build-mac")).toHaveCount(1);
+      yield* play.expect(Locator.text("me@build-mac", { exact: false })).toHaveCount(1);
       yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Simlock pool" }));
-      yield* play.expect(Locator.text("Agent token · Local")).toExist();
+      yield* play.expect(Locator.text("Agent token · Local", { exact: false })).toExist();
       yield* play.type(HtmlLocator.label("Agent token · Studio"), "fake-token-123");
       yield* play.click(saveHost);
       assert.deepStrictEqual(
@@ -151,16 +156,18 @@ it.effect(
         .expect(HtmlLocator.label("Gateway URL"))
         .toHaveValue("https://gateway.example.ts.net:4700");
       yield* play
-        .expect(Locator.text("Using this machine's agent-device token (agent)."))
+        .expect(Locator.text("Using this machine's agent-device token (agent).", { exact: false }))
         .toExist();
       yield* play.type(HtmlLocator.label("Agent token"), "fake-token-123");
-      yield* play.expect(Locator.text("Accepted as agent.")).toExist();
+      yield* play.expect(Locator.text("Accepted as agent.", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
 
       yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Expo Simulators" }));
       yield* play
-        .expect(Locator.text("Signed in as expo-dev with the access token saved here."))
+        .expect(
+          Locator.text("Signed in as expo-dev with the access token saved here.", { exact: false }),
+        )
         .toExist();
       yield* play.click(HtmlLocator.role("combobox", { name: "Expo project" }));
       yield* play.expect(HtmlLocator.role("option", { name: "@expo-dev/demo" })).toExist();
@@ -183,11 +190,11 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const servers = yield* PlayServers;
-      yield* play.expect(Locator.text("Studio pool")).toExist();
+      yield* play.expect(Locator.text("Studio pool", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Edit Studio pool" })).toHaveCount(0);
       yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Simlock pool" }));
-      yield* play.expect(Locator.text("Agent token · Local")).toExist();
+      yield* play.expect(Locator.text("Agent token · Local", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.label("Agent token · Studio")).toHaveCount(0);
       yield* play.type(HtmlLocator.label("Name"), "Lab pool");
       yield* play.click(saveHost);

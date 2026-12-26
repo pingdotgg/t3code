@@ -100,7 +100,9 @@ it.effect("turning telemetry off asks first, then lowers this device and every h
     yield* play.expect(level).toHaveText("Full");
     yield* choose(play, "Off");
     yield* play.expect(HtmlLocator.role("alertdialog", { name: "Turn telemetry off?" })).toExist();
-    yield* play.expect(Locator.text("Applies to: this device, Local, Laptop.")).toExist();
+    yield* play
+      .expect(Locator.text("Applies to: this device, Local, Laptop.", { exact: false }))
+      .toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Turn off" }));
     yield* play.expect(HtmlLocator.role("alertdialog")).toHaveCount(0);
     yield* play.expect(level).toHaveText("Off");
@@ -122,7 +124,7 @@ it.effect("a higher level sends more only from the hosts left checked in its rev
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.expect(level).toHaveText("Off");
     yield* choose(play, "Minimal");
-    yield* play.expect(Locator.text("Also send more from")).toExist();
+    yield* play.expect(Locator.text("Also send more from", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("checkbox", { name: "Laptop" }));
     yield* play.click(HtmlLocator.role("button", { name: "Use Minimal" }));
     yield* play.expect(HtmlLocator.role("alertdialog")).toHaveCount(0);
@@ -130,7 +132,9 @@ it.effect("a higher level sends more only from the hosts left checked in its rev
     assert.deepStrictEqual(yield* tiers, { primary: "minimal", laptop: "off" });
     // The laptop stays listed under the row, at the level it kept.
     yield* play
-      .expect(Locator.inside(Locator.attr("id", "telemetry"), Locator.text("Laptop")))
+      .expect(
+        Locator.inside(Locator.attr("id", "telemetry"), Locator.text("Laptop", { exact: false })),
+      )
       .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Apply everywhere" })).toExist();
   }).pipe(

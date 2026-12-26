@@ -121,7 +121,7 @@ it.effect("file comments sit under their lines, follow edits above them, and eac
       });
 
     // The draft's comment is projected into Pierre's slot under line 2, as apps/web's annotation.
-    s.expect(Locator.inside(slot(2), Locator.text("Rename b"))).toExist();
+    s.expect(Locator.inside(slot(2), Locator.text("Rename b", { exact: false }))).toExist();
 
     // A line selection opens a draft under its last line.
     s.mounted(RenderEditableFile, { _tag: "SelectedLines", start: 3, end: 3 }).expectMount(
@@ -188,7 +188,7 @@ it.effect(
           truncated: false,
           binary: false,
         });
-      s.expect(Locator.inside(slot(2), Locator.text("Rename b"))).toExist();
+      s.expect(Locator.inside(slot(2), Locator.text("Rename b", { exact: false }))).toExist();
       s.expect(slot(1)).toBeAbsent();
       s.expect(slot(3)).toBeAbsent();
       s.expectMount(

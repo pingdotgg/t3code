@@ -43,20 +43,26 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(button("Preview b.png"));
-      yield* play.expect(Locator.text("b.png (2/2)")).toExist();
+      yield* play.expect(Locator.text("b.png (2/2)", { exact: false })).toExist();
       const header = Locator.attr("data-lightbox-header", "");
-      yield* play.expect(Locator.inside(header, Locator.text("b.png (2/2)"))).toExist();
+      yield* play
+        .expect(Locator.inside(header, Locator.text("b.png (2/2)", { exact: false })))
+        .toExist();
       yield* play.expect(Locator.inside(header, button("Close image preview"))).toExist();
 
       // The image the server could not hand out is unavailable; a shown image takes the arrows
       // itself, so the gallery turns by them only from media like this.
       yield* play.click(button("Previous media"));
-      yield* play.expect(Locator.text("a.png (1/2)")).toExist();
+      yield* play.expect(Locator.text("a.png (1/2)", { exact: false })).toExist();
       yield* play
-        .expect(Locator.text("Image unavailable. The file may have been moved or deleted."))
+        .expect(
+          Locator.text("Image unavailable. The file may have been moved or deleted.", {
+            exact: false,
+          }),
+        )
         .toExist();
       yield* play.keydown(HtmlLocator.role("dialog"), "ArrowRight");
-      yield* play.expect(Locator.text("b.png (2/2)")).toExist();
+      yield* play.expect(Locator.text("b.png (2/2)", { exact: false })).toExist();
       yield* play.click(button("Close image preview"));
       yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
     }).pipe(
@@ -81,10 +87,10 @@ it.effect(
 it.effect("a sent Snap Shot shows its app and window, and its accessibility data", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Finder")).toExist();
-    yield* play.expect(Locator.text("Downloads")).toExist();
+    yield* play.expect(Locator.text("Finder", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Downloads", { exact: false })).toExist();
     yield* play.click(button("View accessibility data"));
-    yield* play.expect(Locator.text("Downloads folder, 3 items")).toExist();
+    yield* play.expect(Locator.text("Downloads folder, 3 items", { exact: false })).toExist();
     yield* play.expect(button("Copy snapshot")).toExist();
   }).pipe(Effect.provide(appWith(Turns.snapShotMessage))),
 );

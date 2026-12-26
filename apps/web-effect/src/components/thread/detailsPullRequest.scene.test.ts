@@ -33,9 +33,9 @@ it.effect(
       });
       s.shared(I18n, { locale: "en" })
         .resolve(LoadDetail, DetailsPullRequestMessage.SucceededLoadDetail({ detail }))
-        .expect(Locator.text(detail.title))
+        .expect(Locator.text(detail.title, { exact: false }))
         .toExist();
-      s.expect(Locator.text("#142")).toExist();
+      s.expect(Locator.text("#142", { exact: false })).toExist();
       // apps/web's checks count, beside the number under the title.
       assert.deepStrictEqual(
         Scene.children(s.view, PullRequestChecksPopover).map((child) => child.props),

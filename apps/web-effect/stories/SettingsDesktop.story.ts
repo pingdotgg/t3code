@@ -94,7 +94,7 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const servers = yield* PlayServers;
       const track = HtmlLocator.label("Update track");
-      yield* play.expect(Locator.text("Update track")).toExist();
+      yield* play.expect(Locator.text("Update track", { exact: false })).toExist();
 
       // This app's server is at migration 60, the remote one at 65, and Nightly ships 50.
       yield* play.change(track, "nightly");
@@ -102,6 +102,7 @@ it.effect(
         .expect(
           Locator.text(
             `This app cannot switch: its database has changes ${NIGHTLY} does not support yet; stay on Stable until Nightly has them.`,
+            { exact: false },
           ),
         )
         .toExist();
@@ -113,18 +114,18 @@ it.effect(
         databaseMigration: 70,
       });
       yield* play.change(track, "nightly");
-      yield* play.expect(Locator.text("Switch to Nightly?")).toExist();
-      yield* play.expect(Locator.text("Remote box")).toExist();
+      yield* play.expect(Locator.text("Switch to Nightly?", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Remote box", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Switch to Nightly" }));
       // The remote machine moves first; this app restarts last, after its countdown.
-      yield* play.expect(Locator.text("Later")).toExist();
+      yield* play.expect(Locator.text("Later", { exact: false })).toExist();
       assert.deepStrictEqual(trackCalls, [`track nightly ${NIGHTLY}`, "download"]);
       assert.deepStrictEqual(
         servers.get(REMOTE).serverUpdates.updates.map((input) => input.targetDatabaseMigration),
         [70],
       );
       yield* TestClock.adjust("5 seconds");
-      yield* play.expect(Locator.text("Restarting…")).toExist();
+      yield* play.expect(Locator.text("Restarting…", { exact: false })).toExist();
       assert.strictEqual(trackCalls.at(-1), `install ${NIGHTLY}`);
     }).pipe(
       Effect.provide(
@@ -146,10 +147,10 @@ const updateCalls: Array<string> = [];
 it.effect("Settings → About checks, then downloads, then offers to install an update", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.click(Locator.text("Check for Updates"));
-    yield* play.expect(Locator.text("Update available.")).toExist();
-    yield* play.click(Locator.text("Download"));
-    yield* play.expect(Locator.text("Install")).toExist();
+    yield* play.click(Locator.text("Check for Updates", { exact: false }));
+    yield* play.expect(Locator.text("Update available.", { exact: false })).toExist();
+    yield* play.click(Locator.text("Download", { exact: false }));
+    yield* play.expect(Locator.text("Install", { exact: false })).toExist();
     assert.deepStrictEqual(updateCalls, ["check", "download"]);
   }).pipe(Effect.provide(desktopApp("/settings/about", updater(updateCalls, IDLE_UPDATE_STATE)))),
 );
@@ -158,7 +159,7 @@ it.effect("the sidebar warns while the Intel build runs on Apple Silicon, as app
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("Intel build on Apple Silicon")).toExist();
+    yield* play.expect(Locator.text("Intel build on Apple Silicon", { exact: false })).toExist();
     // With no snapshot setup cut short, startup stays where it was.
     assert.notMatch(router.location().url, /^\/settings/);
   }).pipe(
@@ -308,7 +309,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const recorder = HtmlLocator.role("button", { name: /^Record snapshot shortcut/ });
-      const hint = Locator.text("Try a shortcut such as Ctrl+Shift+2.");
+      const hint = Locator.text("Try a shortcut such as Ctrl+Shift+2.", { exact: false });
       // Only a recording button takes keys that would otherwise run app shortcuts.
       yield* play.expect(recorder).toExist();
       yield* play.expect(Locator.attr("data-keybinding-capture")).toHaveCount(0);
@@ -320,9 +321,11 @@ it.effect(
       yield* play.expect(hint).toBeAbsent();
 
       yield* play.click(recorder);
-      yield* play.expect(Locator.text("Press your shortcut. Esc cancels.")).toExist();
+      yield* play
+        .expect(Locator.text("Press your shortcut. Esc cancels.", { exact: false }))
+        .toExist();
       yield* play.keydown(recorder, "2", { ctrl: true, shift: true });
-      yield* play.expect(Locator.text("Ready to save.")).toExist();
+      yield* play.expect(Locator.text("Ready to save.", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Save" }));
       yield* play.expect(HtmlLocator.role("button", { name: "Save" })).toBeAbsent();
       assert.deepStrictEqual(snapShotCalls, [
@@ -360,10 +363,10 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const tailscale = HtmlLocator.role("switch", { name: "Enable Tailscale HTTPS" });
-      yield* play.expect(Locator.text("Not connected")).toExist();
+      yield* play.expect(Locator.text("Not connected", { exact: false })).toExist();
       yield* play.expect(tailscale).toHaveAttribute("aria-checked", "true");
       yield* play.click(tailscale);
-      yield* play.expect(Locator.text("Disable Tailscale HTTPS?")).toExist();
+      yield* play.expect(Locator.text("Disable Tailscale HTTPS?", { exact: false })).toExist();
     }).pipe(
       Effect.provide(
         desktopApp("/settings/access", {
@@ -388,8 +391,8 @@ it.effect(
       const tailscale = HtmlLocator.role("switch", { name: "Enable Tailscale HTTPS" });
       yield* play.expect(tailscale).toHaveAttribute("aria-checked", "false");
       yield* play.click(tailscale);
-      yield* play.expect(Locator.text("Set up Tailscale HTTPS?")).toExist();
-      yield* play.expect(Locator.text("Pending MagicDNS endpoint")).toExist();
+      yield* play.expect(Locator.text("Set up Tailscale HTTPS?", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Pending MagicDNS endpoint", { exact: false })).toExist();
     }).pipe(
       Effect.provide(
         desktopApp("/settings/access", {
@@ -429,7 +432,7 @@ const downloaded: DesktopUpdateState = {
 };
 const releaseNotes = Locator.inside(
   HtmlLocator.role("region", { name: "Update release notes" }),
-  Locator.text("Faster thread switching"),
+  Locator.text("Faster thread switching", { exact: false }),
 );
 
 it.effect(
@@ -451,7 +454,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(HtmlLocator.role("button", { name: /^Update / }));
-      yield* play.expect(Locator.text("Remote box")).toExist();
+      yield* play.expect(Locator.text("Remote box", { exact: false })).toExist();
       yield* play.expect(releaseNotes).toExist();
     }).pipe(
       Effect.provide(

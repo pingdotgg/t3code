@@ -133,7 +133,7 @@ it.effect(
         }),
       )
         .expectMount(RestoreArchiveScroll({ top: 0, folder: "" }))
-        .expect(Locator.text("ملاحظات.txt"))
+        .expect(Locator.text("ملاحظات.txt", { exact: false }))
         .toHaveAttribute("dir", "rtl");
     }),
 );

@@ -130,7 +130,7 @@ const freshStorage = Effect.acquireRelease(
   () => Effect.sync(() => window.localStorage.removeItem(KEY)),
 );
 
-const notice = Locator.text("Update available for 1 machine");
+const notice = Locator.text("Update available for 1 machine", { exact: false });
 
 it.effect("a server behind this client is offered an update, which Update all runs", () => {
   const updated: Array<string> = [];
@@ -139,7 +139,7 @@ it.effect("a server behind this client is offered an update, which Update all ru
     const play = yield* HtmlPlay.make(HostedComposer, draftProps);
     yield* play.expect(notice).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Update all" }));
-    yield* play.expect(Locator.text("Studio updated")).toExist();
+    yield* play.expect(Locator.text("Studio updated", { exact: false })).toExist();
     assert.deepStrictEqual(updated, [`studio ${CLIENT_VERSION}`]);
     // Caught up, so there is nothing left to offer.
     yield* play.expect(notice).toBeAbsent();

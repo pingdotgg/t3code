@@ -21,7 +21,7 @@ it.effect(
       const router = yield* Router.Router;
       const field = HtmlLocator.role("combobox", { name: "Search settings" });
       yield* play.type(field, "send shortcut");
-      yield* play.expect(Locator.text("Send shortcut")).toExist();
+      yield* play.expect(Locator.text("Send shortcut", { exact: false })).toExist();
       yield* play.keydown(field, "Enter");
       assert.match(router.location().url, /^\/settings\/chat/);
       yield* play.expect(field).toHaveValue("send shortcut");
@@ -46,7 +46,7 @@ it.effect(
       const settings = (yield* PlayServers).primary.settings;
       const search = HtmlLocator.role("combobox", { name: "Search settings" });
       // The notice sits over switches that already work.
-      const unstable = Locator.text("These are EXPERIMENTAL features.");
+      const unstable = Locator.text("These are EXPERIMENTAL features.", { exact: false });
       yield* play.expect(unstable).toExist();
       yield* play.click(HtmlLocator.label("Delete old tool calls"));
       assert.deepInclude(
@@ -78,10 +78,10 @@ it.effect(
         { backgroundCompactionEnabled: true },
       );
       yield* play.type(search, "mcp servers");
-      yield* play.expect(Locator.text("MCP servers")).toExist();
+      yield* play.expect(Locator.text("MCP servers", { exact: false })).toExist();
       // T3 Connect rows need a cloud sign-in the browser build doesn't have.
       yield* play.type(search, "managed tunnel");
-      yield* play.expect(Locator.text("No settings found")).toExist();
+      yield* play.expect(Locator.text("No settings found", { exact: false })).toExist();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -110,9 +110,9 @@ it.effect(
       yield* play.click(HtmlLocator.label("Edit when clause for Terminal: Toggle"));
       yield* play.type(HtmlLocator.label("When expression"), "terminalFocus");
       yield* play.click(HtmlLocator.label("Negate terminalFocus"));
-      yield* play.expect(Locator.text("!terminalFocus")).toExist();
-      yield* play.click(Locator.text("Save"));
-      yield* play.expect(Locator.text("Custom")).toExist();
+      yield* play.expect(Locator.text("!terminalFocus", { exact: false })).toExist();
+      yield* play.click(Locator.text("Save", { exact: false }));
+      yield* play.expect(Locator.text("Custom", { exact: false })).toExist();
 
       yield* router.push(
         AppRoute.SettingsSection({
@@ -121,7 +121,11 @@ it.effect(
         }),
       );
       yield* play
-        .expect(Locator.text("Environment-wide setting. Select All projects to change it."))
+        .expect(
+          Locator.text("Environment-wide setting. Select All projects to change it.", {
+            exact: false,
+          }),
+        )
         .toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Add keybinding" })).toBeDisabled();
     }).pipe(Effect.provide(settingsApp("/settings/keybindings"))),

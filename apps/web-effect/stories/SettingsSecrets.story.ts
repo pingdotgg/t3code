@@ -32,15 +32,17 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const host = (yield* PlayServers).primary.host;
-      yield* play.expect(Locator.text("No secret providers configured.")).toExist();
+      yield* play
+        .expect(Locator.text("No secret providers configured.", { exact: false }))
+        .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Add provider" }));
       yield* play.type(HtmlLocator.label("Name"), "Work vault");
       yield* play.click(dialogAdd);
-      yield* play.expect(Locator.text("Enter the 1Password account.")).toExist();
+      yield* play.expect(Locator.text("Enter the 1Password account.", { exact: false })).toExist();
       yield* play.type(HtmlLocator.label("Account"), "my.1password.com");
       yield* play.click(dialogAdd);
       yield* play.click(HtmlLocator.role("button", { name: "Toggle account visibility" }));
-      yield* play.expect(Locator.text("my.1password.com")).toExist();
+      yield* play.expect(Locator.text("my.1password.com", { exact: false })).toExist();
       assert.deepStrictEqual(Object.keys(host.serverConfig.settings.secretProviders), [
         "work-vault",
       ]);

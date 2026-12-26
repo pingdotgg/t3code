@@ -57,9 +57,9 @@ const linkApp = (url: string, options: { readonly archived?: boolean } = {}) =>
 it.effect("a prompt link opens a draft in the repository's project with the prompt", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+    yield* play.expect(Locator.text("Prompt added from a link", { exact: false })).toExist();
     assert.match((yield* Router.Router).location().url, /^\/draft\//);
-    yield* play.expect(Locator.text("Fix the flaky test")).toExist();
+    yield* play.expect(Locator.text("Fix the flaky test", { exact: false })).toExist();
   }).pipe(Effect.provide(linkApp("/new?prompt=Fix%20the%20flaky%20test&repo=acme/widgets"))),
 );
 
@@ -69,7 +69,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
-      yield* play.expect(Locator.text("You don't have acme/gadgets")).toExist();
+      yield* play.expect(Locator.text("You don't have acme/gadgets", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Clone acme/gadgets" })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Use without project" })).toExist();
 
@@ -78,15 +78,19 @@ it.effect(
           search: { prompt: "Hello", repo: "https://bitbucket.org/acme/gadgets" },
         }),
       );
-      yield* play.expect(Locator.text("You don't have bitbucket.org/acme/gadgets")).toExist();
+      yield* play
+        .expect(Locator.text("You don't have bitbucket.org/acme/gadgets", { exact: false }))
+        .toExist();
       yield* play
         .expect(HtmlLocator.role("button", { name: "Clone bitbucket.org/acme/gadgets" }))
         .toExist();
 
       yield* router.replace(AppRoute.NewThread({ search: { pr: "not-a-pull-request" } }));
-      yield* play.expect(Locator.text("Could not open the link")).toExist();
+      yield* play.expect(Locator.text("Could not open the link", { exact: false })).toExist();
       yield* play
-        .expect(Locator.text("This link names a pull request T3 Code cannot read."))
+        .expect(
+          Locator.text("This link names a pull request T3 Code cannot read.", { exact: false }),
+        )
         .toExist();
     }).pipe(Effect.provide(linkApp("/new?prompt=Hello&repo=acme/gadgets"))),
 );
@@ -127,7 +131,7 @@ const signedOutHereLinkApp = (url: string) =>
 it.effect("a prompt link opens its draft on the machine with a usable provider, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Fix the flaky test")).toExist();
+    yield* play.expect(Locator.text("Fix the flaky test", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Run on" })).toHaveText("Build box");
   }).pipe(
     Effect.provide(signedOutHereLinkApp("/new?prompt=Fix%20the%20flaky%20test&repo=acme/widgets")),
@@ -137,7 +141,7 @@ it.effect("a prompt link opens its draft on the machine with a usable provider, 
 it.effect("a prompt link skips an archived project of the repository, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("You don't have acme/widgets")).toExist();
+    yield* play.expect(Locator.text("You don't have acme/widgets", { exact: false })).toExist();
   }).pipe(Effect.provide(linkApp("/new?prompt=Hello&repo=acme/widgets", { archived: true }))),
 );
 
@@ -146,12 +150,12 @@ it.effect("a pull request link with no thread asks before checking out, as apps/
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
     // Checkout runs the project's setup from the pull request's code, so the link only asks.
-    yield* play.expect(Locator.text("Check out acme/widgets#7?")).toExist();
+    yield* play.expect(Locator.text("Check out acme/widgets#7?", { exact: false })).toExist();
     assert.match(router.location().url, /^\/new\?/);
     yield* play.click(HtmlLocator.role("button", { name: "Check out" }));
-    yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+    yield* play.expect(Locator.text("Prompt added from a link", { exact: false })).toExist();
     assert.notMatch(router.location().url, /^\/new/);
-    yield* play.expect(Locator.text("Review the change")).toExist();
+    yield* play.expect(Locator.text("Review the change", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -199,7 +203,11 @@ it.effect(
         }),
       );
       yield* play
-        .expect(Locator.text("This thread already has a draft. Replace it with the linked prompt?"))
+        .expect(
+          Locator.text("This thread already has a draft. Replace it with the linked prompt?", {
+            exact: false,
+          }),
+        )
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Open thread" }));
       assert.strictEqual((yield* Router.Router).location().url, "/local/thread-1");

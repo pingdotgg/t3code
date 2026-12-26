@@ -23,7 +23,9 @@ it.effect("a hosted pairing link opens its own page in a paired browser, when fo
     yield* router.push(AppRoute.Pair({ search: { host: "https://box.example.com" } }));
     // The link is cut short of its token, so the page says so instead of opening the app.
     yield* play
-      .expect(Locator.text("This pairing link is missing its backend host or token."))
+      .expect(
+        Locator.text("This pairing link is missing its backend host or token.", { exact: false }),
+      )
       .toExist();
     assert.match(router.location().url, /^\/pair\?host=/);
   }).pipe(Effect.provide(app({}))),
@@ -37,7 +39,9 @@ it.effect(
       const router = yield* Router.Router;
       yield* play.expect(HtmlLocator.role("complementary", { name: "Sidebar" })).toBeAbsent();
       yield* play
-        .expect(Locator.text("This pairing link is missing its backend host or token."))
+        .expect(
+          Locator.text("This pairing link is missing its backend host or token.", { exact: false }),
+        )
         .toExist();
       assert.match(router.location().url, /^\/pair\?host=/);
     }).pipe(Effect.provide(app({ url: "/pair?host=https://box.example.com" }))),
@@ -49,7 +53,9 @@ it.effect("a browser that needs pairing pairs with a token after a rejected one"
     yield* play.type(HtmlLocator.label("Pairing token"), "wrong");
     yield* play.click(HtmlLocator.role("button", { name: "Continue" }));
     yield* play
-      .expect(Locator.text("Invalid pairing token. Check the token and try again."))
+      .expect(
+        Locator.text("Invalid pairing token. Check the token and try again.", { exact: false }),
+      )
       .toExist();
 
     yield* play.type(HtmlLocator.label("Pairing token"), "test-token-123");
@@ -72,7 +78,7 @@ it.effect("agent sign-in arms its approval after a moment and follows the picked
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
-    yield* play.expect(Locator.text("Connect Claude Code")).toExist();
+    yield* play.expect(Locator.text("Connect Claude Code", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Approve Read only" })).toBeDisabled();
     yield* TestClock.adjust("1 second");
     yield* play.click(HtmlLocator.role("radio", { name: /Full access/ }));

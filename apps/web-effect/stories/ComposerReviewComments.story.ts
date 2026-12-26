@@ -135,7 +135,7 @@ it.effect(
         contextId: reviewCommentContextId(fileComment.id),
         anchorId: "composer-context-details-1",
       });
-      yield* play.expect(Locator.text("File comment · L2")).toExist();
+      yield* play.expect(Locator.text("File comment · L2", { exact: false })).toExist();
       yield* play.expectMount(
         RenderPierreFile({
           fileName: "review.ts",

@@ -40,7 +40,7 @@ it.effect(
         .expect(
           Locator.inside(
             HtmlLocator.role("option", { name: /^Project settings/ }),
-            Locator.text(rtlProjectName),
+            Locator.text(rtlProjectName, { exact: false }),
           ),
         )
         .toHaveAttribute("dir", "rtl");

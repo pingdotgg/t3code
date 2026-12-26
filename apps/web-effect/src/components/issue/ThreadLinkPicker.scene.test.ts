@@ -91,7 +91,7 @@ it.effect(
           },
           { args: { environmentId: remote }, value: shell(remote, [], true) },
         ])
-        .expect(Locator.text("Release notes"))
+        .expect(Locator.text("Release notes", { exact: false }))
         .toHaveAttribute("dir", "ltr")
         .childEmit(Command.Root, "thread-link-command", Command.typed("deployment notes"))
         .keepPending("search")
@@ -105,7 +105,7 @@ it.effect(
         .toHaveText(
           "No matching active threads on Laptop. Threads on other environments can't be linked here.",
         )
-        .expect(Locator.text("Older deployment notes"))
+        .expect(Locator.text("Older deployment notes", { exact: false }))
         .toBeAbsent();
     }),
 );

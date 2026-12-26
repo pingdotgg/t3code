@@ -41,9 +41,9 @@ it.effect(
       yield* play.expect(browser).toHaveAttribute("tabindex", "-1");
 
       yield* play.click(HtmlLocator.role("button", { name: "List" }));
-      yield* play.expect(Locator.text("Pinned")).toHaveCount(0);
+      yield* play.expect(Locator.text("Pinned", { exact: false })).toHaveCount(0);
       yield* play.click(HtmlLocator.role("button", { name: "Pin Zeta box" }));
-      yield* play.expect(Locator.text("Pinned")).toExist();
+      yield* play.expect(Locator.text("Pinned", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Unpin Zeta box" })).toExist();
       const rows = play.root
         .all(Locator.tag("h3"))
@@ -62,7 +62,10 @@ it.effect("a machine is linked by address and pairing code, then forgotten", () 
     yield* play.type(HtmlLocator.label("Address"), "https://peer.example.com");
     yield* play.type(HtmlLocator.label("Pairing code"), "abc");
     yield* play.click(
-      Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Link")),
+      Locator.inside(
+        Locator.attr("data-slot", "dialog-footer"),
+        Locator.text("Link", { exact: false }),
+      ),
     );
     const forget = HtmlLocator.role("button", { name: "Forget peer.example.com" });
     yield* play.click(forget);

@@ -54,26 +54,33 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.click(Locator.text("Authorized clients"));
-      yield* play.expect(Locator.text("Living room iPad")).toExist();
+      yield* play.click(Locator.text("Authorized clients", { exact: false }));
+      yield* play.expect(Locator.text("Living room iPad", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
       yield* play.click(
-        Locator.inside(Locator.attr("data-slot", "dialog-panel"), Locator.text("Read only")),
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-panel"),
+          Locator.text("Read only", { exact: false }),
+        ),
       );
       yield* play.type(HtmlLocator.label("Client label (optional)"), "Phone");
       yield* play.click(
-        Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Create link")),
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-footer"),
+          Locator.text("Create link", { exact: false }),
+        ),
       );
       yield* play.click(HtmlLocator.role("button", { name: "Show code" }));
       yield* play
         .expect(
           Locator.text(
             "Clipboard copy is unavailable here. Manually copy this code into another client.",
+            { exact: false },
           ),
         )
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Done" }));
-      yield* play.expect(Locator.text("Phone")).toExist();
+      yield* play.expect(Locator.text("Phone", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Sign out all other clients" }));
       // apps/web asks first, saying what is signed out.
       const confirm = HtmlLocator.role("alertdialog");
@@ -89,9 +96,9 @@ it.effect(
       yield* play.click(
         Locator.inside(confirm, HtmlLocator.role("button", { name: "Sign out all other clients" })),
       );
-      yield* play.expect(Locator.text("Living room iPad")).toHaveCount(0);
+      yield* play.expect(Locator.text("Living room iPad", { exact: false })).toHaveCount(0);
       // Only the server's answer, how many it revoked, brings the toast.
-      yield* play.expect(Locator.text("Revoked 1 other client")).toExist();
+      yield* play.expect(Locator.text("Revoked 1 other client", { exact: false })).toExist();
       const access = (yield* PlayServers).primary.access;
       assert.lengthOf(access.othersRevokes, 1);
       assert.deepStrictEqual(
@@ -117,13 +124,16 @@ it.effect(
 it.effect("while broadcasting, other clients' names are hidden and can't be revoked", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.click(Locator.text("Authorized clients"));
+    yield* play.click(Locator.text("Authorized clients", { exact: false }));
     yield* play
       .expect(HtmlLocator.role("button", { name: "Revoke Living room iPad" }))
       .toBeDisabled();
     yield* play
       .expect(
-        Locator.inside(Locator.attr("data-broadcast-private"), Locator.text("Living room iPad")),
+        Locator.inside(
+          Locator.attr("data-broadcast-private"),
+          Locator.text("Living room iPad", { exact: false }),
+        ),
       )
       .toExist();
   }).pipe(
@@ -188,7 +198,12 @@ function layerApp(saved: ReadonlyArray<PlayHost>) {
 }
 
 const openClients = (play: Pick<HtmlPlay.HtmlPlay<unknown, unknown, unknown>, "click">) =>
-  play.click(Locator.inside(Locator.attr("aria-label", "Show access by"), Locator.text("Clients")));
+  play.click(
+    Locator.inside(
+      Locator.attr("aria-label", "Show access by"),
+      Locator.text("Clients", { exact: false }),
+    ),
+  );
 
 it.effect(
   "the clients view lists each client once across the environments, and names the offline one",
@@ -197,15 +212,21 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* openClients(play);
       const table = HtmlLocator.role("table", { name: "Clients on every environment" });
-      yield* play.expect(Locator.inside(table, Locator.text("Build box"))).toExist();
-      // One device key is one row, whichever machines know it.
       yield* play
-        .expect(Locator.inside(table, Locator.text("Living room iPad", { exact: true })))
-        .toHaveCount(1);
-      yield* play.expect(Locator.inside(table, Locator.text("Lobby kiosk"))).toExist();
+        .expect(Locator.inside(table, Locator.text("Build box", { exact: false })))
+        .toExist();
+      // One device key is one row, whichever machines know it.
+      yield* play.expect(Locator.inside(table, Locator.text("Living room iPad"))).toHaveCount(1);
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Lobby kiosk", { exact: false })))
+        .toExist();
       // An offline machine gets no column, only the note.
-      yield* play.expect(Locator.inside(table, Locator.text("Old laptop"))).toHaveCount(0);
-      yield* play.expect(Locator.text("Not shown while offline: Old laptop")).toExist();
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Old laptop", { exact: false })))
+        .toHaveCount(0);
+      yield* play
+        .expect(Locator.text("Not shown while offline: Old laptop", { exact: false }))
+        .toExist();
     }).pipe(Effect.provide(clientsApp)),
 );
 
@@ -217,16 +238,20 @@ it.effect(
       yield* openClients(play);
       yield* play.click(HtmlLocator.role("button", { name: "Living room iPad" }));
       const dialog = HtmlLocator.role("dialog", { name: "Living room iPad" });
-      yield* play.expect(Locator.inside(dialog, Locator.text("Local"))).toExist();
-      yield* play.expect(Locator.inside(dialog, Locator.text("Build box"))).toExist();
+      yield* play.expect(Locator.inside(dialog, Locator.text("Local", { exact: false }))).toExist();
+      yield* play
+        .expect(Locator.inside(dialog, Locator.text("Build box", { exact: false })))
+        .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Revoke on 2 environments" }));
-      yield* play.expect(Locator.text("Revoke Living room iPad on 2 environments?")).toExist();
+      yield* play
+        .expect(Locator.text("Revoke Living room iPad on 2 environments?", { exact: false }))
+        .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Revoke on 2" }));
       yield* play.expect(dialog).toHaveCount(0);
       const servers = yield* PlayServers;
       assert.lengthOf(servers.primary.access.deviceRevokes, 1);
       assert.lengthOf(servers.get(BUILD_BOX).access.deviceRevokes, 1);
-      yield* play.expect(Locator.text("Living room iPad", { exact: true })).toHaveCount(0);
+      yield* play.expect(Locator.text("Living room iPad")).toHaveCount(0);
     }).pipe(Effect.provide(clientsApp)),
 );
 
@@ -237,13 +262,19 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* openClients(play);
       const table = HtmlLocator.role("table", { name: "Clients on every environment" });
-      yield* play.expect(Locator.inside(table, Locator.text("Lobby kiosk"))).toExist();
-      yield* play.expect(Locator.inside(table, Locator.text("Hall phone"))).toHaveCount(0);
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Lobby kiosk", { exact: false })))
+        .toExist();
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Hall phone", { exact: false })))
+        .toHaveCount(0);
       // Another client approves a device on the build box; nothing here asks again.
       yield* (yield* PlayServers)
         .get(BUILD_BOX)
         .access.connect(connectDevice("hall-phone-key", "Hall phone", "2026-11-28T00:00:00Z"));
-      yield* play.expect(Locator.inside(table, Locator.text("Hall phone"))).toExist();
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Hall phone", { exact: false })))
+        .toExist();
     }).pipe(Effect.provide(clientsApp)),
 );
 
@@ -253,14 +284,14 @@ it.effect("a session without a device key is revoked on its own environment", ()
     yield* openClients(play);
     yield* play.click(HtmlLocator.role("button", { name: "Lobby kiosk" }));
     yield* play.click(HtmlLocator.role("button", { name: "Revoke on Local" }));
-    yield* play.expect(Locator.text("Revoke this session on Local?")).toExist();
+    yield* play.expect(Locator.text("Revoke this session on Local?", { exact: false })).toExist();
     yield* play.click(
       Locator.inside(
         HtmlLocator.role("alertdialog"),
         HtmlLocator.role("button", { name: "Revoke" }),
       ),
     );
-    yield* play.expect(Locator.text("Lobby kiosk")).toHaveCount(0);
+    yield* play.expect(Locator.text("Lobby kiosk", { exact: false })).toHaveCount(0);
     const servers = yield* PlayServers;
     assert.lengthOf(servers.primary.access.clientRevokes, 1);
   }).pipe(Effect.provide(clientsApp)),
@@ -271,7 +302,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.click(Locator.text("Authorized clients"));
+      yield* play.click(Locator.text("Authorized clients", { exact: false }));
       yield* play.click(HtmlLocator.role("button", { name: "Sign out all other clients" }));
       yield* play.click(
         Locator.inside(
@@ -279,7 +310,7 @@ it.effect(
           HtmlLocator.role("button", { name: "Sign out all other clients" }),
         ),
       );
-      yield* play.expect(Locator.text("Revoked 1 other client")).toExist();
+      yield* play.expect(Locator.text("Revoked 1 other client", { exact: false })).toExist();
       assert.lengthOf((yield* PlayServers).primary.access.othersRevokes, 1);
     }).pipe(
       Effect.provide(
@@ -323,7 +354,9 @@ it.effect(
       yield* play.expect(confirm).toHaveCount(0);
       assert.isTrue(host.serverConfig.settings.requireConnectDeviceApproval);
       assert.lengthOf(access.deviceRevokes, 1);
-      yield* play.expect(Locator.inside(devices, Locator.text("Phone"))).toHaveCount(0);
+      yield* play
+        .expect(Locator.inside(devices, Locator.text("Phone", { exact: false })))
+        .toHaveCount(0);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -345,13 +378,17 @@ it.effect("an environment whose access read failed offers Try again, which reads
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* openClients(play);
-    const unread = Locator.text("Couldn't check who has access");
+    const unread = Locator.text("Couldn't check who has access", { exact: false });
     yield* play.expect(unread).toExist();
     const table = HtmlLocator.role("table", { name: "Clients on every environment" });
-    yield* play.expect(Locator.inside(table, Locator.text("CI runner"))).toHaveCount(0);
+    yield* play
+      .expect(Locator.inside(table, Locator.text("CI runner", { exact: false })))
+      .toHaveCount(0);
     yield* play.click(HtmlLocator.role("button", { name: "Try again" }));
     yield* play.expect(unread).toHaveCount(0);
-    yield* play.expect(Locator.inside(table, Locator.text("CI runner"))).toExist();
+    yield* play
+      .expect(Locator.inside(table, Locator.text("CI runner", { exact: false })))
+      .toExist();
   }).pipe(
     Effect.provide(
       layerApp([
@@ -371,7 +408,7 @@ it.effect("a device waiting for approval opens its environment, where it can be 
     yield* openClients(play);
     yield* play.click(HtmlLocator.role("button", { name: "Hall phone" }));
     yield* play.expect(Locator.text("Waiting for approval · ", { exact: false })).toExist();
-    yield* play.expect(Locator.text("XYZ-789")).toExist();
+    yield* play.expect(Locator.text("XYZ-789", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toExist();
     yield* play.expect(HtmlLocator.role("dialog", { name: "Hall phone" })).toHaveCount(0);
   }).pipe(
@@ -395,24 +432,32 @@ it.effect(
       yield* openClients(play);
       yield* play.click(HtmlLocator.role("button", { name: "Living room iPad" }));
       const dialog = HtmlLocator.role("dialog", { name: "Living room iPad" });
-      yield* play.expect(Locator.inside(dialog, Locator.text("Build box"))).toExist();
-      yield* play.expect(Locator.inside(dialog, Locator.text("Unknown"))).toHaveCount(0);
+      yield* play
+        .expect(Locator.inside(dialog, Locator.text("Build box", { exact: false })))
+        .toExist();
+      yield* play
+        .expect(Locator.inside(dialog, Locator.text("Unknown", { exact: false })))
+        .toHaveCount(0);
       const { host } = (yield* PlayServers).get(BUILD_BOX);
       host.setWebSocketTicketFault({ status: 503 });
       for (const socket of host.sockets) socket.serverClose();
       // The iPad may still have access there, so its place stays, marked unknown.
-      yield* play.expect(Locator.inside(dialog, Locator.text("Unknown"))).toExist();
-      yield* play.expect(Locator.inside(dialog, Locator.text("Build box"))).toExist();
+      yield* play
+        .expect(Locator.inside(dialog, Locator.text("Unknown", { exact: false })))
+        .toExist();
+      yield* play
+        .expect(Locator.inside(dialog, Locator.text("Build box", { exact: false })))
+        .toExist();
     }).pipe(Effect.provide(clientsApp)),
 );
 
 it.effect("a pairing link's expiry is read against the server's clock", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.click(Locator.text("Authorized clients"));
-    yield* play.expect(Locator.text("Old phone")).toExist();
+    yield* play.click(Locator.text("Authorized clients", { exact: false }));
+    yield* play.expect(Locator.text("Old phone", { exact: false })).toExist();
     // The server runs ahead of this browser: by its clock two hours are left, not a year.
-    yield* play.expect(Locator.text("Expires in 2h")).toExist();
+    yield* play.expect(Locator.text("Expires in 2h", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -476,11 +521,11 @@ it.effect("a switch whose environments differ says which, and turns it on everyw
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* openClients(play);
-    yield* play.expect(Locator.text("Mixed · off on Build box")).toExist();
+    yield* play.expect(Locator.text("Mixed · off on Build box", { exact: false })).toExist();
     // Off while they differ, so the first tap turns it on everywhere.
     yield* play.click(previewSwitch(false));
     yield* play.expect(previewSwitch(true)).toExist();
-    yield* play.expect(Locator.text("Mixed · off on Build box")).toHaveCount(0);
+    yield* play.expect(Locator.text("Mixed · off on Build box", { exact: false })).toHaveCount(0);
     const servers = yield* PlayServers;
     assert.isTrue(servers.primary.host.serverConfig.settings.enablePreviewTunnel);
     assert.isTrue(servers.get(BUILD_BOX).host.serverConfig.settings.enablePreviewTunnel);
@@ -524,7 +569,9 @@ it.effect(
         .expect(
           Locator.inside(
             confirm,
-            Locator.text("You can't turn it back on from here for Local, Build box."),
+            Locator.text("You can't turn it back on from here for Local, Build box.", {
+              exact: false,
+            }),
           ),
         )
         .toExist();
@@ -545,7 +592,10 @@ it.effect("a tunnel other devices can't get through gets its own row saying how 
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* openClients(play);
-    const row = Locator.inside(settingsSection, Locator.text("Tunnel not working"));
+    const row = Locator.inside(
+      settingsSection,
+      Locator.text("Tunnel not working", { exact: false }),
+    );
     yield* play.expect(row).toHaveCount(1);
     yield* play
       .expect(
@@ -577,7 +627,7 @@ it.effect("searching for a setting the switches change opens them, not one envir
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const field = HtmlLocator.role("combobox", { name: "Search settings" });
     yield* play.type(field, "preview tunnel");
-    yield* play.expect(Locator.text("Preview tunnel")).toExist();
+    yield* play.expect(Locator.text("Preview tunnel", { exact: false })).toExist();
     yield* play.keydown(field, "Enter");
     yield* play.expect(previewSwitch(true)).toExist();
   }).pipe(Effect.provide(previewTunnelApp(true, true, "/settings/general"))),
@@ -593,7 +643,10 @@ it.effect("one environment's own T3 Connect switch asks before turning its tunne
     yield* play.click(toggle(true));
     yield* play
       .expect(
-        Locator.inside(confirm, Locator.text("You can't turn it back on from here for Local.")),
+        Locator.inside(
+          confirm,
+          Locator.text("You can't turn it back on from here for Local.", { exact: false }),
+        ),
       )
       .toExist();
     yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Cancel" })));

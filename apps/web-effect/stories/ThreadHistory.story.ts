@@ -127,21 +127,21 @@ it.effect("find loads the rows a long turn skipped, then jumps straight to an ol
   Effect.gen(function* () {
     const server = (yield* PlayServers).primary;
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Load skipped items" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Load skipped items" })).toBeAbsent();
     yield* showWholeLists;
     // The turn's work now holds the commands the gap skipped.
     yield* play.click(HtmlLocator.role("button", { name: /^Worked for/ }));
-    yield* play.expect(Locator.text("Ran 3 commands")).toExist();
+    yield* play.expect(Locator.text("Ran 3 commands", { exact: false })).toExist();
 
     yield* play.press("f", { meta: true });
     yield* play.type(HtmlLocator.role("searchbox", { name: "Find in thread" }), "ancient");
     // Find searches once typing pauses.
     yield* TestClock.adjust("300 millis");
-    yield* play.expect(Locator.text("2/2")).toExist();
-    yield* play.expect(Locator.text("An ancient question")).toExist();
+    yield* play.expect(Locator.text("2/2", { exact: false })).toExist();
+    yield* play.expect(Locator.text("An ancient question", { exact: false })).toExist();
     assert.deepStrictEqual(
       server.threads.historyReads.map(({ url }) => url.searchParams.get("cursor")),
       ["gap", "page-0", "page-1", "page-2"],

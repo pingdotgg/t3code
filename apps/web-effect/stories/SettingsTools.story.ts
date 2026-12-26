@@ -90,7 +90,7 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const host = (yield* PlayServers).primary.host;
       yield* play.click(HtmlLocator.role("button", { name: "Sign in to tracker" }));
-      yield* play.expect(Locator.text("Open sign-in page")).toExist();
+      yield* play.expect(Locator.text("Open sign-in page", { exact: false })).toExist();
       yield* play.type(
         HtmlLocator.label("Address of the page your browser opened"),
         "http://localhost:1455/callback?code=abc",
@@ -99,10 +99,10 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Sign out of tracker" })).toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "Add Linear to T3 Code" }));
-      yield* play.expect(Locator.text("Add linear to T3 Code")).toExist();
+      yield* play.expect(Locator.text("Add linear to T3 Code", { exact: false })).toExist();
       yield* play.click(dialogButton("Add server"));
       // A server added at an address starts its sign-in once the environment says it offers one.
-      yield* play.expect(Locator.text("Sign in to linear")).toExist();
+      yield* play.expect(Locator.text("Sign in to linear", { exact: false })).toExist();
       yield* play.click(dialogButton("Cancel"));
       yield* play.expect(HtmlLocator.role("heading", { name: "Signed in" })).toExist();
       yield* play.expect(HtmlLocator.role("heading", { name: "Needs sign-in" })).toExist();
@@ -158,8 +158,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("This project's servers")).toExist();
-      yield* play.expect(Locator.text("Only agents working in this project get these.")).toExist();
+      yield* play.expect(Locator.text("This project's servers", { exact: false })).toExist();
+      yield* play
+        .expect(Locator.text("Only agents working in this project get these.", { exact: false }))
+        .toExist();
       yield* play
         .expect(HtmlLocator.role("button", { name: "Remove docs from T3 Code" }))
         .toExist();
@@ -168,11 +170,12 @@ it.effect(
         .expect(
           Locator.text(
             "These servers apply to the whole environment. Select All projects to change them.",
+            { exact: false },
           ),
         )
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Sign in to docs" }));
-      yield* play.expect(Locator.text("Open sign-in page")).toExist();
+      yield* play.expect(Locator.text("Open sign-in page", { exact: false })).toExist();
       assert.deepStrictEqual(
         (yield* PlayServers).primary.tools.signIns.map((input) => [input.server, input.projectId]),
         [["docs", "proj-1"]],
@@ -210,7 +213,9 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const host = (yield* PlayServers).primary.host;
       yield* play.click(HtmlLocator.role("button", { name: "Edit docs" }));
-      yield* play.expect(Locator.text("Only agents working in this project get it.")).toExist();
+      yield* play
+        .expect(Locator.text("Only agents working in this project get it.", { exact: false }))
+        .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Add argument" }));
       yield* play.type(HtmlLocator.label("Argument 1"), "--project");
       yield* play.click(HtmlLocator.role("switch", { name: "Start with every session" }));
@@ -267,15 +272,15 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const host = (yield* PlayServers).primary.host;
-      yield* play.expect(Locator.text("2 always allowed")).toExist();
+      yield* play.expect(Locator.text("2 always allowed", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: /T3 Code tools/ }));
-      yield* play.expect(Locator.text("t3_thread_list")).toBeAbsent();
+      yield* play.expect(Locator.text("t3_thread_list", { exact: false })).toBeAbsent();
       yield* play.click(
         HtmlLocator.role("button", {
           name: "Revoke approval for t3_thread_launch · codething-mvp · Codex",
         }),
       );
-      yield* play.expect(Locator.text("1 always allowed")).toExist();
+      yield* play.expect(Locator.text("1 always allowed", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Reset all" }));
       yield* play.expect(Locator.text("always allowed", { exact: false })).toBeAbsent();
       assert.deepStrictEqual(host.serverConfig.settings.codexMcpToolApprovals, [
@@ -388,8 +393,8 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       // Each row carries its note twice, for the narrow and the wide table.
-      yield* play.expect(Locator.text("Untrusted certificate")).toHaveCount(2);
-      yield* play.expect(Locator.text("Unreachable")).toHaveCount(2);
+      yield* play.expect(Locator.text("Untrusted certificate", { exact: false })).toHaveCount(2);
+      yield* play.expect(Locator.text("Unreachable", { exact: false })).toHaveCount(2);
     }).pipe(
       Effect.provide(
         toolsApp({

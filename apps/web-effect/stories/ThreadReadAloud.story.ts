@@ -52,20 +52,20 @@ const useSystemVoices = (patch: { speed?: number; language?: string } = {}) =>
 it.effect("reading a reply shows the player, which pauses, resumes and stops it", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
     // Off by default: replies offer no button until a speech provider is chosen.
     yield* play.expect(readAloud).toHaveCount(0);
     yield* useSystemVoices();
 
     yield* play.click(readAloud);
     yield* play.expect(player).toExist();
-    yield* play.expect(Locator.text("Reading aloud")).toExist();
+    yield* play.expect(Locator.text("Reading aloud", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Pause reading" }));
-    yield* play.expect(Locator.text("Paused")).toExist();
+    yield* play.expect(Locator.text("Paused", { exact: false })).toExist();
     yield* play.click(
       Locator.inside(player, HtmlLocator.role("button", { name: "Resume reading" })),
     );
-    yield* play.expect(Locator.text("Reading aloud")).toExist();
+    yield* play.expect(Locator.text("Reading aloud", { exact: false })).toExist();
     yield* play.click(Locator.inside(player, HtmlLocator.role("button", { name: "Stop reading" })));
     yield* play.expect(player).toHaveCount(0);
   }).pipe(Effect.provide(appWith())),
@@ -76,8 +76,10 @@ it.effect("a reply this browser cannot read says why", () =>
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* useSystemVoices();
     yield* play.click(readAloud);
-    yield* play.expect(Locator.text("Could not read aloud")).toExist();
-    yield* play.expect(Locator.text("System voices are not available in this browser.")).toExist();
+    yield* play.expect(Locator.text("Could not read aloud", { exact: false })).toExist();
+    yield* play
+      .expect(Locator.text("System voices are not available in this browser.", { exact: false }))
+      .toExist();
     yield* play.expect(player).toHaveCount(0);
   }).pipe(Effect.provide(appWith({ systemVoices: "none" }))),
 );
@@ -93,6 +95,6 @@ it.effect(
       const vorlesen = HtmlLocator.role("button", { name: "Vorlesen" });
       yield* play.expect(vorlesen).toExist();
       yield* play.click(vorlesen);
-      yield* play.expect(Locator.text("1,25×", { exact: true })).toExist();
+      yield* play.expect(Locator.text("1,25×")).toExist();
     }).pipe(Effect.provide(appWith())),
 );

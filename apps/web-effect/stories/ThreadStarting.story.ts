@@ -126,9 +126,9 @@ it.effect(
       const play = yield* send("Hello");
       // The server has the message but has not answered: the timeline says what is starting.
       yield* showWholeLists;
-      yield* play.expect(Locator.text("Starting Work Codex")).toExist();
+      yield* play.expect(Locator.text("Starting Work Codex", { exact: false })).toExist();
       yield* Deferred.succeed(accepted, undefined);
-      yield* play.expect(Locator.text("Starting Work Codex")).toBeAbsent();
+      yield* play.expect(Locator.text("Starting Work Codex", { exact: false })).toBeAbsent();
       assert.deepStrictEqual(yield* sentInstance, [ProviderInstanceId.make("codex_work")]);
     }).pipe(
       Effect.provide(
@@ -189,7 +189,7 @@ const onWorkCodex = (options: {
     ...(options.decide === undefined ? {} : { commands: { decide: options.decide } }),
   });
 
-const starting = Locator.text("Starting Work Codex");
+const starting = Locator.text("Starting Work Codex", { exact: false });
 
 it.effect("a send the server refuses takes the starting row with it", () =>
   Effect.gen(function* () {
@@ -197,7 +197,7 @@ it.effect("a send the server refuses takes the starting row with it", () =>
     yield* showWholeLists;
     yield* play.expect(starting).toBeAbsent();
     // The draft comes back for another try.
-    yield* play.expect(Locator.text("Hello")).toExist();
+    yield* play.expect(Locator.text("Hello", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       onWorkCodex({
@@ -234,7 +234,7 @@ it.effect("a rewind after a send leaves no starting row behind", () =>
       },
       { ...base, type: "turn-item.updated", payload: { ...prompt!, updatedAt: now } },
     ]);
-    yield* play.expect(Locator.text("Hello")).toBeAbsent();
+    yield* play.expect(Locator.text("Hello", { exact: false })).toBeAbsent();
     yield* play.expect(starting).toBeAbsent();
   }).pipe(Effect.provide(onWorkCodex({}))),
 );
@@ -245,7 +245,7 @@ it.effect("an empty thread's first send shows its starting row, not the empty st
     const play = yield* send("Hello");
     yield* showWholeLists;
     yield* play.expect(starting).toExist();
-    yield* play.expect(Locator.text("No messages yet")).toBeAbsent();
+    yield* play.expect(Locator.text("No messages yet", { exact: false })).toBeAbsent();
     yield* Deferred.succeed(accepted, undefined);
     yield* play.expect(starting).toBeAbsent();
   }).pipe(

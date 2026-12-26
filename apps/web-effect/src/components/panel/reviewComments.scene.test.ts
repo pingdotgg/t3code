@@ -102,7 +102,7 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
       .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
 
     // The draft's comment is projected into Pierre's slot under line 1, as apps/web's annotation.
-    s.expect(Locator.inside(slot(1), Locator.text("Rename this"))).toExist();
+    s.expect(Locator.inside(slot(1), Locator.text("Rename this", { exact: false }))).toExist();
 
     // A gutter press on line 3 opens a draft under that line; its field focuses itself on mount.
     const draft = comment("draft-1", 3, "");
@@ -150,10 +150,9 @@ it.effect(
         .keepPending("vcsStatus")
         .loaded("gitDiff", preview)
         .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
-      s.expect(Locator.inside(slot(1), Locator.text(RTL_COMMENT_WITH_CODE))).toHaveAttribute(
-        "dir",
-        "rtl",
-      );
+      s.expect(
+        Locator.inside(slot(1), Locator.text(RTL_COMMENT_WITH_CODE, { exact: false })),
+      ).toHaveAttribute("dir", "rtl");
       s.mounted(RenderCommentableReviewDiff, {
         _tag: "Began",
         comment: comment("draft-rtl", 3, ""),

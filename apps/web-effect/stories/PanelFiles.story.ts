@@ -124,7 +124,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* openPanel;
-      const preparing = Locator.text("Downloading file…");
+      const preparing = Locator.text("Downloading file…", { exact: false });
       yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
       yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
       // A quick download finishes without the toast.
@@ -191,7 +191,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* openPanel;
-      const downloading = Locator.text("Downloading file…");
+      const downloading = Locator.text("Downloading file…", { exact: false });
       yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
       yield* play.fire(HtmlLocator.role("treeitem", { name: "README.md" }), "contextmenu", pointer);
       yield* play.click(HtmlLocator.role("menuitem", { name: "Download" }));
@@ -239,7 +239,7 @@ it.effect(
       yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy file" })).toBeAbsent();
       yield* play.fire(HtmlLocator.role("treeitem", { name: "math.ts" }), "contextmenu", pointer);
       yield* play.click(HtmlLocator.role("menuitem", { name: "Copy file" }));
-      yield* play.expect(Locator.text("File copied")).toExist();
+      yield* play.expect(Locator.text("File copied", { exact: false })).toExist();
       // An image's own menu, as apps/web's MediaActions, copies it too.
       yield* play.click(HtmlLocator.role("treeitem", { name: "assets" }));
       yield* play.click(HtmlLocator.role("treeitem", { name: "logo.png" }));
@@ -396,10 +396,10 @@ it.effect(
 
       // A loaded document keeps its place.
       yield* play.mounted(pdfPages, MountPdfPages, { _tag: "Loaded", pages: 3, zoom: null });
-      yield* play.expect(Locator.text("1 / 3 pages")).toExist();
+      yield* play.expect(Locator.text("1 / 3 pages", { exact: false })).toExist();
       const loaded = Locator.query(play.root.container, pdfPages);
       yield* reconnect;
-      yield* play.expect(Locator.text("1 / 3 pages")).toExist();
+      yield* play.expect(Locator.text("1 / 3 pages", { exact: false })).toExist();
       assert.strictEqual(Locator.query(play.root.container, pdfPages), loaded);
     }).pipe(
       Effect.provide(

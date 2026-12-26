@@ -57,13 +57,13 @@ it.effect(
         HtmlLocator.role("button", { name: "Add provider" }),
       );
       yield* play.click(addProvider);
-      yield* play.click(Locator.text("Show more"));
-      yield* play.expect(Locator.text("Or choose from ACP Registry")).toExist();
-      yield* play.click(Locator.text("Show less"));
-      yield* play.click(Locator.text("Configure manually"));
+      yield* play.click(Locator.text("Show more", { exact: false }));
+      yield* play.expect(Locator.text("Or choose from ACP Registry", { exact: false })).toExist();
+      yield* play.click(Locator.text("Show less", { exact: false }));
+      yield* play.click(Locator.text("Configure manually", { exact: false }));
       yield* play.type(HtmlLocator.label("Label"), "Work");
-      yield* play.click(Locator.text("Next"));
-      yield* play.click(Locator.text("Add instance"));
+      yield* play.click(Locator.text("Next", { exact: false }));
+      yield* play.click(Locator.text("Add instance", { exact: false }));
       yield* play.expect(HtmlLocator.role("button", { name: "Select Work" })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Delete instance codex_work" }));
       yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
@@ -86,11 +86,11 @@ it.effect(
         )
         .toExist();
       // Not installed, it names the machine that would run it, in that name's direction.
-      yield* play.expect(Locator.text("Device that runs this provider.")).toExist();
       yield* play
-        .expect(
-          Locator.and(Locator.attr("dir", "rtl"), Locator.text("جهاز المختبر", { exact: true })),
-        )
+        .expect(Locator.text("Device that runs this provider.", { exact: false }))
+        .toExist();
+      yield* play
+        .expect(Locator.and(Locator.attr("dir", "rtl"), Locator.text("جهاز المختبر")))
         .toHaveCount(3);
     }).pipe(
       Effect.provide(
@@ -150,10 +150,14 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Add custom model" }));
       yield* play.type(HtmlLocator.label("Model ID"), "gpt-5");
       yield* play.click(add);
-      yield* play.expect(Locator.text("That model is already built in.")).toExist();
+      yield* play
+        .expect(Locator.text("That model is already built in.", { exact: false }))
+        .toExist();
       yield* play.expect(HtmlLocator.label("Model ID")).toHaveAttribute("aria-invalid", "true");
       yield* play.type(HtmlLocator.label("Model ID"), "gpt-5-experimental");
-      yield* play.expect(Locator.text("That model is already built in.")).toBeAbsent();
+      yield* play
+        .expect(Locator.text("That model is already built in.", { exact: false }))
+        .toBeAbsent();
       yield* play.click(add);
       yield* play
         .expect(HtmlLocator.role("button", { name: "Remove gpt-5-experimental" }))
@@ -165,11 +169,11 @@ it.effect(
         "GPT Experimental",
       );
       yield* play.click(HtmlLocator.role("button", { name: "Custom option" }));
-      yield* play.click(Locator.text("Save"));
-      yield* play.expect(Locator.text("Option 1 needs an id.")).toExist();
+      yield* play.click(Locator.text("Save", { exact: false }));
+      yield* play.expect(Locator.text("Option 1 needs an id.", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Remove option 1" }));
-      yield* play.click(Locator.text("Save"));
-      yield* play.expect(Locator.text("GPT Experimental")).toExist();
+      yield* play.click(Locator.text("Save", { exact: false }));
+      yield* play.expect(Locator.text("GPT Experimental", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Add GPT-5 to favorites" }));
       yield* play
         .expect(HtmlLocator.role("button", { name: "Remove GPT-5 from favorites" }))
@@ -183,11 +187,13 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(HtmlLocator.role("button", { name: "Update now" }));
-      yield* play.expect(Locator.text("v0.51.0")).toExist();
+      yield* play.expect(Locator.text("v0.51.0", { exact: false })).toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "Select Claude" }));
       yield* play.click(HtmlLocator.role("button", { name: "Sign in" }));
-      yield* play.expect(Locator.text("Complete sign-in in the terminal below.")).toExist();
+      yield* play
+        .expect(Locator.text("Complete sign-in in the terminal below.", { exact: false }))
+        .toExist();
       yield* play.expect(HtmlLocator.label("Provider sign-in terminal")).toExist();
       assert.deepStrictEqual(
         (yield* PlayServers).primary.providerAuth.starts.map(({ instanceId }) => instanceId),
@@ -198,9 +204,12 @@ it.effect(
       yield* play.type(HtmlLocator.label("Hub URL"), "https://hub.example.com");
       yield* play.type(HtmlLocator.label("Management key"), "secret");
       yield* play.click(
-        Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Add hub")),
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-footer"),
+          Locator.text("Add hub", { exact: false }),
+        ),
       );
-      yield* play.expect(Locator.text("https://hub.example.com")).toExist();
+      yield* play.expect(Locator.text("https://hub.example.com", { exact: false })).toExist();
 
       // Browsers without URL.parse still take the address.
       yield* Effect.acquireRelease(
@@ -281,12 +290,14 @@ it.effect(
       yield* play.expect(copilot).toExist();
       yield* play.click(copilot);
       yield* play.click(HtmlLocator.role("button", { name: "Sign in" }));
-      yield* play.expect(Locator.text("Choose how to save your sign-in below.")).toExist();
+      yield* play
+        .expect(Locator.text("Choose how to save your sign-in below.", { exact: false }))
+        .toExist();
       yield* play
         .expect(Locator.text("GitHub Copilot found no system keychain on", { exact: false }))
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Save without encryption" }));
-      yield* play.expect(Locator.text("Signed in.")).toExist();
+      yield* play.expect(Locator.text("Signed in.", { exact: false })).toExist();
       assert.deepStrictEqual(
         (yield* PlayServers).primary.providerAuth.responses.map(({ response }) => response),
         [{ type: "plaintextStorage", allow: true }],
@@ -334,7 +345,9 @@ it.effect(
       yield* play.click(select);
       yield* play
         .expect(
-          Locator.text("Runs Anthropic's installer, which may also change your shell profile."),
+          Locator.text("Runs Anthropic's installer, which may also change your shell profile.", {
+            exact: false,
+          }),
         )
         .toExist();
     }).pipe(

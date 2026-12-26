@@ -58,11 +58,11 @@ const open = (source?: string) =>
 it.effect("the workflow editor saves what Pierre's editor reports, by Save and by Cmd+S", () =>
   Effect.gen(function* () {
     const { s, edit, reload } = yield* open();
-    s.expect(Locator.text("Saved and running")).toExist();
+    s.expect(Locator.text("Saved and running", { exact: false })).toExist();
 
     const changed = `// changed\nexport default workflow("nightly-review", async () => {});\n`;
     edit(changed).expectMount(HoldUnload({}));
-    s.expect(Locator.text("Unsaved changes")).toExist();
+    s.expect(Locator.text("Unsaved changes", { exact: false })).toExist();
     s.click(HtmlLocator.role("button", { name: "Save" }));
     const save = s.pending.find(({ command }) => command.name === SaveDefinition.key)?.command;
     assert.deepStrictEqual(save !== undefined && "args" in save ? save.args : null, {
@@ -74,7 +74,7 @@ it.effect("the workflow editor saves what Pierre's editor reports, by Save and b
       WorkflowDefinitionsMessage.SucceededSave({ name: NAME, changed: true, problems: [] }),
     );
     reload();
-    s.expect(Locator.text("Saved and running")).toExist();
+    s.expect(Locator.text("Saved and running", { exact: false })).toExist();
 
     // apps/web saves on Cmd+S, Ctrl+S off a Mac.
     const mac = isMacPlatform(navigator.platform);
@@ -93,7 +93,7 @@ it.effect("the workflow editor saves what Pierre's editor reports, by Save and b
       WorkflowDefinitionsMessage.SucceededSave({ name: NAME, changed: true, problems: [] }),
     );
     reload();
-    s.expect(Locator.text("Saved and running")).toExist();
+    s.expect(Locator.text("Saved and running", { exact: false })).toExist();
   }).pipe(Effect.provide(app)),
 );
 
@@ -101,10 +101,10 @@ it.effect("undoing the only edit to a CRLF workflow file leaves it clean (#46636
   Effect.gen(function* () {
     const { s, edit } = yield* open("// Original notes\r\nexport default 1;\r\n");
     edit("~// Original notes\nexport default 1;\n").expectMount(HoldUnload({}));
-    s.expect(Locator.text("Unsaved changes")).toExist();
+    s.expect(Locator.text("Unsaved changes", { exact: false })).toExist();
     // The editor hands back the undone text with `\n` line breaks.
     edit("// Original notes\nexport default 1;\n");
-    s.expect(Locator.text("Unsaved changes")).toBeAbsent();
+    s.expect(Locator.text("Unsaved changes", { exact: false })).toBeAbsent();
     s.expect(HtmlLocator.role("button", { name: "Save" })).toBeDisabled();
   }).pipe(Effect.provide(app)),
 );

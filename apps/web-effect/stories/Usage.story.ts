@@ -82,13 +82,13 @@ it.effect(
       const host = (yield* PlayServers).primary.host;
 
       // apps/web opens Usage on Limits until a tab is picked.
-      yield* play.expect(Locator.text("35%")).toExist();
+      yield* play.expect(Locator.text("35%", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Cost" }));
-      yield* play.expect(Locator.text("$4.82")).toExist();
+      yield* play.expect(Locator.text("$4.82", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Tokens" }));
-      yield* play.expect(Locator.text("Daily processed tokens")).toExist();
+      yield* play.expect(Locator.text("Daily processed tokens", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: /claude-opus-4-5/ }));
-      yield* play.expect(Locator.text("Cache hit")).toExist();
+      yield* play.expect(Locator.text("Cache hit", { exact: false })).toExist();
       const modelDialog = HtmlLocator.role("dialog", { name: "claude-opus-4-5" });
       yield* play.click(Locator.inside(modelDialog, HtmlLocator.role("button", { name: "Close" })));
 
@@ -100,12 +100,14 @@ it.effect(
       const applyTo = HtmlLocator.role("button", { name: /^Apply to/ });
       yield* play.expect(applyTo).toBeDisabled(false);
       yield* play.type(HtmlLocator.label("Input price for gpt-x"), "abc");
-      yield* play.expect(Locator.text("Use non-negative numbers for prices.")).toExist();
+      yield* play
+        .expect(Locator.text("Use non-negative numbers for prices.", { exact: false }))
+        .toExist();
       yield* play.type(HtmlLocator.label("Input price for gpt-x"), "1.5");
       yield* play.expect(applyTo).toBeDisabled();
       yield* play.type(HtmlLocator.label("Output price for gpt-x"), "6");
       yield* play.click(HtmlLocator.role("button", { name: "Save changes" }));
-      yield* play.expect(Locator.text("Saved")).toExist();
+      yield* play.expect(Locator.text("Saved", { exact: false })).toExist();
       assert.deepStrictEqual(Object.keys(host.serverConfig.settings.usagePriceOverrides ?? {}), [
         "gpt-x",
       ]);
@@ -118,9 +120,11 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: /Weekly|35% left/ }));
       yield* play.click(HtmlLocator.role("button", { name: "Use reset" }));
       yield* play.click(HtmlLocator.role("button", { name: "Use credit" }));
-      yield* play.expect(Locator.text("Reset applied. Your windows have cleared.")).toExist();
+      yield* play
+        .expect(Locator.text("Reset applied. Your windows have cleared.", { exact: false }))
+        .toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Use reset" })).toBeAbsent();
-      yield* play.expect(Locator.text("35%")).toBeAbsent();
+      yield* play.expect(Locator.text("35%", { exact: false })).toBeAbsent();
     }).pipe(Effect.provide(usageApp(answered))),
 );
 
@@ -139,7 +143,9 @@ it.effect("Usage reads Using… only on the reset being spent, as apps/web (#647
     yield* play.expect(use).toHaveCount(1);
     yield* play.expect(use).toBeDisabled();
     yield* Deferred.succeed(resetHeld, undefined);
-    yield* play.expect(Locator.text("Reset applied. Your windows have cleared.")).toExist();
+    yield* play
+      .expect(Locator.text("Reset applied. Your windows have cleared.", { exact: false }))
+      .toExist();
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -190,8 +196,8 @@ it.effect("Usage lists a hub's quota accounts under Limits, as apps/web (#49716)
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.expect(HtmlLocator.role("heading", { name: "Gateway" })).toHaveCount(1);
     yield* play.expect(HtmlLocator.role("heading", { name: "Team pool" })).toExist();
-    yield* play.expect(Locator.text("Daily")).toExist();
-    yield* play.expect(Locator.text("75% left")).toExist();
+    yield* play.expect(Locator.text("Daily", { exact: false })).toExist();
+    yield* play.expect(Locator.text("75% left", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       usageApp(answered, [
@@ -220,11 +226,11 @@ it.effect("Usage asks which agents' usage to read and saves the answer for each"
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const host = (yield* PlayServers).primary.host;
 
-    yield* play.expect(Locator.text("Show agent usage?")).toExist();
-    yield* play.expect(Locator.text("Session history and sign-in")).toExist();
+    yield* play.expect(Locator.text("Show agent usage?", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Session history and sign-in", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("switch", { name: "Codex" }));
     yield* play.click(HtmlLocator.role("button", { name: "Allow" }));
-    yield* play.expect(Locator.text("Show agent usage?")).toBeAbsent();
+    yield* play.expect(Locator.text("Show agent usage?", { exact: false })).toBeAbsent();
     const access = (id: string) =>
       host.serverConfig.settings.providerInstances[ProviderInstanceId.make(id)]?.usageAccess;
     assert.deepStrictEqual([access("claudeAgent"), access("codex")], ["allowed", "denied"]);

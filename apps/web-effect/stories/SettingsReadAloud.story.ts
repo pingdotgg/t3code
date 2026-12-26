@@ -81,8 +81,10 @@ it.effect(
       yield* play.click(provider);
       yield* play.click(HtmlLocator.label("Grok TTS via Local"));
       // The machine's xAI key, which read aloud shares with dictation.
-      yield* play.expect(Locator.text("Read replies aloud with Grok TTS?")).toExist();
-      yield* play.click(Locator.text("Use Grok TTS", { exact: true }));
+      yield* play
+        .expect(Locator.text("Read replies aloud with Grok TTS?", { exact: false }))
+        .toExist();
+      yield* play.click(Locator.text("Use Grok TTS"));
       yield* play.expect(provider).toHaveText(/Grok TTS via Local/);
       const settings = yield* readAloudSettings;
       assert.strictEqual(settings.provider, "xai");
@@ -95,14 +97,17 @@ it.effect("local read-aloud models download and read at the chosen speed", () =>
     yield* readAloudWith("local");
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.expect(HtmlLocator.role("region", { name: "Read-aloud models" })).toExist();
-    yield* play.expect(Locator.text("Kokoro")).toExist();
+    yield* play.expect(Locator.text("Kokoro", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Download" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Download" })).toBeAbsent();
     assert.lengthOf((yield* PlayServers).primary.voice.synthesisDownloads, 1);
 
     yield* play.click(HtmlLocator.label("Read-aloud speed"));
     yield* play.click(
-      Locator.inside(Locator.attr("data-slot", "select-popup"), Locator.text("1.25×")),
+      Locator.inside(
+        Locator.attr("data-slot", "select-popup"),
+        Locator.text("1.25×", { exact: false }),
+      ),
     );
     yield* play.expect(HtmlLocator.label("Read-aloud speed")).toHaveText(/1\.25×/);
     assert.strictEqual((yield* readAloudSettings).speed, 1.25);
@@ -130,18 +135,20 @@ it.effect("the missing-key warning follows a key saved or removed in its dialog 
   Effect.gen(function* () {
     yield* readAloudWith("xai");
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const missing = Locator.text("Local has no xAI API key. Add one with the key button.");
+    const missing = Locator.text("Local has no xAI API key. Add one with the key button.", {
+      exact: false,
+    });
     yield* play.expect(missing).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Manage read-aloud key" }));
     yield* play.type(HtmlLocator.label("xAI API key"), "xai-speech-key");
-    yield* play.click(Locator.text("Save key", { exact: true }));
-    yield* play.expect(Locator.text("Manage xAI key")).toBeAbsent();
+    yield* play.click(Locator.text("Save key"));
+    yield* play.expect(Locator.text("Manage xAI key", { exact: false })).toBeAbsent();
     yield* play.expect(missing).toBeAbsent();
 
     yield* play.click(HtmlLocator.role("button", { name: "Manage read-aloud key" }));
-    yield* play.click(Locator.text("Remove key…", { exact: true }));
-    yield* play.click(Locator.text("Remove key", { exact: true }));
-    yield* play.expect(Locator.text("Remove the xAI key?")).toBeAbsent();
+    yield* play.click(Locator.text("Remove key…"));
+    yield* play.click(Locator.text("Remove key"));
+    yield* play.expect(Locator.text("Remove the xAI key?", { exact: false })).toBeAbsent();
     yield* play.expect(missing).toExist();
   }).pipe(Effect.provide(voiceApp())),
 );
@@ -203,17 +210,22 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Manage read-aloud key" }));
       yield* play.click(HtmlLocator.label("xAI API key source"));
       yield* play.click(
-        Locator.inside(Locator.attr("data-slot", "select-popup"), Locator.text("Personal")),
+        Locator.inside(
+          Locator.attr("data-slot", "select-popup"),
+          Locator.text("Personal", { exact: false }),
+        ),
       );
       const reference = HtmlLocator.label("xAI API key reference");
       yield* play.type(reference, "not a reference");
       yield* play
-        .expect(Locator.text("Use a 1Password reference like op://vault/item/field."))
+        .expect(
+          Locator.text("Use a 1Password reference like op://vault/item/field.", { exact: false }),
+        )
         .toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Save key" })).toBeDisabled();
       yield* play.type(reference, "op://vault/xai/key");
       yield* play.click(HtmlLocator.role("button", { name: "Save key" }));
-      yield* play.expect(Locator.text("Manage xAI key")).toBeAbsent();
+      yield* play.expect(Locator.text("Manage xAI key", { exact: false })).toBeAbsent();
       assert.deepStrictEqual(yield* keyWrites, [
         [
           "/api/voice/cloud/xai/key",
@@ -238,7 +250,7 @@ it.effect("the dictation key dialog opens on its saved reference and saves a new
     yield* play.expect(reference).toHaveValue("op://vault/xai/old");
     yield* play.type(reference, "op://vault/xai/new");
     yield* play.click(HtmlLocator.role("button", { name: "Save key" }));
-    yield* play.expect(Locator.text("Manage xAI key")).toBeAbsent();
+    yield* play.expect(Locator.text("Manage xAI key", { exact: false })).toBeAbsent();
     assert.deepStrictEqual(yield* keyWrites, [
       [
         "/api/voice/cloud/xai/key",

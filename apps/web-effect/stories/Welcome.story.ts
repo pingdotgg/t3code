@@ -68,12 +68,12 @@ it.effect("welcome reads no agent history until asked, then lists the projects i
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const server = (yield* PlayServers).primary;
 
-    yield* play.expect(Locator.text("Bring in your projects")).toExist();
+    yield* play.expect(Locator.text("Bring in your projects", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: /Review all/ })).toBeAbsent();
     assert.strictEqual(server.projects.agentSessionScans.length, 0);
     yield* play.click(HtmlLocator.role("button", { name: "Find my projects" }));
     yield* play.click(HtmlLocator.role("button", { name: /Review all/ }));
-    yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
+    yield* play.expect(Locator.text("/Users/memory/code/t3code", { exact: false })).toExist();
     assert.strictEqual(
       server.host.serverConfig.settings.providerInstances[ProviderInstanceId.make("claudeAgent")]
         ?.usageAccess,
@@ -89,10 +89,10 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
       const server = (yield* PlayServers).primary;
-      yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
+      yield* play.expect(Locator.text("/Users/memory/code/t3code", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("checkbox", { name: /t3code/ }));
       yield* play.click(HtmlLocator.role("button", { name: "Start without an agent" }));
-      yield* play.expect(Locator.text("Imported 12 threads")).toExist();
+      yield* play.expect(Locator.text("Imported 12 threads", { exact: false })).toExist();
       const imported = server.shell
         .current()
         .projects.find((row) => row.workspaceRoot === "/Users/memory/code/t3code");
@@ -107,7 +107,7 @@ it.effect("the importer Settings opened goes back to Settings with Back, as apps
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
+    yield* play.expect(Locator.text("/Users/memory/code/t3code", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Back" }));
     const route = router.location().route;
     assert.strictEqual(route._tag, "SettingsSection");
@@ -139,7 +139,7 @@ it.effect("an import link for another computer leaves welcome instead of using t
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
     yield* play.expect(HtmlLocator.role("complementary", { name: "Sidebar" })).toExist();
-    yield* play.expect(Locator.text("Set up your agents")).toBeAbsent();
+    yield* play.expect(Locator.text("Set up your agents", { exact: false })).toBeAbsent();
     assert.notMatch(router.location().url, /^\/welcome/);
   }).pipe(Effect.provide(welcomeApp("/welcome#projects:elsewhere", [readyClaude]))),
 );
@@ -150,7 +150,7 @@ it.effect("a resume link for another known computer sets that computer up, as ap
     const router = yield* Router.Router;
     // The build box still needs Claude Code, though this computer's is ready.
     yield* play.expect(HtmlLocator.role("button", { name: "Set up Claude" })).toExist();
-    yield* play.expect(Locator.text("Bring in your projects")).toBeAbsent();
+    yield* play.expect(Locator.text("Bring in your projects", { exact: false })).toBeAbsent();
     assert.match(router.location().url, /^\/welcome/);
   }).pipe(
     Effect.provide(
@@ -178,8 +178,8 @@ it.effect("welcome without an agent scans nothing and starts", () =>
     const router = yield* Router.Router;
     const server = (yield* PlayServers).primary;
 
-    yield* play.expect(Locator.text("Set up your agents")).toExist();
-    yield* play.expect(Locator.text("Find my projects")).toBeAbsent();
+    yield* play.expect(Locator.text("Set up your agents", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Find my projects", { exact: false })).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Start without an agent" }));
     assert.notMatch(router.location().url, /^\/welcome/);
     assert.strictEqual(server.projects.agentSessionScans.length, 0);
@@ -189,19 +189,23 @@ it.effect("welcome without an agent scans nothing and starts", () =>
 it.effect("welcome installs Claude Code, then signs in with a pasted code (#49783)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Set up your agents.")).toExist();
-    yield* play.expect(Locator.text("Projects · after your first agent is ready")).toExist();
+    yield* play.expect(Locator.text("Set up your agents.", { exact: false })).toExist();
+    yield* play
+      .expect(Locator.text("Projects · after your first agent is ready", { exact: false }))
+      .toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Set up Claude" }));
-    yield* play.expect(Locator.text("Installed · 1.0.0")).toExist();
+    yield* play.expect(Locator.text("Installed · 1.0.0", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Open claude.ai" }));
     assert.deepStrictEqual(yield* openedTabs, ["https://claude.ai/oauth/authorize?memory=1"]);
     yield* play
-      .expect(Locator.text("claude.ai shows a code when you finish. Paste it here."))
+      .expect(
+        Locator.text("claude.ai shows a code when you finish. Paste it here.", { exact: false }),
+      )
       .toExist();
     yield* play.type(HtmlLocator.label("Code from claude.ai"), "code-123");
     yield* play.click(HtmlLocator.role("button", { name: "Finish" }));
-    yield* play.expect(Locator.text("You're set.")).toExist();
-    yield* play.expect(Locator.text("Bring in your projects")).toExist();
+    yield* play.expect(Locator.text("You're set.", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Bring in your projects", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       welcomeApp("/welcome", [missingClaude], {
@@ -316,7 +320,7 @@ it.effect(
         .expect(Locator.text("GitHub Copilot found no system keychain on", { exact: false }))
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Save without encryption" }));
-      yield* play.expect(Locator.text("You're set.")).toExist();
+      yield* play.expect(Locator.text("You're set.", { exact: false })).toExist();
       assert.deepStrictEqual(
         (yield* PlayServers).primary.providerAuth.responses.map(({ response }) => response),
         [{ type: "plaintextStorage", allow: true }],

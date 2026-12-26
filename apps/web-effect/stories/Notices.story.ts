@@ -19,7 +19,7 @@ import { connectDevice } from "../testkit/server/Access.ts";
 const STUDIO = EnvironmentId.make("studio");
 // TestHost runs no transitions, so a closed toast stays in its exit.
 const closing = Locator.attr("data-ending-style", "");
-const studioNotice = Locator.text("Permissions have changed for Studio");
+const studioNotice = Locator.text("Permissions have changed for Studio", { exact: false });
 
 const app = (options: PlayAppOptions = {}) =>
   Layer.mergeAll(makePlayApp(options), TestGlobalEvents.layer);
@@ -51,6 +51,7 @@ it.effect(
         .expect(
           Locator.text(
             "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
+            { exact: false },
           ),
         )
         .toExist();
@@ -72,7 +73,7 @@ it.effect("a dismissed permissions notice stays dismissed on the next visit", ()
 
     yield* Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Studio")).toExist();
+      yield* play.expect(Locator.text("Studio", { exact: false })).toExist();
       yield* play.expect(studioNotice).toBeAbsent();
     }).pipe(Effect.scoped, Effect.provide(legacyStudio(stored)));
   }),
@@ -97,7 +98,7 @@ it.effect("the previous version's threads show a toast while they migrate, closi
 
 // apps/web's watermark: the newest device approval each environment's toast announced.
 const SEEN_KEY = "t3code:connect-devices-seen-through";
-const newDevice = Locator.text("New device signed in to Local");
+const newDevice = Locator.text("New device signed in to Local", { exact: false });
 
 it.effect(
   "a device that got in without approval is announced once, past what apps/web already announced",
@@ -106,7 +107,11 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.expect(newDevice).toExist();
       yield* play
-        .expect(Locator.text("Kitchen iPad connected through T3 Connect. Not you? Review it."))
+        .expect(
+          Locator.text("Kitchen iPad connected through T3 Connect. Not you? Review it.", {
+            exact: false,
+          }),
+        )
         .toExist();
       // The watermark moved on, so a reload doesn't announce it again.
       assert.deepStrictEqual((yield* storedLocally).local?.[SEEN_KEY], `{"local":2000}`);
@@ -130,7 +135,7 @@ it.effect(
 it.effect("the first look announces nothing, and a device that joins after it is announced", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Local")).toExist();
+    yield* play.expect(Locator.text("Local", { exact: false })).toExist();
     yield* play.expect(newDevice).toBeAbsent();
     yield* (yield* PlayServers).primary.access.connect(
       connectDevice("new", "Kitchen iPad", "1970-01-01T00:00:02.000Z"),

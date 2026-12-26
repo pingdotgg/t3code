@@ -65,12 +65,12 @@ it.effect("a running setup shows its script's output and offers Cancel and Open 
     });
     // The running stage's shimmer runs only while it is on screen.
     s.expectMount(ObserveVisibleAnimation({}))
-      .expect(Locator.text("linking"))
+      .expect(Locator.text("linking", { exact: false }))
       .toExist()
       .click(button("Open terminal"))
       .emitted(WorktreeSetupCardEvents.RequestedOpenSetupTerminal({ terminalId: "setup-1" }))
       .click(button("Details"))
-      .expect(Locator.text("pnpm install"))
+      .expect(Locator.text("pnpm install", { exact: false }))
       .toExist()
       .click(button("Cancel"))
       .expectExact(CancelWorktreeSetup.make({ threadId }))
@@ -100,7 +100,7 @@ it.effect(
         .expect(button("Cancel"))
         .toBeAbsent()
         .click(button("Details"))
-        .expect(Locator.text("/work/demo"))
+        .expect(Locator.text("/work/demo", { exact: false }))
         .toExist();
     }).pipe(Effect.provide(makePlayApp())),
 );
@@ -112,7 +112,7 @@ it.effect("a failed setup script keeps its last output and drops Cancel", () =>
       snapshot: snapshot("done", "failed", ["ERR! missing package"]),
       embedded: false,
     });
-    s.expect(Locator.text("ERR! missing package"))
+    s.expect(Locator.text("ERR! missing package", { exact: false }))
       .toExist()
       .expect(button("Cancel"))
       .toBeAbsent()
@@ -137,9 +137,9 @@ it.effect(
         embedded: true,
       });
       s.click(button("Details"))
-        .expect(Locator.text("exit 1"))
+        .expect(Locator.text("exit 1", { exact: false }))
         .toExist()
-        .expect(Locator.text("ERR! missing package"))
+        .expect(Locator.text("ERR! missing package", { exact: false }))
         .toExist();
     }).pipe(Effect.provide(makePlayApp())),
 );

@@ -31,12 +31,15 @@ it.effect(
 
       yield* play
         .expect(
-          Locator.inside(HtmlLocator.role("main"), Locator.text("Added clamp to src/math.ts.")),
+          Locator.inside(
+            HtmlLocator.role("main"),
+            Locator.text("Added clamp to src/math.ts.", { exact: false }),
+          ),
         )
         .toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Load earlier turns" })).toExist();
-      yield* play.expect(Locator.text("Can you add tests too?")).toExist();
-      yield* play.expect(Locator.text("Waiting for approval")).toExist();
+      yield* play.expect(Locator.text("Can you add tests too?", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Waiting for approval", { exact: false })).toExist();
       assert.strictEqual(server.threads.projection(THREAD)?.thread.guestShare?.guestName, "Ada");
       // A guest cannot act on the thread, so no control offers to.
       yield* play

@@ -79,11 +79,11 @@ it.effect("answers a secret request and loads earlier history", () =>
   Effect.gen(function* () {
     const server = (yield* PlayServers).primary;
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("I need a key to call it.")).toExist();
-    yield* play.expect(Locator.text("Set up the repo")).toBeAbsent();
+    yield* play.expect(Locator.text("I need a key to call it.", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Set up the repo", { exact: false })).toBeAbsent();
 
     yield* play.click(HtmlLocator.role("button", { name: "Load earlier turns" }));
-    yield* play.expect(Locator.text("The repo is set up.")).toExist();
+    yield* play.expect(Locator.text("The repo is set up.", { exact: false })).toExist();
     assert.deepStrictEqual(
       server.threads.historyReads.map(({ params, url }) => [
         params.threadId,
@@ -95,7 +95,7 @@ it.effect("answers a secret request and loads earlier history", () =>
     yield* play.type(HtmlLocator.label("OpenAI API key"), "sk-test");
     yield* play.click(HtmlLocator.role("button", { name: "Save securely" }));
     // The server settles the request in the timeline, and the card says so.
-    yield* play.expect(Locator.text("Saved securely and kept private")).toExist();
+    yield* play.expect(Locator.text("Saved securely and kept private", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.label("OpenAI API key")).toBeAbsent();
     assert.deepStrictEqual(server.secrets.answered, [
       {
@@ -139,19 +139,19 @@ const answered = (threadId: string, prompt: string, answer: string) => ({
 it.effect("a thread left for another keeps its own turns while the other is sent a message", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Called it.")).toExist();
+    yield* play.expect(Locator.text("Called it.", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: /^Port the sidebar/ }));
-    yield* play.expect(Locator.text("Ported it.")).toExist();
+    yield* play.expect(Locator.text("Ported it.", { exact: false })).toExist();
     yield* play.mounted(MountPromptEditor, edited("And the tests?"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     // The server's echo of the send reaches thread-2's view, as its own new turn, and the
     // sidebar sees the run it started.
-    yield* play.expect(Locator.text("And the tests?")).toExist();
+    yield* play.expect(Locator.text("And the tests?", { exact: false })).toExist();
     yield* play
       .expect(
         Locator.inside(
           HtmlLocator.role("button", { name: /^Port the sidebar/ }),
-          Locator.text("Working"),
+          Locator.text("Working", { exact: false }),
         ),
       )
       .toExist();
@@ -160,8 +160,8 @@ it.effect("a thread left for another keeps its own turns while the other is sent
       [THREAD, "thread-2"],
     );
     yield* play.click(HtmlLocator.role("button", { name: /^Try Effect UI/ }));
-    yield* play.expect(Locator.text("Call the API")).toExist();
-    yield* play.expect(Locator.text("Called it.")).toExist();
+    yield* play.expect(Locator.text("Call the API", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Called it.", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       Layer.merge(

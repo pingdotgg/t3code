@@ -71,9 +71,9 @@ describe("T3 Connect join requests on the desktop, as apps/web (#61647)", () => 
           .sent(Toast.Owner, Toast.close(toastId))
           // A review polls more often, which reads the list again.
           .loaded("requests", [request])
-          .expect(Locator.text(verifiedHostRequestCode(request) ?? ""))
+          .expect(Locator.text(verifiedHostRequestCode(request) ?? "", { exact: false }))
           .toExist()
-          .expect(Locator.text("Seen from Berlin, DE · Hetzner"))
+          .expect(Locator.text("Seen from Berlin, DE · Hetzner", { exact: false }))
           .toExist()
           .click(HtmlLocator.role("button", { name: "Add machine" }))
           .expectExact(DecideHostRequest);

@@ -60,12 +60,12 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const acp = (yield* PlayServers).primary.acpRegistry;
       // Listing starts the agent, so nothing is read until asked.
-      yield* play.expect(Locator.text("Fix the flaky test")).toBeAbsent();
+      yield* play.expect(Locator.text("Fix the flaky test", { exact: false })).toBeAbsent();
       assert.lengthOf(acp.listings, 0);
       yield* play.click(HtmlLocator.role("button", { name: "List sessions" }));
-      yield* play.expect(Locator.text("Fix the flaky test")).toExist();
+      yield* play.expect(Locator.text("Fix the flaky test", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Import" }));
-      yield* play.expect(Locator.text("ACP session imported")).toExist();
+      yield* play.expect(Locator.text("ACP session imported", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Imported" })).toExist();
       assert.lengthOf(acp.imports, 1);
     }).pipe(Effect.provide(acpApp)),
@@ -77,9 +77,13 @@ it.effect("a native ACP session deletes only after a confirm", () =>
     yield* play.click(HtmlLocator.role("button", { name: "List sessions" }));
     yield* play.click(HtmlLocator.role("button", { name: "Delete" }));
     yield* play
-      .expect(Locator.text('Permanently delete native ACP session "Fix the flaky test"?'))
+      .expect(
+        Locator.text('Permanently delete native ACP session "Fix the flaky test"?', {
+          exact: false,
+        }),
+      )
       .toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Confirm" }));
-    yield* play.expect(Locator.text("Fix the flaky test")).toBeAbsent();
+    yield* play.expect(Locator.text("Fix the flaky test", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(acpApp)),
 );

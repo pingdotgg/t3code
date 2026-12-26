@@ -39,7 +39,7 @@ const buildBox: RelayHostRequest = {
   decidedAt: null,
 };
 
-const joinToast = Locator.text("Add machine to T3 Connect?");
+const joinToast = Locator.text("Add machine to T3 Connect?", { exact: false });
 // TestHost runs no transitions, so a closed toast stays in its exit.
 const closing = Locator.attr("data-ending-style", "");
 const reviewDialog = HtmlLocator.role("alertdialog", { name: "Add machine to T3 Connect?" });
@@ -65,7 +65,7 @@ const toastShown = Effect.gen(function* () {
   relay.hostRequests.set(buildBox.requestId, buildBox);
   const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
   yield* play.expect(joinToast).toExist();
-  yield* play.expect(Locator.text("Reported name · build-box")).toExist();
+  yield* play.expect(Locator.text("Reported name · build-box", { exact: false })).toExist();
   return { play, relay };
 });
 
@@ -76,7 +76,9 @@ it.effect(
       const { play, relay } = yield* toastShown;
       yield* play.click(HtmlLocator.role("button", { name: "Review" }));
       yield* play.expect(reviewDialog).toExist();
-      yield* play.expect(Locator.text("Add it only if the machine shows this code.")).toExist();
+      yield* play
+        .expect(Locator.text("Add it only if the machine shows this code.", { exact: false }))
+        .toExist();
 
       yield* play.click(
         Locator.inside(reviewDialog, HtmlLocator.role("button", { name: "Add machine" })),
@@ -133,7 +135,7 @@ it.effect("with join-request notifications off, a machine asking to join shows n
     const relay = yield* PlayRelay;
     relay.hostRequests.set(buildBox.requestId, buildBox);
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("codething-mvp")).toExist();
+    yield* play.expect(Locator.text("codething-mvp", { exact: false })).toExist();
     yield* play.expect(joinToast).toBeAbsent();
   }).pipe(Effect.provide(signedInDesktop(false))),
 );

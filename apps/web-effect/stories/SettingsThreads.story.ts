@@ -25,13 +25,15 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const host = (yield* PlayServers).primary.host;
-      yield* play.expect(Locator.text("Auto-settle merged threads")).toExist();
+      yield* play.expect(Locator.text("Auto-settle merged threads", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("switch", { name: "Resume after usage limits" }));
       yield* play
         .expect(HtmlLocator.role("switch", { name: "Resume after usage limits", checked: true }))
         .toExist();
       yield* play.click(HtmlLocator.role("switch", { name: "Auto-settle inactive threads" }));
-      yield* play.expect(Locator.text("Days of inactivity before auto-settle")).toBeAbsent();
+      yield* play
+        .expect(Locator.text("Days of inactivity before auto-settle", { exact: false }))
+        .toBeAbsent();
       yield* play.change(HtmlLocator.label("Add project base directory"), "~/code");
       yield* play.click(HtmlLocator.role("button", { name: "Remove snooze option 1" }));
       yield* play.click(HtmlLocator.role("button", { name: "Reset snooze options to default" }));
@@ -141,7 +143,7 @@ it.effect(
       const add = HtmlLocator.role("button", { name: "Add option" });
       for (let added = 0; added < 3; added++) yield* play.click(add);
       yield* play.expect(add).toHaveAttribute("aria-disabled", "true");
-      yield* play.expect(Locator.text("Up to 8 options")).toExist();
+      yield* play.expect(Locator.text("Up to 8 options", { exact: false })).toExist();
       yield* play.click(add);
       yield* play.expectIgnored();
       assert.strictEqual(host.serverConfig.settings.snoozePresets.length, 8);

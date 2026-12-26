@@ -99,7 +99,7 @@ it.effect(
       yield* play.type(HtmlLocator.label("Search projects"), "nothing-like-this");
       yield* play.expect(option("Add project")).toBeAbsent();
       yield* play.expect(option("All projects")).toBeAbsent();
-      yield* play.expect(Locator.text("No matching projects.")).toExist();
+      yield* play.expect(Locator.text("No matching projects.", { exact: false })).toExist();
       yield* play.type(HtmlLocator.label("Search projects"), "codething");
       yield* play.click(HtmlLocator.label("codething-mvp"));
       yield* play.expect(row("Try Effect UI")).toExist();
@@ -158,7 +158,7 @@ it.effect(
       const search = HtmlLocator.label("Command palette search");
 
       yield* play.press("k", mod());
-      yield* play.expect(Locator.text("Recent Threads")).toExist();
+      yield* play.expect(Locator.text("Recent Threads", { exact: false })).toExist();
       // thread.settle is Mod+Shift+S: three caps, one per key.
       yield* play
         .expect(Locator.inside(option("Settle thread"), Locator.attr("data-slot", "kbd")))
@@ -199,9 +199,9 @@ it.effect(
       yield* play.press("k", mod());
       yield* play.type(search, "go to file");
       yield* play.keydown(search, "Enter");
-      yield* play.expect(Locator.text("No files found.")).toExist();
+      yield* play.expect(Locator.text("No files found.", { exact: false })).toExist();
       yield* play.type(search, "App.ts");
-      yield* play.expect(Locator.text("No matching files.")).toExist();
+      yield* play.expect(Locator.text("No matching files.", { exact: false })).toExist();
       yield* play.keydown(search, "Escape");
       yield* play.expect(option("Go to file")).toExist();
     }).pipe(Effect.provide(sidebarApp)),
@@ -419,7 +419,7 @@ it.effect("the search box lists recent searches while focused, and they fill it 
 it.effect("a woken thread's snooze menu dismisses its Woke notification first", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const woke = Locator.inside(row("Port the sidebar"), Locator.text("Woke"));
+    const woke = Locator.inside(row("Port the sidebar"), Locator.text("Woke", { exact: false }));
     yield* play.expect(woke).toExist();
     yield* play.click(
       Locator.inside(

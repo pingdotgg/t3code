@@ -134,7 +134,7 @@ it.effect(
 it.effect("an empty workspace after Welcome asks what to work on, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("What should we work on?")).toExist();
+    yield* play.expect(Locator.text("What should we work on?", { exact: false })).toExist();
     // Without a scratch root there is nothing to start without a project in.
     yield* play.expect(button("Start without a project")).toBeAbsent();
     assert.strictEqual((yield* Router.Router).location().url, "/");
@@ -160,7 +160,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
-      yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+      yield* play.expect(Locator.text("Prompt added from a link", { exact: false })).toExist();
       assert.strictEqual(router.location().url, "/local/thread-1");
 
       yield* router.push(
@@ -172,7 +172,9 @@ it.effect(
           search: { prompt: "​​" },
         }),
       );
-      yield* play.expect(Locator.text("Could not open the linked prompt")).toExist();
+      yield* play
+        .expect(Locator.text("Could not open the linked prompt", { exact: false }))
+        .toExist();
       assert.strictEqual(router.location().url, "/local/thread-1");
     }).pipe(Effect.provide(app({ url: "/threads/local/thread-1?prompt=Review%20the%20diff" }))),
 );
@@ -181,9 +183,9 @@ it.effect("/settings opens General at its own URL, and an unknown section is not
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("Page not found")).toExist();
+    yield* play.expect(Locator.text("Page not found", { exact: false })).toExist();
     yield* router.push(AppRoute.Settings());
-    yield* play.expect(Locator.text("Page not found")).toBeAbsent();
+    yield* play.expect(Locator.text("Page not found", { exact: false })).toBeAbsent();
     assert.strictEqual(router.location().url, "/settings/general");
   }).pipe(Effect.provide(app({ url: "/settings/no-such-section" }))),
 );
@@ -241,7 +243,7 @@ it.effect(
         value: "Ship it remotely",
         cursor: 16,
       });
-      yield* play.expect(Locator.text("Ship it remotely")).toExist();
+      yield* play.expect(Locator.text("Ship it remotely", { exact: false })).toExist();
       // The thread starts on the build box, not this computer.
       const servers = yield* PlayServers;
       assert.lengthOf(servers.get(REMOTE).shell.current().threads, 2);
@@ -276,12 +278,12 @@ it.effect("Mod+Shift+O and the thread header's project button start a draft in t
     // The only project is taken without asking which.
     yield* play.expect(localThread).toExist();
     yield* play.press("o", { ...mod(), shift: true });
-    yield* play.expect(Locator.text("What should we build in")).toExist();
+    yield* play.expect(Locator.text("What should we build in", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.label("Command palette search")).toBeAbsent();
 
     yield* play.click(localThread);
     yield* play.click(button("New thread in codething-mvp"));
-    yield* play.expect(Locator.text("What should we build in")).toExist();
+    yield* play.expect(Locator.text("What should we build in", { exact: false })).toExist();
     assert.notStrictEqual(router.location().url, "/local/thread-1");
   }).pipe(Effect.provide(app())),
 );

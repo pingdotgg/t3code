@@ -65,10 +65,12 @@ it.effect(
       yield* play.expect(HtmlLocator.role("heading", { name: "Authored" })).toExist();
       yield* play.expect(HtmlLocator.role("heading", { name: "Review requested" })).toExist();
       // Nothing opens until a row is picked.
-      yield* play.expect(Locator.text("Looks super clean!")).toBeAbsent();
+      yield* play.expect(Locator.text("Looks super clean!", { exact: false })).toBeAbsent();
       yield* play.click(row(142));
-      yield* play.expect(Locator.text("Looks super clean!")).toExist();
-      yield* play.expect(Locator.text("Should this use the shared services layer?")).toExist();
+      yield* play.expect(Locator.text("Looks super clean!", { exact: false })).toExist();
+      yield* play
+        .expect(Locator.text("Should this use the shared services layer?", { exact: false }))
+        .toExist();
       // The Summary tab's checks line opens the checks, as apps/web.
       yield* play.click(HtmlLocator.role("button", { name: "Checks: All checks have passed" }));
       yield* play.expect(Locator.attr("data-check-status", "success")).toHaveCount(2);
@@ -76,12 +78,12 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
       yield* play.type(HtmlLocator.label("Reply to this conversation"), "Done, thanks");
       yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
-      yield* play.expect(Locator.text("Reply posted")).toExist();
-      yield* play.expect(Locator.text("Done, thanks")).toExist();
+      yield* play.expect(Locator.text("Reply posted", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Done, thanks", { exact: false })).toExist();
 
       // Resolved, the conversation collapses to one line of its text, as apps/web.
       yield* play.click(HtmlLocator.role("button", { name: "Resolve" }));
-      yield* play.expect(Locator.text("Conversation resolved")).toExist();
+      yield* play.expect(Locator.text("Conversation resolved", { exact: false })).toExist();
       yield* play.click(HtmlLocator.label("Filter comments"));
       yield* play.click(Locator.attr("aria-label", "Resolved or dismissed"));
       const preview = HtmlLocator.role("button", {
@@ -95,23 +97,29 @@ it.effect(
       // The composer is a popover; its content sits in a dialog the test host never opens.
       yield* play.click(HtmlLocator.role("button", { name: "Comment on pull request" }));
       yield* play.click(
-        Locator.inside(Locator.attr("aria-label", "Composer mode"), Locator.text("Review")),
+        Locator.inside(
+          Locator.attr("aria-label", "Composer mode"),
+          Locator.text("Review", { exact: false }),
+        ),
       );
       yield* play.change(Locator.attr("aria-label", "Review verdict"), "approve");
-      yield* play.click(Locator.text("Submit review"));
-      yield* play.expect(Locator.text("Review submitted")).toExist();
+      yield* play.click(Locator.text("Submit review", { exact: false }));
+      yield* play.expect(Locator.text("Review submitted", { exact: false })).toExist();
 
       // It is its stack's bottom layer, so the stack owns its merge, as in apps/web.
       yield* play.expect(HtmlLocator.role("button", { name: "Squash and merge" })).toBeAbsent();
       yield* play.click(HtmlLocator.role("button", { name: "Merge stack" }));
-      yield* play.expect(Locator.text("Merge 1 pull request?")).toExist();
+      yield* play.expect(Locator.text("Merge 1 pull request?", { exact: false })).toExist();
       yield* play.click(
-        Locator.inside(Locator.attr("data-slot", "dialog-popup"), Locator.text("Merge stack")),
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-popup"),
+          Locator.text("Merge stack", { exact: false }),
+        ),
       );
-      yield* play.expect(Locator.text("Stack merge request completed")).toExist();
+      yield* play.expect(Locator.text("Stack merge request completed", { exact: false })).toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "Code" }));
-      yield* play.expect(Locator.text("apps/web-effect/src/routes.ts")).toExist();
+      yield* play.expect(Locator.text("apps/web-effect/src/routes.ts", { exact: false })).toExist();
       // apps/web's single column: the file tree opens from the toolbar, beside the diff.
       yield* play.click(HtmlLocator.role("button", { name: "Show file tree" }));
       yield* play.expect(HtmlLocator.label("Pull request #142 files")).toExist();
@@ -120,7 +128,9 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Draft" }));
       yield* play.click(HtmlLocator.role("menuitemradio", { name: "Drafts only" }));
-      yield* play.expect(Locator.text("fix(server): retry flaky provider handshakes")).toExist();
+      yield* play
+        .expect(Locator.text("fix(server): retry flaky provider handshakes", { exact: false }))
+        .toExist();
       yield* play.expect(row(142)).toBeAbsent();
     }).pipe(Effect.provide(pullRequestsApp())),
 );
@@ -131,7 +141,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(row(142));
-      yield* play.expect(Locator.text("Looks super clean!")).toExist();
+      yield* play.expect(Locator.text("Looks super clean!", { exact: false })).toExist();
 
       // theo's comment is the only top-level article with reactions.
       const reviewThread = Locator.attr("data-slot", "review-thread");
@@ -142,11 +152,13 @@ it.effect(
         ),
       );
       yield* play.click(HtmlLocator.role("button", { name: "heart" }));
-      yield* play.expect(Locator.text("Reaction added")).toExist();
+      yield* play.expect(Locator.text("Reaction added", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "heart, 1" })).toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "1 more reply" }));
-      yield* play.expect(Locator.text("It does, through AppServicesLive.")).toExist();
+      yield* play
+        .expect(Locator.text("It does, through AppServicesLive.", { exact: false }))
+        .toExist();
       // A thread's comments edit and react in place, as apps/web's.
       const reply = Locator.attr("data-thread-comment", "rtc-older-1");
       yield* play.click(
@@ -157,20 +169,22 @@ it.effect(
         " Also in main.ts.",
       );
       yield* play.click(Locator.inside(reply, HtmlLocator.role("button", { name: "Save" })));
-      yield* play.expect(Locator.text("Comment saved")).toExist();
+      yield* play.expect(Locator.text("Comment saved", { exact: false })).toExist();
 
       // The guide is a tour whose last stop finishes the review, and resumes where it was.
       yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
       yield* play.click(HtmlLocator.role("button", { name: "Write guide" }));
-      yield* play.expect(Locator.text("Wire the shared services layer")).toExist();
-      yield* play.expect(Locator.text("0 of 1 read")).toExist();
+      yield* play
+        .expect(Locator.text("Wire the shared services layer", { exact: false }))
+        .toExist();
+      yield* play.expect(Locator.text("0 of 1 read", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Finish review" }));
-      yield* play.expect(Locator.text("1 of 1 read")).toExist();
-      yield* play.expect(Locator.text("Submit review")).toExist();
+      yield* play.expect(Locator.text("1 of 1 read", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Submit review", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Summary" }));
-      yield* play.expect(Locator.text("1 of 1 read")).toBeAbsent();
+      yield* play.expect(Locator.text("1 of 1 read", { exact: false })).toBeAbsent();
       yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
-      yield* play.expect(Locator.text("1 of 1 read")).toExist();
+      yield* play.expect(Locator.text("1 of 1 read", { exact: false })).toExist();
 
       // Checked out in its own worktree, it opens a new thread there.
       yield* play.click(HtmlLocator.role("button", { name: "Check out" }));
@@ -202,7 +216,9 @@ it.effect(
           name: /^Checks failing ?Checks: Some checks were not successful$/,
         }),
       );
-      yield* play.expect(Locator.text("Some checks were not successful")).toExist();
+      yield* play
+        .expect(Locator.text("Some checks were not successful", { exact: false }))
+        .toExist();
       // What needs attention and what runs come first; the passed ones wait behind Show all.
       yield* play
         .expect(Locator.attr("data-check-status", "failure"))
@@ -216,7 +232,11 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Show all" }));
       yield* play.expect(Locator.attr("data-check-status", "success")).toHaveText(/^lintPassed$/);
       yield* play
-        .expect(Locator.text("Retries the provider handshake twice before failing the session."))
+        .expect(
+          Locator.text("Retries the provider handshake twice before failing the session.", {
+            exact: false,
+          }),
+        )
         .toBeAbsent();
 
       // The typed query filters the rows before the hosts answer.
@@ -228,30 +248,41 @@ it.effect(
 
       // The row's number opens its link menu, as apps/web.
       yield* play.click(row(142));
-      yield* play.fire(Locator.inside(row(142), Locator.text("#142")), "contextmenu", {
-        x: 10,
-        y: 10,
-      });
+      yield* play.fire(
+        Locator.inside(row(142), Locator.text("#142", { exact: false })),
+        "contextmenu",
+        {
+          x: 10,
+          y: 10,
+        },
+      );
       yield* play.expect(HtmlLocator.role("menuitem", { name: "Open on GitHub" })).toExist();
       yield* play.click(HtmlLocator.role("menuitem", { name: "Copy link" }));
       yield* play.keydown(HtmlLocator.role("listbox", { name: "Pull requests" }), "j");
-      yield* play.expect(Locator.text("pingdotgg/t3code#138")).toExist();
+      yield* play.expect(Locator.text("pingdotgg/t3code#138", { exact: false })).toExist();
 
       // The draft top layer can't merge yet, and apps/web says why; the stack still rebases.
       yield* play.click(HtmlLocator.role("button", { name: "Stack 7, layer 2 of 2" }));
       yield* play
-        .expect(Locator.text("Every layer being merged must be open and ready for review."))
+        .expect(
+          Locator.text("Every layer being merged must be open and ready for review.", {
+            exact: false,
+          }),
+        )
         .toExist();
-      yield* play.click(Locator.text("Rebase stack"));
-      yield* play.expect(Locator.text("Rebase 2 pull requests?")).toExist();
+      yield* play.click(Locator.text("Rebase stack", { exact: false }));
+      yield* play.expect(Locator.text("Rebase 2 pull requests?", { exact: false })).toExist();
       yield* play.click(
-        Locator.inside(Locator.attr("data-slot", "dialog-popup"), Locator.text("Rebase stack")),
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-popup"),
+          Locator.text("Rebase stack", { exact: false }),
+        ),
       );
-      yield* play.expect(Locator.text("Stack rebased")).toExist();
+      yield* play.expect(Locator.text("Stack rebased", { exact: false })).toExist();
       // The popup is a top-layer dialog the test host never opens, so roles inside it are hidden.
       yield* play.click(HtmlLocator.role("button", { name: "Stack 7, layer 2 of 2" }));
       yield* play.click(Locator.attr("aria-label", "Open #142 from the stack"));
-      yield* play.expect(Locator.text("pingdotgg/t3code#142")).toExist();
+      yield* play.expect(Locator.text("pingdotgg/t3code#142", { exact: false })).toExist();
 
       // The author and label filters offer the loaded rows' values, and the host's labels.
       yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
@@ -284,11 +315,11 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(row(142));
-      yield* play.expect(Locator.text("Comments (…)")).toExist();
-      yield* play.expect(Locator.text("None")).toBeAbsent();
+      yield* play.expect(Locator.text("Comments (…)", { exact: false })).toExist();
+      yield* play.expect(Locator.text("None", { exact: false })).toBeAbsent();
       yield* (yield* PlayServers).primary.pullRequests.releaseActivity;
-      yield* play.expect(Locator.text("Comments (…)")).toBeAbsent();
-      yield* play.expect(Locator.text("Comments (1)")).toExist();
+      yield* play.expect(Locator.text("Comments (…)", { exact: false })).toBeAbsent();
+      yield* play.expect(Locator.text("Comments (1)", { exact: false })).toExist();
     }).pipe(Effect.provide(pullRequestsApp({ holdActivity: true }))),
 );
 
@@ -296,14 +327,14 @@ it.effect("a pull request approves from its header in two presses (#53235)", () 
   Effect.gen(function* () {
     const play = yield* approveTwice;
     yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
-    yield* play.expect(Locator.text("Review submitted")).toBeAbsent();
+    yield* play.expect(Locator.text("Review submitted", { exact: false })).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Confirm approve?" }));
-    yield* play.expect(Locator.text("Review submitted")).toExist();
+    yield* play.expect(Locator.text("Review submitted", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("img", { name: "You approved" })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Approve" })).toBeAbsent();
     // Without the host's review decision, the Timeline's counts add the current approvals.
     yield* play.click(HtmlLocator.role("button", { name: "Timeline" }));
-    yield* play.expect(Locator.text("1 approval")).toExist();
+    yield* play.expect(Locator.text("1 approval", { exact: false })).toExist();
   }).pipe(Effect.provide(pullRequestsApp())),
 );
 
@@ -313,12 +344,12 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(row(142));
-      yield* play.expect(Locator.text("LGTM before the rebase")).toExist();
-      yield* play.expect(Locator.text("Previously approved")).toExist();
+      yield* play.expect(Locator.text("LGTM before the rebase", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Previously approved", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Timeline" }));
-      yield* play.expect(Locator.text("Previously approved")).toExist();
+      yield* play.expect(Locator.text("Previously approved", { exact: false })).toExist();
       // Only bilal, whom the host lists as approving now; sasha's approval no longer counts.
-      yield* play.expect(Locator.text("1 approval")).toExist();
+      yield* play.expect(Locator.text("1 approval", { exact: false })).toExist();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -615,18 +646,15 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play
-        .expect(Locator.text("Could not finish searching for “zzz-none”", { exact: true }))
-        .toExist();
+      yield* play.expect(Locator.text("Could not finish searching for “zzz-none”")).toExist();
       yield* play
         .expect(
           Locator.text(
             "codething-mvp: o/r could not be read due to a rate limit. Try again later. 1 more project could not be searched.",
-            { exact: true },
           ),
         )
         .toExist();
-      yield* play.expect(Locator.text("Nothing matches “zzz-none”")).toBeAbsent();
+      yield* play.expect(Locator.text("Nothing matches “zzz-none”", { exact: false })).toBeAbsent();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -664,18 +692,17 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Nothing matches “zebra”", { exact: true })).toExist();
+      yield* play.expect(Locator.text("Nothing matches “zebra”")).toExist();
       yield* play
         .expect(
           Locator.text(
             "Nothing loaded so far matches it. Load more pull requests to search older ones, or try fewer words.",
-            { exact: true },
           ),
         )
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Load more pull requests" }));
       yield* play.expect(row(97)).toExist();
-      yield* play.expect(Locator.text("Nothing matches “zebra”", { exact: true })).toBeAbsent();
+      yield* play.expect(Locator.text("Nothing matches “zebra”")).toBeAbsent();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

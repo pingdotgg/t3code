@@ -110,7 +110,9 @@ it.effect("composer fits images to the provider's byte limit before uploading th
     yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
     yield* TestFiles.choose([oversized]);
     yield* play
-      .expect(Locator.text("'big.png' is too large to attach, even after compression."))
+      .expect(
+        Locator.text("'big.png' is too large to attach, even after compression.", { exact: false }),
+      )
       .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Remove big.png" })).toBeAbsent();
   }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
@@ -188,7 +190,7 @@ it.effect("a failed upload stays as its chip, and Send uploads it again", () => 
     yield* play
       .expect(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }))
       .toBeAbsent();
-    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+    yield* play.expect(Locator.text("[notes.txt](t3-context:", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     assert.strictEqual(server.attachments.uploads.length, 2);
     assert.strictEqual(server.commands.messages()[0]?.attachments.length, 1);
@@ -213,9 +215,11 @@ it.effect("two long pastes attach under their own names", () =>
     });
     yield* play.mounted(MountPromptEditor, paste());
     yield* play.mounted(MountPromptEditor, paste());
-    yield* play.expect(Locator.text("[pasted-text.txt](t3-context:")).toExist();
-    yield* play.expect(Locator.text("[pasted-text-2.txt](t3-context:")).toExist();
-    yield* play.expect(Locator.text("Large paste attached as pasted-text.txt")).toExist();
+    yield* play.expect(Locator.text("[pasted-text.txt](t3-context:", { exact: false })).toExist();
+    yield* play.expect(Locator.text("[pasted-text-2.txt](t3-context:", { exact: false })).toExist();
+    yield* play
+      .expect(Locator.text("Large paste attached as pasted-text.txt", { exact: false }))
+      .toExist();
   }).pipe(Effect.provide(playComposer())),
 );
 
@@ -244,7 +248,7 @@ it.effect("a rewound file uploads again and goes with the send, not as unavailab
         }),
       },
     });
-    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+    yield* play.expect(Locator.text("[notes.txt](t3-context:", { exact: false })).toExist();
     assert.strictEqual(server.attachments.uploads.length, 1);
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     const [message] = yield* sentMessages;
@@ -455,7 +459,7 @@ it.effect("an image too large to compress does not take the last attachment slot
     ]);
     yield* TestClock.adjust("1 second");
     assert.strictEqual(server.attachments.uploads.length, PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
-    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+    yield* play.expect(Locator.text("[notes.txt](t3-context:", { exact: false })).toExist();
   }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
 );
 
@@ -507,7 +511,7 @@ it.effect(
       yield* TestClock.adjust("1 second");
       yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
       play.root.setProps({ ...threadComposerProps, request: placePrompt(1, 0) });
-      yield* play.expect(Locator.text("Linked prompt ready")).toExist();
+      yield* play.expect(Locator.text("Linked prompt ready", { exact: false })).toExist();
       play.root.setProps({ ...threadComposerProps, request: placePrompt(2, 0, true) });
       yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toBeAbsent();
       yield* expectDraft(play, "Review the diff");
@@ -549,7 +553,9 @@ it.effect("an empty image is refused without a broken tile", () =>
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.drop(surface, { files: [new File([], "empty.png", { type: "image/png" })] });
     yield* TestClock.adjust("1 second");
-    yield* play.expect(Locator.text("'empty.png' could not be read as an image.")).toExist();
+    yield* play
+      .expect(Locator.text("'empty.png' could not be read as an image.", { exact: false }))
+      .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Preview empty.png" })).toBeAbsent();
     assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 0);
     assert.deepStrictEqual(yield* editorChips, []);
@@ -564,10 +570,12 @@ it.effect(
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* play.mounted(MountPromptEditor, edited("See notes "));
       yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
-      yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+      yield* play.expect(Locator.text("[notes.txt](t3-context:", { exact: false })).toExist();
       assert.lengthOf(server.attachments.uploads, 1);
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      yield* play.expect(Locator.text("Retry or remove failed uploads before sending.")).toExist();
+      yield* play
+        .expect(Locator.text("Retry or remove failed uploads before sending.", { exact: false }))
+        .toExist();
       assert.lengthOf(server.attachments.uploads, 2);
       assert.lengthOf(server.commands.messages(), 0);
       assert.isTrue((yield* editorValue).startsWith("See notes"));
@@ -619,7 +627,7 @@ it.effect(
       assert.strictEqual(yield* editorValue, "");
       yield* play.mounted(MountPromptEditor, edited("Typed since"));
       yield* Deferred.succeed(failed, undefined);
-      yield* play.expect(Locator.text("Upload rejected (500)")).toExist();
+      yield* play.expect(Locator.text("Upload rejected (500)", { exact: false })).toExist();
       const value = yield* editorValue;
       assert.match(value, /^Typed since\n\nShip it \[notes\.txt\]\(t3-context:[^)]*\)$/);
       assert.deepStrictEqual(
@@ -730,7 +738,9 @@ it.effect(
       yield* play.keydown(prompt, "Enter", { code: "Enter" });
       yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
       const held = Locator.attr("data-held-send");
-      yield* play.expect(Locator.inside(held, Locator.text("Watch this"))).toExist();
+      yield* play
+        .expect(Locator.inside(held, Locator.text("Watch this", { exact: false })))
+        .toExist();
       yield* play.expect(Locator.inside(held, Locator.attr("src", /^blob:.*#t=0\.001$/))).toExist();
     }).pipe(
       Effect.provide(
@@ -903,7 +913,9 @@ it.effect(
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* play.mounted(MountPromptEditor, longPaste());
       yield* play.mounted(MountPromptEditor, longPaste());
-      yield* play.expect(Locator.text("[pasted-text-2.txt](t3-context:")).toExist();
+      yield* play
+        .expect(Locator.text("[pasted-text-2.txt](t3-context:", { exact: false }))
+        .toExist();
       // Each chip opens its file, whose Remove from draft takes it out.
       for (const chip of yield* editorChips) {
         yield* play.mounted(MountPromptEditor, {
@@ -1026,7 +1038,7 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("Review this "));
       const tile = Locator.inside(
         Locator.attr("data-chat-composer-surface", "true"),
-        Locator.text("pasted-text.txt"),
+        Locator.text("pasted-text.txt", { exact: false }),
       );
       yield* play.expect(tile).toBeAbsent();
       // Undo puts the chip's text back, and its file with it.

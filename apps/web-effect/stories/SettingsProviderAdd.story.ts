@@ -85,14 +85,16 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Enter manually" }));
       yield* play.click(HtmlLocator.role("button", { name: "Search registry" }));
       yield* play.click(footerButton("Next"));
-      yield* play.expect(Locator.text("Select an ACP or configure one manually.")).toExist();
+      yield* play
+        .expect(Locator.text("Select an ACP or configure one manually.", { exact: false }))
+        .toExist();
       yield* play.expect(HtmlLocator.role("textbox", { name: "Label" })).toHaveCount(0);
 
       // The registry search waits out its debounce.
       yield* TestClock.adjust("300 millis");
       yield* play.click(HtmlLocator.role("button", { name: "Add Goose" }));
       yield* play.expect(HtmlLocator.role("textbox", { name: "Label" })).toHaveValue("Goose");
-      yield* play.expect(Locator.text("v1.0.0 · npx")).toExist();
+      yield* play.expect(Locator.text("v1.0.0 · npx", { exact: false })).toExist();
       yield* play.click(footerButton("Continue to sign-in"));
       assert.deepStrictEqual(
         host.serverConfig.settings.providerInstances[ProviderInstanceId.make("acpRegistry_goose")]

@@ -151,6 +151,8 @@ it.effect(
       yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
       yield* play.type(HtmlLocator.label("Command palette search"), "Scratchpad");
       const scratchpad = option(/Scratchpad investigation/);
-      yield* play.expect(Locator.inside(scratchpad, Locator.text("Build box"))).toExist();
+      yield* play
+        .expect(Locator.inside(scratchpad, Locator.text("Build box", { exact: false })))
+        .toExist();
     }).pipe(Effect.provide(searchApp)),
 );

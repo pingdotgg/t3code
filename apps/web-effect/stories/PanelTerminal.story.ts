@@ -46,8 +46,8 @@ it.effect("the terminal drawer opens, splits, switches and closes terminals", ()
     const close = (name: string) =>
       HtmlLocator.role("button", { name: new RegExp(`^Close ${name}( \\(.*\\))?$`) });
     yield* play.click(close("Terminal 2"));
-    yield* play.expect(Locator.text('Close terminal "Terminal 2"?')).toExist();
-    yield* play.click(Locator.text("Confirm"));
+    yield* play.expect(Locator.text('Close terminal "Terminal 2"?', { exact: false })).toExist();
+    yield* play.click(Locator.text("Confirm", { exact: false }));
     yield* play.expect(HtmlLocator.role("tab", { name: "Terminal 2" })).toBeAbsent();
     yield* play.expect(HtmlLocator.role("group", { name: "Terminal 1 output" })).toExist();
 
@@ -57,7 +57,7 @@ it.effect("the terminal drawer opens, splits, switches and closes terminals", ()
     yield* play.expect(HtmlLocator.role("group", { name: "Terminal 1 output" })).toExist();
     yield* play.expect(HtmlLocator.role("group", { name: "Terminal 2 output" })).toExist();
     yield* play.click(close("Terminal 2"));
-    yield* play.click(Locator.text("Confirm"));
+    yield* play.click(Locator.text("Confirm", { exact: false }));
     yield* play.expect(HtmlLocator.role("group", { name: "Terminal 2 output" })).toBeAbsent();
     yield* play.expect(split).toExist();
   }).pipe(Effect.provide(terminalApp)),

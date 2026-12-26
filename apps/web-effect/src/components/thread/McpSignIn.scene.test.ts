@@ -52,19 +52,20 @@ describe("McpSignIn", () => {
         s.loaded("grants", grants)
           .loaded("gateway", gateway)
           .loaded("signedInAt", null)
-          .expect(Locator.text("Sign in to linear"))
+          .expect(Locator.text("Sign in to linear", { exact: false }))
           .toExist()
-          .expect(Locator.text("https://mcp.linear.app/mcp"))
+          .expect(Locator.text("https://mcp.linear.app/mcp", { exact: false }))
           .toExist()
           .expect(
             Locator.text(
               "The agent needs this sign-in to use the server. You'll finish it in your browser.",
+              { exact: false },
             ),
           )
           .toExist()
           .click(HtmlLocator.role("button", { name: "Sign in" }))
           .expectExact(StartSignIn.make({ ...signIn, attempt: 1 }))
-          .expect(Locator.text("Starting the sign-in…"))
+          .expect(Locator.text("Starting the sign-in…", { exact: false }))
           .toExist()
           .resolve(
             StartSignIn,
@@ -92,7 +93,7 @@ describe("McpSignIn", () => {
             }),
           )
           .loaded("signedInAt", noticeAt + 1)
-          .expect(Locator.text("Signed in to linear"))
+          .expect(Locator.text("Signed in to linear", { exact: false }))
           .toExist()
           .expect(HtmlLocator.role("button", { name: "Sign in" }))
           .toHaveCount(0);
@@ -149,7 +150,7 @@ describe("McpSignIn", () => {
       s.loaded("grants", { ...grants, scopes: [] })
         .loaded("gateway", gateway)
         .loaded("signedInAt", null)
-        .expect(Locator.text("linear needs a sign-in in T3 Code"))
+        .expect(Locator.text("linear needs a sign-in in T3 Code", { exact: false }))
         .toExist();
     }),
   );
@@ -168,7 +169,7 @@ describe("McpSignIn", () => {
               signIn: "signed-in" as const,
             })),
           })
-          .expect(Locator.text("Signed in to linear"))
+          .expect(Locator.text("Signed in to linear", { exact: false }))
           .toExist();
       }),
   );

@@ -67,12 +67,12 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* openPanel;
       yield* add(play, /^Browser/);
-      yield* play.expect(Locator.text("Local servers")).toExist();
+      yield* play.expect(Locator.text("Local servers", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("listitem", { name: "localhost:5173" }));
       const page = HtmlLocator.role("tab", { name: "http://localhost:5173/" });
       yield* play.expect(page).toExist();
       // The page's frames stream from a mount, which the test host does not run.
-      yield* play.expect(Locator.text("Connecting...")).toExist();
+      yield* play.expect(Locator.text("Connecting...", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Preview menu" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Show device toolbar" }));
       yield* play.expect(HtmlLocator.role("toolbar", { name: "Browser device toolbar" })).toExist();
@@ -117,7 +117,7 @@ it.effect(
       const play = yield* openPanel;
       const { primary } = yield* PlayServers;
       // A blank tab offers the live local servers.
-      yield* play.expect(Locator.text("Local servers")).toExist();
+      yield* play.expect(Locator.text("Local servers", { exact: false })).toExist();
       const float = HtmlLocator.role("button", { name: "Float preview over chat" });
       yield* play.expect(float).toBeDisabled();
 
@@ -139,9 +139,9 @@ it.effect(
         code: -102,
         description: "ERR_CONNECTION_REFUSED",
       });
-      yield* play.expect(Locator.text("This site can’t be reached")).toExist();
-      yield* play.expect(Locator.text(": Connection refused.")).toExist();
-      const tips = Locator.text("Checking your connection");
+      yield* play.expect(Locator.text("This site can’t be reached", { exact: false })).toExist();
+      yield* play.expect(Locator.text(": Connection refused.", { exact: false })).toExist();
+      const tips = Locator.text("Checking your connection", { exact: false });
       yield* play.expect(tips).toBeAbsent();
       yield* play.click(HtmlLocator.role("button", { name: "Details" }));
       yield* play.expect(tips).toExist();

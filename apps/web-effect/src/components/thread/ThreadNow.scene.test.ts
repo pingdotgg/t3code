@@ -80,7 +80,7 @@ describe("BackgroundWorkLine", () => {
       s.shared(I18n, { locale: "en" })
         .loaded("work", shell)
         .expectMount(MarkTextCutOff({}))
-        .expect(Locator.text("Running · pnpm dev"))
+        .expect(Locator.text("Running · pnpm dev", { exact: false }))
         .toExist()
         .click(button("Stop"))
         .expectExact(StopBackgroundWork.make({ threadId }))
@@ -118,7 +118,7 @@ describe("BackgroundWorkLine", () => {
         forUser
           .shared(I18n, { locale: "en" })
           .loaded("work", [...unlock, ...shell])
-          .expect(Locator.text("Waiting on you"))
+          .expect(Locator.text("Waiting on you", { exact: false }))
           .toExist()
           // Announced once: the line's actions, such as a ticking timer, stay outside the alert.
           .expect(HtmlLocator.role("alert"))
@@ -131,7 +131,7 @@ describe("BackgroundWorkLine", () => {
           .shared(I18n, { locale: "en" })
           .loaded("work", [...unlock, ...shell])
           .expectMount(MarkTextCutOff({}))
-          .expect(Locator.text("Running · pnpm dev"))
+          .expect(Locator.text("Running · pnpm dev", { exact: false }))
           .toExist()
           .expect(button("Stop"))
           .toExist();
@@ -312,7 +312,10 @@ describe("BackgroundWorkLine", () => {
         .click(button("Details"))
         .expectMount(MarkLinesCutOff({}))
         .expect(
-          Locator.inside(HtmlLocator.role("region", { name: "Commands" }), Locator.text("Waiting")),
+          Locator.inside(
+            HtmlLocator.role("region", { name: "Commands" }),
+            Locator.text("Waiting", { exact: false }),
+          ),
         )
         .toExist();
     }),
@@ -348,7 +351,7 @@ describe("ThreadNow", () => {
         .loaded("goal", goal)
         .expect(button("Goal paused · 12k tokens"))
         .toExist()
-        .expect(Locator.text("Ship the release"))
+        .expect(Locator.text("Ship the release", { exact: false }))
         .toExist()
         .click(button("Resume"))
         .emitted(

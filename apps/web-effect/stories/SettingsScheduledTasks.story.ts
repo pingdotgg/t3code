@@ -42,7 +42,7 @@ it.effect("scheduled tasks start from an example, then create, pause and run", (
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const server = (yield* PlayServers).primary;
 
-    yield* play.expect(Locator.text("No scheduled tasks yet")).toExist();
+    yield* play.expect(Locator.text("No scheduled tasks yet", { exact: false })).toExist();
     yield* play.click(
       Locator.inside(
         Locator.attr("data-task-template", "2"),
@@ -52,9 +52,9 @@ it.effect("scheduled tasks start from an example, then create, pause and run", (
     yield* play.expect(HtmlLocator.label("Name")).toHaveValue("Watch flaky tests");
     yield* play.type(HtmlLocator.label("Name"), "Nightly audit");
     yield* play.type(HtmlLocator.label("Prompt"), "Audit dependencies");
-    yield* play.click(Locator.text("Every interval"));
+    yield* play.click(Locator.text("Every interval", { exact: false }));
     yield* play.type(HtmlLocator.label("Run every"), "30");
-    yield* play.click(Locator.text("Create task"));
+    yield* play.click(Locator.text("Create task", { exact: false }));
 
     yield* play.expect(Locator.text("Every 30 min", { exact: false })).toExist();
     const [created] = server.scheduledTasks.current();
@@ -65,7 +65,7 @@ it.effect("scheduled tasks start from an example, then create, pause and run", (
     assert.strictEqual(server.scheduledTasks.current()[0]?.enabled, false);
     yield* play.click(HtmlLocator.role("button", { name: "Actions for Nightly audit" }));
     yield* play.click(HtmlLocator.role("menuitem", { name: "Run now" }));
-    yield* play.expect(Locator.text("Succeeded")).toExist();
+    yield* play.expect(Locator.text("Succeeded", { exact: false })).toExist();
   }).pipe(Effect.provide(tasksApp())),
 );
 
@@ -80,7 +80,7 @@ it.effect(
       yield* play.click(HtmlLocator.role("combobox", { name: "Workspace" }));
       yield* play.click(HtmlLocator.role("option", { name: "Use a specific checkout" }));
       yield* play.type(HtmlLocator.label("Checkout path"), "/repos/checkout");
-      yield* play.click(Locator.text("Create task"));
+      yield* play.click(Locator.text("Create task", { exact: false }));
 
       yield* play.click(HtmlLocator.role("button", { name: "Actions for Nightly audit" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
@@ -113,16 +113,20 @@ it.effect(
       const server = (yield* PlayServers).primary;
 
       // The last run's message still waits behind the thread's turn.
-      yield* play.expect(Locator.text("Queued")).toExist();
+      yield* play.expect(Locator.text("Queued", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Actions for Check in" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
       yield* play
-        .expect(Locator.text("Waits for the current turn to finish, then starts a new turn."))
+        .expect(
+          Locator.text("Waits for the current turn to finish, then starts a new turn.", {
+            exact: false,
+          }),
+        )
         .toExist();
       yield* play.click(HtmlLocator.role("combobox", { name: "Delivery" }));
       yield* play.click(HtmlLocator.role("option", { name: "Steer or start" }));
-      yield* play.click(Locator.text("Save task"));
-      yield* play.expect(Locator.text("Save task")).toBeAbsent();
+      yield* play.click(Locator.text("Save task", { exact: false }));
+      yield* play.expect(Locator.text("Save task", { exact: false })).toBeAbsent();
       assert.strictEqual(server.scheduledTasks.current()[0]?.sendMode, "auto");
     }).pipe(
       Effect.provide(
@@ -172,23 +176,23 @@ it.effect(
       yield* play.type(HtmlLocator.label("Name"), "Triage PRs");
       yield* play.type(HtmlLocator.label("Prompt"), "Triage {{body.number}}");
       yield* play.click(HtmlLocator.label("Destination"));
-      yield* play.click(Locator.text("One thread, continuing the conversation"));
+      yield* play.click(Locator.text("One thread, continuing the conversation", { exact: false }));
       // apps/web's destination combobox: its search finds the thread, and the trigger names it.
       yield* play.click(HtmlLocator.label("Destination thread"));
       const picker = Locator.attr("data-slot", "combobox-popup");
       yield* play.type(Locator.inside(picker, HtmlLocator.label("Search threads")), "rel");
-      yield* play.click(Locator.inside(picker, Locator.text("Release notes")));
+      yield* play.click(Locator.inside(picker, Locator.text("Release notes", { exact: false })));
       yield* play
         .expect(HtmlLocator.role("combobox", { name: "Destination thread" }))
         .toHaveText("Release notes");
-      yield* play.click(Locator.text("On webhook"));
-      yield* play.click(Locator.text("Add filter"));
+      yield* play.click(Locator.text("On webhook", { exact: false }));
+      yield* play.click(Locator.text("Add filter", { exact: false }));
       yield* play.type(HtmlLocator.label("Filter 1 path"), "headers.x-github-event");
       yield* play.type(HtmlLocator.label("Filter 1 value"), "pull_request");
       yield* play.type(HtmlLocator.label("Coalesce key template, optional"), "{{body.number}}");
       yield* play.click(HtmlLocator.label("Require signature"));
       yield* play.type(HtmlLocator.label("Secret"), "s3cret-value");
-      yield* play.click(Locator.text("Create task"));
+      yield* play.click(Locator.text("Create task", { exact: false }));
       yield* play.expect(Locator.text("On webhook", { exact: false })).toExist();
 
       assert.notInclude(encodeLog(play.root.log()), "s3cret-value");
@@ -206,9 +210,11 @@ it.effect(
       yield* server.scheduledTasks.receiveWebhook(task!.id, '{"action":"opened"}');
       yield* play.click(HtmlLocator.role("button", { name: "Actions for Triage PRs" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Deliveries" }));
-      yield* play.click(Locator.text("POST"));
-      yield* play.expect(Locator.text('{"action":"opened"}')).toExist();
-      yield* play.expect(Locator.text("content-type: application/json")).toExist();
+      yield* play.click(Locator.text("POST", { exact: false }));
+      yield* play.expect(Locator.text('{"action":"opened"}', { exact: false })).toExist();
+      yield* play
+        .expect(Locator.text("content-type: application/json", { exact: false }))
+        .toExist();
     }).pipe(Effect.provide(tasksApp())),
 );
 
@@ -219,7 +225,11 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(inPage(HtmlLocator.role("button", { name: "New task" })));
       yield* play
-        .expect(Locator.text("Each run starts a new thread with the workspace and model below."))
+        .expect(
+          Locator.text("Each run starts a new thread with the workspace and model below.", {
+            exact: false,
+          }),
+        )
         .toExist();
       yield* play.expect(HtmlLocator.label("Destination")).toBeAbsent();
       yield* play.expect(HtmlLocator.label("Destination thread")).toBeAbsent();
@@ -233,9 +243,9 @@ it.effect(
 it.effect("closing a linked task's editor focuses its task in Settings, as apps/web (#64073)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Save task")).toExist();
+    yield* play.expect(Locator.text("Save task", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
-    yield* play.expect(Locator.text("Save task")).toBeAbsent();
+    yield* play.expect(Locator.text("Save task", { exact: false })).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: "Actions for Check in" })).toBeFocused();
     // The link's `?taskId=` goes with the editor, so a reload or Back does not reopen it.
     assert.strictEqual((yield* Router.Router).location().url, "/settings/scheduled-tasks");

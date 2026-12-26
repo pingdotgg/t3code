@@ -85,14 +85,14 @@ it.effect(
       yield* router.push(AppRoute.SettingsSection({ params: { section: "general" } }));
       yield* play.click(HtmlLocator.role("button", { name: "1 MCP server needs attention" }));
       assert.strictEqual(router.location().url, `/settings/tools?machine=${BUILD_BOX}`);
-      yield* play.expect(Locator.text("Failed to start in Codex")).toExist();
+      yield* play.expect(Locator.text("Failed to start in Codex", { exact: false })).toExist();
 
       yield* router.push(AppRoute.SettingsSection({ params: { section: "general" } }));
       const tools = HtmlLocator.role("button", { name: "Tools" });
       yield* play.click(tools);
       yield* play.expect(tools).toHaveAttribute("aria-current", "page");
       yield* play.type(HtmlLocator.role("combobox", { name: "Search settings" }), "mcp servers");
-      yield* play.expect(Locator.text("MCP servers")).toExist();
+      yield* play.expect(Locator.text("MCP servers", { exact: false })).toExist();
     }).pipe(
       Effect.provide(
         machinesApp({
@@ -119,7 +119,9 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
-      const reconnect = Locator.text("Reconnect Build box to change its settings.");
+      const reconnect = Locator.text("Reconnect Build box to change its settings.", {
+        exact: false,
+      });
       yield* router.push(AppRoute.SettingsSection({ params: { section: "threads" } }));
       yield* play.click(scope);
       const buildBox = HtmlLocator.role("menuitem", { name: /^Build box/ });

@@ -225,7 +225,7 @@ it.effect(
       );
       const indicator = Locator.attr("data-voice-owner-indicator", "");
       const play = yield* HtmlPlay.make(QuestionComposerPage, { shown: true });
-      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
 
@@ -311,9 +311,9 @@ it.effect("in the answer box, Option (Alt) and a digit picks the question's opti
     const prompt = Locator.attr("data-composer-prompt", "true");
     const e2e = HtmlLocator.role("button", { name: /^e2e/ });
     const badge = isMacPlatform(currentPlatform()) ? "⌥2" : "Alt+2";
-    yield* play.expect(Locator.text("2")).toExist();
+    yield* play.expect(Locator.text("2", { exact: false })).toExist();
     yield* play.focus(prompt);
-    yield* play.expect(Locator.text(badge)).toExist();
+    yield* play.expect(Locator.text(badge, { exact: false })).toExist();
     yield* play.keydown(prompt, "2", { code: "Digit2" });
     yield* play.expectIgnored();
     yield* play.expect(e2e).toHaveAttribute("aria-pressed", "false");
@@ -329,7 +329,7 @@ it.effect("a question takes back the answers given before its composer was here"
     yield* TestClock.adjust("1 second");
     // Another composer on the thread finds the typed answer where the first left it.
     const back = yield* HtmlPlay.make(HostedComposer, askedProps);
-    yield* back.expect(Locator.text("Which database?")).toExist();
+    yield* back.expect(Locator.text("Which database?", { exact: false })).toExist();
     assert.strictEqual(yield* editorValue, "MySQL");
   }).pipe(Effect.provide(playComposer())),
 );
@@ -339,9 +339,9 @@ it.effect("a question is answered one card at a time and submitted together", ()
     const play = yield* HtmlPlay.make(HostedComposer, askedProps);
     yield* play.click(option("SQLite"));
     // apps/web shows a single choice picked for a moment, then moves on.
-    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
     yield* TestClock.adjust("200 millis");
-    yield* play.expect(Locator.text("Which suites?")).toExist();
+    yield* play.expect(Locator.text("Which suites?", { exact: false })).toExist();
     yield* play.click(option("unit"));
     yield* play.click(option("e2e"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
@@ -447,7 +447,11 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
       // apps/web holds the answer until its files have uploaded.
       yield* play
-        .expect(Locator.text("Wait for attachments to finish uploading, or remove failed uploads."))
+        .expect(
+          Locator.text("Wait for attachments to finish uploading, or remove failed uploads.", {
+            exact: false,
+          }),
+        )
         .toExist();
       assert.lengthOf(answeredQuestions(play), 0);
       yield* Deferred.succeed(uploaded, undefined);
@@ -492,7 +496,9 @@ it.effect(
       yield* play.click(option("unit"));
       yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
       yield* play
-        .expect(Locator.text("'schema.sql' exceeds the 4 bytes attachment limit."))
+        .expect(
+          Locator.text("'schema.sql' exceeds the 4 bytes attachment limit.", { exact: false }),
+        )
         .toExist();
       assert.lengthOf(answeredQuestions(play), 0);
 
@@ -500,7 +506,11 @@ it.effect(
       yield* TestClock.adjust("1 second");
       yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
       yield* play
-        .expect(Locator.text("Wait for attachments to finish uploading, or remove failed uploads."))
+        .expect(
+          Locator.text("Wait for attachments to finish uploading, or remove failed uploads.", {
+            exact: false,
+          }),
+        )
         .toExist();
       assert.lengthOf(server.attachments.uploads, 2);
     }).pipe(Effect.provide(playComposer({ attachments: { upload: () => Effect.never } }))),
@@ -519,7 +529,9 @@ it.effect("a question refuses files while it cannot take them, as apps/web", () 
       },
     });
     yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
-    yield* play.expect(Locator.text("This question cannot accept attachments.")).toExist();
+    yield* play
+      .expect(Locator.text("This question cannot accept attachments.", { exact: false }))
+      .toExist();
     assert.strictEqual((yield* PlayServers).primary.attachments.uploads.length, 0);
   }).pipe(Effect.provide(playComposer())),
 );
@@ -528,7 +540,9 @@ it.effect("a question refuses files until the server's config says whether answe
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, askedProps);
     yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
-    yield* play.expect(Locator.text("This question cannot accept attachments.")).toExist();
+    yield* play
+      .expect(Locator.text("This question cannot accept attachments.", { exact: false }))
+      .toExist();
     assert.strictEqual((yield* PlayServers).primary.attachments.uploads.length, 0);
   }).pipe(
     Effect.provide(
@@ -543,7 +557,7 @@ it.effect("a typed answer comes from the prompt, leaving the thread's draft alon
     yield* play.mounted(MountPromptEditor, edited("MySQL"));
     yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
     yield* play.mounted(MountPromptEditor, submitRequested(1, "MySQL"));
-    yield* play.expect(Locator.text("Which suites?")).toExist();
+    yield* play.expect(Locator.text("Which suites?", { exact: false })).toExist();
     assert.strictEqual(yield* threadDraftText, "");
     yield* play.click(HtmlLocator.role("button", { name: "Previous question" }));
     assert.strictEqual(yield* editorValue, "MySQL");
@@ -557,7 +571,7 @@ it.effect(
       const play = yield* HtmlPlay.make(HostedComposer, askedProps);
       yield* play.mounted(MountPromptEditor, edited("Maybe both?"));
       yield* play.click(option("Postgres"));
-      yield* play.expect(Locator.text("Your typed text was set aside")).toExist();
+      yield* play.expect(Locator.text("Your typed text was set aside", { exact: false })).toExist();
       assert.strictEqual(yield* threadDraftText, "Maybe both?");
       // Typing (or undoing) the answer back to the set-aside text takes it out of the draft.
       yield* play.mounted(MountPromptEditor, edited("Maybe both?"));
@@ -580,7 +594,7 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("Maybe this"));
       yield* play.drop(surface, { files: [new File(["hi"], "shade.sql")] });
       yield* play.click(option("Postgres"));
-      yield* play.expect(Locator.text("Your typed text was set aside")).toExist();
+      yield* play.expect(Locator.text("Your typed text was set aside", { exact: false })).toExist();
       // Still uploading when set aside, it lands in the thread's draft.
       yield* Deferred.succeed(uploaded, undefined);
       yield* play.expect(option("Postgres")).toHaveAttribute("aria-pressed", "true");
@@ -590,11 +604,11 @@ it.effect(
         aside.attachments.map((attachment) => attachment.name),
         ["shade.sql"],
       );
-      yield* play.expect(Locator.text("shade.sql")).toBeAbsent();
+      yield* play.expect(Locator.text("shade.sql", { exact: false })).toBeAbsent();
       yield* play.mounted(MountPromptEditor, edited("Maybe this"));
       yield* play.expect(option("Postgres")).toHaveAttribute("aria-pressed", "false");
       assert.isTrue(Option.isNone(yield* api.loadDraft(key)));
-      yield* play.expect(Locator.text("shade.sql")).toExist();
+      yield* play.expect(Locator.text("shade.sql", { exact: false })).toExist();
     }).pipe(
       Effect.provide(
         playComposer({ attachments: { upload: () => Effect.as(Deferred.await(uploaded), 200) } }),
@@ -648,7 +662,7 @@ it.effect(
       yield* speak;
       yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
       yield* play.mounted(MountPromptEditor, submitRequested(1, "Use"));
-      yield* play.expect(Locator.text("Which suites?")).toExist();
+      yield* play.expect(Locator.text("Which suites?", { exact: false })).toExist();
       yield* play.click(option("unit"));
       // The answers wait for the first question's transcript.
       yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
@@ -670,9 +684,9 @@ it.effect("a question that arrives while the user types waits until typing pause
     play.root.setProps(askedProps);
     // The next keys still go to the draft, not to the question's answer.
     yield* play.mounted(MountPromptEditor, edited("Ship it"));
-    yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toBeAbsent();
     yield* TestClock.adjust("1500 millis");
-    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
     assert.strictEqual(yield* threadDraftText, "Ship it");
   }).pipe(Effect.provide(playComposer())),
 );
@@ -691,7 +705,7 @@ it.effect("a quote cited while a choice-only question is open is refused with a 
     });
     const inbox = yield* PreviewComposerInbox;
     yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
-    yield* play.expect(Locator.text("The composer is not ready")).toExist();
+    yield* play.expect(Locator.text("The composer is not ready", { exact: false })).toExist();
     yield* TestClock.adjust("300 millis");
     assert.strictEqual(yield* threadDraftText, "");
   }).pipe(Effect.provide(playComposer())),
@@ -717,7 +731,7 @@ it.effect(
         runtimeMode: "full-access",
       });
       yield* play.drop(surface, { files: [scanLog()] });
-      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
       assert.strictEqual(yield* editorValue, "[scan.log](/Users/me/scan.log) ");
       yield* TestClock.adjust("300 millis");
       assert.strictEqual(yield* threadDraftText, "");
@@ -855,14 +869,14 @@ it.effect(
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       // The question waits out the typing pause before it takes the prompt.
       yield* TestClock.adjust("1500 millis");
-      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
       yield* play.mounted(MountPromptEditor, edited("Like this"));
       yield* play.drop(surface, { files: [pngFile("answer.png")] });
       // The picked option sets the answer and its picture aside into the draft, ending the hold.
       yield* play.click(option("Postgres"));
       yield* Deferred.succeed(uploaded, undefined);
       yield* TestClock.adjust("1 second");
-      yield* play.expect(Locator.text("Which suites?")).toExist();
+      yield* play.expect(Locator.text("Which suites?", { exact: false })).toExist();
       assert.isFalse(play.root.emitted.some((event) => event._tag === "SubmittedPrompt"));
     }).pipe(
       Effect.provide(
@@ -913,7 +927,7 @@ it.effect("a question no longer discards a voice note being recorded, as apps/we
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Record audio" }));
     play.root.setProps(askedProps);
-    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
     yield* speak;
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
     yield* play.expect(HtmlLocator.label("Message")).toExist();
@@ -971,10 +985,10 @@ const appAsking = threadApp({
 it.effect("a dismissed question's typed answer goes back to the thread's draft [#63567]", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
     yield* play.mounted(MountPromptEditor, edited("Use MySQL"));
     yield* play.click(HtmlLocator.role("button", { name: "Dismiss question without answering" }));
-    yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toBeAbsent();
     assert.strictEqual(yield* editorValue, "Use MySQL");
     assert.strictEqual(yield* threadDraftText, "Use MySQL");
   }).pipe(Effect.provide(appAsking)),
@@ -1001,7 +1015,7 @@ const appAskingBesideAnother = threadApp({
 /** Answers thread-1's question, leaves for thread-2 until thread-1's view is gone, then the question expires. */
 const answerThenLeaveUntilExpired = Effect.gen(function* () {
   const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-  yield* play.expect(Locator.text("Which database?")).toExist();
+  yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
   yield* play.mounted(MountPromptEditor, edited("Use MySQL"));
   return yield* leaveUntilExpired(play);
 });
@@ -1015,7 +1029,7 @@ const leaveUntilExpired = Effect.fnUntraced(function* (
   );
   // The hidden thread view, and its composer, go once their idle time runs out.
   yield* TestClock.adjust(THREAD_SNAPSHOT_IDLE_TTL_MS + 1_000);
-  yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+  yield* play.expect(Locator.text("Which database?", { exact: false })).toBeAbsent();
   (yield* PlayServers).primary.threads.emit("thread-1", [
     {
       type: "runtime-request.updated",
@@ -1024,7 +1038,7 @@ const leaveUntilExpired = Effect.fnUntraced(function* (
       payload: { ...OPEN_QUESTION, status: "expired", resolvedAt: Timeline.at(30) },
     },
   ]);
-  yield* play.expect(Locator.text("Other thread")).toExist();
+  yield* play.expect(Locator.text("Other thread", { exact: false })).toExist();
   return { play, router };
 });
 
@@ -1036,7 +1050,7 @@ it.effect(
       yield* router.push(
         threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
       );
-      yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toBeAbsent();
       assert.strictEqual(yield* editorValue, "Use MySQL");
       assert.strictEqual(yield* threadDraftText, "Use MySQL");
     }).pipe(Effect.provide(appAskingBesideAnother)),
@@ -1053,7 +1067,7 @@ it.effect(
 
       yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-        yield* play.expect(Locator.text("Asking thread")).toExist();
+        yield* play.expect(Locator.text("Asking thread", { exact: false })).toExist();
         assert.strictEqual(yield* editorValue, "Use MySQL");
       }).pipe(
         Effect.provide(
@@ -1087,7 +1101,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
       yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
       yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
       const router = yield* Router.Router;
@@ -1095,11 +1109,11 @@ it.effect(
         threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") }),
       );
       yield* TestClock.adjust(THREAD_SNAPSHOT_IDLE_TTL_MS + 1_000);
-      yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toBeAbsent();
       yield* router.push(
         threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
       );
-      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
     }).pipe(Effect.provide(appAskingBesideAnother)),
 );
@@ -1110,7 +1124,7 @@ it.effect(
     Effect.gen(function* () {
       const saved = yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
         yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
         yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
         assert.strictEqual((yield* PlayServers).primary.attachments.uploads.length, 1);
@@ -1120,7 +1134,7 @@ it.effect(
 
       yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-        yield* play.expect(Locator.text("Asking thread")).toExist();
+        yield* play.expect(Locator.text("Asking thread", { exact: false })).toExist();
         yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
       }).pipe(
         Effect.provide(
@@ -1182,7 +1196,7 @@ it.effect(
     Effect.gen(function* () {
       const saved = yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
         yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
         yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
         yield* TestClock.adjust("1 second");
@@ -1191,14 +1205,14 @@ it.effect(
 
       yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
         yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
         yield* play
           .expect(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }))
           .toBeAbsent();
         yield* submitAnswer(play);
         yield* play
-          .expect(Locator.text("Attach the interrupted file again or remove it"))
+          .expect(Locator.text("Attach the interrupted file again or remove it", { exact: false }))
           .toExist();
         // Picked again, the file takes its marker's row and uploads.
         yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
@@ -1248,7 +1262,7 @@ it.effect(
     Effect.gen(function* () {
       const saved = yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
         yield* play.drop(surface, { files: [pngFile("shot.png")] });
         yield* play.expect(HtmlLocator.role("button", { name: "Remove shot.png" })).toExist();
         yield* TestClock.adjust("1 second");
@@ -1266,16 +1280,18 @@ it.effect(
 
       yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-        yield* play.expect(Locator.text("Which database?")).toExist();
+        yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
         yield* play.expect(HtmlLocator.role("button", { name: "Remove shot.png" })).toExist();
         yield* submitAnswer(play);
         yield* play
           .expect(
-            Locator.text("Wait for attachments to finish uploading, or remove failed uploads."),
+            Locator.text("Wait for attachments to finish uploading, or remove failed uploads.", {
+              exact: false,
+            }),
           )
           .toExist();
         yield* play
-          .expect(Locator.text("Attach the interrupted file again or remove it"))
+          .expect(Locator.text("Attach the interrupted file again or remove it", { exact: false }))
           .toBeAbsent();
         assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 1);
       }).pipe(
@@ -1301,7 +1317,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
       yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
       yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
       const router = yield* Router.Router;
@@ -1309,15 +1325,19 @@ it.effect(
         threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") }),
       );
       yield* TestClock.adjust(THREAD_SNAPSHOT_IDLE_TTL_MS + 1_000);
-      yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toBeAbsent();
       yield* router.push(
         threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
       );
-      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
       yield* submitAnswer(play);
       yield* play
-        .expect(Locator.text("Wait for attachments to finish uploading, or remove failed uploads."))
+        .expect(
+          Locator.text("Wait for attachments to finish uploading, or remove failed uploads.", {
+            exact: false,
+          }),
+        )
         .toExist();
       assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 1);
     }).pipe(Effect.provide(appAskingUploadsHang)),
@@ -1326,7 +1346,7 @@ it.effect(
 it.effect("a question the provider lets expire gives its typed answer to the thread's draft", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toExist();
     yield* play.mounted(MountPromptEditor, edited("Use MySQL"));
     const server = (yield* PlayServers).primary;
     server.threads.emit("thread-1", [
@@ -1337,7 +1357,7 @@ it.effect("a question the provider lets expire gives its typed answer to the thr
         payload: { ...OPEN_QUESTION, status: "expired", resolvedAt: Timeline.at(30) },
       },
     ]);
-    yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+    yield* play.expect(Locator.text("Which database?", { exact: false })).toBeAbsent();
     assert.strictEqual(yield* editorValue, "Use MySQL");
     assert.strictEqual(yield* threadDraftText, "Use MySQL");
   }).pipe(Effect.provide(appAsking)),
@@ -1380,7 +1400,7 @@ const appAskingWithLink = threadApp({
 it.effect("a file link in an open question opens in the file dialog, as a chat link does", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Database")).toExist();
+    yield* play.expect(Locator.text("Database", { exact: false })).toExist();
     yield* play.mounted(
       Locator.inside(
         Locator.attr("data-chat-composer-top-drawer", "true"),

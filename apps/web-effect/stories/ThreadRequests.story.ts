@@ -74,9 +74,9 @@ it.effect(
       yield* play
         .expect(HtmlLocator.role("link", { name: "platform.openai.com" }))
         .toHaveAttribute("href", "https://platform.openai.com/api-keys");
-      yield* play.expect(Locator.text("Open platform.openai.com")).toBeAbsent();
+      yield* play.expect(Locator.text("Open platform.openai.com", { exact: false })).toBeAbsent();
       // The variable's name, the field's label, and its prefix before the value.
-      yield* play.expect(Locator.text("OPENAI_API_KEY")).toHaveCount(2);
+      yield* play.expect(Locator.text("OPENAI_API_KEY", { exact: false })).toHaveCount(2);
       yield* play.expect(field).toHaveAttribute("type", "password");
       yield* play.expect(button("Save securely")).toBeDisabled();
       yield* play.click(button("Show OPENAI_API_KEY"));
@@ -118,6 +118,7 @@ it.effect(
         .expect(
           Locator.text(
             "A_VERY_LONG_SECRET_NAME_WITHOUT_ANY_SPACES_AT_ALL · Saved securely and kept private",
+            { exact: false },
           ),
         )
         .toHaveAttribute("class", /wrap-anywhere/);
@@ -188,10 +189,10 @@ it.effect(
       // apps/web: a settled report is a button, so it opens from the keyboard as from a click.
       const toggle = button("Feedback for the T3 team · Sent");
       yield* play.expect(toggle).toHaveAttribute("aria-expanded", "false");
-      yield* play.expect(Locator.text("Sample subject", { exact: true })).toBeAbsent();
+      yield* play.expect(Locator.text("Sample subject")).toBeAbsent();
       yield* play.click(toggle);
       yield* play.expect(toggle).toHaveAttribute("aria-expanded", "true");
-      yield* play.expect(Locator.text("Sample subject", { exact: true })).toExist();
+      yield* play.expect(Locator.text("Sample subject")).toExist();
       yield* play.click(toggle);
       yield* play.expect(toggle).toHaveAttribute("aria-expanded", "false");
       assert.deepStrictEqual(
@@ -231,7 +232,9 @@ it.effect("a secret request answers with a reference to the user's 1Password vau
     yield* play.type(reference, "not a reference");
     yield* play.click(button("Save securely"));
     yield* play
-      .expect(Locator.text("Use a 1Password reference like op://vault/item/field."))
+      .expect(
+        Locator.text("Use a 1Password reference like op://vault/item/field.", { exact: false }),
+      )
       .toExist();
     assert.deepStrictEqual(server.secrets.answered, []);
 

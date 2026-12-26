@@ -95,10 +95,10 @@ it.effect("renames from the context menu, settles with undo, and bulk-settles a 
     yield* play.expect(row("Port the Effect sidebar")).toBeAbsent();
     assert.isTrue((yield* held("thread-2")).settled);
     assert.isTrue((yield* held("thread-3")).settled);
-    yield* play.expect(Locator.text("Settled 2,")).toExist();
+    yield* play.expect(Locator.text("Settled 2,", { exact: false })).toExist();
     // The notice leaves after five seconds, as in apps/web.
     yield* TestClock.adjust("5 seconds");
-    yield* play.expect(Locator.text("Settled 2,")).toBeAbsent();
+    yield* play.expect(Locator.text("Settled 2,", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(sidebarApp)),
 );
 
@@ -143,7 +143,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.expect(row("Try Effect UI")).toExist();
-      yield* play.expect(Locator.text("Settled")).toExist();
+      yield* play.expect(Locator.text("Settled", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: /^Settled/ })).toBeAbsent();
       // Settling a thread fills it, and then it opens and closes.
       yield* play.click(
@@ -170,7 +170,9 @@ it.effect(
       yield* play.click(HtmlLocator.role("option", { name: "docs-site" }));
       yield* play.expect(row("Write the docs")).toExist();
       yield* play.expect(row("Try Effect UI")).toBeAbsent();
-      yield* play.expect(Locator.inside(chip, Locator.text("docs-site"))).toExist();
+      yield* play
+        .expect(Locator.inside(chip, Locator.text("docs-site", { exact: false })))
+        .toExist();
 
       yield* play.click(chip);
       yield* play.expect(chip).toBeAbsent();

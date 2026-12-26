@@ -84,9 +84,13 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const server = (yield* PlayServers).primary;
-      yield* play.expect(Locator.text("Use your ChatGPT subscription.")).toExist();
+      yield* play
+        .expect(Locator.text("Use your ChatGPT subscription.", { exact: false }))
+        .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Continue with ChatGPT" }));
-      yield* play.expect(Locator.text("Finish signing in in your browser.")).toExist();
+      yield* play
+        .expect(Locator.text("Finish signing in in your browser.", { exact: false }))
+        .toExist();
       assert.strictEqual(server.providerInstall.starts.length, 1);
       assert.deepStrictEqual(yield* openedTabs, [chatGptPage.url]);
       // This computer's server gets the callback itself; the paste fallback stays folded.
@@ -106,7 +110,7 @@ it.effect("a remote environment shows the paste-back fallback unfolded", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(HtmlLocator.role("button", { name: "Continue with ChatGPT" }));
-    yield* play.expect(Locator.text("Open ChatGPT sign-in")).toExist();
+    yield* play.expect(Locator.text("Open ChatGPT sign-in", { exact: false })).toExist();
     yield* play.expect(redirectField).toExist();
   }).pipe(Effect.provide(codexApp({ primary: codexHost() }))),
 );
@@ -115,7 +119,7 @@ it.effect("a saved ChatGPT profile offers Reconnect and the account picker, on t
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(HtmlLocator.role("button", { name: "Reconnect account" }));
-    yield* play.expect(Locator.text("Reconnect ChatGPT")).toExist();
+    yield* play.expect(Locator.text("Reconnect ChatGPT", { exact: false })).toExist();
     yield* play
       .expect(HtmlLocator.role("radio", { name: /work@example\.com/ }))
       .toHaveAttribute("aria-checked", "true");
@@ -155,7 +159,7 @@ it.effect("the desktop app catches the redirect and finishes the sign-in", () =>
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const server = (yield* PlayServers).primary;
     yield* play.click(HtmlLocator.role("button", { name: "Continue with ChatGPT" }));
-    yield* play.expect(Locator.text("Signed in with ChatGPT.")).toExist();
+    yield* play.expect(Locator.text("Signed in with ChatGPT.", { exact: false })).toExist();
     assert.deepStrictEqual(
       server.providerAuth.completions.map((completion) => completion.callbackUrl),
       ["http://localhost:1455/auth/callback?code=x"],
@@ -181,7 +185,7 @@ it.effect("a remote environment signs in on the local primary one and imports th
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const servers = yield* PlayServers;
     yield* play.click(HtmlLocator.role("button", { name: "Continue with ChatGPT" }));
-    yield* play.expect(Locator.text("Signed in as me@example.com.")).toExist();
+    yield* play.expect(Locator.text("Signed in as me@example.com.", { exact: false })).toExist();
     assert.deepStrictEqual(yield* openedTabs, [chatGptPage.url]);
     assert.strictEqual(servers.get(REMOTE).providerAuth.imports.length, 1);
     // The handoff's sign-in has no paste-back field of its own.

@@ -43,7 +43,7 @@ it.effect(
       const server = (yield* PlayServers).primary;
       const host = yield* TestHtmlHost.TestHtmlHost;
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       const field = HtmlLocator.label("Thread title");
       const focused = () => host.activeElement()?.attrs["aria-label"];
 
@@ -74,7 +74,7 @@ it.effect(
       yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
       const branch = HtmlLocator.role("button", { name: "Branch: t3/feature" });
       yield* play.expect(branch).toExist();
-      yield* play.expect(Locator.text("Detached HEAD")).toBeAbsent();
+      yield* play.expect(Locator.text("Detached HEAD", { exact: false })).toBeAbsent();
 
       const pointer = {
         button: 2,
@@ -125,10 +125,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
       yield* play
-        .expect(Locator.inside(HtmlLocator.label("clamp"), Locator.text("clamp")))
+        .expect(Locator.inside(HtmlLocator.label("clamp"), Locator.text("clamp", { exact: false })))
         .toHaveAttribute("dir", "ltr");
 
       // Someone's message can be right to left whatever the interface language.
@@ -137,7 +137,7 @@ it.effect(
         .expect(
           Locator.inside(
             HtmlLocator.role("navigation", { name: "Timeline" }),
-            Locator.text("أضف الاختبارات"),
+            Locator.text("أضف الاختبارات", { exact: false }),
           ),
         )
         .toHaveAttribute("dir", "auto");
@@ -170,11 +170,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
       // A short canvas steps the card down to compact.
       yield* play.mounted(FitDetailsDensity, "compact");
-      yield* play.expect(Locator.text("Local checkout")).toExist();
+      yield* play.expect(Locator.text("Local checkout", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: /^Open in/ })).toExist();
     }).pipe(
       Effect.provide(

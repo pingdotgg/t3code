@@ -35,7 +35,7 @@ const archived = (id: string, title: string, day: number) =>
 it.effect("the Archive unarchives a thread and deletes one only once confirmed", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Old spike")).toExist();
+    yield* play.expect(Locator.text("Old spike", { exact: false })).toExist();
     const unarchive = HtmlLocator.role("button", { name: "Unarchive Old spike" });
     yield* play.click(unarchive);
     yield* play.expect(unarchive).toBeAbsent();
@@ -43,12 +43,12 @@ it.effect("the Archive unarchives a thread and deletes one only once confirmed",
     yield* play.expect(HtmlLocator.role("button", { name: /^Old spike/ })).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Delete Refactor auth" }));
-    yield* play.expect(Locator.text('Delete thread "Refactor auth"?')).toExist();
+    yield* play.expect(Locator.text('Delete thread "Refactor auth"?', { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Delete Refactor auth" })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Delete Refactor auth" }));
     yield* play.click(HtmlLocator.role("button", { name: "Confirm" }));
-    yield* play.expect(Locator.text("No archived threads")).toExist();
+    yield* play.expect(Locator.text("No archived threads", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -99,8 +99,8 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Add" }));
       yield* play.type(HtmlLocator.label("Name"), "Dev server");
       yield* play.type(HtmlLocator.label("Command"), "bun run dev");
-      yield* play.click(Locator.text("Save action"));
-      yield* play.expect(Locator.text("bun run dev")).toExist();
+      yield* play.click(Locator.text("Save action", { exact: false }));
+      yield* play.expect(Locator.text("bun run dev", { exact: false })).toExist();
       const shell = (yield* PlayServers).primary.shell.current();
       assert.strictEqual(shell.projects[0]?.title, "Codething");
       assert.deepStrictEqual(
@@ -112,17 +112,17 @@ it.effect(
       );
 
       yield* router.push(AppRoute.SettingsSection({ params: { section: "projects" } }));
-      yield* play.expect(Locator.text("Default actions")).toExist();
+      yield* play.expect(Locator.text("Default actions", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Add" }));
       yield* play.type(HtmlLocator.label("Name"), "Lint");
       yield* play.type(HtmlLocator.label("Command"), "bun lint");
-      yield* play.click(Locator.text("Save action"));
-      yield* play.expect(Locator.text("bun lint")).toExist();
+      yield* play.click(Locator.text("Save action", { exact: false }));
+      yield* play.expect(Locator.text("bun lint", { exact: false })).toExist();
       // Delete asks about the saved action, not a name typed since.
       yield* play.click(HtmlLocator.role("button", { name: "Edit Lint" }));
       yield* play.type(HtmlLocator.label("Name"), "Format");
       yield* play.click(HtmlLocator.role("button", { name: "Delete" }));
-      yield* play.expect(Locator.text('Delete action "Lint"?')).toExist();
+      yield* play.expect(Locator.text('Delete action "Lint"?', { exact: false })).toExist();
       assert.deepStrictEqual(
         host.serverConfig.settings.defaultProjectScripts.map((script) => script.id),
         ["lint"],
@@ -135,7 +135,9 @@ it.effect("removing a project counts its threads and names them to the server", 
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(HtmlLocator.role("button", { name: "Remove project" }));
     yield* play
-      .expect(Locator.text('Remove project "codething-mvp" and delete its 1 thread?'))
+      .expect(
+        Locator.text('Remove project "codething-mvp" and delete its 1 thread?', { exact: false }),
+      )
       .toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Remove project" })).toBeAbsent();
@@ -158,7 +160,7 @@ it.effect("a removal that finishes after leaving for another project stays on th
     );
     yield* play.expect(HtmlLocator.label("Project name")).toHaveValue("infra");
     yield* release;
-    yield* play.expect(Locator.text("codething-mvp")).toBeAbsent();
+    yield* play.expect(Locator.text("codething-mvp", { exact: false })).toBeAbsent();
     yield* play.expect(HtmlLocator.label("Project name")).toHaveValue("infra");
   }).pipe(
     Effect.provide(
@@ -180,7 +182,9 @@ it.effect("a project is removed from the settings project list, once confirmed (
     const remove = HtmlLocator.role("button", { name: "Remove codething-mvp" });
     yield* play.click(remove);
     yield* play
-      .expect(Locator.text('Remove project "codething-mvp" and delete its 1 thread?'))
+      .expect(
+        Locator.text('Remove project "codething-mvp" and delete its 1 thread?', { exact: false }),
+      )
       .toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
     yield* play.expect(remove).toBeAbsent();
@@ -225,17 +229,21 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
       const host = (yield* PlayServers).primary.host;
-      yield* play.expect(Locator.text("Turn on a cleanup rule to use this.")).toExist();
+      yield* play
+        .expect(Locator.text("Turn on a cleanup rule to use this.", { exact: false }))
+        .toExist();
       yield* play.click(HtmlLocator.role("switch", { name: "Delete old rotated logs" }));
       const age = HtmlLocator.label("Delete old rotated logs in days");
       // An input method's Escape leaves the age being switched on.
       yield* play.keydown(age, "Escape", { composing: true });
       yield* play.expectIgnored();
       yield* play.keydown(age, "ArrowUp");
-      yield* play.expect(Locator.text("Turn on a cleanup rule to use this.")).toExist();
+      yield* play
+        .expect(Locator.text("Turn on a cleanup rule to use this.", { exact: false }))
+        .toExist();
       yield* play.blur(age);
       yield* play.click(HtmlLocator.role("button", { name: "Delete now" }));
-      yield* play.expect(Locator.text("0 removed, 0 kept")).toExist();
+      yield* play.expect(Locator.text("0 removed, 0 kept", { exact: false })).toExist();
 
       // Escape discards an unsaved edit to the saved age.
       // The row handles Escape; the test host stops a key at the age field's own handler.
@@ -268,10 +276,10 @@ it.effect(
 
       yield* play.click(HtmlLocator.role("button", { name: "View diagnostics" }));
       assert.strictEqual(router.location().url, "/settings/diagnostics");
-      yield* play.expect(Locator.text("Native healthy")).toExist();
-      yield* play.expect(Locator.text("rg")).toExist();
+      yield* play.expect(Locator.text("Native healthy", { exact: false })).toExist();
+      yield* play.expect(Locator.text("rg", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Collapse codex" }));
-      yield* play.expect(Locator.text("rg")).toBeAbsent();
+      yield* play.expect(Locator.text("rg", { exact: false })).toBeAbsent();
     }).pipe(
       Effect.provide(
         settingsApp("/settings/maintenance", {
@@ -295,7 +303,7 @@ it.effect(
         .expect(
           Locator.inside(
             HtmlLocator.role("dialog", { name: /icon/i }),
-            Locator.and(Locator.text("مشروع الإطلاق", { exact: true }), Locator.attr("dir", "rtl")),
+            Locator.and(Locator.text("مشروع الإطلاق"), Locator.attr("dir", "rtl")),
           ),
         )
         .toExist();
@@ -337,7 +345,9 @@ it.effect("a project's own worktree cleanup rules leave the environment's alone"
     yield* play.click(HtmlLocator.role("combobox", { name: "Automatic worktree cleanup" }));
     yield* play.click(HtmlLocator.role("option", { name: "Custom" }));
     yield* play.click(HtmlLocator.role("switch", { name: "Delete merged worktrees" }));
-    yield* play.expect(Locator.text("Use these rules for this project.")).toExist();
+    yield* play
+      .expect(Locator.text("Use these rules for this project.", { exact: false }))
+      .toExist();
     const settings = host.serverConfig.settings;
     const own = settings.projectSettingsOverrides[ProjectId.make("proj-1")]?.worktreeCleanup;
     assert.strictEqual(own?.mode, "custom");
@@ -371,9 +381,9 @@ it.effect(
       yield* play.type(HtmlLocator.label("Name"), "Dev");
       yield* play.type(HtmlLocator.label("Command"), "bun run dev");
       yield* play.keydown(HtmlLocator.label("Keybinding"), "d", { meta: true, shift: true });
-      yield* play.click(Locator.text("Save action"));
+      yield* play.click(Locator.text("Save action", { exact: false }));
       yield* play.click(HtmlLocator.role("button", { name: "Approve the create command" }));
-      yield* play.expect(Locator.text("Approved")).toExist();
+      yield* play.expect(Locator.text("Approved", { exact: false })).toExist();
       assert.deepStrictEqual(
         (yield* PlayServers).primary.settings.keybindingWrites.map(({ key, command }) => [
           command,
@@ -411,7 +421,7 @@ it.effect(
   "dismissing the large-database notice is kept for this machine, as apps/web keeps it",
   () =>
     Effect.gen(function* () {
-      const notice = Locator.text("t3 doctor --compact");
+      const notice = Locator.text("t3 doctor --compact", { exact: false });
       yield* Effect.scoped(
         Effect.gen(function* () {
           const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -425,7 +435,7 @@ it.effect(
         `["other-environment","${PRIMARY_ENVIRONMENT_ID}"]`,
       );
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Diagnostics")).toExist();
+      yield* play.expect(Locator.text("Diagnostics", { exact: false })).toExist();
       yield* play.expect(notice).toBeAbsent();
     }).pipe(
       Effect.provide(

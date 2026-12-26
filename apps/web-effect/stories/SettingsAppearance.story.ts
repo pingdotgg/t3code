@@ -41,10 +41,13 @@ it.effect(
         .expect(HtmlLocator.label("Follow the system appearance"))
         .toHaveAttribute("aria-pressed", "true");
 
-      yield* play.click(Locator.text("Add theme"));
+      yield* play.click(Locator.text("Add theme", { exact: false }));
       yield* play.type(HtmlLocator.label("Theme JSON"), paperTheme);
       yield* play.click(
-        Locator.inside(Locator.attr("data-slot", "dialog-panel"), Locator.text("Add theme")),
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-panel"),
+          Locator.text("Add theme", { exact: false }),
+        ),
       );
       yield* play.expect(HtmlLocator.label("Use Paper theme, currently active")).toExist();
 
@@ -62,10 +65,13 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.click(Locator.text("Add theme"));
+      yield* play.click(Locator.text("Add theme", { exact: false }));
       yield* play.type(HtmlLocator.label("Theme JSON"), paperTheme.replace("Paper", "Café"));
       yield* play.click(
-        Locator.inside(Locator.attr("data-slot", "dialog-panel"), Locator.text("Add theme")),
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-panel"),
+          Locator.text("Add theme", { exact: false }),
+        ),
       );
 
       yield* play.click(HtmlLocator.role("button", { name: "Create theme" }));
@@ -99,14 +105,14 @@ it.effect("General's Language row switches the app's language live, search inclu
     // The catalog is a lazy chunk; load it first so the switch settles inside the step.
     assert.isTrue(yield* loadLocale("de"));
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Notifications")).toExist();
+    yield* play.expect(Locator.text("Notifications", { exact: false })).toExist();
     yield* play.click(HtmlLocator.label("Language"));
-    yield* play.click(Locator.text("Deutsch"));
-    yield* play.expect(Locator.text("Benachrichtigungen")).toExist();
+    yield* play.click(Locator.text("Deutsch", { exact: false }));
+    yield* play.expect(Locator.text("Benachrichtigungen", { exact: false })).toExist();
     yield* play.type(
       HtmlLocator.role("combobox", { name: "Einstellungen durchsuchen" }),
       "Tastenkürzel zum Senden",
     );
-    yield* play.expect(Locator.text("Tastenkürzel zum Senden")).toExist();
+    yield* play.expect(Locator.text("Tastenkürzel zum Senden", { exact: false })).toExist();
   }).pipe(Effect.provide(settingsApp("/settings/general"))),
 );

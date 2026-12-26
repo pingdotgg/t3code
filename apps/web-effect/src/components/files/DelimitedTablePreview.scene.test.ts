@@ -28,9 +28,9 @@ it.effect("an empty table says so, and a worker failure retries on a fresh viewe
         _tag: "meta",
         meta: { count: 0, columns: 0, columnsTruncated: false, complete: true, sizeBytes: 0 },
       })
-      .expect(Locator.text("This file is empty."))
+      .expect(Locator.text("This file is empty.", { exact: false }))
       .toExist()
-      .expect(Locator.text("0 rows · 0 columns · 0 bytes"))
+      .expect(Locator.text("0 rows · 0 columns · 0 bytes", { exact: false }))
       .toExist()
       .mounted(MountDelimitedTable, {
         _tag: "failed",

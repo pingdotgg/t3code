@@ -57,20 +57,22 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(issue98);
-      yield* play.expect(Locator.text("Wired up with `pierre-dark` and `pierre-light`!")).toExist();
-      yield* play.expect(Locator.text("added the markdown label")).toExist();
-      yield* play.expect(Locator.text("Closes this issue")).toExist();
+      yield* play
+        .expect(Locator.text("Wired up with `pierre-dark` and `pierre-light`!", { exact: false }))
+        .toExist();
+      yield* play.expect(Locator.text("added the markdown label", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Closes this issue", { exact: false })).toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "Issue state, Open" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Closed" }));
-      yield* play.expect(Locator.text("Moved to Closed")).toExist();
+      yield* play.expect(Locator.text("Moved to Closed", { exact: false })).toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "Change labels" }));
       // Modal, as apps/web's: the panel behind holds still while the picker is open.
       yield* play.expect(Locator.attr("aria-modal", "true")).toExist();
       // The picker is a popover, so its rows are hidden from role queries in the test host.
-      yield* play.click(Locator.text("bug"));
-      yield* play.expect(Locator.text("Labels updated")).toExist();
+      yield* play.click(Locator.text("bug", { exact: false }));
+      yield* play.expect(Locator.text("Labels updated", { exact: false })).toExist();
 
       // The comment box follows the direction of its prose, and only Mod+Enter posts.
       const box = HtmlLocator.label("Add a comment");
@@ -82,10 +84,10 @@ it.effect(
       yield* play.expectIgnored();
       yield* play.keydown(box, "Enter", { meta: true, alt: true });
       yield* play.expectIgnored();
-      yield* play.expect(Locator.text("Comment posted")).toBeAbsent();
+      yield* play.expect(Locator.text("Comment posted", { exact: false })).toBeAbsent();
       yield* play.keydown(box, "Enter", { ctrl: true });
-      yield* play.expect(Locator.text("Comment posted")).toExist();
-      yield* play.expect(Locator.text("On it")).toExist();
+      yield* play.expect(Locator.text("Comment posted", { exact: false })).toExist();
+      yield* play.expect(Locator.text("On it", { exact: false })).toExist();
 
       yield* play.click(
         Locator.inside(
@@ -94,7 +96,7 @@ it.effect(
         ),
       );
       yield* play.click(HtmlLocator.role("button", { name: "rocket" }));
-      yield* play.expect(Locator.text("Reaction added")).toExist();
+      yield* play.expect(Locator.text("Reaction added", { exact: false })).toExist();
 
       // apps/web links the issue to a thread picked from the environment's threads: the newest
       // starts highlighted, the arrows move it, and Enter picks.
@@ -126,14 +128,18 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       // The tracker goes offline: a refresh keeps the issue it showed, and says why.
       yield* play.click(issue98);
-      yield* play.expect(Locator.text("Closes this issue")).toExist();
+      yield* play.expect(Locator.text("Closes this issue", { exact: false })).toExist();
       (yield* PlayServers).primary.issues.failReads();
       yield* play.click(HtmlLocator.role("button", { name: "Refresh issue" }));
-      yield* play.expect(Locator.text("Could not refresh this issue")).toExist();
+      yield* play.expect(Locator.text("Could not refresh this issue", { exact: false })).toExist();
       yield* play
-        .expect(Locator.text("Issue failed: Issue operation issueDetail failed: tracker offline"))
+        .expect(
+          Locator.text("Issue failed: Issue operation issueDetail failed: tracker offline", {
+            exact: false,
+          }),
+        )
         .toExist();
-      yield* play.expect(Locator.text("Closes this issue")).toExist();
+      yield* play.expect(Locator.text("Closes this issue", { exact: false })).toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Labels" }));
@@ -177,8 +183,8 @@ it.effect("a Linear link's card shows its issue through the project bound to Lin
       anchorId: "linear-link",
       environmentId: PRIMARY_ENVIRONMENT_ID,
     });
-    yield* play.expect(Locator.text("Linear links open their card")).toExist();
-    yield* play.expect(Locator.text("WEB-17")).toExist();
+    yield* play.expect(Locator.text("Linear links open their card", { exact: false })).toExist();
+    yield* play.expect(Locator.text("WEB-17", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -242,7 +248,10 @@ it.effect("a machine that connects after the issues list opened is listed withou
     // A machine's name is the user's, so it reads in its own direction.
     yield* play
       .expect(
-        Locator.inside(HtmlLocator.role("button", { name: /^#7 / }), Locator.text("Build box")),
+        Locator.inside(
+          HtmlLocator.role("button", { name: /^#7 / }),
+          Locator.text("Build box", { exact: false }),
+        ),
       )
       .toHaveAttribute("dir", "auto");
   }).pipe(

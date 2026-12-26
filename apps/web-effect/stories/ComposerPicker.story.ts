@@ -102,7 +102,7 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
     const prompt = HtmlLocator.label("Message");
 
     yield* play.mounted(MountPromptEditor, edited("Look at @Thread"));
-    yield* play.expect(Locator.text("ThreadView.ts")).toExist();
+    yield* play.expect(Locator.text("ThreadView.ts", { exact: false })).toExist();
     yield* play.keydown(prompt, "Enter");
     yield* expectDraft(
       play,
@@ -115,7 +115,7 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
     );
     // The `#` list waits out apps/web's 180 ms debounce before it reads the host.
     yield* TestClock.adjust("200 millis");
-    yield* play.expect(Locator.text("#142")).toExist();
+    yield* play.expect(Locator.text("#142", { exact: false })).toExist();
     yield* play.keydown(prompt, "Enter");
     yield* expectDraft(
       play,
@@ -123,7 +123,7 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
     );
 
     yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
-    yield* play.click(Locator.text("High"));
+    yield* play.click(Locator.text("High", { exact: false }));
     yield* play.expect(HtmlLocator.role("button", { name: /^GPT-5/ })).toHaveText(/High/);
 
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
@@ -260,7 +260,7 @@ it.effect("a signed-out provider's tab offers setup in place of its models", () 
     });
     yield* play.click(HtmlLocator.role("button", { name: /^Showcase/ }));
     yield* play.click(HtmlLocator.role("button", { name: "Codex: Unavailable." }));
-    yield* play.expect(Locator.text("Open provider setup to sign in.")).toExist();
+    yield* play.expect(Locator.text("Open provider setup to sign in.", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("option", { name: "GPT-5, Codex" })).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Open provider setup" }));
     yield* play.expect(HtmlLocator.label("Search models")).toBeAbsent();
@@ -303,11 +303,13 @@ it.effect("a banked reset credit is spent from the usage limits after confirming
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    yield* play.expect(Locator.text("1 reset credit banked")).toExist();
+    yield* play.expect(Locator.text("1 reset credit banked", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Use reset" }));
-    yield* play.expect(Locator.text("Use a reset credit?")).toExist();
+    yield* play.expect(Locator.text("Use a reset credit?", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Use credit" }));
-    yield* play.expect(Locator.text("Reset applied. Your windows have cleared.")).toExist();
+    yield* play
+      .expect(Locator.text("Reset applied. Your windows have cleared.", { exact: false }))
+      .toExist();
   }).pipe(
     Effect.provide(
       usageLimitsComposer(true, 1, {
@@ -322,14 +324,14 @@ it.effect("sending /usage-limits opens the provider's usage limits, which Dismis
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    yield* play.expect(Locator.text("Usage limits")).toExist();
-    yield* play.expect(Locator.text("Codex · Pro")).toExist();
-    yield* play.expect(Locator.text("62% left")).toExist();
+    yield* play.expect(Locator.text("Usage limits", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Codex · Pro", { exact: false })).toExist();
+    yield* play.expect(Locator.text("62% left", { exact: false })).toExist();
     yield* expectDraft(play, "");
     assert.strictEqual((yield* sentMessages).length, 0);
 
     yield* play.click(HtmlLocator.role("button", { name: "Dismiss usage limits" }));
-    yield* play.expect(Locator.text("Usage limits")).toBeAbsent();
+    yield* play.expect(Locator.text("Usage limits", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(usageLimitsComposer(true))),
 );
 
@@ -341,8 +343,8 @@ it.effect("usage limits read as used when Show usage consumed is on", () =>
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    yield* play.expect(Locator.text("38% used")).toExist();
-    yield* play.expect(Locator.text("62% left")).toBeAbsent();
+    yield* play.expect(Locator.text("38% used", { exact: false })).toExist();
+    yield* play.expect(Locator.text("62% left", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(usageLimitsComposer(true))),
 );
 
@@ -351,7 +353,7 @@ it.effect("picking /usage-limits in the slash menu opens the usage limits", () =
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage"));
     yield* play.click(HtmlLocator.role("option", { name: /\/usage-limits/ }));
-    yield* play.expect(Locator.text("62% left")).toExist();
+    yield* play.expect(Locator.text("62% left", { exact: false })).toExist();
     yield* expectDraft(play, "");
   }).pipe(Effect.provide(usageLimitsComposer(true))),
 );
@@ -366,10 +368,10 @@ it.effect("a modified Tab leaves the slash menu's highlighted command unpicked [
       yield* play.keydown(prompt, "Tab", modifiers);
       yield* play.expectIgnored();
     }
-    yield* play.expect(Locator.text("62% left")).toBeAbsent();
+    yield* play.expect(Locator.text("62% left", { exact: false })).toBeAbsent();
     yield* play.expect(HtmlLocator.role("option", { name: /\/usage-limits/ })).toExist();
     yield* play.keydown(prompt, "Tab");
-    yield* play.expect(Locator.text("62% left")).toExist();
+    yield* play.expect(Locator.text("62% left", { exact: false })).toExist();
   }).pipe(Effect.provide(usageLimitsComposer(true))),
 );
 
@@ -380,7 +382,7 @@ it.effect("/usage-limits goes to a provider that reports no limits", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     yield* expectDraft(play, "");
     assert.strictEqual((yield* sentMessages)[0]?.text, "/usage-limits");
-    yield* play.expect(Locator.text("Usage limits")).toBeAbsent();
+    yield* play.expect(Locator.text("Usage limits", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(usageLimitsComposer(false))),
 );
 
@@ -430,7 +432,9 @@ it.effect(
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       assert.lengthOf(asked, 0);
       yield* play.click(HtmlLocator.role("button", { name: /^Permissions:/ }));
-      yield* play.expect(Locator.text("Your Claude settings turn auto mode off.")).toExist();
+      yield* play
+        .expect(Locator.text("Your Claude settings turn auto mode off.", { exact: false }))
+        .toExist();
       yield* play
         .expect(HtmlLocator.role("menuitemradio", { name: /^Auto/ }))
         .toHaveAttribute("aria-disabled", "true");
@@ -512,7 +516,7 @@ it.effect(
       const play = yield* HtmlPlay.make(HostedComposer, props);
       yield* play.mounted(MountPromptEditor, edited("half a thought"));
       yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
-      yield* play.click(Locator.text("High"));
+      yield* play.click(Locator.text("High", { exact: false }));
       yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
       yield* play.click(HtmlLocator.role("menuitemradio", { name: /^Auto/ }));
       // apps/web keeps the pick in the draft; the send saves it.
@@ -595,7 +599,7 @@ it.effect("a picked model starts with the traits last chosen for it, as apps/web
       modelOptions: withMini,
     });
     yield* onGpt5.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
-    yield* onGpt5.click(Locator.text("High"));
+    yield* onGpt5.click(Locator.text("High", { exact: false }));
     // A composer on another model that picks GPT-5 starts it with that trait.
     const onMini = yield* HtmlPlay.make(HostedComposer, {
       ...threadComposerProps,
@@ -654,8 +658,8 @@ it.effect(
         modelOptions: [...modelOptions, option("tokyo", "🇯🇵 Tokyo"), option("home", "👨‍👩‍👧 Home")],
       });
       yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
-      yield* play.expect(Locator.text("🇯🇵T")).toExist();
-      yield* play.expect(Locator.text("👨‍👩‍👧H")).toExist();
+      yield* play.expect(Locator.text("🇯🇵T", { exact: false })).toExist();
+      yield* play.expect(Locator.text("👨‍👩‍👧H", { exact: false })).toExist();
     }).pipe(
       Effect.provide(
         composerApp({
@@ -689,7 +693,7 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
       yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
       yield* play.mounted(MountPromptEditor, submitRequested(1, "/usage-limits"));
-      yield* play.expect(Locator.text("1 reset credit banked")).toExist();
+      yield* play.expect(Locator.text("1 reset credit banked", { exact: false })).toExist();
       const use = HtmlLocator.role("button", { name: "Use reset" });
       yield* play.expect(use).toHaveAttribute("disabled", "");
       host.endpointBehavior().failSocketOpen = false;

@@ -104,27 +104,32 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
       // apps/web's default card: the machine on the bottom line, the branch hidden.
-      yield* play.expect(inCard(Locator.text("Build box"))).toExist();
-      yield* play.expect(inCard(Locator.text("feature/rate-limit"))).toBeAbsent();
+      yield* play.expect(inCard(Locator.text("Build box", { exact: false }))).toExist();
+      yield* play.expect(inCard(Locator.text("feature/rate-limit", { exact: false }))).toBeAbsent();
 
       yield* router.push(AppRoute.SettingsSection({ params: { section: "appearance" } }));
-      yield* play.click(Locator.text("Customize"));
+      yield* play.click(Locator.text("Customize", { exact: false }));
       // Down moves an item a line down: the machine, on the bottom line, to Hidden.
       yield* play.focus(HtmlLocator.label("Move Environment"));
       yield* play.press("ArrowDown");
       yield* play.expect(Locator.text("Environment moved to Hidden", { exact: false })).toExist();
       yield* play.click(
-        Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Done")),
+        Locator.inside(
+          Locator.attr("data-slot", "dialog-footer"),
+          Locator.text("Done", { exact: false }),
+        ),
       );
 
       yield* router.back;
-      yield* play.expect(inCard(Locator.text("Build box"))).toBeAbsent();
-      yield* play.expect(inCard(Locator.text("Fix login rate limiter"))).toExist();
+      yield* play.expect(inCard(Locator.text("Build box", { exact: false }))).toBeAbsent();
+      yield* play
+        .expect(inCard(Locator.text("Fix login rate limiter", { exact: false })))
+        .toExist();
 
       yield* router.push(AppRoute.SettingsSection({ params: { section: "appearance" } }));
       yield* play.click(HtmlLocator.label("Reset sidebar thread rows to default"));
       yield* router.back;
-      yield* play.expect(inCard(Locator.text("Build box"))).toExist();
+      yield* play.expect(inCard(Locator.text("Build box", { exact: false }))).toExist();
     }).pipe(Effect.provide(cardsApp)),
 );
 

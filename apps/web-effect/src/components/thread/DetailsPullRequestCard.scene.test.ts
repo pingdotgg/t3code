@@ -29,7 +29,9 @@ it.effect(
         reference,
         detail: { ...detail, title, additions: 0, deletions: 0 },
       });
-      s.shared(I18n, { locale: "en" }).expect(Locator.text(title)).toHaveAttribute("dir", "rtl");
+      s.shared(I18n, { locale: "en" })
+        .expect(Locator.text(title, { exact: false }))
+        .toHaveAttribute("dir", "rtl");
     }),
 );
 
@@ -50,9 +52,9 @@ it.effect("the card's line counts follow the app language, as apps/web (#56007)"
         generated: { additions: 0, deletions: 0 },
         docs: { additions: 0, deletions: 0 },
       })
-      .expect(Locator.text("+1.000"))
+      .expect(Locator.text("+1.000", { exact: false }))
       .toExist()
-      .expect(Locator.text("+1.240"))
+      .expect(Locator.text("+1.240", { exact: false }))
       .toExist();
   }),
 );

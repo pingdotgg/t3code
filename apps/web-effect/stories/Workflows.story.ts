@@ -97,9 +97,11 @@ it.effect(
       yield* Effect.scoped(
         Effect.gen(function* () {
           const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-          yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
+          yield* play.expect(Locator.text("Ship release 2.0.1?", { exact: false })).toExist();
           yield* play.click(hold);
-          yield* play.expect(Locator.text("Hold needs a reason. Write it, then press")).toExist();
+          yield* play
+            .expect(Locator.text("Hold needs a reason. Write it, then press", { exact: false }))
+            .toExist();
           yield* play.type(reason, "Waiting on QA");
         }),
       );
@@ -108,7 +110,7 @@ it.effect(
       const workflows = (yield* PlayServers).primary.workflows;
       yield* play.expect(reason).toHaveValue("Waiting on QA");
       yield* workflows.releaseRuns;
-      yield* play.expect(Locator.text("What the run did")).toExist();
+      yield* play.expect(Locator.text("What the run did", { exact: false })).toExist();
       yield* play.expect(reason).toHaveValue("Waiting on QA");
 
       yield* play.click(hold);
@@ -119,8 +121,10 @@ it.effect(
         { runId: "wf-2", name: "ship", choice: "Hold", reason: "Waiting on QA" },
       ]);
       yield* play.click(HtmlLocator.role("button", { name: "Needs you" }));
-      yield* play.expect(Locator.text("0 waiting · 1 answered")).toExist();
-      yield* play.expect(Locator.text("Answered Hold. The run goes on without you.")).toExist();
+      yield* play.expect(Locator.text("0 waiting · 1 answered", { exact: false })).toExist();
+      yield* play
+        .expect(Locator.text("Answered Hold. The run goes on without you.", { exact: false }))
+        .toExist();
     }).pipe(Effect.provide(workflowsApp("/workflows", { holdRuns: true }))),
 );
 
@@ -147,16 +151,12 @@ it.effect("a run's steps sum up a failure or a reply in its first sentence, code
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
     const steps = HtmlLocator.role("navigation", { name: "Steps so far" });
-    yield* play
-      .expect(Locator.inside(steps, Locator.text("The token expired.", { exact: true })))
-      .toExist();
-    yield* play
-      .expect(Locator.inside(steps, Locator.text("最初の確認です。", { exact: true })))
-      .toExist();
+    yield* play.expect(Locator.inside(steps, Locator.text("The token expired."))).toExist();
+    yield* play.expect(Locator.inside(steps, Locator.text("最初の確認です。"))).toExist();
     // The reply's preview stops before its fenced example rather than cutting it.
     const card = HtmlLocator.role("region", { name: "review-agent" });
     yield* play
-      .expect(Locator.inside(card, Locator.text("最初の確認です。次に進みます。", { exact: true })))
+      .expect(Locator.inside(card, Locator.text("最初の確認です。次に進みます。")))
       .toExist();
   }).pipe(Effect.provide(workflowsApp("/workflows", { state: summedTriage }))),
 );
@@ -173,27 +173,31 @@ it.effect(
       yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
       yield* play.focus(HtmlLocator.role("button", { name: /Open run/ }));
       yield* play
-        .expect(Locator.text("Pick with a number, then confirm with Enter, or click a choice."))
+        .expect(
+          Locator.text("Pick with a number, then confirm with Enter, or click a choice.", {
+            exact: false,
+          }),
+        )
         .toExist();
       yield* play.press("1");
-      yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+      yield* play.expect(Locator.text("Answer Ship? Press", { exact: false })).toExist();
       yield* play.expect(questions).toBeFocused();
       yield* play.press("Enter");
       // Answered, Needs you moves on to the next question.
       yield* play.expect(pickedOption(/Release 2\.0\.2/)).toExist();
-      yield* play.expect(Locator.text("1 waiting · 1 answered")).toExist();
+      yield* play.expect(Locator.text("1 waiting · 1 answered", { exact: false })).toExist();
 
       // From the reason field only a bare Mod+Enter sends, and the hint offers it there.
       const reason = reasonFor("Ship release 2.0.2?");
       yield* play.press("1");
-      yield* play.expect(Locator.text(modifiedEnter)).toBeAbsent();
+      yield* play.expect(Locator.text(modifiedEnter, { exact: false })).toBeAbsent();
       yield* play.focus(reason);
-      yield* play.expect(Locator.text(modifiedEnter)).toExist();
+      yield* play.expect(Locator.text(modifiedEnter, { exact: false })).toExist();
       yield* play.press("Enter", { ...mod(), shift: true });
       yield* play.expectIgnored();
       yield* play.press("Enter", { ctrl: true, alt: true });
       yield* play.expectIgnored();
-      yield* play.expect(Locator.text("1 waiting · 1 answered")).toExist();
+      yield* play.expect(Locator.text("1 waiting · 1 answered", { exact: false })).toExist();
 
       // Its reply is held, as on a slow link, while the scope changes to All runs.
       const reply = workflows.holdAnswers();
@@ -201,7 +205,9 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "All runs" }));
       yield* play.expect(pickedOption(/Release 2\.0\.2/)).toExist();
       yield* reply;
-      yield* play.expect(Locator.text("3 runs · 0 waiting on you · 2 answered")).toExist();
+      yield* play
+        .expect(Locator.text("3 runs · 0 waiting on you · 2 answered", { exact: false }))
+        .toExist();
       yield* play.expect(pickedOption(/Release 2\.0\.2/)).toExist();
       assert.deepStrictEqual(
         workflows.answers.map(({ runId, choice }) => [runId, choice]),
@@ -222,9 +228,9 @@ it.effect("where the list is hidden, Enter sends the armed choice, not the focus
     yield* play.expect(questions).toBeAbsent();
     yield* play.focus(hold);
     yield* play.press("1");
-    yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+    yield* play.expect(Locator.text("Answer Ship? Press", { exact: false })).toExist();
     yield* play.press("Enter");
-    yield* play.expect(Locator.text("Answer Ship? Press")).toBeAbsent();
+    yield* play.expect(Locator.text("Answer Ship? Press", { exact: false })).toBeAbsent();
     assert.deepStrictEqual(
       (yield* PlayServers).primary.workflows.answers.map(({ choice }) => choice),
       ["Ship"],
@@ -244,7 +250,7 @@ it.effect("a long list mounts only the rows near the picked one, which says wher
 
     yield* play.focus(questions);
     for (let step = 0; step < 30; step++) yield* play.press("j");
-    yield* play.expect(Locator.text("r30: ship it?")).toExist();
+    yield* play.expect(Locator.text("r30: ship it?", { exact: false })).toExist();
     yield* play.expect(row(30)).toHaveAttribute("aria-posinset", "31");
     yield* play.expect(questions).toHaveAttribute("aria-activedescendant", rowId(30));
     yield* play.expect(row(0)).toBeAbsent();
@@ -280,14 +286,14 @@ it.effect("a long list mounts only the rows near the picked one, which says wher
 it.effect("a linked run the list leaves out stays answerable after its row is picked", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Ship release 1.9.0?")).toExist();
+    yield* play.expect(Locator.text("Ship release 1.9.0?", { exact: false })).toExist();
     // Picking its row lets go of the link; the run is still read on its own.
     yield* play.click(HtmlLocator.role("option", { name: /Release 1\.9\.0/ }));
-    yield* play.expect(Locator.text("Ship release 1.9.0?")).toExist();
-    yield* play.expect(Locator.text("Closed elsewhere")).toBeAbsent();
+    yield* play.expect(Locator.text("Ship release 1.9.0?", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Closed elsewhere", { exact: false })).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: /Ship/ }));
     // Answered, Needs you moves on to the question still waiting.
-    yield* play.expect(Locator.text("1 waiting · 1 answered")).toExist();
+    yield* play.expect(Locator.text("1 waiting · 1 answered", { exact: false })).toExist();
     yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
   }).pipe(
     Effect.provide(
@@ -315,10 +321,16 @@ it.effect("a linked run the list leaves out stays answerable after its row is pi
 it.effect("a run link the server crashed reading says why, rather than that it is not there", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Reading the run failed on the server.")).toExist();
-    yield* play.expect(Locator.text("This environment has no run with that link.")).toBeAbsent();
+    yield* play
+      .expect(Locator.text("Reading the run failed on the server.", { exact: false }))
+      .toExist();
+    yield* play
+      .expect(Locator.text("This environment has no run with that link.", { exact: false }))
+      .toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Back to the list" }));
-    yield* play.expect(Locator.text("Reading the run failed on the server.")).toBeAbsent();
+    yield* play
+      .expect(Locator.text("Reading the run failed on the server.", { exact: false }))
+      .toBeAbsent();
   }).pipe(
     Effect.provide(
       workflowsApp("/workflows?run=gone", {
@@ -336,9 +348,13 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
-      yield* play.expect(Locator.text("This environment has no run with that link.")).toExist();
+      yield* play
+        .expect(Locator.text("This environment has no run with that link.", { exact: false }))
+        .toExist();
       yield* router.push(AppRoute.Workflows({ search: { pane: paneWithoutRun } }));
-      yield* play.expect(Locator.text("This link does not say which run this is from.")).toExist();
+      yield* play
+        .expect(Locator.text("This link does not say which run this is from.", { exact: false }))
+        .toExist();
     }).pipe(Effect.provide(workflowsApp("/workflows?run=gone"))),
 );
 
@@ -349,10 +365,10 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
       // The invoked run stands in for the wait on it, under its own title.
-      yield* play.expect(Locator.text("Label sync")).toExist();
+      yield* play.expect(Locator.text("Label sync", { exact: false })).toExist();
 
       yield* router.push(AppRoute.Workflows({ search: { run: "wf-2" } }));
-      yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
+      yield* play.expect(Locator.text("Ship release 2.0.1?", { exact: false })).toExist();
       yield* play.press("o");
       yield* play.click(HtmlLocator.role("button", { name: "Part of Quarterly release train" }));
       yield* play
@@ -580,7 +596,9 @@ it.effect("a pull request and an issue list the workflow runs about them, each a
     const release = HtmlLocator.role("link", { name: /Release 2\.0\.1/ });
     yield* play.expect(release).toHaveAttribute("href", "/workflows?env=local&run=wf-2");
     // Its open question shows beside it.
-    yield* play.expect(Locator.inside(release, Locator.text("Ship release 2.0.1?"))).toExist();
+    yield* play
+      .expect(Locator.inside(release, Locator.text("Ship release 2.0.1?", { exact: false })))
+      .toExist();
     yield* play.expect(HtmlLocator.role("link", { name: /Nightly PR triage/ })).toBeAbsent();
   }).pipe(
     Effect.provide(
@@ -621,7 +639,7 @@ it.effect("Workflows collapses the open sidebar, and leaving opens it again", ()
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
+    yield* play.expect(Locator.text("Ship release 2.0.1?", { exact: false })).toExist();
     yield* play.expect(Locator.attr("data-sidebar-state", "collapsed")).toExist();
     yield* router.push(AppRoute.Settings());
     yield* play.expect(Locator.attr("data-sidebar-state", "expanded")).toExist();
@@ -635,8 +653,8 @@ it.effect("an address naming an environment that is away says so, not another's 
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
     yield* router.push(AppRoute.Workflows({ search: { env: EnvironmentId.make("build-box") } }));
-    yield* play.expect(Locator.text("build-box is not connected")).toExist();
-    yield* play.expect(Locator.text("Ship release 2.0.1?")).toBeAbsent();
+    yield* play.expect(Locator.text("build-box is not connected", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Ship release 2.0.1?", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(workflowsApp("/workflows"))),
 );
 
@@ -645,9 +663,9 @@ it.effect("an address naming an environment still making its first connection wa
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
     yield* router.push(AppRoute.Workflows({ search: { env: EnvironmentId.make("build-box") } }));
-    yield* play.expect(Locator.text("Loading workflow runs…")).toExist();
-    yield* play.expect(Locator.text("build-box is not connected")).toBeAbsent();
-    yield* play.expect(Locator.text("Ship release 2.0.1?")).toBeAbsent();
+    yield* play.expect(Locator.text("Loading workflow runs…", { exact: false })).toExist();
+    yield* play.expect(Locator.text("build-box is not connected", { exact: false })).toBeAbsent();
+    yield* play.expect(Locator.text("Ship release 2.0.1?", { exact: false })).toBeAbsent();
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -704,7 +722,9 @@ it.effect(
     }).pipe(Effect.provide(workflowsApp("/workflows"))),
 );
 
-const leaving = Locator.text("Leave without saving? Your changes to this file are lost.");
+const leaving = Locator.text("Leave without saving? Your changes to this file are lost.", {
+  exact: false,
+});
 
 it.effect("leaving a workflow file with unsaved changes asks first", () =>
   Effect.gen(function* () {
@@ -766,7 +786,7 @@ it.effect(
       yield* play.expect(HtmlLocator.label("Source of draft.ts")).toBeAbsent();
       assert.strictEqual(router.location().url, "/local/thread-1");
       // The drop's files reach the thread's composer.
-      yield* play.expect(Locator.text("notes.txt")).toExist();
+      yield* play.expect(Locator.text("notes.txt", { exact: false })).toExist();
       // The address never carries the drop, nor does what Settings returns to.
       assert.strictEqual(router.location().hash, "");
       yield* play.click(button("Settings"));

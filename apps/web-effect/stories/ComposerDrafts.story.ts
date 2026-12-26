@@ -142,7 +142,9 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("Carry on"));
       yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
       yield* play.mounted(MountPromptEditor, submitRequested(1, "Carry on"));
-      yield* play.expect(Locator.text("Still sending your previous message.")).toExist();
+      yield* play
+        .expect(Locator.text("Still sending your previous message.", { exact: false }))
+        .toExist();
       assert.strictEqual((yield* sentMessages).length, 0);
       yield* TestClock.adjust("300 millis");
       yield* expectDraft(play, "Carry on");
@@ -247,12 +249,12 @@ it.effect("Escape asks before discarding a citation comment, as apps/web [#51578
     const comment = HtmlLocator.label("Comment on selected text");
     yield* play.type(comment, "Why here?");
     yield* play.keydown(comment, "Escape");
-    yield* play.expect(Locator.text("Discard your comment?")).toExist();
+    yield* play.expect(Locator.text("Discard your comment?", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Keep editing" })).toBeFocused();
 
     // Escape again keeps editing; the comment is still there.
     yield* play.keydown(HtmlLocator.role("button", { name: "Keep editing" }), "Escape");
-    yield* play.expect(Locator.text("Discard your comment?")).toBeAbsent();
+    yield* play.expect(Locator.text("Discard your comment?", { exact: false })).toBeAbsent();
     yield* play.expect(comment).toHaveValue("Why here?");
     yield* play.expect(comment).toBeFocused();
 
@@ -349,7 +351,7 @@ it.effect("a staged file opens its preview with Remove, and a video gets a play 
       contextId: chip!.contextId,
     });
     yield* play.click(HtmlLocator.role("button", { name: "Remove from draft" }));
-    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toBeAbsent();
+    yield* play.expect(Locator.text("[notes.txt](t3-context:", { exact: false })).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: "Play clip.mp4" })).toExist();
   }).pipe(Effect.provide(playComposer())),
 );
@@ -386,7 +388,7 @@ it.effect("a reply names the response in a banner and sends it as context", () =
         }),
       },
     });
-    yield* play.expect(Locator.text("Replying to")).toExist();
+    yield* play.expect(Locator.text("Replying to", { exact: false })).toExist();
     yield* play.mounted(MountPromptEditor, edited("Why there?"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     yield* expectDraft(play, "");
@@ -396,7 +398,7 @@ it.effect("a reply names the response in a banner and sends it as context", () =
       reply !== undefined && "citation" in reply ? reply.citation.messageId : null,
       "msg-answer",
     );
-    yield* play.expect(Locator.text("Replying to")).toBeAbsent();
+    yield* play.expect(Locator.text("Replying to", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(playComposer())),
 );
 
@@ -478,7 +480,7 @@ it.effect("a stashed Hebrew prompt opening with an English word reads right to l
     yield* play.mounted(MountPromptEditor, edited(text));
     yield* play.press("s", { meta: true });
     yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }));
-    yield* play.expect(Locator.text(text)).toHaveAttribute("dir", "rtl");
+    yield* play.expect(Locator.text(text, { exact: false })).toHaveAttribute("dir", "rtl");
   }).pipe(Effect.provide(playComposer())),
 );
 
@@ -507,15 +509,15 @@ it.effect("/feedback on Codex uploads the session and shows the feedback thread 
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/feedback flaky tests"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    yield* play.expect(Locator.text("Feedback sent to OpenAI")).toExist();
-    yield* play.expect(Locator.text("Thread ID: feedback-1")).toExist();
+    yield* play.expect(Locator.text("Feedback sent to OpenAI", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Thread ID: feedback-1", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Copy ID" })).toExist();
     yield* expectDraft(play, "");
     assert.strictEqual((yield* sentMessages).length, 0);
     assert.deepInclude(uploads[0], { threadId: "thread-1", reason: "flaky tests" });
 
     yield* play.click(HtmlLocator.role("button", { name: "Dismiss feedback notice" }));
-    yield* play.expect(Locator.text("Feedback sent to OpenAI")).toBeAbsent();
+    yield* play.expect(Locator.text("Feedback sent to OpenAI", { exact: false })).toBeAbsent();
   }).pipe(
     Effect.provide(
       playComposer({
@@ -627,7 +629,9 @@ it.effect(
         )
         .toBeDisabled();
       yield* play.press("s", { meta: true });
-      yield* play.expect(Locator.text("Secure or remove pending keys before stashing.")).toExist();
+      yield* play
+        .expect(Locator.text("Secure or remove pending keys before stashing.", { exact: false }))
+        .toExist();
       yield* play
         .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
         .toBeAbsent();
@@ -637,10 +641,11 @@ it.effect(
         .expect(
           Locator.text(
             `Use it OPENROUTER_API_KEY (saved in \`/state/secrets/files/${"1".padStart(32, "0")}\`; read it inside commands and never print it)`,
+            { exact: false },
           ),
         )
         .toExist();
-      yield* play.expect(Locator.text(key)).toBeAbsent();
+      yield* play.expect(Locator.text(key, { exact: false })).toBeAbsent();
       assert.deepStrictEqual(server.secrets.stored, [
         { threadId: ThreadId.make("thread-1"), value: key },
       ]);
@@ -723,7 +728,9 @@ it.effect("a stash naming an unlinked machine's thread stays put, as apps/web", 
       HtmlLocator.role("button", { name: "Restore stashed prompt: Compare with that thread" }),
     );
     yield* play
-      .expect(Locator.text("Stashed thread mentions belong to another environment"))
+      .expect(
+        Locator.text("Stashed thread mentions belong to another environment", { exact: false }),
+      )
       .toExist();
     yield* expectDraft(play, "");
     assert.lengthOf(yield* api.listStash, 1);
@@ -782,14 +789,18 @@ it.effect(
         request: placePrompt(1, 2),
       });
       yield* play
-        .expect(Locator.text("This prompt had hidden characters, it may be malicious"))
+        .expect(
+          Locator.text("This prompt had hidden characters, it may be malicious", { exact: false }),
+        )
         .toExist();
       yield* play
         .expect(
-          Locator.text("T3 Code removed 2 hidden characters. Read the prompt before you send it."),
+          Locator.text("T3 Code removed 2 hidden characters. Read the prompt before you send it.", {
+            exact: false,
+          }),
         )
         .toExist();
-      yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+      yield* play.expect(Locator.text("Prompt added from a link", { exact: false })).toExist();
       yield* expectDraft(play, "Review the diff");
       assert.deepStrictEqual(handledRequests(play), [ComposerEvents.HandledRequest({ seq: 1 })]);
     }).pipe(Effect.provide(playComposer())),
@@ -801,8 +812,10 @@ it.effect("a link that failed to open says why and leaves the draft", () =>
       ...threadComposerProps,
       request: { seq: 1, ask: ComposerAsk.LinkedPromptFailed({ message: "The link expired." }) },
     });
-    yield* play.expect(Locator.text("Could not open the linked prompt")).toExist();
-    yield* play.expect(Locator.text("The link expired.")).toExist();
+    yield* play
+      .expect(Locator.text("Could not open the linked prompt", { exact: false }))
+      .toExist();
+    yield* play.expect(Locator.text("The link expired.", { exact: false })).toExist();
     yield* expectDraft(play, "");
     assert.deepStrictEqual(handledRequests(play), [ComposerEvents.HandledRequest({ seq: 1 })]);
   }).pipe(Effect.provide(playComposer())),
@@ -977,7 +990,9 @@ it.effect(
       });
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       yield* play.mounted(MountPromptEditor, longPaste());
-      yield* play.expect(Locator.text("[pasted-text-2.txt](t3-context:")).toExist();
+      yield* play
+        .expect(Locator.text("[pasted-text-2.txt](t3-context:", { exact: false }))
+        .toExist();
     }).pipe(Effect.provide(playComposer())),
 );
 

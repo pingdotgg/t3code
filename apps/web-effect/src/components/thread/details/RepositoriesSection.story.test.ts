@@ -103,7 +103,7 @@ describe("RepositoryList", () => {
       });
       s.shared(I18n, { locale: "en" })
         .shared(RepositoryPins, {})
-        .expect(Locator.text("This thread has no repository worktrees yet."))
+        .expect(Locator.text("This thread has no repository worktrees yet.", { exact: false }))
         .toExist()
         .expect(HtmlLocator.role("button", { name: "Other repositories..." }))
         .toExist();

@@ -44,8 +44,8 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: /^Checkout/ }));
       yield* play.expect(HtmlLocator.role("dialog", { name: "Checkout pull request" })).toExist();
       yield* play.expect(HtmlLocator.label("pull request")).toHaveValue(PR_URL);
-      yield* play.expect(Locator.text(RTL_TITLE)).toHaveAttribute("dir", "rtl");
-      yield* play.expect(Locator.text("#142 · feat/effect-ui to main")).toExist();
+      yield* play.expect(Locator.text(RTL_TITLE, { exact: false })).toHaveAttribute("dir", "rtl");
+      yield* play.expect(Locator.text("#142 · feat/effect-ui to main", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Worktree" }));
       const [checkout] = (yield* PlayServers).primary.pullRequests.checkouts;
       assert.deepInclude(checkout, { mode: "worktree", reference: PR_URL });
@@ -61,7 +61,9 @@ it.effect("the checkout dialog asks for a reference it can read before it resolv
     const field = HtmlLocator.label("pull request");
     yield* play.type(field, "not a pull request");
     yield* play
-      .expect(Locator.text("Use a pull request URL, checkout command, 123, or #123."))
+      .expect(
+        Locator.text("Use a pull request URL, checkout command, 123, or #123.", { exact: false }),
+      )
       .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Local" })).toBeDisabled();
     yield* play.expect(HtmlLocator.role("button", { name: "Worktree" })).toBeDisabled();

@@ -26,7 +26,9 @@ import {
 import { Message, type Model, type SetupWizard } from "./snapShotModel.ts";
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name });
-const text = (value: string) => Locator.text(value);
+// A button in a closed `<details>`, such as Advanced, which a scene has no browser to open.
+const disclosedButton = (name: string) => HtmlLocator.role("button", { name, hidden: true });
+const text = (value: string) => Locator.text(value, { exact: false });
 
 const mac: DesktopSnapShotState = {
   mode: "direct",
@@ -284,7 +286,7 @@ describe("SnapShot setup on Linux", () => {
       ready
         .expect(text("Capture is ready"))
         .toExist()
-        .expect(button("Disable extension"))
+        .expect(disclosedButton("Disable extension"))
         .toExist()
         .expect(button("Continue"))
         .toExist()
@@ -332,7 +334,7 @@ describe("SnapShot setup on Linux", () => {
         .toExist()
         .expect(text("D-Bus said no"))
         .toExist()
-        .expect(button("Remove capture helper"))
+        .expect(disclosedButton("Remove capture helper"))
         .toExist()
         .click(button("Reinstall helper"))
         .expectExact(RunSetup)
@@ -381,21 +383,21 @@ describe("SnapShot setup on Linux", () => {
         .toExist()
         .expect(button("Done"))
         .toBeAbsent()
-        .expect(button("I've added the shortcut"))
+        .expect(disclosedButton("I've added the shortcut"))
         .toExist()
         .click(button("Review changes"))
         .expectExact(ConfigCommands)
         .resolve(ConfigCommands, Message.ReadConfig({ preview: null }));
 
       // apps/web's useCopyToClipboard: "Copied" for a moment after the binding is copied.
-      s.click(button("Copy shortcut")).expectExact(CopyBinding);
+      s.click(disclosedButton("Copy shortcut")).expectExact(CopyBinding);
       assert.deepStrictEqual(s.pending[0]?.command.args, { text: niri.shortcutBinding });
       s.resolve(CopyBinding, Message.CopiedBinding({ copied: true }))
-        .expect(button("Copied"))
+        .expect(disclosedButton("Copied"))
         .toExist()
         .expectExact(WaitCopiedReset)
         .resolve(WaitCopiedReset, Message.ResetCopiedBinding())
-        .expect(button("Copy shortcut"))
+        .expect(disclosedButton("Copy shortcut"))
         .toExist();
 
       const first = yield* scene(niri, access());

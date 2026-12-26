@@ -185,7 +185,9 @@ it.effect(
       yield* play.click(scope("Changes"));
       yield* play.click(HtmlLocator.role("menuitemradio", { name: "Uncommitted" }));
       yield* play.expect(region("src/tracked.ts")).toExist();
-      yield* play.expect(Locator.text("Untracked changes could not be loaded")).toExist();
+      yield* play
+        .expect(Locator.text("Untracked changes could not be loaded", { exact: false }))
+        .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Refresh diff" }));
       yield* play.expect(region("src/untracked.ts")).toExist();
 
@@ -425,7 +427,7 @@ it.effect("on desktop, a diff file header's menu copies the file itself", () =>
       { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false },
     );
     yield* play.click(HtmlLocator.role("menuitem", { name: "Copy file" }));
-    yield* play.expect(Locator.text("File copied")).toExist();
+    yield* play.expect(Locator.text("File copied", { exact: false })).toExist();
     assert.deepStrictEqual(
       copiedFiles.map(({ path, name }) => ({ path, name })),
       [{ path: "/workspace/codething-mvp/src/math.ts", name: "math.ts" }],

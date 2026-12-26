@@ -19,7 +19,7 @@ import { AppRoute } from "../src/routes.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const LAPTOP = EnvironmentId.make("laptop");
-const ask = Locator.text("Enjoying T3 Code?");
+const ask = Locator.text("Enjoying T3 Code?", { exact: false });
 // TestHost runs no transitions, so a closed toast stays in its exit.
 const closing = Locator.attr("data-ending-style", "");
 
@@ -48,7 +48,7 @@ it.effect(
       const servers = yield* PlayServers;
       yield* play.mounted(MountPromptEditor, edited("Ship it"));
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      yield* play.expect(Locator.text("Ship it")).toExist();
+      yield* play.expect(Locator.text("Ship it", { exact: false })).toExist();
 
       yield* TestClock.adjust("20 seconds");
       yield* play.press("a");
@@ -72,7 +72,7 @@ it.effect("Star on GitHub stars in place and thanks", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     yield* TestClock.adjust("30 seconds");
     yield* play.click(HtmlLocator.role("button", { name: "Star on GitHub" }));
-    yield* play.expect(Locator.text("Thanks for the star!")).toExist();
+    yield* play.expect(Locator.text("Thanks for the star!", { exact: false })).toExist();
     assert.lengthOf(server.sourceControl.stars, 1);
   }).pipe(Effect.provide(starApp)),
 );

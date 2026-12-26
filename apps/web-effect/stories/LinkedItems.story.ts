@@ -102,10 +102,12 @@ it.effect("the thread's linked pull requests and issue list in the panel, sorted
     ]);
     // A repository every link shares is named once above them, as in apps/web.
     yield* play
-      .expect(Locator.inside(Locator.tag("h2"), Locator.text("pingdotgg/t3code")))
+      .expect(Locator.inside(Locator.tag("h2"), Locator.text("pingdotgg/t3code", { exact: false })))
       .toExist();
     const summary = Locator.attr("data-linked-items-summary", "");
-    yield* play.expect(Locator.inside(summary, Locator.text("3 linked"))).toExist();
+    yield* play
+      .expect(Locator.inside(summary, Locator.text("3 linked", { exact: false })))
+      .toExist();
   }).pipe(Effect.provide(linkedApp)),
 );
 

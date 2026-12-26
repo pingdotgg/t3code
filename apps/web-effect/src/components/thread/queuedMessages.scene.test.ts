@@ -86,9 +86,9 @@ it.effect("shows a queued send the server has not answered as Saving, with nothi
     const s = yield* HtmlScene.make(Queue, {});
     s.expect(HtmlLocator.role("region", { name: "2 queued messages" }))
       .toExist()
-      .expect(Locator.inside(pendingRow, Locator.text("Saving")))
+      .expect(Locator.inside(pendingRow, Locator.text("Saving", { exact: false })))
       .toExist()
-      .expect(Locator.inside(pendingRow, Locator.text("notes.md")))
+      .expect(Locator.inside(pendingRow, Locator.text("notes.md", { exact: false })))
       .toExist()
       .expect(
         Locator.inside(pendingRow, HtmlLocator.role("button", { name: "Remove queued message" })),
@@ -104,7 +104,9 @@ it.effect("shows a queued send the server has not answered as Saving, with nothi
 it.effect("a queued message names a mentioned model by its name, as apps/web (#62024)", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(Queue, {});
-    s.expect(Locator.inside(pendingRow, Locator.text("Ask GPT 6 to update the docs"))).toExist();
+    s.expect(
+      Locator.inside(pendingRow, Locator.text("Ask GPT 6 to update the docs", { exact: false })),
+    ).toExist();
   }),
 );
 

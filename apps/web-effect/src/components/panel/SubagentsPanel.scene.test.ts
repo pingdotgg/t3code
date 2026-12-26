@@ -160,12 +160,12 @@ describe("SubagentsPanel, as apps/web ThreadSubagentsPanel (#49751)", () => {
       ))
         .expect(HtmlLocator.role("button", { name: "Collapse Audit" }))
         .toHaveAttribute("aria-expanded", "true")
-        .expect(Locator.text("Fixer"))
+        .expect(Locator.text("Fixer", { exact: false }))
         .toHaveCount(1)
-        .expect(Locator.text("Scanner"))
+        .expect(Locator.text("Scanner", { exact: false }))
         .toBeAbsent()
         .click(HtmlLocator.role("button", { name: /Scan/ }))
-        .expect(Locator.text("Scanner"))
+        .expect(Locator.text("Scanner", { exact: false }))
         .toHaveCount(1);
     }),
   );
@@ -173,7 +173,7 @@ describe("SubagentsPanel, as apps/web ThreadSubagentsPanel (#49751)", () => {
   it.effect("offers Retry when the subagents could not load", () =>
     Effect.gen(function* () {
       (yield* panel(data({ read: "failed" })))
-        .expect(Locator.text("Could not load subagents"))
+        .expect(Locator.text("Could not load subagents", { exact: false }))
         .toHaveCount(1)
         .expect(HtmlLocator.role("button", { name: "Retry" }))
         .toHaveCount(1);

@@ -72,7 +72,7 @@ it.effect(
           command.type === "message.dispatch" ? [command.text] : [],
         );
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       const comment = HtmlLocator.label("Comment on selected text");
       // TestHost has no DOM selection: the watcher reports one, and the reader presses Cite. The
       // prompt editor then draws the quote's chip, which the comment editor anchors to.
@@ -108,7 +108,7 @@ it.effect("a response's selection starts a side chat with the quote left in its 
   Effect.gen(function* () {
     const server = (yield* PlayServers).primary;
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
     yield* play.mounted(WatchCiteSelection, CiteSelectionReport.Selected({ citation, placement }));
     yield* play.click(HtmlLocator.role("button", { name: "Ask in side chat" }));
     yield* play.expect(HtmlLocator.role("toolbar", { name: "Selection actions" })).toBeAbsent();

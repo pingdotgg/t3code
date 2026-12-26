@@ -193,7 +193,7 @@ it.effect(
     Effect.gen(function* () {
       const { host } = (yield* PlayServers).primary;
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-      const banner = Locator.text("Local is reconnecting");
+      const banner = Locator.text("Local is reconnecting", { exact: false });
       const retry = HtmlLocator.role("button", { name: "Retry now" });
 
       // The server refuses new sockets after dropping this one.
@@ -235,7 +235,7 @@ it.effect(
       yield* device.setNetworkStatus("offline");
       laptop.host.dropSockets();
       yield* play.expect(HtmlLocator.role("alert")).toHaveText(/Laptop is offline/);
-      yield* play.expect(Locator.text("This device is offline")).toExist();
+      yield* play.expect(Locator.text("This device is offline", { exact: false })).toExist();
       // The platform's offline report can be wrong, so an explicit reconnect still tries.
       yield* play.click(HtmlLocator.role("button", { name: "Reconnect" }));
       yield* play.expect(HtmlLocator.role("alert")).toBeAbsent();
@@ -261,7 +261,7 @@ it.effect(
       // client-runtime calls the sign-in missing on the first retry past its 30 s grace.
       yield* TestClock.adjust("1 minute");
       yield* play.expect(HtmlLocator.role("alert")).toHaveText(/T3 Connect sign-in did not load/);
-      yield* play.expect(Locator.text("Reload to reconnect Laptop.")).toExist();
+      yield* play.expect(Locator.text("Reload to reconnect Laptop.", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Reload" })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Reconnect" })).toBeAbsent();
     }).pipe(
@@ -287,7 +287,7 @@ it.effect("a thread from a linked machine dropped on the composer becomes a ment
         threadContextRecord({ environmentId: LAPTOP, threadId: linkedWork.id }, "Linked work"),
       )} `,
     );
-    yield* play.expect(Locator.text("Loading thread context…")).toBeAbsent();
+    yield* play.expect(Locator.text("Loading thread context…", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(playComposerLinkedTo([linkedWork]))),
 );
 
@@ -453,7 +453,9 @@ it.effect.each([
         runtimeMode: mode,
       });
       yield* play.drop(surface, { files: [scanLog()] });
-      yield* play.expect(Locator.text("This server does not support file attachments.")).toExist();
+      yield* play
+        .expect(Locator.text("This server does not support file attachments.", { exact: false }))
+        .toExist();
       assert.strictEqual(yield* editorValue, "");
     }).pipe(
       Effect.provide(
@@ -756,7 +758,7 @@ it.effect.each([
   ({ desktop }) =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      const pairing = Locator.text("Pair with this environment");
+      const pairing = Locator.text("Pair with this environment", { exact: false });
       if (desktop) {
         yield* play.expect(HtmlLocator.role("button", { name: /^Try Effect UI/ })).toExist();
         yield* play.expect(pairing).toBeAbsent();

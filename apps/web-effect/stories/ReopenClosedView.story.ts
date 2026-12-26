@@ -133,7 +133,9 @@ it.effect("a reopen an unsaved workflow file stops leaves nothing waiting, and L
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    const leaving = Locator.text("Leave without saving? Your changes to this file are lost.");
+    const leaving = Locator.text("Leave without saving? Your changes to this file are lost.", {
+      exact: false,
+    });
     yield* play.press("b", { ...mod(), alt: true });
     yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
     yield* play.click(HtmlLocator.role("treeitem", { name: "README.md" }));

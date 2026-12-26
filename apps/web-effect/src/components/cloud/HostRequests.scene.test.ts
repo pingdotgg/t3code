@@ -41,14 +41,14 @@ describe("Machines waiting to join, as apps/web (#49448)", () => {
       s.shared(I18n, { locale: "en" })
         .shared(AppClock, "2026-12-07T10:05:00.000Z")
         .loaded("requests", [request])
-        .expect(Locator.text("Machines waiting to join"))
+        .expect(Locator.text("Machines waiting to join", { exact: false }))
         .toExist()
         // The request's age is told from the app's clock.
         .expect(Locator.text("Requested 5m ago", { exact: false }))
         .toExist()
-        .expect(Locator.text(code ?? ""))
+        .expect(Locator.text(code ?? "", { exact: false }))
         .toExist()
-        .expect(Locator.text("Seen from Berlin, DE · Hetzner"))
+        .expect(Locator.text("Seen from Berlin, DE · Hetzner", { exact: false }))
         .toExist()
         .click(addMachine)
         .expectExact(DecideHostRequest);
@@ -63,7 +63,7 @@ describe("Machines waiting to join, as apps/web (#49448)", () => {
       s.shared(I18n, { locale: "en" })
         .shared(AppClock, "2026-12-07T10:05:00.000Z")
         .loaded("requests", [{ ...request, hostKeyThumbprint: "not-the-key" }])
-        .expect(Locator.text("This request's key does not match. Reject it."))
+        .expect(Locator.text("This request's key does not match. Reject it.", { exact: false }))
         .toExist()
         .expect(addMachine)
         .toBeAbsent();

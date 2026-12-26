@@ -65,7 +65,7 @@ it.effect("a GitHub token saves, and a Linear key connects and binds a project t
     yield* play.click(HtmlLocator.role("button", { name: "Toggle GitHub details" }));
     yield* play.type(HtmlLocator.label("GitHub token"), "ghp_secret");
     yield* play.click(HtmlLocator.role("button", { name: "Save" }));
-    yield* play.expect(Locator.text("Saved for github.com.")).toExist();
+    yield* play.expect(Locator.text("Saved for github.com.", { exact: false })).toExist();
 
     // A tracker key commits like a draft field.
     yield* play.click(HtmlLocator.role("button", { name: "Toggle Linear details" }));
@@ -74,6 +74,7 @@ it.effect("a GitHub token saves, and a Linear key connects and binds a project t
       .expect(
         Locator.text(
           "Connected as dev@example.com · no projects linked yet. Link one to a Linear team to list its issues.",
+          { exact: false },
         ),
       )
       .toExist();
@@ -81,7 +82,9 @@ it.effect("a GitHub token saves, and a Linear key connects and binds a project t
     yield* play.expect(picker).toHaveText("Not bound");
     yield* play.click(picker);
     yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "Engineering (ENG)" }));
-    yield* play.expect(Locator.text("Connected as dev@example.com · 1 project linked")).toExist();
+    yield* play
+      .expect(Locator.text("Connected as dev@example.com · 1 project linked", { exact: false }))
+      .toExist();
     yield* play.expect(picker).toHaveText("Engineering");
   }).pipe(Effect.provide(sourceControlApp("/settings/source-control"))),
 );
@@ -96,7 +99,7 @@ it.effect(
       yield* play.click(
         HtmlLocator.role("button", { name: "Toggle source control account visibility" }),
       );
-      yield* play.expect(Locator.text("octocat")).toExist();
+      yield* play.expect(Locator.text("octocat", { exact: false })).toExist();
       const offer = (checked: boolean) =>
         HtmlLocator.role("switch", {
           name: "Offer GitHub when adding or publishing a project",
@@ -139,7 +142,7 @@ it.effect(
           name: "Mixed across selected environments. Show where this value comes from",
         }),
       );
-      yield* play.expect(Locator.text("Studio")).toExist();
+      yield* play.expect(Locator.text("Studio", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Apply to all" }));
       assert.isTrue(servers.primary.host.serverConfig.settings.defaultAutoPull);
 
@@ -149,7 +152,11 @@ it.effect(
         HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
       );
       yield* play
-        .expect(Locator.text("Model unavailable on Studio. Kept the existing selection there."))
+        .expect(
+          Locator.text("Model unavailable on Studio. Kept the existing selection there.", {
+            exact: false,
+          }),
+        )
         .toExist();
       assert.strictEqual(
         servers.primary.host.serverConfig.settings.sourceControlWriterModelSelection?.model,
@@ -207,7 +214,11 @@ it.effect(
         HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
       );
       yield* play
-        .expect(Locator.text("Model unavailable on Studio. Kept the existing selection there."))
+        .expect(
+          Locator.text("Model unavailable on Studio. Kept the existing selection there.", {
+            exact: false,
+          }),
+        )
         .toExist();
       assert.isNull(
         servers.get(STUDIO).host.serverConfig.settings.sourceControlWriterModelSelection,
@@ -244,7 +255,7 @@ it.effect("a row an administrator's policy locks offers no Apply to all", () =>
         name: "Mixed across selected environments. Show where this value comes from",
       }),
     );
-    yield* play.expect(Locator.text("Studio")).toExist();
+    yield* play.expect(Locator.text("Studio", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Apply to all" })).toHaveCount(0);
   }).pipe(
     Effect.provide(
@@ -281,7 +292,11 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
       yield* play.click(HtmlLocator.role("switch", { name: "Use a separate review guide model" }));
       yield* play
-        .expect(Locator.text("Model unavailable on Studio. Kept the existing selection there."))
+        .expect(
+          Locator.text("Model unavailable on Studio. Kept the existing selection there.", {
+            exact: false,
+          }),
+        )
         .toExist();
       assert.isNull(servers.get(STUDIO).host.serverConfig.settings.reviewGuideModelSelection);
     }).pipe(
@@ -335,7 +350,11 @@ it.effect(
         HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
       );
       yield* play
-        .expect(Locator.text("Model unavailable on Studio. Kept the existing selection there."))
+        .expect(
+          Locator.text("Model unavailable on Studio. Kept the existing selection there.", {
+            exact: false,
+          }),
+        )
         .toExist();
       assert.isNull(
         servers.get(STUDIO).host.serverConfig.settings.sourceControlWriterModelSelection,

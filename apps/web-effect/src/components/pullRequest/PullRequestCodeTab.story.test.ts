@@ -473,7 +473,7 @@ it.effect("a file too large for the diff loads on its own when asked, as apps/we
           patch: loaded,
         }),
       )
-      .expect(Locator.text("Diff too large to display."))
+      .expect(Locator.text("Diff too large to display.", { exact: false }))
       .toBeAbsent()
       // Its own diff renders in place of the notice.
       .expectMount(

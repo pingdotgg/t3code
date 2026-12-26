@@ -53,10 +53,18 @@ it.effect("gathers a stack's pull requests under one Stack heading, as apps/web 
     s.expect(Locator.attr("data-pull-request-stack"))
       .toHaveCount(1)
       .expect(
-        Locator.inside(Locator.attr("data-pull-request-stack"), Locator.text("2 pull requests")),
+        Locator.inside(
+          Locator.attr("data-pull-request-stack"),
+          Locator.text("2 pull requests", { exact: false }),
+        ),
       )
       .toExist()
-      .expect(Locator.inside(Locator.attr("data-pull-request-stack"), Locator.text("#9")))
+      .expect(
+        Locator.inside(
+          Locator.attr("data-pull-request-stack"),
+          Locator.text("#9", { exact: false }),
+        ),
+      )
       .toBeAbsent();
   }),
 );

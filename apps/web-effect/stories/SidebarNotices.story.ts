@@ -59,7 +59,7 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const { primary } = yield* PlayServers;
-      yield* play.expect(Locator.text("Updating Codex")).toExist();
+      yield* play.expect(Locator.text("Updating Codex", { exact: false })).toExist();
 
       primary.host.pushServerConfig({
         version: 1,
@@ -77,9 +77,11 @@ it.effect(
           ],
         },
       });
-      yield* play.expect(Locator.text("Codex v0.181.0 update failed")).toExist();
+      yield* play.expect(Locator.text("Codex v0.181.0 update failed", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Dismiss provider update notice" }));
-      yield* play.expect(Locator.text("Codex v0.181.0 update failed")).toBeAbsent();
+      yield* play
+        .expect(Locator.text("Codex v0.181.0 update failed", { exact: false }))
+        .toBeAbsent();
 
       primary.host.pushServerConfig({
         version: 1,

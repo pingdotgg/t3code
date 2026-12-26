@@ -54,9 +54,11 @@ it.effect(
       const server = (yield* PlayServers).primary;
       const host = yield* TestHtmlHost.TestHtmlHost;
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Added a needle to src/math.ts.")).toExist();
+      yield* play
+        .expect(Locator.text("Added a needle to src/math.ts.", { exact: false }))
+        .toExist();
       const announced = (text: string) =>
-        Locator.and(Locator.attr("aria-live", "polite"), Locator.text(text, { exact: true }));
+        Locator.and(Locator.attr("aria-live", "polite"), Locator.text(text));
 
       yield* play.press("f", { meta: true });
       yield* play.expect(findBox).toExist();
@@ -79,7 +81,7 @@ it.effect(
           }).item,
         },
       ]);
-      yield* play.expect(Locator.text("And another needle.")).toExist();
+      yield* play.expect(Locator.text("And another needle.", { exact: false })).toExist();
       yield* play.expect(announced("1/1")).toExist();
       yield* play.keydown(findBox, "Enter");
       yield* play.expect(announced("2/2")).toExist();
@@ -98,7 +100,7 @@ it.effect(
 it.effect("a server that doesn't search threads leaves find to the browser", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.expect(Locator.text("Added a needle to src/math.ts.")).toExist();
+    yield* play.expect(Locator.text("Added a needle to src/math.ts.", { exact: false })).toExist();
     yield* play.press("f", { meta: true });
     yield* play.expectIgnored();
     yield* play.expect(findBox).toBeAbsent();

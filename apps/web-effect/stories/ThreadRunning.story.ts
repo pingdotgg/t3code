@@ -117,14 +117,14 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Running · Audit")).toExist();
+      yield* play.expect(Locator.text("Running · Audit", { exact: false })).toExist();
 
       // apps/web shows the work inline under the line, not in a dialog.
       yield* play.click(button("Details"));
       yield* play.expect(HtmlLocator.role("region", { name: "Background work" })).toExist();
       yield* play.expect(button("Hide")).toHaveAttributes({ "aria-expanded": "true" });
       // The command reads as words whether or not the grammar has loaded.
-      yield* play.expect(Locator.text("audit.py")).toExist();
+      yield* play.expect(Locator.text("audit.py", { exact: false })).toExist();
       yield* play
         .expect(HtmlLocator.role("region", { name: "Output" }))
         .toHaveText("Earlier output not showncollecting 6 modules");
@@ -159,20 +159,22 @@ it.effect(
     const forceStop = heldForceStop();
     return Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       yield* play.click(button("Stop generation"));
-      yield* play.expect(Locator.text("Stopping")).toExist();
+      yield* play.expect(Locator.text("Stopping", { exact: false })).toExist();
       yield* play.expect(button("Force stop")).toBeAbsent();
 
       yield* markStopUnanswered;
       yield* play.expect(HtmlLocator.role("alert")).toExist();
-      yield* play.expect(Locator.text("Agent not responding to Stop")).toExist();
+      yield* play.expect(Locator.text("Agent not responding to Stop", { exact: false })).toExist();
       yield* play.click(button("Force stop"));
       // Until the server answers, there is no second Force stop to press.
       yield* play.expect(button("Force stop")).toBeAbsent();
       assert.strictEqual(forceStop.asked.length, 1);
       yield* Deferred.succeed(forceStop.reply, undefined);
-      yield* play.expect(Locator.text("Turn stopped; the agent is still shutting down")).toExist();
+      yield* play
+        .expect(Locator.text("Turn stopped; the agent is still shutting down", { exact: false }))
+        .toExist();
     }).pipe(Effect.provide(appWith(liveRuns, {}, false, { answers: forceStop.answers })));
   },
 );
@@ -182,7 +184,7 @@ it.effect("a server without Force stop leaves an unanswered Stop to the agent", 
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(button("Stop generation"));
     yield* markStopUnanswered;
-    yield* play.expect(Locator.text("Agent not responding to Stop")).toExist();
+    yield* play.expect(Locator.text("Agent not responding to Stop", { exact: false })).toExist();
     yield* play.expect(button("Force stop")).toBeAbsent();
   }).pipe(
     Effect.provide(
@@ -198,7 +200,7 @@ it.effect("the goal's Resume and Clear go as the composer's sends", () =>
     const server = (yield* PlayServers).primary;
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.click(button("Resume"));
-    yield* play.expect(Locator.text("/goal resume")).toExist();
+    yield* play.expect(Locator.text("/goal resume", { exact: false })).toExist();
     yield* play.click(button("Clear"));
     assert.deepStrictEqual(
       server.commands.messages().map((command) => command.text),
@@ -235,11 +237,11 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const fold = HtmlLocator.role("button", { name: /^Worked for/ });
       yield* play.click(fold);
-      yield* play.expect(Locator.text("Ran 2 commands")).toExist();
+      yield* play.expect(Locator.text("Ran 2 commands", { exact: false })).toExist();
       server.threads.emit(THREAD, [runUpdate("run-2", "running", 2, "run.created")]);
       yield* play.expect(button("Stop generation")).toExist();
       yield* play.expect(fold).toHaveAttribute("aria-expanded", "true");
-      yield* play.expect(Locator.text("Ran 2 commands")).toExist();
+      yield* play.expect(Locator.text("Ran 2 commands", { exact: false })).toExist();
     }).pipe(Effect.provide(appWith([Turns.run("run-1", 1, "completed", "msg-user")]))),
 );
 
@@ -249,17 +251,17 @@ it.effect(
     Effect.gen(function* () {
       const server = (yield* PlayServers).primary;
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       server.threads.emit(THREAD, [runUpdate("run-1", "interrupted", 1)]);
       const fold = HtmlLocator.role("button", { name: /^You stopped/ });
       yield* play.expect(fold).toHaveAttribute("aria-expanded", "true");
-      yield* play.expect(Locator.text("Ran 2 commands")).toExist();
+      yield* play.expect(Locator.text("Ran 2 commands", { exact: false })).toExist();
 
       server.threads.emit(THREAD, [runUpdate("run-2", "running", 2, "run.created")]);
       yield* play
         .expect(HtmlLocator.role("button", { name: /^Worked for/ }))
         .toHaveAttribute("aria-expanded", "false");
-      yield* play.expect(Locator.text("Ran 2 commands")).toBeAbsent();
+      yield* play.expect(Locator.text("Ran 2 commands", { exact: false })).toBeAbsent();
     }).pipe(
       Effect.provide(
         appWith([Turns.run("run-1", 1, "running", "msg-user", { completedAt: null })]),

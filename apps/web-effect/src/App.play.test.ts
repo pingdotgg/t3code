@@ -25,7 +25,7 @@ it.effect("starts while its domain Layer is still building", () =>
     );
 
     yield* Deferred.succeed(domainBuilt, undefined);
-    yield* play.expect(Locator.text("Try Effect UI")).toExist();
+    yield* play.expect(Locator.text("Try Effect UI", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       Layer.merge(Router.memory({ routes: AppRoute, url: "/" }), appHostLayer).pipe(

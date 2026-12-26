@@ -57,10 +57,10 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
-      yield* play.expect(Locator.text("codething-mvp")).toExist();
+      yield* play.expect(Locator.text("codething-mvp", { exact: false })).toExist();
 
       yield* menuWindow.menu("open-settings");
-      yield* play.expect(Locator.text("Thread notifications")).toExist();
+      yield* play.expect(Locator.text("Thread notifications", { exact: false })).toExist();
       assert.strictEqual(router.location().url, "/settings/general");
 
       // A forwarded keybinding command runs as if its keys reached this page.
@@ -76,20 +76,22 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("codething-mvp")).toExist();
+      yield* play.expect(Locator.text("codething-mvp", { exact: false })).toExist();
       yield* linkWindow.link(
         buildPairingAppLink("https://remote.example.com/pair#token=pairing-token"),
       );
-      const question = Locator.text("Add the backend at https://remote.example.com?");
+      const question = Locator.text("Add the backend at https://remote.example.com?", {
+        exact: false,
+      });
       yield* play.expect(question).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
       yield* play.expect(question).toBeAbsent();
 
       yield* linkWindow.link("https://example.com/docs");
-      yield* play.expect(Locator.text("Could not open the link")).toExist();
+      yield* play.expect(Locator.text("Could not open the link", { exact: false })).toExist();
       // Cancelled, the backend was never added.
-      yield* play.expect(Locator.text("Could not add backend")).toBeAbsent();
-      yield* play.expect(Locator.text("remote.example.com")).toBeAbsent();
+      yield* play.expect(Locator.text("Could not add backend", { exact: false })).toBeAbsent();
+      yield* play.expect(Locator.text("remote.example.com", { exact: false })).toBeAbsent();
     }).pipe(Effect.provide(shellApp(linkWindow))),
 );
 
@@ -98,7 +100,7 @@ it.effect("a desktop webpage link opens in a new scratch thread's browser, as ap
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("codething-mvp")).toExist();
+    yield* play.expect(Locator.text("codething-mvp", { exact: false })).toExist();
     const server = (yield* PlayServers).primary;
     const before = router.location().url;
     yield* scratchWindow.link("https://example.com/docs");

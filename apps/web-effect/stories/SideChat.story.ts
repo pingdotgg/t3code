@@ -188,7 +188,7 @@ it.effect("an unlisted side chat whose load failed says so instead of a blank pa
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.press("b", { ...mod(), alt: true });
-    yield* play.expect(Locator.text("Could not load this thread")).toExist();
+    yield* play.expect(Locator.text("Could not load this thread", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -220,11 +220,16 @@ it.effect("a side chat's file link opens in the file dialog over its parent thre
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.press("b", { ...mod(), alt: true });
-    yield* play.expect(Locator.text("The notes cover the clamp helper.")).toExist();
+    yield* play
+      .expect(Locator.text("The notes cover the clamp helper.", { exact: false }))
+      .toExist();
     yield* play.mounted(
       Locator.inside(
         Locator.attr("data-side-chat-pane"),
-        Locator.and(Locator.className("t3-chat-markdown"), Locator.text("clamp helper")),
+        Locator.and(
+          Locator.className("t3-chat-markdown"),
+          Locator.text("clamp helper", { exact: false }),
+        ),
       ),
       DrawChatMarkdown,
       {
@@ -262,11 +267,13 @@ it.effect("a side chat deleted on the machine says so, and its composer goes", (
       HtmlLocator.role("textbox"),
     );
     yield* play.press("b", { ...mod(), alt: true });
-    yield* play.expect(Locator.text("The notes cover the clamp helper.")).toExist();
+    yield* play
+      .expect(Locator.text("The notes cover the clamp helper.", { exact: false }))
+      .toExist();
     yield* play.expect(sideComposer).toExist();
 
     server.threads.removeThread(SIDE);
-    yield* play.expect(Locator.text("This side chat was deleted.")).toExist();
+    yield* play.expect(Locator.text("This side chat was deleted.", { exact: false })).toExist();
     yield* play.expect(sideComposer).toBeAbsent();
     // Focus recovery keeps focus in the pane, so the rest of a sentence stays out of the main chat.
     yield* play.expect(Locator.attr("data-side-chat-pane")).toHaveAttribute("tabindex", "-1");

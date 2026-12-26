@@ -61,18 +61,18 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* openApp;
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       yield* play.drop(conversation, {
         files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
       });
-      yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+      yield* play.expect(Locator.text("[notes.txt](t3-context:", { exact: false })).toExist();
       yield* play.fire(conversation, "paste", { text: "from the clipboard", files: [] });
-      yield* play.expect(Locator.text("from the clipboard")).toExist();
+      yield* play.expect(Locator.text("from the clipboard", { exact: false })).toExist();
       yield* play.fire(conversation, "paste", {
         text: "",
         files: [new File(["more"], "more.txt", { type: "text/plain" })],
       });
-      yield* play.expect(Locator.text("[more.txt](t3-context:")).toExist();
+      yield* play.expect(Locator.text("[more.txt](t3-context:", { exact: false })).toExist();
     }).pipe(Effect.provide(appOn({ projection: clampTurn }))),
 );
 
@@ -82,7 +82,7 @@ it.effect("Add to chat in a timeline image's preview stages it in the draft", ()
     const preview = HtmlLocator.role("button", { name: "Preview b.png" });
     yield* play.expect(preview).toExist();
     yield* play.click(preview);
-    yield* play.expect(Locator.text("b.png (2/2)")).toExist();
+    yield* play.expect(Locator.text("b.png (2/2)", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Add to chat" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Remove b.png" })).toExist();
   }).pipe(
@@ -95,7 +95,7 @@ it.effect("Add to chat in a timeline image's preview stages it in the draft", ()
 it.effect("a previewed file on its way holds a steer, then lands in the draft", () =>
   Effect.gen(function* () {
     const play = yield* openApp;
-    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
     yield* play.fire(conversation, "paste", { text: "see the notes", files: [] });
     const inbox = yield* PreviewComposerInbox;
     // The composer takes previewed files once the thread's config and access are known.
@@ -109,10 +109,10 @@ it.effect("a previewed file on its way holds a steer, then lands in the draft", 
     yield* play.expect(steer).toExist();
     yield* play.click(steer);
     yield* play
-      .expect(Locator.text("Still bringing attached context into this message."))
+      .expect(Locator.text("Still bringing attached context into this message.", { exact: false }))
       .toExist();
     yield* Deferred.succeed(read, new File(["hello"], "notes.txt", { type: "text/plain" }));
-    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+    yield* play.expect(Locator.text("[notes.txt](t3-context:", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       appOn({
@@ -128,13 +128,13 @@ it.effect("a previewed file on its way holds a steer, then lands in the draft", 
 it.effect("a shortcut gated on composerEmpty runs only while the composer holds nothing", () =>
   Effect.gen(function* () {
     const play = yield* openApp;
-    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
     yield* play.expect(details).toHaveAttribute("aria-pressed", "false");
     yield* play.press("y", { meta: true, alt: true });
     yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
 
     yield* play.fire(conversation, "paste", { text: "a draft", files: [] });
-    yield* play.expect(Locator.text("a draft")).toExist();
+    yield* play.expect(Locator.text("a draft", { exact: false })).toExist();
     yield* play.press("y", { meta: true, alt: true });
     yield* play.expectIgnored();
     yield* play.expect(details).toHaveAttribute("aria-pressed", "true");
@@ -157,13 +157,13 @@ it.effect("the thread's terminal drawer reaches the composer's shortcut context"
   Effect.gen(function* () {
     const picker = HtmlLocator.label("Search models");
     const closed = yield* HtmlPlay.make(HostedThreadView, threadViewProps);
-    yield* closed.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* closed.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
     yield* closed.press("y", { meta: true, alt: true });
     yield* closed.expectIgnored();
     yield* closed.expect(picker).toBeAbsent();
 
     const open = yield* HtmlPlay.make(HostedThreadView, { ...threadViewProps, terminalOpen: true });
-    yield* open.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* open.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
     yield* open.press("y", { meta: true, alt: true });
     yield* open.expect(picker).toExist();
   }).pipe(
@@ -181,7 +181,7 @@ it.effect("the thread's terminal drawer reaches the composer's shortcut context"
 it.effect("the right panel's preview reaches the thread's shortcut context", () =>
   Effect.gen(function* () {
     const play = yield* openApp;
-    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
     yield* play.press("y", { meta: true, alt: true });
     yield* play.expectIgnored();
     yield* play.expect(details).toHaveAttribute("aria-pressed", "false");
@@ -228,7 +228,7 @@ it.effect(
     Effect.gen(function* () {
       const laptop = (yield* PlayServers).get(LAPTOP);
       const play = yield* openApp;
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Edit from here" }));
       yield* play.click(HtmlLocator.role("button", { name: "Revert and keep changes" }));
       yield* play.expect(HtmlLocator.role("button", { name: "Remove clamp.txt" })).toExist();
@@ -256,11 +256,11 @@ it.effect(
 it.effect("a sent file opens in the right panel in its own tab, with its attachment header", () =>
   Effect.gen(function* () {
     const play = yield* openApp;
-    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Preview clamp.txt" }));
     yield* play.expect(HtmlLocator.role("tab", { name: /clamp\.txt/ })).toExist();
-    yield* play.expect(Locator.text("Attachment")).toExist();
-    yield* play.expect(Locator.text("12 B")).toExist();
+    yield* play.expect(Locator.text("Attachment", { exact: false })).toExist();
+    yield* play.expect(Locator.text("12 B", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Save file" })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Close clamp.txt" }));
     yield* play.expect(HtmlLocator.role("tab", { name: /clamp\.txt/ })).toBeAbsent();
@@ -322,7 +322,7 @@ it.effect(
 /** Opens the file menu of a chip in the reply that names src/math.ts. */
 const openChipMenu = Effect.gen(function* () {
   const play = yield* openApp;
-  yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+  yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
   yield* play.mounted(
     Locator.and(
       Locator.className("t3-chat-markdown"),
@@ -379,7 +379,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* openApp;
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       yield* play.mounted(
         Locator.and(
           Locator.className("t3-chat-markdown"),
@@ -405,9 +405,7 @@ it.effect(
       );
       // The server reads `src/math.ts` in the thread's folder, as the explorer asks for it.
       const dialog = HtmlLocator.role("dialog");
-      yield* play
-        .expect(Locator.inside(dialog, Locator.text("src/math.ts", { exact: true })))
-        .toExist();
+      yield* play.expect(Locator.inside(dialog, Locator.text("src/math.ts"))).toExist();
       yield* play
         .expect(Locator.inside(dialog, Locator.text("export const clamp", { exact: false })))
         .toExist();

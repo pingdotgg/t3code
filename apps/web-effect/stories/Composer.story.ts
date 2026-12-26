@@ -165,10 +165,10 @@ it.effect(
       });
       yield* play.mounted(MountPromptEditor, edited("#9"));
       yield* TestClock.adjust("200 millis");
-      yield* play.expect(Locator.text("Fix parser")).toExist();
+      yield* play.expect(Locator.text("Fix parser", { exact: false })).toExist();
       yield* play.mounted(MountPromptEditor, edited("#release-2026"));
       yield* TestClock.adjust("200 millis");
-      yield* play.expect(Locator.text("Fix parser")).toExist();
+      yield* play.expect(Locator.text("Fix parser", { exact: false })).toExist();
     }).pipe(Effect.provide(playComposer())),
 );
 
@@ -176,7 +176,7 @@ it.effect("on a phone the resting composer is one row that opens on a press", ()
   Effect.gen(function* () {
     yield* TestMediaQueries.set("(width < 40rem)", true);
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    yield* play.expect(Locator.text("Ask anything...")).toExist();
+    yield* play.expect(Locator.text("Ask anything...", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toBeAbsent();
     // apps/web keeps the model picker in the resting card, and opening it leaves the card resting.
     yield* play.click(restingPicker);
@@ -251,8 +251,10 @@ it.effect("a file dropped on the composer attaches, not as a folder", () =>
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const file = new File(["hello"], "notes.txt", { type: "text/plain" });
     yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [file] });
-    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
-    yield* play.expect(Locator.text("Type the folder path with @ instead.")).toBeAbsent();
+    yield* play.expect(Locator.text("[notes.txt](t3-context:", { exact: false })).toExist();
+    yield* play
+      .expect(Locator.text("Type the folder path with @ instead.", { exact: false }))
+      .toBeAbsent();
   }).pipe(Effect.provide(playComposer())),
 );
 
@@ -265,6 +267,7 @@ it.effect("files the provider can't take are refused before they are read", () =
       .expect(
         Locator.text(
           "'photo.jxl' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.",
+          { exact: false },
         ),
       )
       .toExist();
@@ -304,7 +307,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
       modelOptions,
       primaryEnvironmentId: PRIMARY_ENVIRONMENT_ID,
     });
-    yield* play.expect(Locator.text("What should we build in")).toExist();
+    yield* play.expect(Locator.text("What should we build in", { exact: false })).toExist();
 
     // Shift-picking a second model in the picker starts the prompt on both, as in apps/web.
     yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
@@ -367,7 +370,12 @@ it.effect(
       yield* play.keydown(search, "ArrowUp");
       yield* play.keydown(search, "ArrowUp");
       yield* play
-        .expect(Locator.inside(Locator.attr("data-highlighted"), Locator.text("Add project")))
+        .expect(
+          Locator.inside(
+            Locator.attr("data-highlighted"),
+            Locator.text("Add project", { exact: false }),
+          ),
+        )
         .toExist();
       yield* play.keydown(search, "ArrowUp");
       yield* play.keydown(search, "Enter");
@@ -398,7 +406,7 @@ it.effect("a file dropped anywhere on a new thread's canvas attaches to its comp
       files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
     });
     // The prompt holds the draft's text until its editor loads, which a Play never mounts.
-    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+    yield* play.expect(Locator.text("[notes.txt](t3-context:", { exact: false })).toExist();
   }).pipe(Effect.provide(composerApp({ url: "/new" }))),
 );
 
@@ -487,7 +495,11 @@ it.effect("says so when a pasted image has not arrived yet [#47834]", () =>
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, { _tag: "PastedUnreadyImage" });
     yield* play
-      .expect(Locator.text("The pasted image has not finished copying. Paste again in a moment."))
+      .expect(
+        Locator.text("The pasted image has not finished copying. Paste again in a moment.", {
+          exact: false,
+        }),
+      )
       .toExist();
   }).pipe(Effect.provide(playComposer())),
 );
@@ -539,15 +551,15 @@ it.effect("an offered prompt suggestion shows a Tab key that a tap puts in the p
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     // The placeholder is hidden from screen readers, its Tab key with it.
-    const use = Locator.text("⇥ Tab");
-    yield* play.expect(Locator.text("Run the tests")).toExist();
+    const use = Locator.text("⇥ Tab", { exact: false });
+    yield* play.expect(Locator.text("Run the tests", { exact: false })).toExist();
     // A mouse click on the hint is aimed at the editor: it focuses the prompt and keeps the offer.
     yield* play.click(use);
     yield* play.expect(HtmlLocator.label("Message")).toBeFocused();
     yield* play.expect(use).toExist();
     yield* play.fire(use, "click", { pointerType: "touch" });
     yield* play.expect(use).toBeAbsent();
-    yield* play.expect(Locator.text("Run the tests")).toExist();
+    yield* play.expect(Locator.text("Run the tests", { exact: false })).toExist();
   }).pipe(Effect.provide(playComposer({ threads: { suggestion: "Run the tests" } }))),
 );
 
@@ -556,15 +568,17 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const desktop = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-      yield* desktop.expect(Locator.text("הרץ את הבדיקות")).toHaveAttribute("dir", "auto");
-      yield* desktop.expect(Locator.text("⇥ Tab")).toHaveAttribute("dir", "ltr");
+      yield* desktop
+        .expect(Locator.text("הרץ את הבדיקות", { exact: false }))
+        .toHaveAttribute("dir", "auto");
+      yield* desktop.expect(Locator.text("⇥ Tab", { exact: false })).toHaveAttribute("dir", "ltr");
       yield* TestMediaQueries.set("(width < 40rem)", true);
       const phone = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* phone
         .expect(
           Locator.inside(
             HtmlLocator.role("button", { name: "Expand composer" }),
-            Locator.text("הרץ את הבדיקות"),
+            Locator.text("הרץ את הבדיקות", { exact: false }),
           ),
         )
         .toHaveAttribute("dir", "auto");
@@ -582,7 +596,7 @@ it.effect("Right Arrow puts an offered suggestion in the prompt, unless modified
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const prompt = HtmlLocator.label("Message");
-    const use = Locator.text("⇥ Tab");
+    const use = Locator.text("⇥ Tab", { exact: false });
     yield* play.expect(use).toExist();
     for (const modifier of [{ shift: true }, { alt: true }, { ctrl: true }, { meta: true }]) {
       yield* play.keydown(prompt, "ArrowRight", modifier);
@@ -591,16 +605,16 @@ it.effect("Right Arrow puts an offered suggestion in the prompt, unless modified
     }
     yield* play.keydown(prompt, "ArrowRight");
     yield* play.expect(use).toBeAbsent();
-    yield* play.expect(Locator.text("Run the tests")).toExist();
+    yield* play.expect(Locator.text("Run the tests", { exact: false })).toExist();
   }).pipe(Effect.provide(playComposer({ threads: { suggestion: "Run the tests" } }))),
 );
 
 it.effect("Escape in an empty prompt sets the offered suggestion aside", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    yield* play.expect(Locator.text("Run the tests")).toExist();
+    yield* play.expect(Locator.text("Run the tests", { exact: false })).toExist();
     yield* play.keydown(HtmlLocator.label("Message"), "Escape");
-    yield* play.expect(Locator.text("Run the tests")).toBeAbsent();
+    yield* play.expect(Locator.text("Run the tests", { exact: false })).toBeAbsent();
   }).pipe(Effect.provide(playComposer({ threads: { suggestion: "Run the tests" } }))),
 );
 
@@ -616,7 +630,9 @@ it.effect(
       yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), {
         data: { [THREAD_DRAG_TYPE]: elsewhere },
       });
-      yield* play.expect(Locator.text("Unable to read the dropped thread")).toExist();
+      yield* play
+        .expect(Locator.text("Unable to read the dropped thread", { exact: false }))
+        .toExist();
     }).pipe(Effect.provide(playComposer())),
 );
 
@@ -624,8 +640,10 @@ it.effect("a slash query the provider's finished workspace scan has no match for
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/@src"));
-    yield* play.expect(Locator.text("No matching command.")).toExist();
-    yield* play.expect(Locator.text("Searching workspace skills...")).toBeAbsent();
+    yield* play.expect(Locator.text("No matching command.", { exact: false })).toExist();
+    yield* play
+      .expect(Locator.text("Searching workspace skills...", { exact: false }))
+      .toBeAbsent();
   }).pipe(Effect.provide(playComposer())),
 );
 
@@ -660,9 +678,11 @@ it.effect("thread notices from the parent show above the composer, as apps/web's
         },
       },
     });
-    yield* play.expect(Locator.text("Moving to nucbox when this turn ends")).toExist();
+    yield* play
+      .expect(Locator.text("Moving to nucbox when this turn ends", { exact: false }))
+      .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Keep it here" })).toExist();
-    yield* play.expect(Locator.text("Branch changed from feature/x")).toExist();
+    yield* play.expect(Locator.text("Branch changed from feature/x", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: /^Switch to / })).toExist();
   }).pipe(Effect.provide(playComposer())),
 );
@@ -690,8 +710,8 @@ it.effect("a provider with several backends lists each as a section that opens i
       ],
     });
     yield* play.click(HtmlLocator.role("button", { name: /^Auto/ }));
-    yield* play.expect(Locator.text("1 model")).toExist();
-    yield* play.expect(Locator.text("Signed out.")).toExist();
+    yield* play.expect(Locator.text("1 model", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Signed out.", { exact: false })).toExist();
     yield* play.expect(HtmlLocator.role("option", { name: "Opus, fx" })).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: /^Bedrock/ }));
     yield* play.expect(HtmlLocator.role("option", { name: "Opus, fx" })).toExist();
@@ -723,8 +743,10 @@ it.effect("/feedback asks for a Codex session first and keeps the draft", () =>
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/feedback"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    yield* play.expect(Locator.text("Start a Codex thread first")).toExist();
-    yield* play.expect(Locator.text("Send a message before you submit feedback.")).toExist();
+    yield* play.expect(Locator.text("Start a Codex thread first", { exact: false })).toExist();
+    yield* play
+      .expect(Locator.text("Send a message before you submit feedback.", { exact: false }))
+      .toExist();
     assert.strictEqual(yield* editorValue, "/feedback");
     assert.lengthOf(yield* sentMessages, 0);
   }).pipe(Effect.provide(playComposer())),
@@ -741,7 +763,7 @@ it.effect("/feedback holds every send while its upload is on its way", () => {
     assert.strictEqual(yield* editorValue, "Ship it");
     assert.lengthOf(yield* sentMessages, 0);
     yield* Deferred.succeed(uploaded, undefined);
-    yield* play.expect(Locator.text("Feedback sent to OpenAI")).toExist();
+    yield* play.expect(Locator.text("Feedback sent to OpenAI", { exact: false })).toExist();
   }).pipe(
     Effect.provide(
       playComposer({
@@ -772,7 +794,7 @@ it.effect("files dropped on another thread's row join its draft on that thread's
     yield* play.expect(row).toExist();
 
     yield* play.drop(row, { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] });
-    yield* play.expect(Locator.text("notes.txt")).toExist();
+    yield* play.expect(Locator.text("notes.txt", { exact: false })).toExist();
     const match = /^\/([^/]+)\/([^/]+)$/.exec(router.location().url);
     assert.isNotNull(match);
     const draft = yield* api.loadDraft(
@@ -789,7 +811,7 @@ it.effect(
   "a dismissed provider notice stays dismissed for the session, in every composer, as apps/web",
   () =>
     Effect.gen(function* () {
-      const notice = Locator.text("Codex is unauthenticated");
+      const notice = Locator.text("Codex is unauthenticated", { exact: false });
       const first = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* first.expect(notice).toExist();
       yield* first.click(HtmlLocator.role("button", { name: "Dismiss Codex provider error" }));
@@ -814,7 +836,7 @@ it.effect(
     Effect.gen(function* () {
       const router = yield* Router.Router;
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-      yield* play.expect(Locator.text("Codex is not set up on Local")).toExist();
+      yield* play.expect(Locator.text("Codex is not set up on Local", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Set up Codex" }));
       assert.strictEqual(router.location().url, "/welcome?setup=codex");
       assert.strictEqual(router.location().hash, `#agents:${PRIMARY_ENVIRONMENT_ID}`);
@@ -1054,15 +1076,19 @@ it.effect(
       yield* api.saveDraft(key, { text: "My notes", attachments: [] });
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play
-        .expect(Locator.text("This thread already has a draft. Replace it with the linked prompt?"))
+        .expect(
+          Locator.text("This thread already has a draft. Replace it with the linked prompt?", {
+            exact: false,
+          }),
+        )
         .toExist();
       const router = yield* Router.Router;
       assert.strictEqual(router.location().url, "/local/thread-1");
       assert.strictEqual(Option.getOrThrow(yield* api.loadDraft(key)).text, "My notes");
       yield* play.click(HtmlLocator.role("button", { name: "Replace draft" }));
-      yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+      yield* play.expect(Locator.text("Prompt added from a link", { exact: false })).toExist();
       yield* play
-        .expect(Locator.inside(shownToast, Locator.text("Linked prompt ready")))
+        .expect(Locator.inside(shownToast, Locator.text("Linked prompt ready", { exact: false })))
         .toBeAbsent();
       assert.strictEqual(Option.getOrThrow(yield* api.loadDraft(key)).text, "Review the diff");
     }).pipe(
@@ -1117,7 +1143,7 @@ it.effect("a model picked in a thread's composer is the one a new draft starts o
       modelOptions: withMini,
       primaryEnvironmentId: PRIMARY_ENVIRONMENT_ID,
     });
-    yield* fresh.expect(Locator.text("What should we build in")).toExist();
+    yield* fresh.expect(Locator.text("What should we build in", { exact: false })).toExist();
     yield* fresh.mounted(MountPromptEditor, edited("Ship it"));
     yield* fresh.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
     yield* fresh.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
@@ -1210,11 +1236,14 @@ it.effect(
         MountPromptEditor,
         pastedFrom("", [COPIED_SHOT], EnvironmentId.make("gone")),
       );
-      yield* play.expect(Locator.text("Couldn't bring shot.png into this message")).toExist();
+      yield* play
+        .expect(Locator.text("Couldn't bring shot.png into this message", { exact: false }))
+        .toExist();
       yield* play
         .expect(
           Locator.text(
             "The environment it came from is not reachable right now. Remove the chip or attach the file again.",
+            { exact: false },
           ),
         )
         .toExist();
@@ -1307,7 +1336,9 @@ it.effect("a /feedback upload that fails keeps its reason for the banner", () =>
     yield* play.click(
       HtmlLocator.role("button", { name: "Show details: Could not send feedback to OpenAI" }),
     );
-    yield* play.expect(Locator.text("Failed to upload feedback for thread thread-1.")).toExist();
+    yield* play
+      .expect(Locator.text("Failed to upload feedback for thread thread-1.", { exact: false }))
+      .toExist();
   }).pipe(
     Effect.provide(
       playComposer({
@@ -1452,18 +1483,19 @@ it.effect(
 
       // The server never got it, but nothing here can tell: sending again only asks.
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      yield* play.expect(Locator.text("Forget this send attempt?")).toExist();
+      yield* play.expect(Locator.text("Forget this send attempt?", { exact: false })).toExist();
       yield* play
         .expect(
           Locator.text(
             "Delivery is unconfirmed. The original message may still arrive.\n\nYour draft will stay here. If you forget this attempt, sending again starts a separate side chat.",
+            { exact: false },
           ),
         )
         .toExist();
       assert.strictEqual(yield* editorValue, sideQuestion);
       yield* play.click(keep);
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      yield* play.expect(Locator.text("Forget this send attempt?")).toExist();
+      yield* play.expect(Locator.text("Forget this send attempt?", { exact: false })).toExist();
       assert.lengthOf(yield* forksOf, 1);
       assert.lengthOf(yield* sideChatSends, 0);
 
@@ -1513,7 +1545,9 @@ it.effect.each([
       assert.strictEqual(yield* editorValue, delivered ? "" : "Ship it");
       if (!delivered) {
         yield* play
-          .expect(Locator.text("The connection to Local was lost before it answered."))
+          .expect(
+            Locator.text("The connection to Local was lost before it answered.", { exact: false }),
+          )
           .toExist();
       }
     }).pipe(
@@ -1628,6 +1662,6 @@ it.effect(
       yield* play.mounted(MountPromptEditor, { ...press, language: "nim" });
       yield* play.expect(HtmlLocator.role("option", { name: "nim" })).toExist();
       yield* play.type(search, "zzz");
-      yield* play.expect(Locator.text("No matching languages.")).toExist();
+      yield* play.expect(Locator.text("No matching languages.", { exact: false })).toExist();
     }).pipe(Effect.provide(playComposer())),
 );

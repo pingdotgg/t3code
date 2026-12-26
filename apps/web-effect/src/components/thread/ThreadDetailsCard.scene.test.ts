@@ -343,9 +343,9 @@ it.effect("breaks the Changes row down by kind of file, lock files as generated 
       .keepPending("facts")
       .keepPending("vcs")
       // While git status loads, placeholders stand in for the totals, never +0 -0.
-      .expect(Locator.text("Loading totals"))
+      .expect(Locator.text("Loading totals", { exact: false }))
       .toExist()
-      .expect(Locator.text("+0"))
+      .expect(Locator.text("+0", { exact: false }))
       .toBeAbsent()
       .loaded("vcs", {
         isRepo: true,
@@ -369,13 +369,13 @@ it.effect("breaks the Changes row down by kind of file, lock files as generated 
       })
       .resolve(LoadBranchChanges, ThreadDetailsCardMessage.LoadedBranchChanges({ changes: null }))
       .givenChild(Tooltip.Self, "changes", { open: true, opened: true })
-      .expect(Locator.inside(breakdown, Locator.text("Generated")))
+      .expect(Locator.inside(breakdown, Locator.text("Generated", { exact: false })))
       .toExist()
-      .expect(Locator.inside(breakdown, Locator.text("Tests")))
+      .expect(Locator.inside(breakdown, Locator.text("Tests", { exact: false })))
       .toExist()
-      .expect(Locator.inside(breakdown, Locator.text("Mocks")))
+      .expect(Locator.inside(breakdown, Locator.text("Mocks", { exact: false })))
       .toBeAbsent()
-      .expect(Locator.inside(breakdown, Locator.text("+48")))
+      .expect(Locator.inside(breakdown, Locator.text("+48", { exact: false })))
       .toExist();
   }),
 );
@@ -442,7 +442,7 @@ it.effect(
         })
         .expect(HtmlLocator.role("button", { name: /^Changes/ }))
         .toBeAbsent()
-        .expect(Locator.text("+5"))
+        .expect(Locator.text("+5", { exact: false }))
         .toBeAbsent();
     }),
 );

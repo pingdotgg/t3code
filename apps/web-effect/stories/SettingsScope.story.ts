@@ -22,12 +22,14 @@ it.effect(
     const connected = Deferred.makeUnsafe<void>();
     return Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Loading…")).toExist();
-      yield* play.expect(Locator.text("Reconnect Studio to change its settings.")).toBeAbsent();
+      yield* play.expect(Locator.text("Loading…", { exact: false })).toExist();
+      yield* play
+        .expect(Locator.text("Reconnect Studio to change its settings.", { exact: false }))
+        .toBeAbsent();
       yield* play.expect(HtmlLocator.label("Workflows")).toBeAbsent();
       yield* Deferred.succeed(connected, undefined);
       yield* play.expect(HtmlLocator.label("Workflows")).toExist();
-      yield* play.expect(Locator.text("Loading…")).toBeAbsent();
+      yield* play.expect(Locator.text("Loading…", { exact: false })).toBeAbsent();
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -60,14 +62,12 @@ it.effect(
         .expect(
           Locator.text(
             "OpenTelemetry export is not available for the selected target. Choose its owning scope to continue.",
+            { exact: false },
           ),
         )
         .toExist();
       yield* play.click(
-        Locator.inside(
-          Locator.attr("data-slot", "settings-group"),
-          Locator.text("Local", { exact: true }),
-        ),
+        Locator.inside(Locator.attr("data-slot", "settings-group"), Locator.text("Local")),
       );
       yield* play
         .expect(Locator.text("is not available for the selected target", { exact: false }))

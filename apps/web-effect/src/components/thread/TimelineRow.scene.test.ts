@@ -162,7 +162,7 @@ describe("TimelineRow", () => {
         s.shared(I18n, { locale: "en" })
           .expect(Locator.attr("data-timeline-row", "compaction"))
           .toHaveAttribute("class", "py-1")
-          .expect(Locator.text("Request timed out"))
+          .expect(Locator.text("Request timed out", { exact: false }))
           .toHaveAttribute("class", "select-text!");
       }),
   );
@@ -182,7 +182,7 @@ describe("TimelineRow", () => {
           }),
         });
         s.shared(I18n, { locale: "en" })
-          .expect(Locator.text("הסקירה הסתיימה"))
+          .expect(Locator.text("הסקירה הסתיימה", { exact: false }))
           .toHaveAttribute("dir", "rtl");
         s.expectMount(RevealOnFindMatch({}));
         s.expectMount(MeasureTallEnoughToFold());
@@ -194,7 +194,7 @@ describe("TimelineRow", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(TimelineRow, { ...base, row: approval });
-        s.expect(Locator.text("Command approval"))
+        s.expect(Locator.text("Command approval", { exact: false }))
           .toExist()
           .click(HtmlLocator.role("button", { name: "Approve" }))
           .emitted(TimelineRowEvents.DecidedApproval({ requestId, decision: "accept" }))
@@ -267,7 +267,7 @@ describe("TimelineRow", () => {
         .toHaveAttribute("data-slot", "button")
         .expect(HtmlLocator.role("button", { name: "More approval options" }))
         .toHaveText("")
-        .expect(Locator.text("·"))
+        .expect(Locator.text("·", { exact: false }))
         .toBeAbsent();
     }),
   );
@@ -294,11 +294,11 @@ describe("TimelineRow", () => {
             disclosure: { groupId: "agents:run-1", count: 1, expanded: false },
           },
         });
-        s.expect(Locator.text("Check the docs"))
+        s.expect(Locator.text("Check the docs", { exact: false }))
           .toExist()
-          .expect(Locator.text("Needs approval"))
+          .expect(Locator.text("Needs approval", { exact: false }))
           .toExist()
-          .expect(Locator.text("Check the types"))
+          .expect(Locator.text("Check the types", { exact: false }))
           .toBeAbsent()
           .click(HtmlLocator.role("button", { name: "Show 1 more" }))
           .emitted(
@@ -325,7 +325,7 @@ describe("TimelineRow", () => {
             },
           }),
         });
-        s.expect(Locator.text("GPT-5 → GPT-5 mini"))
+        s.expect(Locator.text("GPT-5 → GPT-5 mini", { exact: false }))
           .toExist()
           .expect(Locator.attr("data-timeline-row", "divider"))
           .toBeAbsent();
@@ -349,10 +349,10 @@ describe("TimelineRow", () => {
       s.expectMount(MountThoughtPreview({ markdown: "Checking the clamp", fallback: "Thought" }))
         .click(HtmlLocator.role("button", { name: /Checking the clamp/ }))
         .emitted(TimelineRowEvents.ToggledDisclosure())
-        .expect(Locator.text("Loading output…", { exact: true }))
+        .expect(Locator.text("Loading output…"))
         .toExist()
         .loaded("details", { environmentId, ...entry.fetch }, null)
-        .expect(Locator.text("Output is no longer available.", { exact: true }))
+        .expect(Locator.text("Output is no longer available."))
         .toExist();
     }),
   );
@@ -447,9 +447,9 @@ describe("TimelineRow sent review comment", () => {
             anchorId: "t3-context-chip-1",
           }),
         )
-        .expect(Locator.text("patches/fix.diff"))
+        .expect(Locator.text("patches/fix.diff", { exact: false }))
         .toExist()
-        .expect(Locator.text("File comment · L5 to L6"))
+        .expect(Locator.text("File comment · L5 to L6", { exact: false }))
         .toExist()
         // A Files panel comment on a `.diff` file quotes its lines as code, not as a patch.
         .expect(Locator.attr("data-review-lines", "fence"))
@@ -489,14 +489,16 @@ describe("TimelineRow sent review comment", () => {
           name: "File excerpt, retry.ts L5 to L7. Show details",
         });
         s.expectMount(MeasureTallEnoughToFold({}))
-          .expect(Locator.inside(card, Locator.text("const delay = 10;")))
+          .expect(Locator.inside(card, Locator.text("const delay = 10;", { exact: false })))
           .toExist()
-          .expect(Locator.inside(card, Locator.text("5\n6")))
+          .expect(Locator.inside(card, Locator.text("5\n6", { exact: false })))
           .toExist()
           // Only the first two lines show; the card opens the rest.
-          .expect(Locator.text("const cap = 100;"))
+          .expect(Locator.text("const cap = 100;", { exact: false }))
           .toBeAbsent();
-        s.click(card).expect(Locator.text("File excerpt · L5 to L7")).toExist();
+        s.click(card)
+          .expect(Locator.text("File excerpt · L5 to L7", { exact: false }))
+          .toExist();
       }),
   );
 });
@@ -558,7 +560,9 @@ describe("TimelineRow sent preview annotation", () => {
               anchorId: "t3-context-chip-1",
             }),
           )
-          .expect(Locator.text("1 selected element, 2 marked regions, 3 drawings"))
+          .expect(
+            Locator.text("1 selected element, 2 marked regions, 3 drawings", { exact: false }),
+          )
           .toExist();
       }),
   );

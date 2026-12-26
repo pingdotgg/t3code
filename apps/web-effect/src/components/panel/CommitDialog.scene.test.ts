@@ -28,9 +28,9 @@ it.effect("the dialog shows its branch while the files load, then offers Retry i
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(CommitDialog, props);
     s.shared(I18n, { locale: "en" })
-      .expect(Locator.text("t3/feature"))
+      .expect(Locator.text("t3/feature", { exact: false }))
       .toExist()
-      .expect(Locator.text("none"))
+      .expect(Locator.text("none", { exact: false }))
       .toBeAbsent()
       .expect(HtmlLocator.role("button", { name: "Commit" }))
       .toBeDisabled();
@@ -58,12 +58,12 @@ it.effect("in Edit mode, pressing a file's name toggles it, as apps/web", () =>
       .click(HtmlLocator.role("button", { name: "Include src/index.ts" }))
       .expect(HtmlLocator.role("button", { name: "Include src/index.ts" }))
       .toHaveAttribute("aria-pressed", "false")
-      .expect(Locator.text("Excluded"))
+      .expect(Locator.text("Excluded", { exact: false }))
       .toExist()
       .expect(HtmlLocator.role("checkbox", { name: "Include src/index.ts" }))
       .toHaveAttribute("aria-checked", "false")
       .click(HtmlLocator.role("button", { name: "Include src/index.ts" }))
-      .expect(Locator.text("Excluded"))
+      .expect(Locator.text("Excluded", { exact: false }))
       .toBeAbsent();
   }),
 );
@@ -85,7 +85,7 @@ it.effect(
       s.shared(I18n, { locale: "en" })
         .expect(HtmlLocator.label("Commit message"))
         .toHaveValue("Explain the change")
-        .expect(Locator.text("Excluded"))
+        .expect(Locator.text("Excluded", { exact: false }))
         .toExist()
         .click(HtmlLocator.role("button", { name: "Commit" }))
         .emitted(

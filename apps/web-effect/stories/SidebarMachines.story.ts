@@ -124,12 +124,16 @@ it.effect(
       // narrows the list to the other.
       yield* router.push(AppRoute.PullRequests());
       const listed = HtmlLocator.role("button", { name: `#142 ${PULL_REQUESTS[0]!.title}` });
-      yield* play.expect(Locator.inside(listed, Locator.text("Local"))).toExist();
+      yield* play.expect(Locator.inside(listed, Locator.text("Local", { exact: false }))).toExist();
       yield* play.click(HtmlLocator.role("button", { name: /Filters/ }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Server" }));
       yield* play.click(HtmlLocator.role("menuitemradio", { name: "Build box" }));
-      yield* play.expect(Locator.inside(listed, Locator.text("Build box"))).toExist();
-      yield* play.expect(Locator.inside(listed, Locator.text("Local"))).toBeAbsent();
+      yield* play
+        .expect(Locator.inside(listed, Locator.text("Build box", { exact: false })))
+        .toExist();
+      yield* play
+        .expect(Locator.inside(listed, Locator.text("Local", { exact: false })))
+        .toBeAbsent();
     }).pipe(Effect.provide(machinesApp)),
 );
 
@@ -143,7 +147,7 @@ it.effect(
         { text: "Unsent on the build box", attachments: [], previews: {}, imageBytes: {} },
       );
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      const draft = Locator.text("Unsent on the build box");
+      const draft = Locator.text("Unsent on the build box", { exact: false });
       yield* play.expect(draft).toExist();
       yield* play.expect(row("Build box thread")).toExist();
 
@@ -173,7 +177,9 @@ it.effect(
         meta: false,
       });
       yield* play.click(HtmlLocator.role("menuitem", { name: "Archive" }));
-      yield* play.expect(Locator.text("No threads in the selected environments")).toExist();
+      yield* play
+        .expect(Locator.text("No threads in the selected environments", { exact: false }))
+        .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Show all environments" }));
       yield* play.expect(row("Build box thread")).toExist();
       yield* play.expect(draft).toExist();
@@ -292,7 +298,7 @@ it.effect("a new thread opens on the machine with a usable provider when this on
     const router = yield* Router.Router;
     const onBuildBox = Locator.inside(
       HtmlLocator.role("button", { name: "Run on" }),
-      Locator.text("Build box"),
+      Locator.text("Build box", { exact: false }),
     );
     const backToThread = router.push(
       threadRoute({

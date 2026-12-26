@@ -180,14 +180,11 @@ it.effect(
       ).resolve(ReadGuideProgress, null);
       const row = HtmlLocator.role("button", { name: new RegExp(path) });
       s.expect(row).toHaveAttribute("aria-expanded", "false");
-      s.expect(Locator.text("apps/web-effect/", { exact: true })).toBeAbsent();
+      s.expect(Locator.text("apps/web-effect/")).toBeAbsent();
       s.click(row);
       s.expect(row).toHaveAttribute("aria-expanded", "true");
       // The wrapped path draws one segment per directory, as apps/web's TooltipPath.
-      s.expect(Locator.text("apps/", { exact: true })).toExist();
-      s.expect(Locator.text("Renamed the export", { exact: true })).toHaveAttribute(
-        "class",
-        /\bbasis-full\b/,
-      );
+      s.expect(Locator.text("apps/")).toExist();
+      s.expect(Locator.text("Renamed the export")).toHaveAttribute("class", /\bbasis-full\b/);
     }),
 );

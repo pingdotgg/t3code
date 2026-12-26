@@ -103,12 +103,12 @@ it.effect(
     Effect.gen(function* () {
       const server = (yield* PlayServers).primary;
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
-      yield* play.expect(Locator.text("npm test")).toBeAbsent();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+      yield* play.expect(Locator.text("npm test", { exact: false })).toBeAbsent();
 
       // The fold's work loads from the server when it opens, joining the turn's commands.
       yield* play.click(HtmlLocator.role("button", { name: "Worked for 3s" }));
-      yield* play.expect(Locator.text("Ran 3 commands")).toExist();
+      yield* play.expect(Locator.text("Ran 3 commands", { exact: false })).toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "Fork from this response" }));
       const fork = server.commands.log.find((command) => command.type === "thread.fork");
@@ -124,7 +124,7 @@ it.effect(
         `/local/${fork?.type === "thread.fork" ? fork.targetThreadId : ""}`,
       );
       yield* router.navigate(`/local/${THREAD}`);
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
 
       yield* play.click(HtmlLocator.role("button", { name: "Edit from here" }));
       yield* play.click(HtmlLocator.role("button", { name: "Revert files too" }));
@@ -231,14 +231,18 @@ it.effect(
           .map((run): [string, number | null | undefined] => [run.id, run.queuePosition]);
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play
-        .expect(Locator.inside(queuedRow(1), Locator.text("Then write the tests")))
+        .expect(
+          Locator.inside(queuedRow(1), Locator.text("Then write the tests", { exact: false })),
+        )
         .toExist();
 
       // An operator moves a queued message down and back up; the server renumbers the queue.
       yield* play.click(
         Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Move down" })),
       );
-      yield* play.expect(Locator.inside(queuedRow(1), Locator.text("Then ship it"))).toExist();
+      yield* play
+        .expect(Locator.inside(queuedRow(1), Locator.text("Then ship it", { exact: false })))
+        .toExist();
       assert.deepStrictEqual(queuedRuns(), [
         ["run-2", 2],
         ["run-3", 1],
@@ -247,7 +251,9 @@ it.effect(
         Locator.inside(queuedRow(2), HtmlLocator.role("button", { name: "Move up" })),
       );
       yield* play
-        .expect(Locator.inside(queuedRow(1), Locator.text("Then write the tests")))
+        .expect(
+          Locator.inside(queuedRow(1), Locator.text("Then write the tests", { exact: false })),
+        )
         .toExist();
 
       // Editing keeps the picture, drops the notes and saves the message.
@@ -278,7 +284,7 @@ it.effect(
       yield* play.click(
         Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Edit queued message" })),
       );
-      yield* play.expect(Locator.text("Editing in the composer")).toExist();
+      yield* play.expect(Locator.text("Editing in the composer", { exact: false })).toExist();
       yield* sendFirst;
       assert.strictEqual(starts(), 0);
       yield* play.click(
@@ -299,14 +305,14 @@ it.effect(
           .map((item) => [item.id, item.ordinal, item.status]),
         [["pending-msg-queued", 20, "completed"]],
       );
-      yield* play.expect(Locator.text("Then write the tests")).toExist();
+      yield* play.expect(Locator.text("Then write the tests", { exact: false })).toExist();
       yield* showWholeLists;
       yield* play.expect(HtmlLocator.role("region", { name: "1 queued message" })).toExist();
       yield* play
         .expect(
           Locator.inside(
             HtmlLocator.role("region", { name: "1 queued message" }),
-            Locator.text("Then ship it"),
+            Locator.text("Then ship it", { exact: false }),
           ),
         )
         .toExist();
@@ -318,7 +324,7 @@ it.effect("a viewer who can't operate the thread gets no queue moves [#50351]", 
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play
-      .expect(Locator.inside(queuedRow(1), Locator.text("Then write the tests")))
+      .expect(Locator.inside(queuedRow(1), Locator.text("Then write the tests", { exact: false })))
       .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Move up" })).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: "Move down" })).toBeAbsent();
@@ -384,8 +390,8 @@ it.effect(
       const server = (yield* PlayServers).primary;
       const share = () => server.threads.projection(THREAD)?.thread.guestShare ?? null;
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Sam is a guest")).toExist();
-      yield* play.expect(Locator.text("Can you add a test?")).toExist();
+      yield* play.expect(Locator.text("Sam is a guest", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Can you add a test?", { exact: false })).toExist();
 
       // The waiting message's picture previews and adds to chat, as a timeline picture does.
       yield* play.expect(HtmlLocator.role("button", { name: "Preview notes.txt" })).toExist();
@@ -399,7 +405,7 @@ it.effect(
       assert.strictEqual(share()?.messages[0]?.status, "sent");
 
       yield* play.click(HtmlLocator.role("button", { name: "Stop sharing" }));
-      yield* play.expect(Locator.text("Sam is a guest")).toBeAbsent();
+      yield* play.expect(Locator.text("Sam is a guest", { exact: false })).toBeAbsent();
       assert.isNull(share());
     }).pipe(Effect.provide(guestApp)),
 );
@@ -410,9 +416,9 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       yield* play.click(HtmlLocator.role("button", { name: "Worked for 3s" }));
-      yield* play.click(Locator.text("Ran 2 commands"));
-      yield* play.click(Locator.text("ls src"));
-      yield* play.expect(Locator.text("Output truncated")).toExist();
+      yield* play.click(Locator.text("Ran 2 commands", { exact: false }));
+      yield* play.click(Locator.text("ls src", { exact: false }));
+      yield* play.expect(Locator.text("Output truncated", { exact: false })).toExist();
       yield* play.expect(HtmlLocator.role("button", { name: "Copy log path" })).toExist();
     }).pipe(
       Effect.provide(
@@ -449,9 +455,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
       yield* play
-        .expect(Locator.text("Context merged back. Your next message will include it."))
+        .expect(
+          Locator.text("Context merged back. Your next message will include it.", { exact: false }),
+        )
         .toExist();
     }).pipe(
       Effect.provide(
