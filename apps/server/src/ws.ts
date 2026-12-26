@@ -715,9 +715,15 @@ const onlyCheckedAtChanged = (
     if (!(elapsed >= 0 && elapsed < CHECKED_AT_ONLY_REFRESH_MS)) {
       return false;
     }
-    return (
-      JSON.stringify({ ...base, checkedAt: "" }) === JSON.stringify({ ...provider, checkedAt: "" })
-    );
+    const withoutCheckTimes = (value: ServerProvider) =>
+      JSON.stringify({
+        ...value,
+        checkedAt: "",
+        ...(value.usageLimits?.resetCreditsReadAt === undefined
+          ? {}
+          : { usageLimits: { ...value.usageLimits, resetCreditsReadAt: "" } }),
+      });
+    return withoutCheckTimes(base) === withoutCheckTimes(provider);
   });
 
 // Deltas are taken from the state this client last received, which a late snapshot replaces for providers.
@@ -1015,6 +1021,8 @@ function sameProviderObjectIgnoringCheckedAt(
     const prevValue = Object.hasOwn(before, key) ? before[key] : undefined;
     const nextValue = Object.hasOwn(after, key) ? after[key] : undefined;
     if (Object.is(prevValue, nextValue)) return true;
+    // A check stamp can set this time but not take it away.
+    if (nested && key === "resetCreditsReadAt" && typeof nextValue === "string") return true;
     if (
       !nested &&
       PROVIDER_CHECKED_AT_ONLY_KEYS.has(key) &&

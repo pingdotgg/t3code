@@ -104,6 +104,8 @@ describe("provider status deltas", () => {
       usageLimits: {
         checkedAt: "2026-04-10T00:00:00.000Z",
         windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 20 }],
+        resetCredits: { availableCount: 1 },
+        resetCreditsReadAt: "2026-04-10T00:00:30.000Z",
       },
       versionAdvisory: {
         status: "current",
@@ -120,7 +122,11 @@ describe("provider status deltas", () => {
       {
         ...codex,
         checkedAt: "2026-04-10T00:05:00.000Z",
-        usageLimits: { ...codex.usageLimits!, checkedAt: "2026-04-10T00:05:00.000Z" },
+        usageLimits: {
+          ...codex.usageLimits!,
+          checkedAt: "2026-04-10T00:05:00.000Z",
+          resetCreditsReadAt: "2026-04-10T00:05:30.000Z",
+        },
       },
       claude,
     ];
@@ -130,6 +136,7 @@ describe("provider status deltas", () => {
         instanceId: "codex",
         checkedAt: "2026-04-10T00:05:00.000Z",
         usageLimitsCheckedAt: "2026-04-10T00:05:00.000Z",
+        resetCreditsReadAt: "2026-04-10T00:05:30.000Z",
       },
     ]);
 
@@ -961,6 +968,8 @@ describe("sparse ServerSettings wire encoding", () => {
       usageLimits: {
         checkedAt: "2026-06-01T12:00:00.000Z",
         windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 25 }],
+        resetCredits: { availableCount: 1 },
+        resetCreditsReadAt: "2026-06-01T12:00:30.000Z",
       },
       versionAdvisory: {
         status: "current",
@@ -995,12 +1004,23 @@ describe("sparse ServerSettings wire encoding", () => {
           loadedCatalogDigest: "cat-digest-1",
           slashCommands: [{ name: "compact" }, { name: "review" }],
           skills: [{ name: "deploy", path: "/skills/deploy", enabled: true }],
-          usageLimits: { ...provider.usageLimits!, checkedAt: "2026-06-01T12:05:00.000Z" },
+          usageLimits: {
+            ...provider.usageLimits!,
+            checkedAt: "2026-06-01T12:05:00.000Z",
+            resetCreditsReadAt: "2026-06-01T12:05:30.000Z",
+          },
           versionAdvisory: { ...provider.versionAdvisory!, checkedAt: "2026-06-01T12:05:00.000Z" },
         },
       ],
     };
     expect(serverConfigSnapshotDigest(clientCachedConfig)).toBe(baseDigest);
+    const { resetCreditsReadAt: _readAt, ...undatedCredits } = provider.usageLimits!;
+    expect(
+      serverConfigSnapshotDigest({
+        ...baseConfig,
+        providers: [{ ...provider, usageLimits: undatedCredits }],
+      }),
+    ).not.toBe(baseDigest);
     expect(
       serverConfigSnapshotDigest({
         ...baseConfig,

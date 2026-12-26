@@ -576,6 +576,7 @@ export const ServerProviderCheckStamp = Schema.Struct({
   instanceId: ProviderInstanceId,
   checkedAt: Schema.optionalKey(IsoDateTime),
   usageLimitsCheckedAt: Schema.optionalKey(IsoDateTime),
+  resetCreditsReadAt: Schema.optionalKey(IsoDateTime),
   versionAdvisoryCheckedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
 });
 export type ServerProviderCheckStamp = typeof ServerProviderCheckStamp.Type;
@@ -609,15 +610,28 @@ export function serverProviderCheckStamps(
       before.usageLimits !== undefined &&
       after.usageLimits !== undefined &&
       before.usageLimits.checkedAt !== after.usageLimits.checkedAt;
+    const resetCreditsReadAt =
+      before.usageLimits !== undefined &&
+      before.usageLimits.resetCreditsReadAt !== after.usageLimits?.resetCreditsReadAt
+        ? after.usageLimits?.resetCreditsReadAt
+        : undefined;
     const versionAdvisoryChanged =
       before.versionAdvisory !== undefined &&
       after.versionAdvisory !== undefined &&
       before.versionAdvisory.checkedAt !== after.versionAdvisory.checkedAt;
-    if (!checkedAtChanged && !usageLimitsChanged && !versionAdvisoryChanged) continue;
+    if (
+      !checkedAtChanged &&
+      !usageLimitsChanged &&
+      resetCreditsReadAt === undefined &&
+      !versionAdvisoryChanged
+    ) {
+      continue;
+    }
     stamps.push({
       instanceId: after.instanceId,
       ...(checkedAtChanged ? { checkedAt: after.checkedAt } : {}),
       ...(usageLimitsChanged ? { usageLimitsCheckedAt: after.usageLimits!.checkedAt } : {}),
+      ...(resetCreditsReadAt === undefined ? {} : { resetCreditsReadAt }),
       ...(versionAdvisoryChanged
         ? { versionAdvisoryCheckedAt: after.versionAdvisory!.checkedAt }
         : {}),
@@ -638,11 +652,18 @@ export function applyServerProviderCheckStamps(
     const stamp = byInstanceId.get(provider.instanceId);
     if (stamp === undefined) return provider;
     const checkedAt = stamp.checkedAt ?? provider.checkedAt;
+    const usageLimitsCheckedAt = stamp.usageLimitsCheckedAt ?? provider.usageLimits?.checkedAt;
+    const resetCreditsReadAt = stamp.resetCreditsReadAt ?? provider.usageLimits?.resetCreditsReadAt;
     const usageLimits =
-      stamp.usageLimitsCheckedAt !== undefined &&
       provider.usageLimits !== undefined &&
-      provider.usageLimits.checkedAt !== stamp.usageLimitsCheckedAt
-        ? { ...provider.usageLimits, checkedAt: stamp.usageLimitsCheckedAt }
+      usageLimitsCheckedAt !== undefined &&
+      (provider.usageLimits.checkedAt !== usageLimitsCheckedAt ||
+        provider.usageLimits.resetCreditsReadAt !== resetCreditsReadAt)
+        ? {
+            ...provider.usageLimits,
+            checkedAt: usageLimitsCheckedAt,
+            ...(resetCreditsReadAt === undefined ? {} : { resetCreditsReadAt }),
+          }
         : provider.usageLimits;
     const versionAdvisory =
       stamp.versionAdvisoryCheckedAt !== undefined &&
@@ -1442,7 +1463,16 @@ function normalizeProviderForSnapshotDigest(provider: ServerProvider) {
   return {
     ...rest,
     ...(provider.catalogDigest !== undefined ? {} : { slashCommands, skills }),
-    ...(usageLimits === undefined ? {} : { usageLimits: { ...usageLimits, checkedAt: undefined } }),
+    ...(usageLimits === undefined
+      ? {}
+      : {
+          usageLimits: {
+            ...usageLimits,
+            checkedAt: undefined,
+            // Its value travels as a check stamp; only whether it is there is content.
+            resetCreditsReadAt: usageLimits.resetCreditsReadAt === undefined ? undefined : "",
+          },
+        }),
     ...(versionAdvisory === undefined
       ? {}
       : { versionAdvisory: { ...versionAdvisory, checkedAt: undefined } }),
@@ -1483,6 +1513,9 @@ function serverConfigProviderCheckStamps(
     ...(provider.usageLimits === undefined
       ? {}
       : { usageLimitsCheckedAt: provider.usageLimits.checkedAt }),
+    ...(provider.usageLimits?.resetCreditsReadAt === undefined
+      ? {}
+      : { resetCreditsReadAt: provider.usageLimits.resetCreditsReadAt }),
     ...(provider.versionAdvisory === undefined
       ? {}
       : { versionAdvisoryCheckedAt: provider.versionAdvisory.checkedAt }),

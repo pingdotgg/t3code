@@ -100,12 +100,14 @@ export const isSettledClaudeResetCreditFailure = (error: unknown) =>
   error.reason !== "requestFailed" &&
   error.reason !== "unconfirmed";
 
-const isFutureTimestamp = (value: string, nowMs: number) => {
-  if (!COMPLETE_TIMESTAMP.test(value)) return false;
+/** The time a complete, real timestamp names, when that is still ahead. */
+const futureTimestampMs = (value: string, nowMs: number) => {
+  if (!COMPLETE_TIMESTAMP.test(value)) return undefined;
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
-  return (
-    Date.parse(value) > nowMs && Date.UTC(year!, month! - 1, day!) <= Date.UTC(year!, month!, 0)
-  );
+  const at = Date.parse(value);
+  return at > nowMs && Date.UTC(year!, month! - 1, day!) <= Date.UTC(year!, month!, 0)
+    ? at
+    : undefined;
 };
 
 // Claude Code's own grouping: a grant that gives back weekly usage is a Fable reset, else its
@@ -158,9 +160,14 @@ const grantsToContract = (
   nowMs: number,
   retained = false,
 ): { readonly credits: ServerProviderResetCredits; readonly validUntilMs: number } => {
-  const live = grants.filter(
-    (grant) => grant.ends_at == null || isFutureTimestamp(grant.ends_at, nowMs),
-  );
+  let validUntilMs = Infinity;
+  const live = grants.filter((grant) => {
+    if (grant.ends_at == null) return true;
+    const endsAtMs = futureTimestampMs(grant.ends_at, nowMs);
+    if (endsAtMs === undefined) return false;
+    if (endsAtMs < validUntilMs) validUntilMs = endsAtMs;
+    return true;
+  });
   const next =
     live.find((grant) => grant.id === nextGrantId) ??
     (retained ? live.find((grant) => grant.resets_left > 0) : undefined);
@@ -200,10 +207,7 @@ const grantsToContract = (
       ...(next ? { nextCreditId: next.id } : {}),
       ...(next ? { options } : {}),
     },
-    validUntilMs: live.reduce(
-      (soonest, grant) => (grant.ends_at ? Math.min(soonest, Date.parse(grant.ends_at)) : soonest),
-      Infinity,
-    ),
+    validUntilMs,
   };
 };
 
@@ -251,7 +255,7 @@ export type ClaudeResetCreditsReading = Pick<
 interface KeptAnswer {
   readonly token: string;
   readonly attempts: number;
-  readonly checkedAt: string;
+  readonly readAt: string;
   readonly answer:
     | "ineligible"
     | (UsableGrants & {
@@ -274,8 +278,8 @@ export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsRea
     { readonly token: string; readonly untilMs: number } | undefined
   >(undefined);
 
-  /** `checkedAt` is that of the limits the reading is published with. */
-  return Effect.fn("readClaudeResetCredits")(function* (version: string, checkedAt: string) {
+  // A reading carries the time Claude gave it: the usage windows it is published with can be older.
+  return Effect.fn("readClaudeResetCredits")(function* (version: string) {
     const startedAt = yield* Clock.currentTimeMillis;
     const token = yield* readAccessToken(configDir).pipe(
       Effect.timeout(READ_BUDGET),
@@ -328,7 +332,7 @@ export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsRea
       if (last.answer === "ineligible") {
         return {
           noResetCredits: true,
-          resetCreditsReadAt: last.checkedAt,
+          resetCreditsReadAt: last.readAt,
         } satisfies ClaudeResetCreditsReading;
       }
       let answer = last.answer;
@@ -338,7 +342,7 @@ export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsRea
       }
       return {
         resetCredits: answer.credits,
-        resetCreditsReadAt: last.checkedAt,
+        resetCreditsReadAt: last.readAt,
       } satisfies ClaudeResetCreditsReading;
     }
     if (fetched === undefined) {
@@ -347,9 +351,12 @@ export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsRea
     }
     const answer =
       fetched === "ineligible" ? fetched : { ...fetched, ...grantsToContract(fetched, nowMs) };
-    yield* Ref.set(lastAnswer, { token, attempts, checkedAt, answer });
+    const readAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    yield* Ref.set(lastAnswer, { token, attempts, readAt, answer });
     return (
-      answer === "ineligible" ? { noResetCredits: true } : { resetCredits: answer.credits }
+      answer === "ineligible"
+        ? { noResetCredits: true, resetCreditsReadAt: readAt }
+        : { resetCredits: answer.credits, resetCreditsReadAt: readAt }
     ) satisfies ClaudeResetCreditsReading;
   });
 });

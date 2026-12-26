@@ -55,7 +55,7 @@ export const ServerProviderUsageLimits = Schema.Struct({
   resetCredits: Schema.optional(ServerProviderResetCredits),
   /** The provider answered that the account has none, which outranks an older balance elsewhere. */
   noResetCredits: Schema.optional(Schema.Literal(true)),
-  /** When the provider answered about reset credits, once `checkedAt` has moved on without it. */
+  /** When the provider answered about reset credits, where that is not `checkedAt`. */
   resetCreditsReadAt: Schema.optional(IsoDateTime),
   externalUsage: Schema.optional(
     Schema.Struct({

@@ -320,10 +320,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               catalog,
               scopedLimitNames,
               // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
-              (version, checkedAt) =>
+              (version) =>
                 usageAccess.pipe(
                   Effect.flatMap((allowed) =>
-                    allowed ? readResetCredits(version, checkedAt) : Effect.undefined,
+                    allowed ? readResetCredits(version) : Effect.undefined,
                   ),
                   Effect.provideService(HttpClient.HttpClient, httpClient),
                   Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -398,7 +398,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
       const resetCredits =
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* readResetCredits(version, usageLimits.checkedAt)
+          ? yield* readResetCredits(version)
           : undefined;
       return {
         usageLimits: resetCredits ? { ...usageLimits, ...resetCredits } : usageLimits,

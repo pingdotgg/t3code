@@ -30,7 +30,7 @@ describe("ResetCreditCoordinator", () => {
       const seen = yield* Ref.get(keys);
       assert.strictEqual(seen.length, 3);
       const coordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
-      assert.strictEqual(yield* coordinator.attempts("acct"), 3);
+      assert.strictEqual(yield* coordinator.attempts("acct"), 6);
       assert.strictEqual(yield* coordinator.attempts("other"), 0);
       assert.strictEqual(seen[0], seen[1]);
       assert.notStrictEqual(seen[1], seen[2]);

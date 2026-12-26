@@ -217,6 +217,22 @@ it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches rea
       ],
     ),
   );
+  const dated = (resetCreditsReadAt: string): ServerProvider => ({
+    ...base,
+    usageLimits: { ...base.usageLimits!, noResetCredits: true, resetCreditsReadAt },
+  });
+  assert.isTrue(
+    sameProvidersIgnoringCheckedAt(
+      [dated("2026-10-25T00:00:30.000Z")],
+      [dated("2026-10-25T00:05:30.000Z")],
+    ),
+  );
+  assert.isFalse(
+    sameProvidersIgnoringCheckedAt(
+      [dated("2026-10-25T00:00:30.000Z")],
+      [{ ...base, usageLimits: { ...base.usageLimits!, noResetCredits: true } }],
+    ),
+  );
   assert.isFalse(sameProvidersIgnoringCheckedAt([base], [{ ...base, status: "warning" }]));
   assert.isFalse(
     sameProvidersIgnoringCheckedAt(

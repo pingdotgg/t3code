@@ -836,10 +836,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-  resolveResetCredits?: (
-    version: string,
-    checkedAt: string,
-  ) => Effect.Effect<ClaudeResetCreditsReading | undefined>,
+  resolveResetCredits?: (version: string) => Effect.Effect<ClaudeResetCreditsReading | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -1080,7 +1077,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     capabilities.subscriptionType &&
     !usageLimits.unavailable &&
     parsedVersion
-      ? yield* resolveResetCredits(parsedVersion, usageLimits.checkedAt)
+      ? yield* resolveResetCredits(parsedVersion)
       : undefined;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,

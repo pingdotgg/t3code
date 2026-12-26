@@ -25,7 +25,7 @@ export class ResetCreditCoordinator extends Context.Service<
       consume: (idempotencyKey: string) => Effect.Effect<ProviderConsumeResetCreditOutcome, E, R>,
       isSettled?: (error: E) => boolean,
     ) => Effect.Effect<ProviderConsumeResetCreditOutcome, E | PlatformError.PlatformError, R>;
-    /** Redemptions started on the account; a balance read before the latest may be spent. */
+    /** Changes when a redemption starts and when it ends; a balance read across either may be spent. */
     readonly attempts: (accountKey: string) => Effect.Effect<number>;
   }
 >()("t3/provider/resetCreditCoordinator") {}
@@ -67,6 +67,7 @@ export const make = Effect.gen(function* () {
           Effect.tapError((error) =>
             isSettled?.(error) ? Ref.set(state.pendingKey, null) : Effect.void,
           ),
+          Effect.ensuring(Ref.update(state.attempts, (count) => count + 1)),
         );
         yield* Ref.set(state.pendingKey, null);
         return outcome;

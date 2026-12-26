@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -16,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
 import * as ClaudeResetCredits from "./claudeResetCredits.ts";
+import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 
 const NOW = Date.parse("2026-09-22T12:00:00.000Z");
 const grant = (overrides: Record<string, unknown>) => ({
@@ -83,8 +85,8 @@ const makeReader = Effect.fn(function* (
     /** The sign-in is read from disk first, so time may only move once the request is out. */
     requestSent: Queue.take(sent),
     requestCount: Ref.get(requests),
-    read: (checkedAt = "2026-09-22T12:00:00.000Z") =>
-      read("2.1.0", checkedAt).pipe(
+    read: () =>
+      read("2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       ),
@@ -115,12 +117,14 @@ effectIt.layer(NodeServices.layer)("makeClaudeResetCreditsReader", (it) => {
         configDir,
         Effect.succeed(0),
       );
-      const reading = yield* read("2.1.0", "2026-09-22T12:00:00.000Z").pipe(
+      yield* TestClock.setTime(NOW);
+      const reading = yield* read("2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
       expect(reading).toEqual({
         resetCredits: expect.objectContaining({ availableCount: 1, nextCreditId: "grant_a" }),
+        resetCreditsReadAt: "2026-09-22T12:00:00.000Z",
       });
     }),
   );
@@ -176,16 +180,16 @@ effectIt.layer(NodeServices.layer)("makeClaudeResetCreditsReader", (it) => {
         }),
         rateLimited,
       ]);
-      yield* read("2026-09-22T12:00:00.000Z");
+      yield* read();
 
       yield* TestClock.adjust("1 minute");
-      expect(yield* read("2026-09-22T12:01:00.000Z")).toMatchObject({
+      expect(yield* read()).toMatchObject({
         resetCredits: { availableCount: 2, nextCreditId: "session_a" },
         resetCreditsReadAt: "2026-09-22T12:00:00.000Z",
       });
 
       yield* TestClock.adjust("2 minutes");
-      const kept = yield* read("2026-09-22T12:03:00.000Z");
+      const kept = yield* read();
       expect(kept).toMatchObject({
         resetCredits: { availableCount: 1, nextCreditId: "weekly_b" },
         resetCreditsReadAt: "2026-09-22T12:00:00.000Z",
@@ -209,14 +213,14 @@ effectIt.layer(NodeServices.layer)("makeClaudeResetCreditsReader", (it) => {
         ],
         Ref.get(attempts),
       );
-      yield* read("2026-09-22T12:00:00.000Z");
-      expect(yield* read("2026-09-22T12:01:00.000Z")).toEqual({ noResetCredits: true });
-      expect(yield* read("2026-09-22T12:02:00.000Z")).toEqual({
-        noResetCredits: true,
-        resetCreditsReadAt: "2026-09-22T12:01:00.000Z",
-      });
+      yield* read();
+      yield* TestClock.adjust("1 minute");
+      const none = { noResetCredits: true, resetCreditsReadAt: "2026-09-22T12:01:00.000Z" };
+      expect(yield* read()).toEqual(none);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* read()).toEqual(none);
       yield* Ref.set(attempts, 1);
-      expect(yield* read("2026-09-22T12:03:00.000Z")).toBeUndefined();
+      expect(yield* read()).toBeUndefined();
     }),
   );
 
@@ -247,8 +251,10 @@ effectIt.layer(NodeServices.layer)("makeClaudeResetCreditsReader", (it) => {
       expect(yield* requestCount).toBe(3);
 
       yield* TestClock.adjust("1 minute");
-      expect(yield* read("2026-09-22T14:00:00.000Z")).toEqual({
+      // A read is dated when Claude answers it, whatever the age of the usage windows beside it.
+      expect(yield* read()).toEqual({
         resetCredits: expect.objectContaining({ availableCount: 1 }),
+        resetCreditsReadAt: "2026-09-22T13:05:00.000Z",
       });
       expect(yield* requestCount).toBe(4);
     }),
@@ -283,6 +289,32 @@ effectIt.layer(NodeServices.layer)("makeClaudeResetCreditsReader", (it) => {
     }),
   );
 
+  it.effect("drops a balance read while a redemption was under way", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const coordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
+      const { read } = yield* makeReader(
+        [usage({ eligible: true, next_grant_id: "grant_a", grants: [grant({})] }), rateLimited],
+        coordinator.attempts("login"),
+      );
+      const claiming = yield* Deferred.make<void>();
+      const claimed = yield* Deferred.make<void>();
+      const redemption = yield* coordinator
+        .redeem("login", () =>
+          Deferred.succeed(claiming, undefined).pipe(
+            Effect.andThen(Deferred.await(claimed)),
+            Effect.as("reset" as const),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(claiming);
+      expect((yield* read())?.resetCredits?.availableCount).toBe(1);
+      yield* Deferred.succeed(claimed, undefined);
+      yield* Fiber.join(redemption);
+      expect(yield* read()).toBeUndefined();
+    }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
+  );
+
   it.effect("takes an answer inside ten seconds and falls back to the kept resets after", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
@@ -297,12 +329,12 @@ effectIt.layer(NodeServices.layer)("makeClaudeResetCreditsReader", (it) => {
       yield* TestClock.adjust("9500 millis");
       expect((yield* Fiber.join(answered))?.resetCredits).toMatchObject({ availableCount: 1 });
 
-      const late = yield* read("2026-09-22T12:05:00.000Z").pipe(Effect.forkChild);
+      const late = yield* read().pipe(Effect.forkChild);
       yield* requestSent;
       yield* TestClock.adjust("10 seconds");
       expect(yield* Fiber.join(late)).toMatchObject({
         resetCredits: { availableCount: 1 },
-        resetCreditsReadAt: "2026-09-22T12:00:00.000Z",
+        resetCreditsReadAt: "2026-09-22T12:00:09.500Z",
       });
     }),
   );
