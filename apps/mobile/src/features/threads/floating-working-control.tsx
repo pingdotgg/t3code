@@ -28,7 +28,6 @@ import { ShimmeringWorkContent } from "./thread-work-log";
 
 const CONTROL_HEIGHT = 44;
 const CONTROL_GAP = 10;
-const COMPOSER_CAPSULE_INSET = 6;
 const GLASS_MERGE_SPACING = 12;
 const CONTROL_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 const CONTROL_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
@@ -57,8 +56,7 @@ function settleWidth(next: number) {
   return (current: number) => (Math.abs(current - next) < 1 ? current : next);
 }
 
-const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_INSET;
-export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
+export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_HEIGHT + 2 * CONTROL_GAP;
 
 export function FloatingWorkingControl(props: {
   readonly colorScheme: "light" | "dark";
@@ -315,7 +313,7 @@ export function FloatingWorkingControl(props: {
     <Animated.View
       pointerEvents="box-none"
       className="absolute left-0 right-0 z-20 items-center"
-      style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
+      style={[{ bottom: "100%", marginBottom: CONTROL_GAP }, liftStyle]}
       onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
       entering={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_ENTERING}
       exiting={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_EXITING}
