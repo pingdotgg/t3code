@@ -797,7 +797,6 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     expect((yield* register(worktree)).at(-1)?.result).toMatchObject({
       code: "invalid_request",
       message: expect.stringContaining(projectId),
-      projectId,
     });
     expect((yield* register(outside)).at(-1)?.result).toMatchObject({ workspaceRoot: outside });
 

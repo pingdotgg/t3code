@@ -82,13 +82,7 @@ function projectFailure(error: Project.ProjectServiceError) {
         : error._tag === "ProjectConflictError"
           ? "The workspace is already registered to a project."
           : "The project is not empty; force=true is required to delete it.";
-  return new OrchestratorMcpFailure({
-    code: "invalid_request",
-    message,
-    ...(error._tag === "ProjectInvalidError" && error.worktreeOf !== undefined
-      ? { projectId: error.worktreeOf }
-      : {}),
-  });
+  return new OrchestratorMcpFailure({ code: "invalid_request", message });
 }
 
 function worktreeCheckHint(

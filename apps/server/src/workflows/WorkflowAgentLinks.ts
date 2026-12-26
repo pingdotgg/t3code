@@ -23,7 +23,6 @@ import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import {
-  type AgentLaunch,
   type AgentResult,
   type AgentTurn,
   isProjectPath,
@@ -114,52 +113,25 @@ export const make = Effect.gen(function* () {
   /**
    * The project at a folder there. A machine made for one run has the folder and no project yet,
    * so a folder that is not one is registered. Two steps may do that at once; the one that is
-   * refused finds the other's. A worktree of a project there is refused too, and answers that
-   * project with the worktree to start in.
+   * refused finds the other's.
    */
   const projectAt = Effect.fn("WorkflowAgentLinks.projectAt")(function* (
     environment: string,
     path: string,
   ) {
     const known = yield* listed(environment, path);
-    if (known !== undefined) return { projectId: known };
+    if (known !== undefined) return known;
     const title = isWindowsDrivePath(path)
       ? fileBasename(path)
       : (path.split("/").findLast((part) => part.length > 0) ?? path);
-    const created = yield* callPeer(
+    const created = yield* call(
       environment,
       "t3_project_create",
       ProjectToolkit.tools.t3_project_create.successSchema,
       { title, workspaceRoot: path },
-    ).pipe(Effect.retry(retried), Effect.result);
-    if (Result.isSuccess(created)) return { projectId: created.success.id };
-    const { failure } = created;
-    if (failure.projectId !== undefined) {
-      return { projectId: failure.projectId, worktreePath: path };
-    }
-    const registered = yield* listed(environment, path);
-    if (registered !== undefined) return { projectId: registered };
-    return yield* new WorkflowAgentError({
-      reason: refused(environment, "t3_project_create", failure),
-    });
-  });
-
-  /** The workspace a step asked for, read from the worktree it named instead of its project. */
-  const workspaceIn = Effect.fn("WorkflowAgentLinks.workspaceIn")(function* (
-    worktreePath: string,
-    workspace: AgentLaunch["workspace"],
-  ) {
-    if (workspace?.type === "existing_worktree") return workspace;
-    if (workspace?.type !== "worktree") {
-      return { ...workspace, type: "existing_worktree", worktreePath } as const;
-    }
-    // Branches are shared between worktrees, but HEAD would be the project's own checkout.
-    if (/^(?:HEAD|@)(?:$|[~^@:{])/u.test(workspace.baseRef)) {
-      return yield* new WorkflowAgentError({
-        reason: `${worktreePath} is a worktree of a project there, so \`baseRef: "${workspace.baseRef}"\` would start from that project's checkout. Name a branch or commit instead.`,
-      });
-    }
-    return workspace;
+    ).pipe(Effect.result);
+    if (Result.isSuccess(created)) return created.success.id;
+    return (yield* listed(environment, path)) ?? (yield* created.failure);
   });
 
   /** The whole text of the run's last assistant message. */
@@ -242,21 +214,15 @@ export const make = Effect.gen(function* () {
         reason: "An agent step needs a `project` to start in, or a `thread` to continue.",
       });
     }
-    const target: { readonly projectId: string; readonly worktreePath?: string } = isProjectPath(
-      input.project,
-    )
+    const projectId = isProjectPath(input.project)
       ? yield* projectAt(environment, input.project)
-      : { projectId: input.project };
-    const workspace =
-      target.worktreePath === undefined
-        ? input.launch?.workspace
-        : yield* workspaceIn(target.worktreePath, input.launch?.workspace);
+      : input.project;
     const launched = yield* call(
       environment,
       "t3_thread_launch",
       ProjectToolkit.tools.t3_thread_launch.successSchema,
       {
-        projectId: target.projectId,
+        projectId,
         title: input.title,
         ...(input.model === undefined ? {} : { modelSelection: input.model }),
         ...(input.launch?.runtimeMode === undefined
@@ -265,7 +231,9 @@ export const make = Effect.gen(function* () {
         ...(input.launch?.interactionMode === undefined
           ? {}
           : { interactionMode: input.launch.interactionMode }),
-        ...(workspace === undefined ? {} : { workspaceStrategy: workspace }),
+        ...(input.launch?.workspace === undefined
+          ? {}
+          : { workspaceStrategy: input.launch.workspace }),
         message: input.prompt,
         ...outputSchema,
         clientRequestId: requestId,
