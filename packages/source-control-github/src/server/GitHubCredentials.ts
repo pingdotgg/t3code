@@ -294,7 +294,7 @@ export const make = Effect.gen(function* () {
         args: ["config", "get", "user", "--host", host],
         cwd: workingDirectory,
         env: { GH_DEBUG: "", GH_PROMPT_DISABLED: "1" },
-        timeoutMs: 3_000,
+        timeoutMs: 10_000,
         concurrency: GH_PROCESS_CONCURRENCY,
       })
       .pipe(
