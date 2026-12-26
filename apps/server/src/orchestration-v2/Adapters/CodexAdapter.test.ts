@@ -4528,9 +4528,32 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     primary: { usedPercent: 100, resetsAt: 2_000_100_000, windowDurationMins: 300 },
   };
   const allowanceResetAt = "2033-05-19T07:20:00.000Z";
+  const expiringAllowanceRead = Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    return {
+      response: Effect.gen(function* () {
+        const resetsAt = DateTime.toEpochSeconds(yield* DateTime.now) + 1;
+        yield* Deferred.succeed(started, undefined);
+        yield* Deferred.await(release);
+        return {
+          rateLimits: {
+            ...exhaustedAllowance,
+            primary: { ...exhaustedAllowance.primary, resetsAt },
+          },
+        };
+      }),
+      finishAfterReset: Effect.gen(function* () {
+        yield* Deferred.await(started);
+        yield* TestClock.adjust("2 seconds");
+        yield* Deferred.succeed(release, undefined);
+      }),
+    };
+  });
 
   it.effect.each([
     { name: "account-unavailable", account: null, expectedClass: "provider_error" as const },
+    { name: "expires-during-read", account: null, expectedClass: "provider_error" as const },
     {
       name: "exhausted-account",
       account: exhaustedAllowance,
@@ -4555,6 +4578,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           ? testCase.details
           : "exceeded retry limit, last status: 429 Too Many Requests";
       const readsAccount = "account" in testCase;
+      const expiring =
+        testCase.name === "expires-during-read" ? yield* expiringAllowanceRead : null;
       const { harness, thread, controller } = yield* openCodexHarness({
         scenario: `retry-stall-${testCase.name}`,
         client: {
@@ -4580,12 +4605,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             }),
           onTurnInterrupt: ({ threadId, turnId, controller }) =>
             controller.completeTurn({ threadId, turnId, status: "interrupted" }),
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method === "account/rateLimits/read"
-              ? "account" in testCase && testCase.account
-                ? Effect.succeed({ rateLimits: testCase.account })
-                : Effect.fail(codexRpcError(method, -32600, "Not signed in."))
-              : fallback(),
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method !== "account/rateLimits/read") return fallback();
+            if (expiring) return expiring.response;
+            return "account" in testCase && testCase.account
+              ? Effect.succeed({ rateLimits: testCase.account })
+              : Effect.fail(codexRpcError(method, -32600, "Not signed in."));
+          },
         },
       });
       const turn = yield* thread.startTurn("Continue.");
@@ -4597,6 +4623,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       yield* TestClock.adjust("9 minutes");
       assert.isEmpty(harness.terminals());
       yield* TestClock.adjust("1 minute");
+      if (expiring) yield* expiring.finishAfterReset;
       const terminal = yield* turn.awaitTerminal();
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
@@ -4753,12 +4780,24 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
   );
 
   // regression: #27773 first-request 429 & late/newer rate-limit snapshot backfill
-  it.effect.each(["first-request-reset", "newer-reset-during-read", "late-reset"] as const)(
+  const resetSnapshotModes = [
+    "first-request-reset",
+    "expired-reset",
+    "expires-before-publication",
+    "expires-during-read",
+    "newer-reset-during-read",
+    "late-reset",
+  ] as const;
+  it.effect.each(resetSnapshotModes)(
     "resolves usage-limit resetAt from rate-limit snapshots (%s)",
     (mode) =>
       Effect.gen(function* () {
+        // Match the completion timestamp reported by CodexFakeClient.completeTurn.
+        const completedAt = 1_782_622_442;
+        yield* TestClock.setTime(completedAt * 1000);
         const readStarted = yield* Deferred.make<void>();
         const releaseRead = yield* Deferred.make<void>();
+        const expiring = mode === "expires-during-read" ? yield* expiringAllowanceRead : null;
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `rate-limit-snapshot-${mode}`,
           client: {
@@ -4771,6 +4810,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
               }),
             onRequest: (method, _params, _ctrl, fallback) => {
               if (method !== "account/rateLimits/read") return fallback();
+              if (expiring) return expiring.response;
               if (mode === "late-reset") {
                 return Effect.fail(codexRpcError(method, -32600, "Not signed in."));
               }
@@ -4792,7 +4832,22 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             },
           },
         });
+        const delayed = mode === "expires-before-publication" || mode === "late-reset";
+        const refresh = mode === "expired-reset" || mode === "expires-before-publication";
+        if (refresh || mode === "late-reset") {
+          yield* controller.emitNotification("account/rateLimits/updated", {
+            rateLimits: {
+              ...exhaustedAllowance,
+              primary: {
+                ...exhaustedAllowance.primary,
+                resetsAt: delayed ? completedAt + 1 : completedAt - 1,
+              },
+            },
+          });
+          if (delayed) yield* TestClock.adjust("1 second");
+        }
         const turn = yield* thread.startTurn("Continue.");
+        if (expiring) yield* expiring.finishAfterReset;
         if (mode === "newer-reset-during-read") {
           yield* Deferred.await(readStarted);
           yield* controller.emitNotification("account/rateLimits/updated", {
@@ -4807,12 +4862,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
-        if (mode === "first-request-reset")
+        if (refresh) {
+          assert.lengthOf(
+            controller.requests().filter((request) => request.method === "account/rateLimits/read"),
+            1,
+          );
+        }
+        if (mode === "first-request-reset" || refresh)
           assert.equal(terminal.failure.resetAt, allowanceResetAt);
         if (mode === "newer-reset-during-read") {
           assert.equal(terminal.failure.resetAt, "2033-05-20T11:06:40.000Z");
         }
-        if (mode === "late-reset") {
+        if (mode === "late-reset" || mode === "expires-during-read") {
+          assert.isNull(terminal.failure.resetAt);
           yield* controller.emitNotification("account/rateLimits/updated", {
             rateLimits: exhaustedAllowance,
           });
