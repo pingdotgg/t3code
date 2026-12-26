@@ -78,6 +78,7 @@ it("offers distinct source choices within a block and maps recursive folds witho
       expect(findAssistantCitationText("quote quote", selector)).toEqual({
         start: index * 6,
         end: index * 6 + 5,
+        inContext: true,
       });
     }
   }

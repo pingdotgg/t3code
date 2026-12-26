@@ -250,6 +250,12 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
 } from "@t3tools/shared/markdownClipboard";
+import {
+  captureAssistantMessageOpening,
+  captureAssistantTextSelection,
+  createAssistantTextSelector,
+  resolveAssistantCitationRange,
+} from "../lib/assistantTextSelection";
 import { readAloudController } from "../speech/readAloud";
 import {
   jumpReadAloudOnClick,
@@ -1052,6 +1058,70 @@ describe("ChatMarkdown media previews", () => {
       ]);
       expect(audio[0]!.getAttribute("src")).toBe("https://example.com/My%20Song.mp3?v=1");
     });
+  });
+});
+
+describe("ChatMarkdown quotes", () => {
+  it("keeps the names of chips, and still finds quotes saved without them", async () => {
+    setup();
+    const text = [
+      "I asked model:codex/gpt-6.1 and used $design-kit here.",
+      "Play ![](talk.mp3) now.",
+      "| Agent |\n| --- |\n| model:codex/gpt-6.1 |",
+      "Run $design-kit on the page first.",
+      "Then Run on the page again, as GPT-6.1 said.",
+      "Recommended: $design-kit (Design Kit) + model:codex/gpt-6.1 for UI.",
+    ].join("\n\n");
+    await using screen = await render(
+      <div data-assistant-citation-source="reply">
+        <ChatMarkdown
+          cwd="/tmp/project"
+          threadRef={{
+            environmentId: EnvironmentId.make("models"),
+            threadId: ThreadId.make("thread"),
+          }}
+          skills={[{ name: "design-kit", displayName: "Design Kit" }]}
+          text={text}
+        />
+      </div>,
+    );
+    const source = screen.container.querySelector<HTMLElement>("[data-assistant-citation-source]")!;
+    const [sentence, audio] = source.querySelectorAll("p");
+    const quote = (node: Node) => {
+      const selection = window.getSelection()!;
+      selection.selectAllChildren(node);
+      return captureAssistantTextSelection(screen.container, selection)?.selector;
+    };
+    const find = (text: string, suffix = "") =>
+      resolveAssistantCitationRange(source, { text, start: 0, end: 0, prefix: "", suffix });
+
+    expect(quote(sentence!)?.text).toBe("I asked GPT-6.1 and used Design Kit here.");
+    const chip = sentence!.querySelector("button")!;
+    const model = quote(chip)!;
+    expect(model.text).toBe("GPT-6.1");
+    expect(chip.contains(resolveAssistantCitationRange(source, model)!.startContainer)).toBe(true);
+    expect(quote(audio!)?.text).toBe("Play talk.mp3 now.");
+    expect(quote(source.querySelector("td")!)?.text).toBe("GPT-6.1");
+    const opening = captureAssistantMessageOpening(source, "")!;
+    expect(opening.text).toContain("I asked GPT-6.1 and used Design Kit here.");
+    expect(resolveAssistantCitationRange(source, opening)).not.toBeNull();
+
+    expect(find("I asked  and used  here.")?.toString()).toBe(sentence!.textContent);
+    const clock = audio!.querySelector("[data-slot=context-chip-label] + span")!.textContent;
+    expect(find(`Play ${clock} now.`)?.toString()).toBe(audio!.textContent);
+    // The same words also stand elsewhere, without a chip or as plain text.
+    expect(find("Run  on the", " page first.")?.toString()).toBe("Run Design Kit on the");
+    // Phones save the written text around a quote, so chips on both sides hide its context.
+    const plain = text.lastIndexOf("Design Kit");
+    const phone = createAssistantTextSelector(text, plain, plain + "Design Kit".length)!;
+    const found = resolveAssistantCitationRange(source, phone)!;
+    expect(found.toString()).toBe("Design Kit");
+    expect(found.startContainer.parentElement!.closest("button")).toBeNull();
+    // A chip's quote stays on the chip when a name beside it changed.
+    const renamed = { ...model, suffix: model.suffix.replace("Design Kit", "Old Kit") };
+    expect(chip.contains(resolveAssistantCitationRange(source, renamed)!.startContainer)).toBe(
+      true,
+    );
   });
 });
 

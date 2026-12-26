@@ -40,8 +40,14 @@ export function findAssistantCitationSourceAnchor(
   return range ? { source, range, viewport } : null;
 }
 
-const CONTROL_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable]";
-const EXCLUDED_SELECTOR = `${CONTROL_SELECTOR}, ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
+const CHIP_LABEL = "[data-slot=context-chip-label]";
+/** An audio chip's running clock follows its name and is not response text. */
+const UNQUOTED_SELECTOR = `${MARKDOWN_CHROME_SELECTOR}, ${CHIP_LABEL} + *`;
+const NON_TEXT_SELECTOR = `input, textarea, select, [role=button], [contenteditable], ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
+/** A button is a control unless it wraps a chip's name or sits inside it. */
+const EXCLUDED_SELECTOR = `button:not(:has(> ${CHIP_LABEL})):not(${CHIP_LABEL} *), ${UNQUOTED_SELECTOR}, ${NON_TEXT_SELECTOR}`;
+/** Quotes saved before chip names were kept left out every button and kept the audio clock. */
+const LEGACY_EXCLUDED_SELECTOR = `button, ${NON_TEXT_SELECTOR}`;
 const BLOCK_SELECTOR =
   "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
 
@@ -50,7 +56,7 @@ type TextChunk = { node: Text | Element; start: number; end: number };
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
 
-function readAssistantText(root: HTMLElement) {
+function readAssistantText(root: HTMLElement, excluded = EXCLUDED_SELECTOR) {
   const parts: string[] = [];
   const chunks: TextChunk[] = [];
   let length = 0;
@@ -75,7 +81,7 @@ function readAssistantText(root: HTMLElement) {
     }
     if (node.nodeType !== 1) return;
     const element = node as Element;
-    if (element.matches(EXCLUDED_SELECTOR)) return;
+    if (element.matches(excluded)) return;
     const block = element.matches(BLOCK_SELECTOR);
     if (block || element.tagName === "BR") separator = true;
     if (element.matches("[data-markdown-math]")) {
@@ -110,7 +116,7 @@ function isUsableRange(root: HTMLElement, range: Range): boolean {
 
 function isUnselectable(text: Text): boolean {
   const element = mathWrapperOf(text.parentElement) ?? text.parentElement;
-  if (element?.closest(MARKDOWN_CHROME_SELECTOR)) return true;
+  if (element?.closest(UNQUOTED_SELECTOR)) return true;
   const view = element?.ownerDocument?.defaultView;
   return !!element && !!view && view.getComputedStyle(element).userSelect === "none";
 }
@@ -212,8 +218,23 @@ export function resolveAssistantCitationRange(
   selector: AssistantTextSelector,
 ): Range | null {
   if (excludedAncestor(root) !== null) return null;
-  const stream = readAssistantText(root);
-  const match = findAssistantCitationText(stream.text, selector);
+  let stream = readAssistantText(root);
+  let match = findAssistantCitationText(stream.text, selector);
+  if (!match?.inContext && root.querySelector(CHIP_LABEL) !== null) {
+    const legacy = readAssistantText(root, LEGACY_EXCLUDED_SELECTOR);
+    const legacyMatch = findAssistantCitationText(legacy.text, selector);
+    // A chip and plain text can share a name. One side of the context can still tell them apart;
+    // when chips on both sides hide it, as in a phone's quote, the plain text is the one meant.
+    if (!legacyMatch?.inContext) {
+      match ??=
+        findAssistantCitationText(stream.text, { ...selector, suffix: "" }) ??
+        findAssistantCitationText(stream.text, { ...selector, prefix: "" });
+    }
+    if (legacyMatch !== null && (legacyMatch.inContext || match === null)) {
+      stream = legacy;
+      match = legacyMatch;
+    }
+  }
   if (match === null) return null;
 
   const start = rawTextOffset(stream.text, match.start);
@@ -228,5 +249,5 @@ export function resolveAssistantCitationRange(
   else range.setStartBefore(first.node);
   if (isText(last.node)) range.setEnd(last.node, Math.min(last.node.length, end - last.start));
   else range.setEndAfter(last.node);
-  return isUsableRange(root, range) ? range : null;
+  return range.collapsed ? null : range;
 }
