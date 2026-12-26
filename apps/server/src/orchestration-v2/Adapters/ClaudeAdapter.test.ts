@@ -4461,6 +4461,95 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  /** A session that has read its skills once; later reads of `review` wait for `release`. */
+  const slowSkillHarness = Effect.fn("slowSkillHarness")(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-slow-" });
+    const install = Effect.fnUntraced(function* (name: string, frontmatter = "") {
+      const file = path.join(homePath, "skills", name, "SKILL.md");
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fs.writeFileString(file, `---\nname: ${name}\n${frontmatter}---\nDo it.\n`);
+      return file;
+    });
+    const review = yield* install("review");
+    yield* install("plain");
+    const reads = yield* Queue.unbounded<void>();
+    const release = yield* Deferred.make<void>();
+    let slow = false;
+    const h = yield* makeClaudeHarness({
+      settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+      runtimePolicy: { cwd: homePath },
+      fileSystem: {
+        ...fs,
+        readFileString: (file, encoding) =>
+          slow && file === review
+            ? Queue.offer(reads, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(fs.readFileString(file, encoding)),
+              )
+            : fs.readFileString(file, encoding),
+      },
+    });
+    yield* h.startTurn("Warm up.");
+    yield* h.finishTurn();
+    // Installed after the session's last read, so only a new read knows it.
+    yield* install("added", "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks: []\n");
+    slow = true;
+    const needsOwnTurn = (text: string) =>
+      h.adapter.needsOwnTurn!({ text, providerThreadId: h.providerThread.id });
+    const runSkill = Effect.fnUntraced(function* (skill: string) {
+      const id = `toolu-${skill}`;
+      yield* h.claude.emitAndWait(F.assistantToolUse({ id, name: "Skill", input: { skill } }));
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: id, content: `Launching skill: ${skill}` }),
+      );
+    });
+    return { ...h, needsOwnTurn, runSkill, nextRead: Queue.take(reads), release };
+  });
+
+  it.effect(
+    "sends a plain prompt on the session's last skill list while skills are read again",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* slowSkillHarness();
+        const turn = yield* h.startTurn("Start the long task.");
+        assert.equal(h.claude.offers()[1]?.message.content, "Ultrathink:\nStart the long task.");
+        yield* h.nextRead;
+        assert.isTrue(yield* h.needsOwnTurn("then $review it"));
+        assert.isFalse(yield* h.needsOwnTurn("also print $HOME"));
+        assert.isFalse(yield* h.needsOwnTurn("then $added it"));
+
+        // The steer reads the skills itself, so one the last list missed still gets its own turn.
+        yield* Deferred.succeed(h.release, undefined);
+        const declined = yield* h.steerTurn(turn, "then $added it").pipe(Effect.flip);
+        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
+        assert.lengthOf(h.claude.offers(), 2);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { skill: "added", hooks: true },
+    { skill: "plain", hooks: false },
+  ] as const)(
+    "holds the process when Claude runs $skill while skills are read again, until its hooks are known",
+    ({ skill, hooks }) =>
+      Effect.gen(function* () {
+        const h = yield* slowSkillHarness();
+        yield* h.startTurn("Check my work.");
+        yield* h.nextRead;
+        assert.isFalse(yield* h.runtime.holdsSkillHooks!);
+        yield* h.runSkill(skill);
+        assert.isTrue(yield* h.runtime.holdsSkillHooks!);
+        yield* h.finishTurn();
+
+        // A prompt naming a skill waits for its own read, which settles the earlier run.
+        yield* Deferred.succeed(h.release, undefined);
+        yield* h.startTurn("$plain");
+        assert.equal(yield* h.runtime.holdsSkillHooks!, hooks);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("sends a leading path as literal text without disabling slash commands", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
