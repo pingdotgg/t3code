@@ -82,6 +82,8 @@ export function runLauncher(
       readonly uid?: number;
       readonly ruid?: number;
     };
+    // The SSH login's uid, for a login other than the account that wrote the runtime record.
+    readonly loginUid?: number;
     // BusyBox ps rejects -p.
     readonly psWithoutPid?: boolean;
     // A boot service between two servers holds the home with no runtime record yet.
@@ -203,6 +205,11 @@ if [ -n "$TEST_SERVER_UID$TEST_SERVER_RUID" ] && [ "$*" = "-o ruid= -o uid= -p $
 fi
 PATH=/usr/bin:/bin exec ps "$@"`,
     );
+    if (options.loginUid !== undefined) {
+      executable("id", `printf '%s\\n' ${options.loginUid}`);
+      NodeFS.mkdirSync(NodePath.join(home, ".t3/userdata"));
+      NodeFS.writeFileSync(NodePath.join(home, ".t3/userdata/server-runtime.json"), "{}");
+    }
     const sshLaunchDir = NodePath.join(home, ".t3/ssh-launch");
     if (options.launchLocks) {
       NodeFS.mkdirSync(sshLaunchDir, { recursive: true });

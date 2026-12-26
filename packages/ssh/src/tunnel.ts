@@ -767,12 +767,11 @@ exec "$T3_RUNTIME_DIR/t3" "$@"
 `;
 
 // kill -0 also passes for a zombie, a thread ID, and for root any account's process, so a PID
-// counts only while both its real and effective uid are this account's: ps, else /proc
-// (BusyBox ps has no -p), else not at all. A managed server must also run the serve command.
-const REMOTE_MANAGED_SERVER_RUNNING_SCRIPT = `pid_ours() {
-  [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
-  OWN_UID="$(id -u 2>/dev/null || true)"
-  [ -n "$OWN_UID" ] || return 1
+// counts only while both its real and effective uid are the expected one: ps, else /proc
+// (BusyBox ps has no -p), else not at all. A managed server, which a launch may kill, must be
+// this account's and also run the serve command.
+const REMOTE_MANAGED_SERVER_RUNNING_SCRIPT = `pid_run_by() {
+  [ -n "$1" ] && [ -n "$2" ] && kill -0 "$1" 2>/dev/null || return 1
   if OWNER_STAT="$(ps -o stat= -p "$1" 2>/dev/null)" &&
     OWNER_UID="$(ps -o ruid= -o uid= -p "$1" 2>/dev/null)"; then
     case "$OWNER_STAT" in
@@ -789,7 +788,10 @@ const REMOTE_MANAGED_SERVER_RUNNING_SCRIPT = `pid_ours() {
   else
     return 1
   fi
-  [ "$(printf '%s' "$OWNER_UID" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')" = "$OWN_UID $OWN_UID" ]
+  [ "$(printf '%s' "$OWNER_UID" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')" = "$2 $2" ]
+}
+pid_ours() {
+  pid_run_by "$1" "$(id -u 2>/dev/null || true)"
 }
 managed_server_running() {
   pid_ours "$1" || return 1
@@ -1066,7 +1068,10 @@ DEFAULT_REMOTE_PORT=""
 DEFAULT_REMOTE_HOST="127.0.0.1"
 ADOPTED_PID=""
 REMOTE_HOST="127.0.0.1"
-if [ -n "$DEFAULT_RUNTIME_INFO" ] && pid_ours "\${DEFAULT_RUNTIME_INFO%% *}"; then
+# Root can log in to a home whose server runs as a service user. The server renames its
+# record into place, so the record's owner is the account that ran it.
+if pid_ours "\${DEFAULT_RUNTIME_INFO%% *}" || { [ -n "$DEFAULT_RUNTIME_INFO" ] &&
+  pid_run_by "\${DEFAULT_RUNTIME_INFO%% *}" "$(ls -ln "$DEFAULT_RUNTIME_FILE" 2>/dev/null | tr -s ' ' | cut -d' ' -f3)"; }; then
   DEFAULT_RUNTIME_PID="\${DEFAULT_RUNTIME_INFO%% *}"
   DEFAULT_REMOTE_PORT="\${DEFAULT_RUNTIME_INFO#* }"
   case "$DEFAULT_REMOTE_PORT" in
@@ -1149,7 +1154,7 @@ if [ "$REMOTE_MANAGED" = "external" ]; then
   if server_running "$ADOPTED_PID"; then
     :
   else
-    # Only a live runtime record, adopted above, shows this account's server still owns the
+    # Only a live runtime record, adopted above, shows the home's server still owns the
     # recorded port. Once that server is gone, another OS account can listen there.
     REMOTE_PID=""
     REMOTE_PORT=""
