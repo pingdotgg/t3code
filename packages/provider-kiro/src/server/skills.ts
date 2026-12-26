@@ -7,6 +7,7 @@
  */
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -17,6 +18,8 @@ import { parse as parseYamlDocument } from "yaml";
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 1_024;
+/** The first Kiro CLI that also loads `.agents/skills`. */
+const AGENTS_SKILLS_CLI_VERSION = "3.7.1";
 
 const decodeSkillFrontmatter = Schema.decodeUnknownOption(
   Schema.Struct({ name: Schema.String, description: Schema.String }),
@@ -74,14 +77,16 @@ const readSkillsRoot = Effect.fn("KiroSkills.readSkillsRoot")(function* (
 });
 
 /**
- * The skills a Kiro session in `cwd` loads: the account's cloud skills, then
- * `~/.kiro/skills` (`KIRO_HOME` replaces `~/.kiro`), then the workspace's own
- * `.kiro/skills` (Kiro reads no parent folder). A later skill replaces a
+ * The skills a Kiro session in `cwd` loads: cloud, then the user's, then the
+ * workspace's own (no parent folder), `.agents/skills` before `.kiro/skills`.
+ * `KIRO_HOME` replaces `~/.kiro` but not `~/.agents`. A later skill replaces a
  * same-named earlier one in its place, as in Kiro's list.
  */
 export const discoverKiroSkills = Effect.fn("discoverKiroSkills")(function* (input: {
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
+  /** `kiro-cli --version`, or null while it is unknown. */
+  readonly cliVersion: string | null;
 }): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   const path = yield* Path.Path;
   const home =
@@ -89,14 +94,19 @@ export const discoverKiroSkills = Effect.fn("discoverKiroSkills")(function* (inp
     input.environment.USERPROFILE?.trim() ||
     (yield* HostProcess.HomeDirectory);
   const kiroHome = input.environment.KIRO_HOME?.trim() || path.join(home, ".kiro");
+  const readsAgentsFolders =
+    input.cliVersion === null ||
+    compareSemverVersions(input.cliVersion, AGENTS_SKILLS_CLI_VERSION) >= 0;
   const skills = new Map<string, ServerProviderSkill>();
-  for (const [kiroFolder, scope] of [
+  for (const [folder, scope] of [
     // Kiro's own copy of the account's cloud skills, synced when a session starts.
     [path.join(kiroHome, "cloud-cache", "resolved", "config", "user"), "user"],
+    ...(readsAgentsFolders ? ([[path.join(home, ".agents"), "user"]] as const) : []),
     [kiroHome, "user"],
+    ...(readsAgentsFolders ? ([[path.join(input.cwd, ".agents"), "project"]] as const) : []),
     [path.join(input.cwd, ".kiro"), "project"],
   ] as const) {
-    for (const skill of yield* readSkillsRoot(path.join(kiroFolder, "skills"), scope)) {
+    for (const skill of yield* readSkillsRoot(path.join(folder, "skills"), scope)) {
       skills.set(skill.name, skill);
     }
   }
