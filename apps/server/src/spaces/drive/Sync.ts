@@ -72,7 +72,7 @@ export function syncedDocElements(document: GoogleDocument): ReadonlyArray<Drive
  * back as it. An item keeps its level while that reads as its depth; an item with no op that the
  * writes would move is given one.
  */
-export function docLevelOps(
+function docLevelOps(
   document: GoogleDocument,
   ops: ReadonlyArray<DriveDocOp>,
 ): ReadonlyArray<DriveDocOp> {
