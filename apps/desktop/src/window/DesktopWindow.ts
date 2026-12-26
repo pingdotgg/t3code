@@ -61,7 +61,6 @@ import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { offerReloadWhenUnresponsive } from "./UnresponsiveReload.ts";
-import { clipboardOwnerAnswers, makeWaylandPasteGate } from "./WaylandPasteGate.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
 import connectingTemplate from "./connecting.html?raw";
@@ -508,8 +507,6 @@ export const make = Effect.gen(function* () {
   const pasteCanHang =
     environment.platform === "linux" &&
     Electron.app.commandLine.getSwitchValue("ozone-platform") === "wayland";
-  const holdPasteIn = (contents: Electron.WebContents) =>
-    makeWaylandPasteGate(contents, () => runPromise(clipboardOwnerAnswers(contents)));
   const askToReload = (owner: Electron.BrowserWindow, options: Electron.MessageBoxOptions) =>
     Electron.dialog.showMessageBox(owner, options);
   const desktopState = yield* DesktopState.DesktopState;
@@ -1025,11 +1022,7 @@ export const make = Effect.gen(function* () {
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
       // A focused pop-out must not let the quit shortcut skip its confirmation.
-      // WSL watches Ctrl+V itself to fetch images from Windows, and must see each press once.
-      const holdPopoutPaste = pasteCanHang && !isWsl ? holdPasteIn(popout.webContents) : undefined;
-      popout.webContents.on("before-input-event", (event, input) => {
-        if (!holdPopoutPaste?.(event, input)) quitShortcutHandler(event, input);
-      });
+      popout.webContents.on("before-input-event", quitShortcutHandler);
       // A pop-out shares this window's renderer, so a paste in it hangs both.
       if (pasteCanHang) offerReloadWhenUnresponsive(popout, askToReload);
       if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);
@@ -1087,9 +1080,7 @@ export const make = Effect.gen(function* () {
         });
       }
     });
-    const holdPaste = pasteCanHang && !isWsl ? holdPasteIn(window.webContents) : undefined;
     window.webContents.on("before-input-event", (event, input) => {
-      if (holdPaste?.(event, input)) return;
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
