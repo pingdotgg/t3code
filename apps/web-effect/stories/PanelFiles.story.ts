@@ -268,6 +268,51 @@ it.effect("Download in a selected file's menu downloads every selected file (#65
   ),
 );
 
+it.effect("a file tab's Save saves every file selected in its explorer, as apps/web (#65583)", () =>
+  Effect.gen(function* () {
+    const play = yield* openPanel;
+    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "math.ts" }));
+    yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Save file" })).toExist();
+    yield* play.click(HtmlLocator.role("treeitem", { name: "math.ts" }));
+    yield* play.fire(HtmlLocator.role("treeitem", { name: "README.md" }), "click", {
+      ...pointer,
+      button: 0,
+      ...mod(),
+    });
+    const save = HtmlLocator.role("button", { name: "Save 2 files" });
+    yield* play.expect(HtmlLocator.role("button", { name: "Save file" })).toBeAbsent();
+    yield* play.click(save);
+    yield* TestClock.adjust("100 millis");
+    assert.deepStrictEqual((yield* TestFiles.downloads).map((file) => file.name).toSorted(), [
+      "README.md",
+      "math.ts",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/local/thread-1",
+          primary: {
+            origin: "http://127.0.0.1:3773",
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+            workspace: { files: FILES },
+            attachments: {
+              held: { "src/math.ts": FILES["src/math.ts"], "README.md": FILES["README.md"] },
+            },
+          },
+        }),
+        TestGlobalEvents.layer,
+        TestFiles.layer,
+      ),
+    ),
+  ),
+);
+
 const copied: Array<DesktopCopyFileInput> = [];
 
 it.effect(

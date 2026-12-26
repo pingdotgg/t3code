@@ -25,6 +25,9 @@ import { FileTypeIcon } from "../panel/panelIcons.ts";
 import { storedJson, storedSessionJson } from "../../lib/storage.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import {
+  DOWNLOAD_TOAST,
+  downloadFailedToast,
+  downloadToast,
   DownloadWorkspaceFile,
   isMarkdownPath,
   OpenFileInEditor,
@@ -200,24 +203,15 @@ export const FileBrowserEvents = UiSchema.TaggedEnum({
   RequestedMention: { path: Schema.String },
   /** "Open preview" on a markdown file; only with `canOpenPreview`. */
   RequestedOpenPreview: { path: Schema.String },
+  /** apps/web's onSelectedFilesChange: the selected files, folders left out. */
+  ChangedSelectedFiles: { paths: Schema.Array(Schema.String) },
 });
 export type FileBrowserEvents = typeof FileBrowserEvents.Type;
 
-const DOWNLOAD_TOAST = "file-tree-download";
-
-const downloadToast = (locale: string, count: number) => {
-  const m = messagesFor(locale);
-  return Toast.add({
-    id: DOWNLOAD_TOAST,
-    variant: "loading",
-    title:
-      count > 1
-        ? m(
-            msg`${plural({ count }, { one: part`Downloading ${{ count }} file…`, other: part`Downloading ${{ count }} files…` })}`,
-          )
-        : m(msg("Downloading file…")),
-  });
-};
+const selectedFiles = (selection: ReadonlyArray<string>, rows: ReadonlyArray<Row>) =>
+  selection.filter((selected) =>
+    rows.some(({ entry }) => entry.path === selected && entry.kind === "file"),
+  );
 
 /** apps/web: a selected file's menu downloads every selected file, another only itself. */
 const downloadPaths = (
@@ -225,10 +219,21 @@ const downloadPaths = (
   selection: ReadonlyArray<string>,
   rows: ReadonlyArray<Row>,
 ) => {
-  const files = selection.filter((selected) =>
-    rows.some(({ entry }) => entry.path === selected && entry.kind === "file"),
-  );
+  const files = selectedFiles(selection, rows);
   return files.includes(path) ? files : [path];
+};
+
+/** apps/web's onSelectedFilesChange, told only when the selected files change. */
+const selectedFilesChanged = (
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+  rows: ReadonlyArray<Row>,
+) => {
+  const was = selectedFiles(before, rows);
+  const now = selectedFiles(after, rows);
+  return was.length === now.length && was.every((path, index) => path === now[index])
+    ? []
+    : [FileBrowserEvents.ChangedSelectedFiles({ paths: now.map(projectPanelPath) })];
 };
 
 // apps/web: a quick local download finishes without flashing the progress toast.
@@ -727,7 +732,13 @@ export const FileBrowserNoDeps = Html.component({
         openedFromTree: "",
         revealPending: ready ? "" : path,
         ...(ready ? { scrollPath: path, scrollRequest: $.model.scrollRequest + 1 } : {}),
-      });
+      }).emit(
+        ...selectedFilesChanged(
+          $.model.selection,
+          [path],
+          visibleRows($.model, treeData($.queries)),
+        ),
+      );
     },
     PressedRefresh: ($) =>
       $.run(
@@ -760,18 +771,26 @@ export const FileBrowserNoDeps = Html.component({
         FileBrowserEvents.RequestedOpenFile({ path: projectPanelPath(path), preview: true }),
       ),
     PressedRow: ($, { path, kind, toggle, range }) => {
+      const rows = visibleRows($.model, treeData($.queries));
+      const current = $.model.selection;
       if (toggle) {
-        const selection = $.model.selection.includes(path)
-          ? $.model.selection.filter((selected) => selected !== path)
-          : [...$.model.selection, path];
-        return $.evolve({ selection, selectionAnchor: path, focusedPath: path });
+        const selection = current.includes(path)
+          ? current.filter((selected) => selected !== path)
+          : [...current, path];
+        return $.evolve({ selection, selectionAnchor: path, focusedPath: path }).emit(
+          ...selectedFilesChanged($.model.selection, selection, rows),
+        );
       }
       if (range) {
-        const rows = visibleRows($.model, treeData($.queries));
         const anchor = $.model.selectionAnchor || path;
-        return $.evolve({ selection: rowRange(rows, anchor, path), focusedPath: path });
+        const selection = rowRange(rows, anchor, path);
+        return $.evolve({ selection, focusedPath: path }).emit(
+          ...selectedFilesChanged($.model.selection, selection, rows),
+        );
       }
-      const selected = $.evolve({ selection: [path], selectionAnchor: path });
+      const selected = $.evolve({ selection: [path], selectionAnchor: path }).emit(
+        ...selectedFilesChanged($.model.selection, [path], rows),
+      );
       if (kind === "file") {
         return selected
           .evolve({
@@ -829,22 +848,11 @@ export const FileBrowserNoDeps = Html.component({
         Toast.close(DOWNLOAD_TOAST),
       ),
     // Same id as the pending toast: the error takes its place, or shows again if it was dismissed.
-    FailedDownload: ($, { message, failed }) => {
-      const m = messagesFor($.reads.i18n.locale);
-      const names = failed.slice(0, 3).join(", ") + (failed.length > 3 ? "…" : "");
-      return $.evolve({ downloads: (downloads) => Math.max(0, downloads - 1) }).send(
+    FailedDownload: ($, { message, failed }) =>
+      $.evolve({ downloads: (downloads) => Math.max(0, downloads - 1) }).send(
         Toast.Owner,
-        Toast.add({
-          id: DOWNLOAD_TOAST,
-          variant: "error",
-          title:
-            failed.length > 0
-              ? m(msg`Could not download ${{ name: names }}`)
-              : m(msg("Could not download file")),
-          description: message.length > 0 ? message : m(msg("Please try again.")),
-        }),
-      );
-    },
+        downloadFailedToast($.reads.i18n.locale, message, failed),
+      ),
     PressedFindShortcut: ($) =>
       $.run(HtmlCommand.Focus.make({ ref: SearchInput }).pipe(Command.asNoop)),
     OpenedRowMenu: ($, menu) =>

@@ -11,7 +11,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { msg, part, plural } from "gt-i18n";
+
+import { messagesFor } from "../../i18n/messages.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
+import * as Toast from "../../ui/Toast.ts";
 
 /** Opens a workspace file in an editor (or reveals it in the file manager). */
 export class OpenFileInEditor extends Command.Service<OpenFileInEditor>()(
@@ -108,3 +112,39 @@ export class DownloadWorkspaceFile extends Command.Service<DownloadWorkspaceFile
     }),
   ).pipe(Layer.provide(FetchHttpClient.layer));
 }
+
+/** apps/web's useFileDownload toast: one per download, whichever control started it. */
+export const DOWNLOAD_TOAST = "file-tree-download";
+
+export const downloadToast = (locale: string, count: number) => {
+  const m = messagesFor(locale);
+  return Toast.add({
+    id: DOWNLOAD_TOAST,
+    variant: "loading",
+    title:
+      count > 1
+        ? m(
+            msg`${plural({ count }, { one: part`Downloading ${{ count }} file…`, other: part`Downloading ${{ count }} files…` })}`,
+          )
+        : m(msg("Downloading file…")),
+  });
+};
+
+/** Same id as the pending toast: the error takes its place, or shows again if it was dismissed. */
+export const downloadFailedToast = (
+  locale: string,
+  message: string,
+  failed: ReadonlyArray<string>,
+) => {
+  const m = messagesFor(locale);
+  const names = failed.slice(0, 3).join(", ") + (failed.length > 3 ? "…" : "");
+  return Toast.add({
+    id: DOWNLOAD_TOAST,
+    variant: "error",
+    title:
+      failed.length > 0
+        ? m(msg`Could not download ${{ name: names }}`)
+        : m(msg("Could not download file")),
+    description: message.length > 0 ? message : m(msg("Please try again.")),
+  });
+};

@@ -103,6 +103,7 @@ it.effect("a double click's second press on the tree keeps the file open only wi
       .keepPending("clientHost");
     s.loaded("dirs", at(""), root)
       .click(HtmlLocator.role("treeitem", { name: "README.md" }))
+      .emitted(FileBrowserEvents.ChangedSelectedFiles({ paths: ["README.md"] }))
       .expectExact(StampFilePress)
       .resolve(
         StampFilePress,
@@ -152,6 +153,7 @@ it.effect(
           truncated: false,
         })
         .click(HtmlLocator.role("treeitem", { name: "notes.txt" }))
+        .emitted(FileBrowserEvents.ChangedSelectedFiles({ paths: ["./~/notes.txt"] }))
         .resolve(
           StampFilePress,
           FileBrowserMessage.StampedFilePress({ path: "~/notes.txt", offset: 0, at: 10_000 }),
