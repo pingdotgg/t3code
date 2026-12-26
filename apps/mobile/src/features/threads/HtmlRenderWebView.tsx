@@ -15,6 +15,7 @@ import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderHeightFollower,
+  htmlRenderMeasuredReference,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
@@ -242,7 +243,8 @@ export function HtmlRenderWebView(props: {
           }
           const size = props.nested ? readHtmlRenderNativeSize(message) : undefined;
           if (size !== undefined) {
-            setOverflow(size.overflow);
+            const { x, y } = size.overflow;
+            setOverflow((current) => (current.x === x && current.y === y ? current : { x, y }));
             const page = webView.current;
             followHeight(size.height, size.width, (height) => {
               // A paused height can land after a crash or retry replaced the page it belongs to.
@@ -312,9 +314,12 @@ export function ThreadHtmlRender(props: {
   const [live, setLive] = useState(props.initialHeight);
   const height = liveHtmlRenderHeight(props.render, props.frameWidth, live);
   const touchedAt = useRef(0);
+  const measured = useRef<HtmlRenderReference | null>(null);
   const handleContentHeight = (contentHeight: number) => {
     const width = props.frameWidth;
-    const next = { width, height: htmlRenderFrameHeight(props.render, width, contentHeight) };
+    const reference = measured.current ?? htmlRenderMeasuredReference(props.render, contentHeight);
+    measured.current = reference;
+    const next = { width, height: htmlRenderFrameHeight(reference, width, contentHeight) };
     const touched = Date.now() - touchedAt.current < TOUCH_RESIZE_MS;
     props.onResize(next, touched ? touchedAt.current : undefined);
     setLive((current) =>

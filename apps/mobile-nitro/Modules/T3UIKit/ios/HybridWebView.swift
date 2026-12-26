@@ -43,6 +43,12 @@ final class HybridWebView: HybridWebViewSpec {
     view.runScript(source)
   }
 
+  func holdTouchedRow() throws {
+    var ancestor = view.superview
+    while let current = ancestor, !(current is EndAnchoredList) { ancestor = current.superview }
+    (ancestor as? EndAnchoredList)?.holdTouchedRow(containing: view)
+  }
+
   func setOnMessage(listener: (any Callback<(String), Void>)?) throws {
     view.onMessage = listener
   }

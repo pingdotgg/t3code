@@ -135,6 +135,19 @@ export function htmlRenderFrameHeight(
   return clampHtmlRenderHeight(Math.min(cap, contentHeight ?? measuredHeight(heights, width)));
 }
 
+/**
+ * A server without a browser publishes no `heights`. The height the page first reports stands in, so
+ * a page published at its natural height can still grow and a shorter one keeps its scrolling frame.
+ */
+export function htmlRenderMeasuredReference(
+  reference: HtmlRenderReference,
+  firstContentHeight: number,
+): HtmlRenderReference {
+  return reference.heights?.length
+    ? reference
+    : { ...reference, heights: [[HTML_RENDER_COLUMN_WIDTH, firstContentHeight]] };
+}
+
 export const clampHtmlRenderFitHeight = (contentHeight: number) =>
   Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)));
 

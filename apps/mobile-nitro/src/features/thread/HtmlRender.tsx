@@ -15,6 +15,7 @@ import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderHeightFollower,
+  htmlRenderMeasuredReference,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   type HtmlRenderReference,
@@ -35,7 +36,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
-import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { type HoldTouchedRow, type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 
@@ -73,7 +74,7 @@ function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
-  readonly onContentHeight?: (height: number) => void;
+  readonly onContentHeight?: (height: number, holdTouchedRow: HoldTouchedRow | null) => void;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -92,6 +93,7 @@ function HtmlRenderFrame(props: {
   const [followHeight, setFollowHeight] = useState(htmlRenderHeightFollower);
   const crashes = useRef(0);
   const post = useRef<PostToPage | null>(null);
+  const hold = useRef<HoldTouchedRow | null>(null);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
@@ -131,8 +133,9 @@ function HtmlRenderFrame(props: {
         injectedScript={
           (props.nested ? HTML_RENDER_NATIVE_SIZE_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }
-        onAttach={(send) => {
+        onAttach={(send, _run, holdTouchedRow) => {
           post.current = send;
+          hold.current = holdTouchedRow;
           return () => {
             if (post.current === send) post.current = null;
           };
@@ -162,11 +165,12 @@ function HtmlRenderFrame(props: {
           }
           const size = props.nested ? readHtmlRenderNativeSize(message) : undefined;
           if (size !== undefined) {
-            setOverflow(size.overflow);
+            const { x, y } = size.overflow;
+            setOverflow((current) => (current.x === x && current.y === y ? current : { x, y }));
             const page = post.current;
             followHeight(size.height, size.width, (height) => {
               // A paused height can land after a crash or retry replaced the page it belongs to.
-              if (post.current === page) props.onContentHeight?.(height);
+              if (post.current === page) props.onContentHeight?.(height, hold.current);
             });
           }
         }}
@@ -307,6 +311,7 @@ export function TimelineHtmlRender(props: {
   const { attachmentId, title } = props.render;
   const [liveHeight, setLiveHeight] = useState<number>();
   const height = liveHeight ?? htmlRenderFrameHeight(props.render, width);
+  const measured = useRef<HtmlRenderReference | null>(null);
   const resource = htmlRenderResource(attachmentId, title);
   const page = useHtmlRenderPage(props.environmentId, resource);
   return (
@@ -363,9 +368,14 @@ export function TimelineHtmlRender(props: {
                 : undefined
             }
             nested
-            onContentHeight={(contentHeight) =>
-              setLiveHeight(htmlRenderFrameHeight(props.render, width, contentHeight))
-            }
+            onContentHeight={(contentHeight, holdTouchedRow) => {
+              const reference =
+                measured.current ?? htmlRenderMeasuredReference(props.render, contentHeight);
+              measured.current = reference;
+              const next = htmlRenderFrameHeight(reference, width, contentHeight);
+              if (next > height) holdTouchedRow?.();
+              setLiveHeight(next);
+            }}
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
           />

@@ -40,6 +40,11 @@ export declare class WebView extends View {
    * need the tap that triggered it. Only for documents the app wrote; never pass page input.
    */
   runScript(source: string): void;
+  /**
+   * Call before the view grows from a touch: a chat resting at its end then keeps the row in place.
+   * Does nothing on Android, whose list already grows a row downward.
+   */
+  holdTouchedRow(): void;
   setOnMessage(listener: ((data: string) => void) | undefined): void;
   /** The top frame finished loading `url`. */
   setOnLoadEnd(listener: ((url: string) => void) | undefined): void;

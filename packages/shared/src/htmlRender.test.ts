@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   htmlRenderFrameHeight,
   htmlRenderFitHeight,
+  htmlRenderMeasuredReference,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
@@ -45,6 +46,8 @@ describe("htmlRenderFrameHeight", () => {
     expect(htmlRenderFrameHeight(render, 488)).toBe(2000);
     expect(htmlRenderFrameHeight({ ...render, height: 400 }, 488, 6156)).toBe(400);
     expect(htmlRenderFrameHeight(responsive, 728, 900)).toBe(900);
+    expect(htmlRenderFrameHeight(htmlRenderMeasuredReference(reference, 86), 375, 990)).toBe(990);
+    expect(htmlRenderFrameHeight(htmlRenderMeasuredReference(reference, 1500), 375, 990)).toBe(420);
   });
 
   it("uses the last measured height at and above the widest sampled width", () => {
