@@ -1,4 +1,5 @@
-// HTTP routes relay bytes verbatim and add the upstream token on the last hop.
+// HTTP routes relay bytes verbatim, except Antigravity's quoted argument keys, and add the upstream
+// token on the last hop.
 // Claude command routes use the same session check before bridging JSON-RPC to stdio.
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -16,8 +17,10 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { mayHoldQuotedKeys, unwrapQuotedArgumentKeys } from "./antigravityToolCall.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -174,6 +177,12 @@ const makeHandler = Effect.gen(function* () {
       );
       if (Option.isNone(read)) return HttpServerResponse.empty({ status: 413 });
       body = read.value;
+      if (mayHoldQuotedKeys(body)) {
+        const instances = deriveProviderInstanceConfigMap(yield* settings.getSettings);
+        if (instances[scope.thread.providerInstanceId]?.driver === "antigravity") {
+          body = unwrapQuotedArgumentKeys(body);
+        }
+      }
     }
 
     if ("handle" in route) {

@@ -600,7 +600,8 @@ it.live("relays a routed session to its upstream with T3's token added only ther
 
 it.live("unwraps the literal quotes Antigravity puts around argument keys", () =>
   Effect.gen(function* () {
-    const { gateway, services, upstream, servers } = yield* setup;
+    const { gateway, route, services, upstream, servers } = yield* setup;
+    yield* route();
     yield* gateway.route({
       enabled: true,
       providerInstanceId: antigravity,
@@ -625,6 +626,23 @@ it.live("unwraps the literal quotes Antigravity puts around argument keys", () =
     assert.deepStrictEqual(JSON.parse(upstream.hits[0]!.body).params.arguments, {
       data: { "floorplancad-2": { "mAP50-95": 3.5181, "mAP50@0.25": 3.7356 } },
     });
+
+    // A key that really has quotes arrives wrapped once more; keys that would collide, string
+    // values and large numbers stay as sent.
+    const send = (bearer: string, data: string) =>
+      call(handler, "/mcp/up/logs", {
+        bearer,
+        body: `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"record_metrics","arguments":{"data":${data}}}}`,
+      });
+    const quoted = String.raw`[{"\"\\\"q\\\"\"":12345678901234567890},{"a":1,"\"a\"":"\"v\""}]`;
+    yield* send("session-antigravity", quoted);
+    assert.include(
+      upstream.hits[1]!.body,
+      String.raw`[{"\"q\"":12345678901234567890},{"a":1,"\"a\"":"\"v\""}]`,
+    );
+    // Other agents' keys are their own.
+    yield* send("session-a", quoted);
+    assert.include(upstream.hits[2]!.body, quoted);
   }).pipe(Effect.scoped),
 );
 
