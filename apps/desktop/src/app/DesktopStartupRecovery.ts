@@ -35,7 +35,8 @@ export type StartupRecoveryOffer =
   | { readonly _tag: "Update"; readonly version: string }
   | { readonly _tag: "Downloading"; readonly version: string; readonly percent: number | null }
   | { readonly _tag: "Releases" }
-  | { readonly _tag: "ManagedPolicy" };
+  | { readonly _tag: "ManagedPolicy" }
+  | { readonly _tag: "None" };
 
 const STARTUP_RECOVERY_ACTIONS = ["update", "releases", "copy", "quit"] as const;
 type StartupRecoveryAction = (typeof STARTUP_RECOVERY_ACTIONS)[number];
@@ -70,6 +71,8 @@ export function resolveStartupRecoveryOffer(
   }
   // A newer release can know a key this one refuses; an older one or the releases page cannot help.
   if (kind === "managed-policy") return { _tag: "ManagedPolicy" };
+  // The reason already says how to recover, and no release changes that.
+  if (kind === "database") return { _tag: "None" };
   if (update.enabled && (update.status === "idle" || update.status === "checking")) {
     return { _tag: "Checking" };
   }
@@ -103,6 +106,8 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
         text: m(msg("Check the releases page for updates.")),
         action: actionLink("releases", m(msg("Open releases")), true),
       };
+    case "None":
+      return { text: "", action: "" };
     case "ManagedPolicy":
       return {
         text: m(
@@ -331,7 +336,9 @@ export const listen: Effect.Effect<
         const previous = yield* Ref.get(failureRef);
         if (
           Option.isSome(previous) &&
-          (startup.kind === "generic" || previous.value.kind === startup.kind)
+          (previous.value.kind === "database"
+            ? startup.kind === "database" && startup.reason === previous.value.reason
+            : startup.kind === "generic" || previous.value.kind === startup.kind)
         )
           return;
         const { _tag, ...failure } = startup;

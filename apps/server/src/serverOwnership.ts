@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
+import { databaseDiskFullMessage } from "@t3tools/shared/databaseMigrationLog";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -82,6 +83,9 @@ export class ServerOwnershipError extends Schema.TaggedError<ServerOwnershipErro
   { stateDir: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
+    if (this.cause instanceof Error && "errcode" in this.cause && this.cause.errcode === 13) {
+      return databaseDiskFullMessage(this.stateDir);
+    }
     return `Could not acquire server ownership of ${this.stateDir}.`;
   }
 }

@@ -35,6 +35,7 @@ import {
 import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
 import {
   databaseMigrationProgress,
+  databaseStartupFailure,
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
 import * as NetService from "@t3tools/shared/Net";
@@ -264,7 +265,7 @@ export const PRIMARY_INSTANCE_ID: BackendInstanceId = BackendInstanceId(
 
 export interface BackendStartupFailure {
   readonly reason: string;
-  readonly kind: "generic" | "managed-policy" | "incompatible-database";
+  readonly kind: "generic" | "managed-policy" | "incompatible-database" | "database";
   /** Tail of the last run's stdout and stderr. */
   readonly output: string;
 }
@@ -853,6 +854,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const mutex = yield* Semaphore.make(1);
   const outputTail = yield* Ref.make("");
   const migrationProgress = yield* Ref.make<DatabaseMigrationProgress | null>(null);
+  // Kept apart from the tail, which the error's stack trace can push the sentence out of.
+  const databaseFailure = yield* Ref.make<string | undefined>(undefined);
   // One streaming decoder per stream keeps UTF-8 characters split across chunks intact.
   const makeOutputDecoders = () => ({ stdout: new TextDecoder(), stderr: new TextDecoder() });
   let outputDecoders = makeOutputDecoders();
@@ -916,6 +919,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
               latest.ready ? { ...latest, ready: false } : latest,
             );
           }
+          yield* Ref.set(outputTail, "");
+          yield* Ref.set(databaseFailure, undefined);
           const config = yield* spec.configResolve.pipe(
             Effect.tapError((error) =>
               logInstanceError("failed to generate desktop backend configuration", {
@@ -1141,7 +1146,6 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 ...run,
                 pid: Option.some(pid),
               }));
-              yield* Ref.set(outputTail, "");
               yield* Ref.set(migrationProgress, null);
               yield* spec.onMigrationProgress?.(null) ?? Effect.void;
               outputDecoders = makeOutputDecoders();
@@ -1243,6 +1247,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                         databaseMigrationProgress(output, previous),
                       );
                       yield* spec.onMigrationProgress?.(progress) ?? Effect.void;
+                      const failure = databaseStartupFailure(output);
+                      if (failure !== undefined) yield* Ref.set(databaseFailure, failure);
                     }
                   }),
                 ),
@@ -1296,12 +1302,13 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           reason,
           delayMs: Duration.toMillis(delay),
         });
-        // Retrying cannot fix a policy refusal, so say so at once; retries still pick up a fix.
+        // Retrying alone fixes neither a policy refusal nor the database, so say so at once.
         const managedPolicy = exitCode === SERVER_EXIT_CODE_MANAGED_POLICY;
-        if (managedPolicy || attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS) {
+        const database = yield* Ref.get(databaseFailure);
+        if (managedPolicy || database || attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS) {
           yield* reportStartupFailure(
-            `The server could not start (${reason}).`,
-            managedPolicy ? "managed-policy" : "generic",
+            database ?? `The server could not start (${reason}).`,
+            managedPolicy ? "managed-policy" : database ? "database" : "generic",
           );
         }
         const restartFiber = yield* Effect.forkIn(
