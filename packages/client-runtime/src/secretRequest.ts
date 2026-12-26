@@ -474,6 +474,38 @@ export function secretRequestFailureMessage(failure: unknown, resolve: M = mSour
 }
 
 export const YUBIKEY_OTP_REMOVED = msg("YubiKey code removed. Nothing was sent.");
+export const ADD_BACK_OTP = msg({ context: "Restore a removed code to the draft" })`Add back`;
+
+// The exception belongs to one unchanged draft. A bare Enter can pass through both
+// the editor's key handler and the form's submit handler before it sends.
+export function createYubiKeyOtpGuard() {
+  let restored: { key: string; text: string } | null = null;
+  const sync = (key: string, text: string) => {
+    if (restored?.key !== key || restored.text !== text) restored = null;
+  };
+  const check = (
+    key: string,
+    text: string,
+    readCursor: () => number,
+    phase: "enter" | "submit" = "submit",
+  ) => {
+    sync(key, text);
+    if (restored) {
+      if (phase === "submit") restored = null;
+      return null;
+    }
+    const cleaned = removeYubiKeyOtp(text, readCursor);
+    if (!cleaned) return null;
+    return {
+      ...cleaned,
+      addBack() {
+        restored = { key, text };
+        return { text, cursor: cleaned.cursor + text.length - cleaned.text.length };
+      },
+    };
+  };
+  return { check, sync };
+}
 
 // A standard Yubico OTP is a 12-character public ID and 32 encrypted characters in modhex.
 // A key types directly against existing words, so prefer the caret over word boundaries.

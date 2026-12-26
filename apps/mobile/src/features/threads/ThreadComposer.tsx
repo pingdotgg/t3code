@@ -37,6 +37,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type RefObject,
@@ -94,8 +95,9 @@ import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
 import {
+  ADD_BACK_OTP,
+  createYubiKeyOtpGuard,
   pastedSecretReferenceFiles,
-  removeYubiKeyOtp,
   YUBIKEY_OTP_REMOVED,
 } from "@t3tools/client-runtime/secret-request";
 import {
@@ -350,6 +352,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     attachments: draftAttachments,
     context: draftContext,
   } = useComposerDraft(composerDraftKey);
+  const [otpGuard] = useState(createYubiKeyOtpGuard);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidate a restored code when the native editor shows another draft or edit
+  useLayoutEffect(() => {
+    otpGuard.sync(composerDraftKey, draftMessage);
+  }, [otpGuard, composerDraftKey, draftMessage]);
   const queuedEdit = props.queuedEdit ?? null;
   const ownsActiveDraft = () =>
     props.isDraft || getQueuedRunEdit(composerOwnerKey)?.runId === queuedEdit?.edit.runId;
@@ -796,17 +803,35 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
-    const cleaned = removeYubiKeyOtp(
+    const cleaned = otpGuard.check(
+      composerDraftKey,
       draftAtSend.text,
       () => captureComposerDraftInsertion(composerDraftKey).end,
     );
     if (cleaned) {
       inFlightThreadIdsRef.current.delete(threadKey);
-      onChangeDraftMessage(cleaned.text);
-      const caret = { start: cleaned.cursor, end: cleaned.cursor };
-      rememberComposerDraftSelection(composerDraftKey, cleaned.text, caret);
-      composerMenu.onSelectionChange(caret);
-      Dialog.alert(messages(YUBIKEY_OTP_REMOVED));
+      const replace = ({ text, cursor }: { text: string; cursor: number }) => {
+        onChangeDraftMessage(text);
+        const caret = { start: cursor, end: cursor };
+        rememberComposerDraftSelection(composerDraftKey, text, caret);
+        composerMenu.onSelectionChange(caret);
+      };
+      replace(cleaned);
+      Dialog.alert(messages(YUBIKEY_OTP_REMOVED), undefined, [
+        { text: gt`Dismiss`, style: "cancel" },
+        {
+          text: messages(ADD_BACK_OTP),
+          onPress: () => {
+            if (
+              stillOnSourcePage() &&
+              ownsActiveDraft() &&
+              getComposerDraftSnapshot(composerDraftKey).text === cleaned.text
+            ) {
+              replace(cleaned.addBack());
+            }
+          },
+        },
+      ]);
       return;
     }
     if (

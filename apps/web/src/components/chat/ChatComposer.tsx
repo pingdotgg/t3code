@@ -89,10 +89,11 @@ import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import {
+  ADD_BACK_OTP,
+  createYubiKeyOtpGuard,
   detectPastedSecrets,
   pastedSecretReference,
   pastedSecretReferenceFiles,
-  removeYubiKeyOtp,
   secretRequestFailureMessage,
   YUBIKEY_OTP_REMOVED,
   type PastedSecretSource,
@@ -961,11 +962,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentTargetKeyRef.current = attachmentTargetKey;
   });
   const composerMountedRef = useRef(true);
+  const otpNotice = useRef<{ id: string; text: string; key: string } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks unmount so an awaited folder conversion cannot write into ChatView's reused promptRef
   useLayoutEffect(() => {
     composerMountedRef.current = true;
     return () => {
       composerMountedRef.current = false;
+      if (otpNotice.current) toastManager.close(otpNotice.current.id);
     };
   }, []);
   const questionPreparations = useQuestionAttachmentPreparation((state) => state.counts);
@@ -3019,14 +3022,58 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       staysInThread: followsUp && (isFollowUpDraft(composerDraftTarget) || threadOwesWork()),
     };
   };
-  const removeAccidentalOtp = () => {
+  const [otpGuard] = useState(createYubiKeyOtpGuard);
+  const editorText = activePendingProgress ? activePendingProgress.customAnswer : prompt;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the toast outlives the editor and must stop offering the previous draft's code
+  useLayoutEffect(() => {
+    otpGuard.sync(attachmentTargetKey, editorText);
+    const notice = otpNotice.current;
+    if (notice && (notice.key !== attachmentTargetKey || notice.text !== editorText)) {
+      toastManager.close(notice.id);
+    }
+  }, [attachmentTargetKey, editorText, otpGuard]);
+  const removeAccidentalOtp = (phase: "enter" | "submit") => {
     const prompt = promptRef.current;
-    const cleaned = removeYubiKeyOtp(prompt, () => readComposerSnapshot().expandedCursor);
+    const cleaned = otpGuard.check(
+      attachmentTargetKey,
+      prompt,
+      () => readComposerSnapshot().expandedCursor,
+      phase,
+    );
     if (!cleaned) return false;
-    applyPromptReplacement(0, prompt.length, cleaned.text, {
-      expandedCursorAfterReplace: cleaned.cursor,
+    if (
+      !applyPromptReplacement(0, prompt.length, cleaned.text, {
+        expandedCursorAfterReplace: cleaned.cursor,
+      })
+    )
+      return true;
+    if (otpNotice.current) toastManager.close(otpNotice.current.id);
+    const id = toastManager.add({
+      type: "info",
+      title: m(YUBIKEY_OTP_REMOVED),
+      timeout: 15_000,
+      actionProps: {
+        children: m(ADD_BACK_OTP),
+        onClick: () => {
+          if (otpNotice.current?.id !== id) return;
+          toastManager.close(id);
+          if (
+            !composerMountedRef.current ||
+            attachmentTargetKeyRef.current !== attachmentTargetKey ||
+            promptRef.current !== cleaned.text
+          )
+            return;
+          const restored = cleaned.addBack();
+          applyPromptReplacementStable(0, cleaned.text.length, restored.text, {
+            expandedCursorAfterReplace: restored.cursor,
+          });
+        },
+      },
+      onClose: () => {
+        if (otpNotice.current?.id === id) otpNotice.current = null;
+      },
     });
-    toastManager.add({ type: "info", title: m(YUBIKEY_OTP_REMOVED) });
+    otpNotice.current = { id, key: attachmentTargetKey, text: cleaned.text };
     return true;
   };
   const submitComposer = (
@@ -3041,7 +3088,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly staysInThread?: boolean;
     },
   ) => {
-    if (removeAccidentalOtp()) {
+    if (removeAccidentalOtp("submit")) {
       event?.preventDefault();
       return false;
     }
@@ -5092,7 +5139,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           !event.ctrlKey &&
           event.target instanceof Element &&
           event.target.matches('[data-testid="composer-editor"]') &&
-          removeAccidentalOtp()
+          removeAccidentalOtp("enter")
         ) {
           event.preventDefault();
           event.stopPropagation();
@@ -5428,7 +5475,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
-                    value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
+                    value={editorText}
                     cursor={composerCursor}
                     contextRecords={composerContextRecords}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}

@@ -177,9 +177,10 @@ import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
 import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
 import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
+  ADD_BACK_OTP,
+  createYubiKeyOtpGuard,
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
-  removeYubiKeyOtp,
   secretRequestPrivacyNote,
   YUBIKEY_OTP_REMOVED,
 } from "@t3tools/client-runtime/secret-request";
@@ -679,6 +680,10 @@ export const Composer = memo(function Composer(props: {
     queuedEdit === null ? composerKey : queuedEditDraftKey(composerKey, queuedEdit.runId);
   const [draft, setDraft] = useState(() => readComposerDraft(draftKey).text);
   const draftRef = useRef(draft);
+  const [otpGuard] = useState(createYubiKeyOtpGuard);
+  useLayoutEffect(() => {
+    otpGuard.sync(draftKey, draft);
+  }, [otpGuard, draftKey, draft]);
   // Null once this composer unmounts, so a save that finishes later leaves the draft alone.
   const latestDraftKey = useRef<string | null>(draftKey);
   useLayoutEffect(() => {
@@ -1503,10 +1508,21 @@ export const Composer = memo(function Composer(props: {
     if (!canSend || sendInFlightRef.current || !attachmentsCurrent()) return;
     const sending = attachments;
     const typed = draftRef.current;
-    const cleaned = removeYubiKeyOtp(typed, () => selection.current?.end ?? typed.length);
+    const cleaned = otpGuard.check(draftKey, typed, () => selection.current?.end ?? typed.length);
     if (cleaned) {
       replaceDraft(cleaned.text, cleaned.cursor);
-      void showAlert(m(YUBIKEY_OTP_REMOVED), "");
+      const choice = await showAlert(m(YUBIKEY_OTP_REMOVED), "", [
+        { title: m(msg("Dismiss")), style: "cancel" },
+        { title: m(ADD_BACK_OTP) },
+      ]);
+      if (
+        choice === 1 &&
+        latestDraftKey.current === draftKey &&
+        draftRef.current === cleaned.text
+      ) {
+        const restored = cleaned.addBack();
+        replaceDraft(restored.text, restored.cursor);
+      }
       return;
     }
     const text = trimMessageText(typed);

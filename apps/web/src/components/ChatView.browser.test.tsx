@@ -691,14 +691,24 @@ it("a YubiKey's Enter removes only the code and waits for a deliberate send", as
   await expect.element(editor).toHaveTextContent("Review the build");
   expect(sent()).toHaveLength(0);
 
-  await insertText(otp);
+  const addBack = page.getByRole("button", { name: "Add back" });
+  await userEvent.click(addBack);
+  await expect.element(editor).toHaveTextContent(`Review the build${otp}`);
+  await expect.element(editor).toHaveFocus();
+  expect(sent()).toHaveLength(0);
+
+  await userEvent.keyboard("{Backspace}");
+  await insertText(otp.slice(-1));
   await expect.element(editor).toHaveTextContent(`Review the build${otp}`);
   await userEvent.click(page.getByRole("button", { name: "Submit message" }));
   await expect.element(editor).toHaveTextContent("Review the build");
   expect(sent()).toHaveLength(0);
+  await userEvent.click(addBack);
+  await expect.element(editor).toHaveFocus();
+  expect(sent()).toHaveLength(0);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
-    expect(sent().map((command) => command.text)).toEqual(["Review the build"]),
+    expect(sent().map((command) => command.text)).toEqual([`Review the build${otp}`]),
   );
 });
 

@@ -5,6 +5,7 @@ import { SecretProviderKind } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createYubiKeyOtpGuard,
   detectPastedSecret,
   detectPastedSecrets,
   removeYubiKeyOtp,
@@ -239,6 +240,20 @@ describe("configuredSecretSources", () => {
 
 describe("removeYubiKeyOtp", () => {
   const otp = "ccccbcdefghi" + "cbdefghijklnrtuv".repeat(2);
+
+  it("allows one submission after Add back and never carries it across edits or drafts", () => {
+    const guard = createYubiKeyOtpGuard();
+    const text = `before${otp}after`;
+    const cursor = () => 6 + otp.length;
+    const restore = () => guard.check("a", text, cursor)?.addBack();
+    expect(restore()).toEqual({ text, cursor: cursor() });
+    expect(guard.check("a", text, cursor, "enter")).toBeNull();
+    expect(guard.check("a", text, cursor)).toBeNull();
+    expect(restore()).toBeDefined();
+    guard.sync("a", "new draft");
+    expect(restore()).toBeDefined();
+    expect(guard.check("b", text, cursor)?.text).toBe("beforeafter");
+  });
 
   it("removes the 44 modhex characters before the caret even between two modhex letters", () => {
     const before = "Review the build";
