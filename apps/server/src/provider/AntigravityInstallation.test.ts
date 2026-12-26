@@ -1443,7 +1443,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     () =>
       Effect.gen(function* () {
         let externalSpawns = 0;
-        const trackingSpawner = ChildProcessSpawner.make(() => {
+        const trackingSpawner = ChildProcessSpawner.make((command) => {
+          // Locking the active release on Windows at startup may run icacls.
+          if (command._tag === "StandardCommand" && command.command.endsWith("icacls.exe")) {
+            return Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "ChildProcess",
+                method: "spawn",
+                description: "icacls is not run in this test",
+              }),
+            );
+          }
           externalSpawns += 1;
           return Effect.die("remove() must not spawn external CLIs while checking protected paths");
         });
@@ -1587,7 +1598,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
   );
 
   it.effect(
-    "locks CLI releases on POSIX, detects on-disk changes, and recovers on same-releaseId reinstall",
+    "blocks CLI update staging, detects on-disk changes, and recovers on same-releaseId reinstall",
     () =>
       Effect.gen(function* () {
         const { installation, fs, path, baseDir, stagingReleased } = yield* makeHarness({
@@ -1604,7 +1615,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const releaseDir = installed.managedVersionDirectory!;
         const recordPath = path.join(releaseDir, ".install-complete.json");
 
-        if (hostPlatform !== "win32") {
+        // Read the ACL instead of trying a write: a session with backup privileges enabled
+        // (an elevated SSH login) bypasses it for Node's file APIs.
+        const icacls = (...args: ReadonlyArray<string>) =>
+          ChildProcessSpawner.ChildProcessSpawner.pipe(
+            Effect.flatMap((spawner) =>
+              spawner.string(ChildProcess.make("icacls.exe", [releaseDir, ...args])),
+            ),
+          );
+        const expectWindowsStagingBlocked = Effect.gen(function* () {
+          expect((yield* icacls()).match(/\(DENY\)\(WD,AD\)/g)).toHaveLength(1);
+        });
+
+        if (hostPlatform === "win32") {
+          yield* expectWindowsStagingBlocked;
+          // Startup re-locks without stacking duplicate rules or dropping unrelated ones.
+          yield* icacls("/deny", "*S-1-1-0:(DC)");
+          yield* makeHarness({ baseDir, native: true });
+          yield* expectWindowsStagingBlocked;
+          expect(yield* icacls()).toMatch(/\(DENY\)\(DC\)/);
+        } else {
           expect((yield* fs.stat(releaseDir)).mode & 0o777).toBe(0o500);
           expect((yield* fs.stat(installed.executablePath)).mode & 0o777).toBe(0o555);
           expect((yield* fs.stat(recordPath)).mode & 0o777).toBe(0o400);
@@ -1659,7 +1689,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const repaired = yield* restarted.installation.resolve();
         expect(repaired.version).toBe("1.5.7");
         expect(yield* fs.readFileString(repaired.executablePath)).toBe(serverContents);
-        if (hostPlatform !== "win32") {
+        if (hostPlatform === "win32") {
+          yield* expectWindowsStagingBlocked;
+        } else {
           expect((yield* fs.stat(releaseDir)).mode & 0o777).toBe(0o500);
           expect((yield* fs.stat(repaired.executablePath)).mode & 0o777).toBe(0o555);
         }

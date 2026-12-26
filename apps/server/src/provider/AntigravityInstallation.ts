@@ -4,6 +4,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
@@ -480,7 +481,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     ensureLockHeld: LockGuard,
     strict: boolean,
   ) {
-    if (platform === "win32") return;
     const recordPath = path.join(directory, RELEASE_RECORD);
     const apply = Effect.gen(function* () {
       if (
@@ -498,6 +498,41 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         );
       }
       yield* ensureLockHeld;
+      if (platform === "win32") {
+        // Probe first to skip icacls on restart: access(W_OK) ignores Windows ACLs.
+        const probe = path.join(directory, `.check-${yield* random.uuidV4()}`);
+        const cleanup = fs.remove(probe).pipe(retryWhileWindowsHoldsHandles, Effect.ignore);
+        const writable = yield* fs
+          .writeFileString(probe, "", { flag: "wx" })
+          .pipe(Effect.andThen(cleanup), Effect.isSuccess, Effect.uninterruptible);
+        if (!writable) return;
+        // A process with backup privileges enabled passes the probe even when locked, and
+        // /deny appends a rule each time, so look for the rule before adding it.
+        const icacls = windowsSystem32Path(environment, "icacls.exe");
+        const acl = yield* spawner.string(ChildProcess.make(icacls, [directory, "/L"])).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => ""),
+        );
+        if (/:\(DENY\)\(WD,AD\)\s*$/m.test(acl)) return;
+        yield* ensureLockHeld;
+        // Deny Everyone creating files/folders here only; T3 swaps releases from the parent.
+        const status = yield* spawner
+          .exitCode(
+            ChildProcess.make(icacls, [directory, "/deny", "*S-1-1-0:(WD,AD)", "/L", "/Q"], {
+              stdin: "ignore",
+              stdout: "ignore",
+              stderr: "ignore",
+            }),
+          )
+          .pipe(
+            Effect.timeout("5 seconds"),
+            Effect.orElseSucceed(() => null),
+          );
+        if (status !== 0) {
+          yield* Effect.logDebug("Could not lock Antigravity release on Windows.", { status });
+        }
+        return;
+      }
       yield* fs.chmod(executablePath, 0o555);
       yield* ensureLockHeld;
       yield* fs.chmod(recordPath, 0o400);
