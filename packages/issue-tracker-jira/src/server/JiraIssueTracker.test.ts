@@ -328,7 +328,7 @@ describe("JiraIssueTracker", () => {
         items: [{ field: "labels", fromString: "", toString: `label${index}` }],
       });
       const oldestFirst = Array.from({ length: 105 }, (_, index) => relabel(index));
-      const { tracker } = fakeJira({
+      const { tracker, requests } = fakeJira({
         "GET /rest/api/3/issue/ENG-7": () =>
           issue(
             "ENG-7",
@@ -362,6 +362,12 @@ describe("JiraIssueTracker", () => {
       expect(new Set(detail.events.map((event) => event.detail))).toEqual(
         new Set(oldestFirst.map((_, index) => `label${index}`)),
       );
+
+      // A link's read shows no timeline, so it neither waits for nor fails on the older pages.
+      const historyReads = () => requests.filter(({ path }) => path.endsWith("/changelog")).length;
+      const before = historyReads();
+      yield* api.getIssue({ ...target, key: "ENG-7", brief: true });
+      expect(historyReads()).toBe(before);
     }),
   );
 

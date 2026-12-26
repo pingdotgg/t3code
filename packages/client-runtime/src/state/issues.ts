@@ -378,15 +378,25 @@ export function createIssueEnvironmentAtoms<R, E>(
       return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
     }),
   });
+  /** Jira pages through a long change history for a whole detail, which a link does not show. */
+  const briefDetail = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:issues:brief-detail",
+    staleTimeMs: 30_000,
+    execute: (input: IssueRef) => request(WS_METHODS.issuesDetail, { ...input, brief: true }),
+  });
+  /** What a link reads where that is not the issue page's own detail. */
+  const linkOnlyQuery = (tracker: IssueRef["tracker"]) =>
+    tracker === "gitlab" ? summary : tracker === "jira" ? briefDetail : null;
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        if (target.input.tracker !== "gitlab") return;
+        const query = linkOnlyQuery(target.input.tracker);
+        if (query === null) return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
-        // must not start a summary request (including on older environments).
-        const linked = summary({
+        // must not start a link's request (including on older environments).
+        const linked = query({
           environmentId: target.environmentId,
           input: detailRef(target.input),
         });
@@ -418,7 +428,9 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
   });
   const queryForLink = (input: IssueRef, mode: LinkedIssueMode) =>
-    mode === "summary" && input.tracker === "gitlab" ? summary : detail;
+    input.tracker === "gitlab" && mode === "detail"
+      ? detail
+      : (linkOnlyQuery(input.tracker) ?? detail);
 
   const sidebarStates = Atom.family((key: string) => {
     const [environmentId, refs, mode] = JSON.parse(key) as [
@@ -426,14 +438,14 @@ export function createIssueEnvironmentAtoms<R, E>(
       IssueRef[],
       LinkedIssueMode,
     ];
-    const queries: Array<ReturnType<typeof summary | typeof detail>> = [];
+    const queries: Array<ReturnType<typeof summary | typeof briefDetail | typeof detail>> = [];
     return Atom.make((get): IssueState | null => {
       let pending = 0;
       let missing = false;
       let first: IssueState | undefined;
       let incomplete: IssueState | undefined;
       // The first open link decides the badge. Stay subscribed through it so closing
-      // it resumes the scan. Only full details need a window: summaries already batch.
+      // it resumes the scan. Only details need a window: summaries already batch.
       for (const [index, ref] of refs.entries()) {
         const query = queryForLink(ref, mode);
         queries[index] ??= query({ environmentId, input: ref }, "sidebar");
@@ -442,7 +454,7 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (state?.category === "open") return state;
         if (state === undefined) {
           missing = true;
-          if (query === detail && AsyncResult.isInitial(result)) {
+          if (query !== summary && AsyncResult.isInitial(result)) {
             pending++;
             if (pending === SIDEBAR_PENDING_DETAILS) return null;
           }

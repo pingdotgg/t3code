@@ -294,6 +294,8 @@ export const IssueDetailInput = Schema.Struct({
   ...IssueRef.fields,
   /** An explicit refresh reads the tracker instead of a recently shared read. */
   refresh: Schema.optional(Schema.Boolean),
+  /** For a link's title and state: may lack reactions, events and permissions, and answers faster. */
+  brief: Schema.optional(Schema.Boolean),
 });
 export type IssueDetailInput = typeof IssueDetailInput.Type;
 

@@ -227,9 +227,7 @@ export class IssueService extends Context.Service<
       input: IssueSummariesInput,
     ) => Effect.Effect<ReadonlyArray<IssueSummary>, IssueError>;
     /** A `brief` detail may lack reactions, events and permissions, for a faster answer. */
-    readonly detail: (
-      input: IssueDetailInput & { readonly brief?: boolean },
-    ) => Effect.Effect<IssueDetail, IssueError>;
+    readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
       input: IssueCommentsPageInput,
@@ -255,7 +253,7 @@ export class IssueService extends Context.Service<
      * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
      * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
      * and must match the workspace in the issue's canonical URL from the connected tracker; that
-     * read comes back as `issue`, so callers need not read it again.
+     * `brief` read comes back as `issue`, so callers need not read it again.
      */
     readonly resolveUrl: (
       url: string,
@@ -757,6 +755,7 @@ const make = Effect.gen(function* () {
           host: project.host,
           scope: project.scope,
           key: input.key,
+          brief: true,
         }).pipe(
           Effect.map(({ title, url, displayKey }) => ({ title, url, displayKey })),
           Effect.mapError(toIssueError("detail")),
@@ -1077,6 +1076,7 @@ const make = Effect.gen(function* () {
             host: served.host,
             scope: link.scope,
             key: link.key,
+            brief: true,
           })
           .pipe(Effect.mapError(toIssueError("resolveUrl")));
         const canonicalUrl = parseUrl(issue.url);
@@ -1108,6 +1108,7 @@ const make = Effect.gen(function* () {
             host: found.lender.host,
             scope: link.scope,
             key: link.key,
+            brief: true,
           })
           .pipe(Effect.mapError(toIssueError("resolveUrl")), Effect.result);
         if (read._tag === "Failure") {
