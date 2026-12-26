@@ -1436,6 +1436,18 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
       runtimeInstructions: Schema.optional(Schema.String),
     }),
   ),
+  /** What the user allowed for this OpenCode 2 session. Server-only: stripped from the wire. */
+  openCodeSessionGrants: Schema.optional(
+    Schema.Struct({
+      nativeThreadId: TrimmedNonEmptyString,
+      grants: Schema.Array(
+        Schema.Struct({
+          action: Schema.String,
+          resource: Schema.String,
+        }),
+      ),
+    }),
+  ),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;

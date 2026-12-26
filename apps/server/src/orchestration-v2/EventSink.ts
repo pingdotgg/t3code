@@ -574,6 +574,11 @@ const layerBase: Layer.Layer<
         OrchestrationV2ProviderThreadNativeMetadata.fields.deliveredInstructions,
       ),
     );
+    const decodeStoredSessionGrants = Schema.decodeUnknownEffect(
+      Schema.fromJsonString(
+        OrchestrationV2ProviderThreadNativeMetadata.fields.openCodeSessionGrants,
+      ),
+    );
     // The enclosing write span already traces this projection bookkeeping.
     const keepNewerContextUsage = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
@@ -585,12 +590,14 @@ const layerBase: Layer.Layer<
       const rows = yield* sql<{
         readonly context_usage: string | null;
         readonly delivered_instructions: string | null;
+        readonly session_grants: string | null;
         readonly updated_at: string | null;
       }>`
         SELECT
           json_extract(payload_json, '$.contextUsage') AS context_usage,
           json_extract(payload_json, '$.nativeMetadata.deliveredInstructions')
             AS delivered_instructions,
+          json_extract(payload_json, '$.nativeMetadata.openCodeSessionGrants') AS session_grants,
           json_extract(payload_json, '$.updatedAt') AS updated_at
         FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = ${event.payload.id}
@@ -615,17 +622,26 @@ const layerBase: Layer.Layer<
         stored.delivered_instructions === null
           ? undefined
           : yield* decodeStoredDeliveredInstructions(stored.delivered_instructions);
+      // Approved after this snapshot was read. They name their native session, so a copy left on a
+      // replacement session is ignored.
+      const openCodeSessionGrants =
+        stored.session_grants === null
+          ? undefined
+          : yield* decodeStoredSessionGrants(stored.session_grants);
       return {
         ...event,
         payload: {
           ...event.payload,
           contextUsage,
-          ...(snapshotInstructions === undefined && deliveredInstructions === undefined
+          ...(snapshotInstructions === undefined &&
+          deliveredInstructions === undefined &&
+          openCodeSessionGrants === undefined
             ? {}
             : {
                 nativeMetadata: {
                   ...nativeMetadata,
                   ...(deliveredInstructions === undefined ? {} : { deliveredInstructions }),
+                  ...(openCodeSessionGrants === undefined ? {} : { openCodeSessionGrants }),
                 },
               }),
           // Keep the stored report's time, or the next older snapshot would look newer.
@@ -668,8 +684,8 @@ const layerBase: Layer.Layer<
     });
 
     // Before a run's turn starts, an older run can still store the roster, so the snapshot that
-    // the starting run read earlier must not put ended work back.
-    const keepStoredBackgroundTasks = Effect.fnUntraced(function* (
+    // the starting run read earlier must not put ended work back or drop an approval given since.
+    const keepStoredAtTurnStart = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
       loadedFrom: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
@@ -678,7 +694,14 @@ const layerBase: Layer.Layer<
       const stored = yield* readStoredProviderThread(event.payload.id);
       if (stored === undefined) return event;
       const storedTasks = stored.pendingBackgroundTasks ?? [];
-      if (loaded.length === 0 && storedTasks.length === 0) return event;
+      const storedGrants = stored.nativeMetadata?.openCodeSessionGrants;
+      const openCodeSessionGrants =
+        storedGrants?.nativeThreadId === event.payload.nativeThreadRef?.nativeId
+          ? storedGrants
+          : undefined;
+      if (loaded.length === 0 && storedTasks.length === 0 && openCodeSessionGrants === undefined) {
+        return event;
+      }
       const idsOf = (tasks: typeof loaded) => new Set(tasks.map((task) => task.taskId));
       const before = idsOf(loadedFrom ?? loaded);
       const loadedIds = idsOf(loaded);
@@ -691,6 +714,9 @@ const layerBase: Layer.Layer<
             ...storedTasks.filter((task) => !before.has(task.taskId) || loadedIds.has(task.taskId)),
             ...loaded.filter((task) => !before.has(task.taskId) && !storedIds.has(task.taskId)),
           ],
+          ...(openCodeSessionGrants === undefined
+            ? {}
+            : { nativeMetadata: { ...event.payload.nativeMetadata, openCodeSessionGrants } }),
         },
       };
     });
@@ -1101,7 +1127,7 @@ const layerBase: Layer.Layer<
             const events =
               input.expectedStatus === "starting"
                 ? yield* Effect.forEach(requested, (event) =>
-                    keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
+                    keepStoredAtTurnStart(event, input.loadedFromBackgroundTasks),
                   )
                 : requested;
             const normalized = yield* normalizeEvents(

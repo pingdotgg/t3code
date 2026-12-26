@@ -201,6 +201,10 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
       ],
     });
     const at = (milliseconds: number) => DateTime.add(settledAt, { milliseconds });
+    const openCodeSessionGrants = {
+      nativeThreadId: "late-usage-native",
+      grants: [{ action: "shell", resource: "echo *" }],
+    };
     // The run snapshots the thread while active (t=0) and at its close (t=10), both with
     // 22,468 tokens; the agent reports 22,521 at t=11, after a compaction dropped T3's delivered
     // instructions; the run settles at t=15.
@@ -215,7 +219,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
             ...thread,
             status: "idle",
             contextUsage: { usedTokens: 22_521 },
-            nativeMetadata: null,
+            nativeMetadata: { openCodeSessionGrants },
             updatedAt: at(11),
           },
           false,
@@ -252,6 +256,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     const storedFirst = yield* reportFirst.stored;
     assert.equal(storedFirst?.contextUsage?.usedTokens, 22_521);
     assert.isUndefined(storedFirst?.nativeMetadata?.deliveredInstructions);
+    assert.deepEqual(storedFirst?.nativeMetadata?.openCodeSessionGrants, openCodeSessionGrants);
 
     // The run settles before the report is stored.
     const reportLast = runTurn("report-last");
@@ -1964,8 +1969,19 @@ describe("EventSinkV2 background roster of a starting run", () => {
         status: "starting",
       });
       const task = (taskId: string) => ({ taskId, kind: "command" as const, runId: run.id });
+      const nativeRef = (nativeId: string) => ({
+        driver: ProviderDriverKind.make("opencode"),
+        nativeId,
+        strength: "strong" as const,
+      });
+      const openCodeSessionGrants = {
+        nativeThreadId: "ses_roster",
+        grants: [{ action: "shell", resource: "echo *" }],
+      };
       const stored = makeProviderThread(threadId, providerThreadId, now, {
         pendingBackgroundTasks: [task("kept"), task("dropped"), task("reported-since")],
+        nativeThreadRef: nativeRef("ses_roster"),
+        nativeMetadata: { openCodeSessionGrants },
       });
       yield* eventSink.write({
         events: [
@@ -1985,6 +2001,7 @@ describe("EventSinkV2 background roster of a starting run", () => {
           providerThreadUpdatedEvent("event:roster-load:running", {
             ...stored,
             pendingBackgroundTasks: [task("kept"), task("ended-since"), task("found")],
+            nativeMetadata: null,
           }),
         ],
       });
@@ -1993,6 +2010,10 @@ describe("EventSinkV2 background roster of a starting run", () => {
       assert.deepEqual(
         providerThreads[0]?.pendingBackgroundTasks?.map((entry) => entry.taskId),
         ["kept", "reported-since", "found"],
+      );
+      assert.deepEqual(
+        providerThreads[0]?.nativeMetadata?.openCodeSessionGrants,
+        openCodeSessionGrants,
       );
 
       yield* eventSink.writeIfRunCurrent({
@@ -2005,14 +2026,14 @@ describe("EventSinkV2 background roster of a starting run", () => {
           providerThreadUpdatedEvent("event:roster-load:empty", {
             ...stored,
             pendingBackgroundTasks: [],
+            nativeThreadRef: nativeRef("ses_replacement"),
+            nativeMetadata: null,
           }),
         ],
       });
-      assert.lengthOf(
-        (yield* projectionStore.getThreadProjection(threadId)).providerThreads[0]
-          ?.pendingBackgroundTasks ?? [],
-        3,
-      );
+      const [replaced] = (yield* projectionStore.getThreadProjection(threadId)).providerThreads;
+      assert.lengthOf(replaced?.pendingBackgroundTasks ?? [], 3);
+      assert.isUndefined(replaced?.nativeMetadata?.openCodeSessionGrants);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });

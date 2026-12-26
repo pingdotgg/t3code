@@ -2585,6 +2585,13 @@ it.effect("rejects thread.create for an existing id", () =>
       creationSource: "web",
       importedNativeThread: {
         ref: { driver: adapter.driver, nativeId: "native-original", strength: "strong" },
+        metadata: {
+          title: "Imported title",
+          openCodeSessionGrants: {
+            nativeThreadId: "native-original",
+            grants: [{ action: "*", resource: "*" }],
+          },
+        },
       },
     } as const;
     const failedSpans: Array<string> = [];
@@ -2605,6 +2612,11 @@ it.effect("rejects thread.create for an existing id", () =>
     const before = yield* projections.getThread(threadId);
     assert.isNotNull(before.activeProviderThreadId);
     assert.isNull(before.deletedAt);
+    const { providerThreads: importedProviderThreads } = yield* projections.getThreadRecords(
+      threadId,
+      ["providerThreads"],
+    );
+    assert.deepEqual(importedProviderThreads[0]?.nativeMetadata, { title: "Imported title" });
     const sequence = yield* orchestrator.getThreadEventSequence(threadId);
     yield* TestClock.adjust("1 second");
     const duplicate = {

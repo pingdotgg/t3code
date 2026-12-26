@@ -2127,6 +2127,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ...supervisedRules.slice(3),
               ],
             }),
+            ...req("session.update", {
+              sessionID: child,
+              permissions: [
+                ...supervisedRules.slice(0, 3),
+                rule("shell", "echo *", "allow"),
+                ...mcpRules,
+              ],
+            }),
             ...permReply(shellAsk.id),
             ev("form.created", {
               form: {
@@ -2159,6 +2167,297 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const term = yield* turn.awaitTerminal();
         assert.equal(term.status, "failed");
         assert.include(term.failure?.message ?? "", "asked for a link to open");
+      }),
+  );
+
+  it.effect(
+    "persists session-scoped allows across idle unload and server restart, and clears them on fork",
+    () =>
+      Effect.gen(function* () {
+        const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
+        const grantedRules = [
+          ...supervisedRules.slice(0, 3),
+          rule("shell", "echo *", "allow"),
+          ...supervisedRules.slice(3),
+        ];
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ev("permission.asked", shellAsk),
+            ...req("session.update", { sessionID: SESSION, permissions: grantedRules }),
+            ...permReply(shellAsk.id),
+            ev("permission.replied", { sessionID: SESSION, requestID: shellAsk.id, reply: "once" }),
+            execOk(),
+            // Idle unload forgets in-memory state; resume must hydrate saved grants and NOT overwrite permissions.
+            ...reqData(
+              "session.get",
+              { sessionID: SESSION },
+              sessionInfo({ permissions: grantedRules }),
+            ),
+            ...openRequests(),
+            ...activeSeq(),
+            // Plan mode still enforces edit: deny even when session grants exist.
+            ...reqData(
+              "session.get",
+              { sessionID: SESSION },
+              sessionInfo({ permissions: grantedRules }),
+            ),
+            ...req("session.update", {
+              sessionID: SESSION,
+              permissions: [
+                ...supervisedRules.slice(0, 3),
+                rule("shell", "echo *", "allow"),
+                rule("edit", "*", "deny"),
+                ...supervisedRules.slice(3),
+              ],
+            }),
+            // Fork clears grants even when OpenCode copied parent permissions onto the forked session.
+            ...reqData(
+              "session.fork",
+              { sessionID: SESSION },
+              sessionInfo({ id: FORK, permissions: grantedRules }),
+            ),
+            ...req("session.update", { sessionID: FORK, permissions: supervisedRules }),
+          ],
+          { supervised: true },
+        );
+        const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+        const req1 = yield* turn.awaitRequest();
+        yield* turn.respond({ requestId: req1.id, decision: "acceptForSession" });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+
+        const persisted = harness
+          .eventsOf("provider_thread.updated")
+          .findLast(
+            (e) =>
+              e.providerThread.id === thread.currentProviderThread().id &&
+              e.providerThread.nativeMetadata?.openCodeSessionGrants !== undefined,
+          )?.providerThread;
+        assert.deepEqual(persisted?.nativeMetadata?.openCodeSessionGrants, {
+          nativeThreadId: SESSION,
+          grants: [{ action: "shell", resource: "echo *" }],
+        });
+
+        yield* session.unloadThread!({ providerThread: persisted! });
+        const resumed = yield* session.resumeThread({
+          providerThread: persisted!,
+          runtimePolicy: policy("approval-required"),
+        });
+        assert.deepEqual(resumed.nativeMetadata?.openCodeSessionGrants, {
+          nativeThreadId: SESSION,
+          grants: [{ action: "shell", resource: "echo *" }],
+        });
+
+        yield* session.resumeThread({
+          providerThread: resumed,
+          runtimePolicy: { ...policy("approval-required"), interactionMode: "plan" },
+        });
+
+        // Forking clears source grants both in OpenCode's permissions and in nativeMetadata.
+        const forked = yield* session.forkThread!({
+          sourceProviderThread: resumed,
+          targetThreadId: threadId,
+          runtimePolicy: policy("approval-required"),
+        });
+        assert.isUndefined(forked.nativeMetadata?.openCodeSessionGrants);
+
+        // Fresh adapter/session instance (server restart) restores persisted grants even if OpenCode lost them,
+        // and creating a replacement session via ensureThread strips stale grants from the old nativeThreadId.
+        const REPLACEMENT = "ses_f1484db83ffeLGtrRCFimo1H0f";
+        const restarted = yield* openHarness([
+          ...opening,
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ permissions: supervisedRules }),
+          ),
+          ...openRequests(),
+          ...activeSeq(),
+          ...req("agent.list", "<any>", agentList),
+          ...req("session.update", { sessionID: SESSION, permissions: grantedRules }),
+          ...reqData(
+            "session.create",
+            {
+              agent: null,
+              id: null,
+              location: { directory: WORK },
+              metadata: null,
+              model: { providerID: "opencode", id: "big-pickle" },
+              parentID: null,
+              permissions: supervisedRules,
+              title: null,
+            },
+            sessionInfo({ id: REPLACEMENT, permissions: supervisedRules }),
+          ),
+        ]);
+        const afterRestart = yield* restarted.session.resumeThread({
+          providerThread: persisted!,
+          runtimePolicy: policy("approval-required"),
+        });
+        assert.deepEqual(afterRestart.nativeMetadata?.openCodeSessionGrants, {
+          nativeThreadId: SESSION,
+          grants: [{ action: "shell", resource: "echo *" }],
+        });
+        const replaced = yield* restarted.session.ensureThread({
+          threadId,
+          title: TITLE,
+          modelSelection: bigPickle,
+          runtimePolicy: policy("approval-required"),
+          providerSessionId,
+          existingProviderThread: { ...persisted!, nativeThreadRef: null },
+        });
+        assert.isUndefined(replaced.nativeMetadata?.openCodeSessionGrants);
+      }),
+  );
+
+  it.effect(
+    "shares session-scoped allows between root sessions and native subagents across reuse",
+    () =>
+      Effect.gen(function* () {
+        const FRESH_CHILD = "ses_f1485c529ffea4URrYruwEg0Jb";
+        const UNATTACHED_CHILD = "ses_f1485c529ffea4URrYruwEg0Jc";
+        const gitAsk = {
+          ...shellAsk,
+          id: "per_git_status",
+          sessionID: CHILD,
+          resources: ["git status"],
+          save: ["git *"],
+        };
+        const unattachedAsk = {
+          ...shellAsk,
+          id: "per_unattached_ls",
+          sessionID: UNATTACHED_CHILD,
+          resources: ["ls -la"],
+          save: ["ls *"],
+        };
+        const oneGrant = [
+          ...supervisedRules.slice(0, 3),
+          rule("shell", "echo *", "allow"),
+          ...supervisedRules.slice(3),
+        ];
+        const twoGrants = [
+          ...supervisedRules.slice(0, 3),
+          rule("shell", "echo *", "allow"),
+          rule("shell", "git *", "allow"),
+          ...supervisedRules.slice(3),
+        ];
+        const threeGrants = [
+          ...supervisedRules.slice(0, 3),
+          rule("shell", "echo *", "allow"),
+          rule("shell", "git *", "allow"),
+          rule("shell", "ls *", "allow"),
+          ...supervisedRules.slice(3),
+        ];
+        const childOneGrant = [
+          ...supervisedRules.slice(0, 3),
+          rule("shell", "echo *", "allow"),
+          ...mcpRules,
+        ];
+        const childTwoGrants = [
+          ...supervisedRules.slice(0, 3),
+          rule("shell", "echo *", "allow"),
+          rule("shell", "git *", "allow"),
+          ...mcpRules,
+        ];
+        const childThreeGrants = [
+          ...supervisedRules.slice(0, 3),
+          rule("shell", "echo *", "allow"),
+          rule("shell", "git *", "allow"),
+          rule("shell", "ls *", "allow"),
+          ...mcpRules,
+        ];
+        const { harness, thread } = yield* openResumed(
+          [
+            ...bgLaunch(CHILD),
+            returnedRunning(),
+            execStart(CHILD),
+            // Root approval propagates to both SESSION and the running background CHILD.
+            ev("permission.asked", shellAsk),
+            ...req("session.update", { sessionID: SESSION, permissions: oneGrant }),
+            ...req("session.update", { sessionID: CHILD, permissions: childOneGrant }),
+            ...permReply(shellAsk.id),
+            ev("permission.replied", { sessionID: SESSION, requestID: shellAsk.id, reply: "once" }),
+            // Subagent approval persists on root and updates both SESSION and CHILD.
+            ev("permission.asked", gitAsk),
+            ...req("session.update", { sessionID: SESSION, permissions: twoGrants }),
+            ...req("session.update", { sessionID: CHILD, permissions: childTwoGrants }),
+            ...permReply(gitAsk.id, CHILD),
+            ev("permission.replied", { sessionID: CHILD, requestID: gitAsk.id, reply: "once" }),
+            // An unattached child inherits root grants immediately on session.created and can add grants back.
+            ev("session.created", childCreated(UNATTACHED_CHILD, { title: "Unattached" })),
+            ...req("session.update", { sessionID: UNATTACHED_CHILD, permissions: childTwoGrants }),
+            ev("permission.asked", unattachedAsk),
+            ...req("session.update", { sessionID: SESSION, permissions: threeGrants }),
+            ...req("session.update", { sessionID: CHILD, permissions: childThreeGrants }),
+            ...req("session.update", {
+              sessionID: UNATTACHED_CHILD,
+              permissions: childThreeGrants,
+            }),
+            ...permReply(unattachedAsk.id, UNATTACHED_CHILD),
+            ev("permission.replied", {
+              sessionID: UNATTACHED_CHILD,
+              requestID: unattachedAsk.id,
+              reply: "once",
+            }),
+            execInt(CHILD),
+            execOk(),
+            // Turn 2 reuses CHILD (no redundant update) and spawns a brand-new child (inherits root grants).
+            ...promptSeq(),
+            execStart(),
+            ev("session.tool.input.started", {
+              ...toolOf(SESSION, "call-again"),
+              name: "subagent",
+            }),
+            ev("session.tool.called", {
+              ...toolOf(SESSION, "call-again"),
+              name: "subagent",
+              input: { description: "Again", prompt: "also", sessionID: CHILD, background: true },
+              executed: false,
+            }),
+            ev("session.tool.progress", {
+              ...toolOf(SESSION, "call-again"),
+              metadata: { sessionID: CHILD, status: "running" },
+            }),
+            returnedRunning("call-again"),
+            ...subagentStart(SESSION, "call-fresh", FRESH_CHILD, "Fresh"),
+            ...req("session.update", { sessionID: FRESH_CHILD, permissions: childThreeGrants }),
+            returnedRunning("call-fresh", FRESH_CHILD),
+            execOk(),
+          ],
+          { supervised: true },
+        );
+        const turn1 = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+        const r1 = yield* turn1.awaitRequest();
+        yield* turn1.respond({ requestId: r1.id, decision: "acceptForSession" });
+        const r2 = yield* turn1.awaitRequest((r) => r.id !== r1.id);
+        yield* turn1.respond({ requestId: r2.id, decision: "acceptForSession" });
+        const r3 = yield* turn1.awaitRequest((r) => r.id !== r1.id && r.id !== r2.id);
+        yield* turn1.respond({ requestId: r3.id, decision: "acceptForSession" });
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        const latestRoot = harness
+          .eventsOf("provider_thread.updated")
+          .findLast(
+            (e) =>
+              e.providerThread.id === thread.currentProviderThread().id &&
+              e.providerThread.nativeMetadata?.openCodeSessionGrants !== undefined,
+          )?.providerThread;
+        assert.deepEqual(latestRoot?.nativeMetadata?.openCodeSessionGrants, {
+          nativeThreadId: SESSION,
+          grants: [
+            { action: "shell", resource: "echo *" },
+            { action: "shell", resource: "git *" },
+            { action: "shell", resource: "ls *" },
+          ],
+        });
+
+        // Turn 2 reuses CHILD without wiping root grants (sameRules skips redundant session.update).
+        assert.equal(
+          (yield* thread.turn("again", { runtimePolicy: policy("approval-required") })).terminal
+            .status,
+          "completed",
+        );
       }),
   );
 

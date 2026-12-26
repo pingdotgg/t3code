@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
@@ -87,6 +88,34 @@ describe("orchestration V2 wire projection", () => {
     };
     expect(JSON.stringify(projectDomainEventForWire(event))).not.toContain(item.summary);
     expect(item.summary).toBe("PRIVATE_HANDOFF_TRANSCRIPT");
+  });
+
+  it("keeps saved OpenCode approvals out of live events and snapshots", () => {
+    const providerThread = {
+      nativeMetadata: {
+        title: "Kept",
+        openCodeSessionGrants: {
+          nativeThreadId: "ses_wire",
+          grants: [{ action: "shell", resource: "PRIVATE_COMMAND *" }],
+        },
+      },
+    } as unknown as OrchestrationV2ProviderThread;
+    const event = projectDomainEventForWire({
+      id: EventId.make("grants:wire"),
+      type: "provider-thread.updated",
+      threadId: base.threadId,
+      occurredAt: base.updatedAt,
+      payload: providerThread,
+    });
+    const snapshot = projectThreadProjectionForWire({
+      checkpoints: [],
+      contextHandoffs: [],
+      providerThreads: [providerThread],
+      turnItems: [],
+      visibleTurnItems: [],
+    } as unknown as OrchestrationV2ThreadProjection);
+    expect(event).toMatchObject({ payload: { nativeMetadata: { title: "Kept" } } });
+    expect(JSON.stringify([event, snapshot])).not.toContain("PRIVATE_COMMAND");
   });
 
   it("keeps transcript bodies out of shell rows", () => {
