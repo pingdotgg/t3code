@@ -611,6 +611,12 @@ export const ThreadPullRequestInput = Schema.Struct({
 });
 export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
 
+const ThreadPullRequestReadInput = Schema.Struct({
+  ...ThreadPullRequestInput.fields,
+  url: Schema.optional(TrimmedNonEmptyString),
+});
+export type ThreadPullRequestReadInput = typeof ThreadPullRequestReadInput.Type;
+
 export const PullRequestReadSection = Schema.Literals([
   "body",
   "checks",
@@ -805,16 +811,16 @@ export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 const ReadPullRequestTool = Tool.make("pull_request_read", {
   description: "PR state and check counts.",
   parameters: Schema.Struct({
-    ...ThreadPullRequestInput.fields,
+    ...ThreadPullRequestReadInput.fields,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
-        description: "threads: unresolved. artifacts: GitHub metadata. diff: a file when large.",
+        description: "threads: unresolved. artifacts: GitHub metadata. Large diff: file.",
       }),
     ),
     includeResolved: Schema.optional(Schema.Boolean),
     artifact: Schema.optional(
       PullRequestArtifactSelector.annotate({
-        description: "Body by number or exact name. Follow artifacts.nextCursor.",
+        description: "Number or exact name. See artifacts.nextCursor.",
       }),
     ),
     cursor: Schema.optional(TrimmedNonEmptyString),
@@ -1020,9 +1026,9 @@ export const RerunChecksResult = Schema.Struct({
 export type RerunChecksResult = typeof RerunChecksResult.Type;
 
 const CheckLogsTool = Tool.make("ci_logs", {
-  description: "Read the tail of a PR's failing check logs, or one named check's.",
+  description: "Tail failing checks or one by name.",
   parameters: Schema.Struct({
-    ...ThreadPullRequestInput.fields,
+    ...ThreadPullRequestReadInput.fields,
     check: Schema.optional(TrimmedNonEmptyString),
     tailLines: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2000 })).annotate({

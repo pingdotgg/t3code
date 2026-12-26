@@ -44,6 +44,7 @@ import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullRequestWatch.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
@@ -86,7 +87,7 @@ import {
   type PullRequestReadSection,
   type ReadPullRequestResult,
   type ReviewLineComment,
-  type ThreadPullRequestInput,
+  type ThreadPullRequestReadInput,
   PullRequestLinkFailedError,
   PullRequestUnlinkFailedError,
   PullRequestListFailedError,
@@ -510,6 +511,7 @@ const make = Effect.gen(function* () {
   const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
   const git = yield* GitManager.GitManager;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+  const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
@@ -829,7 +831,10 @@ const make = Effect.gen(function* () {
     );
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
-  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
+  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
+    input: ThreadPullRequestReadInput,
+    access: "read" | "write" = "write",
+  ) {
     const thread = yield* requireThread(PullRequestForgeError, undefined, false);
     const project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
@@ -840,6 +845,7 @@ const make = Effect.gen(function* () {
         ? undefined
         : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
     const targetRepository = input.repository ?? branchRepository;
+    const repositoryKey = targetRepository?.toLowerCase();
     const projectHost =
       project.repositoryIdentity == null
         ? null
@@ -847,23 +853,49 @@ const make = Effect.gen(function* () {
             .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
             ?.toLowerCase();
     // A number names a PR on the project's own host when it has one; links only fill a missing host.
-    const matchedLinks = visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
+    const links = visibleThreadPullRequests(threadPullRequestsOf(thread));
+    const matchedLinks = links.filter(
       (link) =>
         link.number === input.number &&
         (projectHost == null || link.host.toLowerCase() === projectHost) &&
-        (targetRepository === undefined ||
-          link.repository.toLowerCase() === targetRepository.toLowerCase()),
+        (repositoryKey === undefined || link.repository.toLowerCase() === repositoryKey),
     );
-    // A known PR's own URL names its host, which a project without a recognised remote cannot.
-    const known = matchedLinks.length === 1 ? matchedLinks[0] : undefined;
-    const named =
-      known !== undefined
-        ? { url: known.url, repository: known.repository, number: known.number }
-        : { number: input.number, repository: targetRepository };
-    const target =
-      input.number === undefined
-        ? yield* branchTarget(thread, project)
-        : yield* resolveTarget(named, project);
+    let target: ResolvedTarget;
+    if (access === "read" && input.url !== undefined) {
+      target = yield* resolveTarget(input, project);
+    } else if (input.number === undefined) {
+      target = yield* branchTarget(thread, project);
+    } else if (matchedLinks.length === 1) {
+      target = yield* resolveTarget(matchedLinks[0]!, project);
+    } else {
+      const scratchRead =
+        access === "read" &&
+        project.repositoryIdentity == null &&
+        repositoryKey !== undefined &&
+        (yield* managedFolders.isScratchProject(project.id));
+      if (
+        scratchRead &&
+        (matchedLinks.length > 1 ||
+          links.some(
+            (link) =>
+              link.host.toLowerCase() !== "github.com" &&
+              link.repository.toLowerCase() === repositoryKey,
+          ))
+      ) {
+        return yield* new PullRequestForgeError({
+          local: "unknown-host",
+          detail: "Cannot infer the host from linked PRs. Pass the full PR URL in url.",
+        });
+      }
+      target = yield* resolveTarget(
+        {
+          number: input.number,
+          repository: targetRepository,
+          host: scratchRead ? "github.com" : undefined,
+        },
+        project,
+      );
+    }
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
@@ -1410,7 +1442,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const cursor =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { thread, project, target, ref } = yield* locate(input);
+        const { thread, project, target, ref } = yield* locate(input, "read");
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1829,7 +1861,7 @@ const make = Effect.gen(function* () {
     ),
     ci_logs: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, "read");
         const checks = yield* pullRequests
           .checkLogs({
             ...ref,

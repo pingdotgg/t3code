@@ -48,6 +48,7 @@ import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
@@ -163,6 +164,7 @@ function makeLink(
 interface HarnessOptions {
   readonly thread?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
+  readonly scratch?: boolean;
   readonly reject?: (command: OrchestrationCommand) => string | null;
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
@@ -191,6 +193,7 @@ const layerBaseSupport = WorkspaceFolders.layer.pipe(
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
 ) {
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const realProjects = yield* ProjectService.ProjectService;
   const realOrchestrator = yield* Orchestrator.OrchestratorV2;
   const realThreads = yield* ThreadManagement.ThreadManagementService;
@@ -213,6 +216,13 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
+    Layer.succeed(
+      ManagedProjectFolders.ManagedProjectFolders,
+      ManagedProjectFolders.ManagedProjectFolders.of({
+        ...folders,
+        isScratchProject: (id) => Effect.succeed(options.scratch === true && id === PROJECT_ID),
+      }),
+    ),
     Layer.succeed(
       PullRequestSyncReactor.PullRequestSyncReactor,
       PullRequestSyncReactor.PullRequestSyncReactor.of({
@@ -1122,6 +1132,68 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(asked).toMatchObject([
           { host: "dev.azure.com", repository: "contoso/project/_git/repo", number: 123 },
         ]);
+      }),
+    );
+
+    it.effect("reads unlinked PRs in No project without guessing a write target", () =>
+      Effect.gen(function* () {
+        const input = { repository: "acme/app", number: 42 };
+        const asked: Array<PullRequestRef> = [];
+        const harness = yield* makeHarness({
+          project: makeProject(null),
+          scratch: true,
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+            checkLogs: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as([])),
+          },
+        });
+        const pr = yield* harness.call("pull_request_read", input);
+        expect(pr.url).toBe("https://github.com/acme/app/pull/42");
+        const ordinary = yield* makeHarness({ project: makeProject(null) });
+        expect(yield* ordinary.call("pull_request_read", input).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestHostRequiredError",
+        });
+        const url = "https://gitlab.com/acme/app/-/merge_requests/42";
+        expect(yield* harness.call("ci_logs", { url })).toMatchObject({ url });
+        expect(asked).toMatchObject([
+          { ...input, host: "github.com" },
+          { ...input, host: "gitlab.com" },
+        ]);
+        expect(yield* harness.call("ci_rerun", input).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestHostRequiredError",
+        });
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
+    it.effect("respects a linked forge in No project and asks for a URL on a collision", () =>
+      Effect.gen(function* () {
+        const input = { repository: "acme/app", number: 42 };
+        const url = "http://forge.example.test:8443/acme/app/pulls/42";
+        const forge = makeLink(42, { ...input, host: "forge.example.test:8443", url });
+        const github = makeLink(42, { ...input, url: "https://github.com/acme/app/pull/42" });
+        const options = {
+          project: makeProject(null),
+          scratch: true,
+          pullRequests: {
+            detail: () => Effect.succeed(detail),
+            activity: () => Effect.succeed(activity),
+          },
+        };
+        const linked = yield* makeHarness({ ...options, thread: makeThread([forge]) });
+        expect(yield* linked.call("pull_request_read", input)).toMatchObject({
+          url,
+          host: forge.host,
+        });
+        const other = yield* linked
+          .call("pull_request_read", { ...input, number: 43 })
+          .pipe(Effect.flip);
+        expect(other.message).toContain("url");
+        const both = yield* makeHarness({ ...options, thread: makeThread([forge, github]) });
+        const error = yield* both.call("pull_request_read", input).pipe(Effect.flip);
+        expect(error.message).toContain("url");
+        expect(yield* both.call("pull_request_read", { url })).toMatchObject({ host: forge.host });
       }),
     );
 
