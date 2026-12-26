@@ -80,7 +80,13 @@ const Issue = Schema.Struct({
     description: Schema.optional(Schema.Unknown),
   }),
   transitions: Schema.optional(Schema.Array(Transition)),
-  changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(History) })),
+  changelog: Schema.optional(
+    Schema.Struct({
+      histories: Schema.Array(History),
+      total: Schema.optional(Schema.Number),
+      maxResults: Schema.optional(Schema.Number),
+    }),
+  ),
 });
 export type JiraIssue = typeof Issue.Type;
 
@@ -193,8 +199,11 @@ export class JiraApi extends Context.Service<
       { readonly issues: ReadonlyArray<JiraIssue>; readonly nextPageToken: string | null },
       IssueTrackerError
     >;
-    /** With the description, the transitions the account may make, and the change history. */
+    /** With the description, the transitions the account may make, and the most recent changes. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    readonly getChangelog: (
+      issue: JiraIssue,
+    ) => Effect.Effect<ReadonlyArray<JiraHistory>, IssueTrackerError>;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -413,6 +422,41 @@ export const make = Effect.gen(function* () {
       },
     });
 
+  // The issue expands only the newest changes. The paged endpoint starts at the oldest,
+  // so read just the missing prefix and keep the issue's newest-first order.
+  const getChangelog = Effect.fn("JiraApi.getChangelog")(function* (issue: JiraIssue) {
+    if (!issue.changelog) return [];
+    const { histories: recent, total, maxResults = PAGE } = issue.changelog;
+    if (total === undefined && (recent.length === 0 || recent.length < Math.min(maxResults, PAGE)))
+      return recent;
+
+    const seen = new Set(recent.map((entry) => entry.id));
+    const older: JiraHistory[] = [];
+    const complete = () => [...recent, ...older.toReversed()];
+    while (total === undefined || seen.size < total) {
+      const startAt = older.length;
+      const page = yield* send("getIssue", Schema.Struct({ values: Schema.Array(History) }), {
+        method: "GET",
+        path: `/rest/api/3/issue/${encodeURIComponent(issue.key)}/changelog`,
+        query: {
+          startAt,
+          maxResults: total === undefined ? PAGE : Math.min(PAGE, total - seen.size),
+        },
+      });
+      for (const entry of page.values) {
+        // Without a count, stop at the first shared change. The rest of the page may
+        // include edits made after we read the issue.
+        if (total === undefined && entry.id === recent.at(-1)?.id) return complete();
+        if (seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        older.push(entry);
+      }
+      if (older.length === startAt)
+        return yield* fail("getIssue", "failed", "Jira returned an incomplete changelog.");
+    }
+    return complete();
+  });
+
   const getComments: JiraApi["Service"]["getComments"] = (input) =>
     send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {
       method: "GET",
@@ -554,6 +598,7 @@ export const make = Effect.gen(function* () {
     projects,
     search,
     getIssue,
+    getChangelog,
     getComments,
     permissions,
     issueTypes,
