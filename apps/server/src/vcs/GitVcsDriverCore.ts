@@ -11317,16 +11317,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   // Removal without force would still drop ignored files and commits that no ref holds.
-  const isAbandoned = Effect.fn("GitVcsDriver.isAbandonedEarlyWorktree")(function* (
+  const removeIfAbandoned = Effect.fn("GitVcsDriver.removeIfAbandoned")(function* (
+    cwd: string,
     folder: string,
   ) {
     const marker = yield* earlyWorktreeMarker(folder);
-    if (!marker) return false;
+    if (!marker) return;
     const contents = yield* readBoundedMetadataFile(marker, 256);
     const [name, commit, extra] = contents?.split("\n") ?? [];
     const folderName = path.basename(folder);
     if (!commit || extra !== undefined || (folderName !== name && folderName !== `${name}-unused`))
-      return false;
+      return;
     const operation = "GitVcsDriver.removeAbandonedEarlyWorktrees";
     const status = [
       "status",
@@ -11336,10 +11337,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "--untracked-files=normal",
     ];
     const expected = `# branch.oid ${commit}\n# branch.head (detached)\n`;
-    if ((yield* runGitStdout(operation, folder, status)) !== expected) return false;
+    if ((yield* runGitStdout(operation, folder, status)) !== expected) return;
     const refs = ["--branches", "--remotes", "--tags"];
     const unsaved = ["rev-list", "--max-count=1", "HEAD", "--not", ...refs];
-    return (yield* runGitStdout(operation, folder, unsaved)) === "";
+    if ((yield* runGitStdout(operation, folder, unsaved)) !== "") return;
+
+    // A concurrent commit can leave status clean. Recheck the detached HEAD under Git's lock
+    // and hold it through removal. Reftable uses a placeholder HEAD and ignores this lock.
+    const head = path.join(path.dirname(marker), "HEAD");
+    const lock = `${head}.lock`;
+    yield* Effect.acquireUseRelease(
+      fileSystem.writeFile(lock, new Uint8Array(), { flag: "wx" }),
+      () =>
+        Effect.gen(function* () {
+          if ((yield* readBoundedMetadataFile(head, 128)) !== `${commit}\n`) return;
+          yield* removeWorktree({ cwd, path: folder });
+        }),
+      () => fileSystem.remove(lock).pipe(Effect.ignore),
+    );
   });
 
   /** Deletes this repository's early worktrees that a killed server left, unless they hold work. */
@@ -11356,10 +11371,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               type === "Directory" &&
               now - (Option.getOrUndefined(mtime)?.getTime() ?? now) > EARLY_WORKTREE_ABANDONED_MS,
           ),
-          Effect.flatMap((old) => (old ? isAbandoned(folder) : Effect.succeed(false))),
-          Effect.flatMap((remove) =>
-            remove ? removeWorktree({ cwd, path: folder }) : Effect.void,
-          ),
+          Effect.flatMap((old) => (old ? removeIfAbandoned(cwd, folder) : Effect.void)),
           Effect.uninterruptible,
           Effect.ignore,
         );
