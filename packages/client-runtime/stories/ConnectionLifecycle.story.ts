@@ -968,7 +968,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.advance("4 seconds"),
       Story.Client.awaitConnected(box, { minGeneration: 2 }),
       ...loseSession,
-      Connection.stepUntil(box, { step: "100 millis", maxSteps: 60, phase: "backoff" }),
+      Story.advance("2750 millis"),
       Connection.expectState(box, { phase: "backoff" }),
     );
   });
@@ -990,7 +990,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.advance("4 seconds"),
       Story.Client.awaitConnected(box, { minGeneration: 2 }),
       ...loseSession,
-      Connection.stepUntil(box, { step: "100 millis", maxSteps: 60, phase: "backoff" }),
+      Story.advance("2750 millis"),
       Connection.expectState(box, { phase: "backoff" }),
     );
   });

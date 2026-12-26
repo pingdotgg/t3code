@@ -1791,6 +1791,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let backoffFailures = 0;
     let retryAfterWake = false;
     let approvalWaits = 0;
+    let wentSilent = false;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
@@ -1798,16 +1799,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       backoffFailures = 0;
       retryAfterWake = false;
       approvalWaits = 0;
+      wentSilent = false;
       pendingRetry = Option.none();
     };
     let replacing = false;
-    // The first session that stops answering is replaced at once. It counts toward
-    // backoff but not as an attempt, so a one-off loss does not show as a retry.
+    // The first session that stops answering is replaced at once and is not a failed
+    // attempt. Another one before a connection stays up backs off.
     const replacesAtOnce = (cause: ProbeCause | undefined) => {
       const handover = replacement !== undefined;
       if (handover || cause === "signal") resetRetryLadder();
-      if (failureCount > 0 || backoffFailures > 0) return false;
-      if (!handover) backoffFailures = 1;
+      if (wentSilent) return false;
+      wentSilent = !handover;
       return true;
     };
     const backOff = Effect.fnUntraced(function* (attempt: number, delayMs: number) {
@@ -1940,7 +1942,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       // The first loss of a live session retries almost at once; the ladder
       // still counts it, so a host that keeps dropping sessions backs off.
-      const firstLoss = outcome.established && failureCount === 0 && backoffFailures === 0;
+      const firstLoss = outcome.established && failureCount === 0 && failedProbe === undefined;
       failureCount += 1;
       if (error.reason === "approval-pending") approvalWaits += 1;
       const awaitingApproval =
