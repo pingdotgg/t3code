@@ -3143,10 +3143,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly userStarted?: boolean;
       },
     ) {
-      if (!(yield* projectionStore.canStartQueuedRun(threadId))) {
-        yield* applyPendingRuntimeMode(threadId);
-        return;
-      }
+      const { canStart, runtimeModePending } = yield* projectionStore.getQueueStart(threadId);
+      if (runtimeModePending) yield* applyPendingRuntimeMode(threadId);
+      if (!canStart) return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -3154,10 +3153,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       };
       let projection = yield* readCommandProjection(threadId, recentRuns);
-      if (projection.thread.pendingRuntimeMode != null) {
-        yield* applyPendingRuntimeMode(threadId);
-        projection = yield* readCommandProjection(threadId, recentRuns);
-      }
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -14324,10 +14319,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       if (runtimeRequest.responseCapability.type === "message") {
         if (resolvedNodeStatus === "cancelled") return;
-        yield* refuseAbovePendingModeLimit(
-          command,
-          yield* projectionStore.getThread(command.threadId).pipe(mapDispatchError(command)),
-        );
+        if ((yield* DispatchModeLimit) !== undefined) {
+          yield* refuseAbovePendingModeLimit(
+            command,
+            yield* projectionStore.getThread(command.threadId).pipe(mapDispatchError(command)),
+          );
+        }
         let dispatchMode: Extract<
           OrchestrationV2Command,
           { type: "message.dispatch" }
@@ -20061,12 +20058,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* replayCommandReceipt(command, existingReceipt.value);
     }
 
-    if (command.type !== "thread.runtime-mode.set") {
+    // The run-end release can lag behind a new send; start the queue first so the send waits behind it.
+    // A restart continuation resumes the ended run, so it must not be overtaken by the queue.
+    // A steer follow-up takes its place first and starts the queue after it commits. A send that
+    // beats the run-end reaction places the ended run's unread steers before it starts anything.
+    const startsQueueFirst =
+      command.type === "message.dispatch" &&
+      command.restartContinuationOfRunId === undefined &&
+      command.steerFollowUpOfRunId === undefined &&
+      (command.dispatchMode.type === "start_immediately" ||
+        command.dispatchMode.type === "queue_after_active" ||
+        command.dispatchMode.type === "defer_start");
+    const limit = yield* DispatchModeLimit;
+    // Starting the queue applies a pending mode without another read, but only after the limit
+    // check. Opening a thread runs nothing, so it does not pay for the read either.
+    if (
+      command.type !== "thread.runtime-mode.set" &&
+      command.type !== "thread.visit" &&
+      (!startsQueueFirst || limit !== undefined)
+    ) {
       yield* mapDispatchError(command)(applyPendingRuntimeMode(commandThreadId(command)));
     }
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
-    const limit = yield* DispatchModeLimit;
     if (limit !== undefined) {
       // Fork and merge-back sources are unlocked; validate the modes copied by their dispatch.
       const threadId = commandThreadId(command);
@@ -20087,18 +20101,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
-    // The run-end release can lag behind a new send; start the queue first so the send waits behind it.
-    // A restart continuation resumes the ended run, so it must not be overtaken by the queue.
-    // A steer follow-up takes its place first and starts the queue after it commits. A send that
-    // beats the run-end reaction places the ended run's unread steers before it starts anything.
-    if (
-      command.type === "message.dispatch" &&
-      command.restartContinuationOfRunId === undefined &&
-      command.steerFollowUpOfRunId === undefined &&
-      (command.dispatchMode.type === "start_immediately" ||
-        command.dispatchMode.type === "queue_after_active" ||
-        command.dispatchMode.type === "defer_start")
-    ) {
+    if (startsQueueFirst) {
       yield* mapDispatchError(command)(
         requeueUnreadSteers(command.threadId).pipe(
           Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),

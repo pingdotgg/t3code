@@ -144,20 +144,6 @@ const askQuestion = (threadId: ThreadId) =>
   });
 
 it.layer(layerTest)("DispatchModeLimit", (it) => {
-  it.effect("refuses a limited message that would run in a pending broader mode", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = ThreadId.make("thread:limit-pending");
-      yield* createThread(threadId);
-      yield* setPendingMode(threadId, "full-access");
-      const refused = yield* orchestrator
-        .dispatch(sendMessage(threadId, "limit-pending"))
-        .pipe(Effect.provideService(DispatchModeLimit, supervised), Effect.flip);
-      assert.equal(refused._tag, "OrchestratorThreadAboveModeLimitError");
-      assert.lengthOf((yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs, 0);
-    }),
-  );
-
   it.effect("refuses a limited command on a thread its user raised, and records nothing", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -214,6 +200,7 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
       );
       yield* setPendingMode(threadId, "full-access");
       const commands = [
+        sendMessage(threadId, "limit-pending"),
         {
           type: "queued-run.edit",
           commandId: CommandId.make("pending:edit"),
