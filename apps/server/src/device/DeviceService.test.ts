@@ -63,7 +63,11 @@ const minimalPng = Uint8Array.from([
 ]);
 
 // regression: #30629 hosts with only Platform-Tools listed no connected phones
-it.effect.each([{ emulatorTooling: false, adbFails: false }])(
+// regression: #55264 AVDs were offered without the avdmanager the hub needs to boot them
+it.effect.each<{ emulatorTooling: boolean | string; adbFails: boolean }>([
+  { emulatorTooling: false, adbFails: false },
+  { emulatorTooling: "Command-line Tools are missing.", adbFails: false },
+])(
   "lists adb-attached physical devices when the hub cannot run avdmanager (emulator tooling: $emulatorTooling, adb fails: $adbFails)",
   ({ emulatorTooling, adbFails }) =>
     Effect.gen(function* () {
@@ -114,7 +118,7 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
         avdsAvailable: Effect.succeed(emulatorTooling),
       });
       const listed = yield* operations.list;
-      expect(commands.includes("emulator")).toBe(emulatorTooling);
+      expect(commands.includes("emulator")).toBe(emulatorTooling === true);
       if (adbFails) {
         expect(listed.devices).toEqual([]);
         expect(listed.androidDiscoveryIncomplete).toBe(true);
@@ -129,9 +133,40 @@ it.effect.each([{ emulatorTooling: false, adbFails: false }])(
           physical: true,
         }),
       );
-      // Without emulator tooling, the failed avdmanager probe is noise.
-      if (!emulatorTooling) expect(listed.detail).toBeUndefined();
+      // Without emulator tooling, the failed avdmanager probe is noise; the host's reason replaces it.
+      if (emulatorTooling !== true) {
+        expect(listed.detail).toBeUndefined();
+        expect(listed.androidDiscoveryIncomplete).toBe(false);
+        expect(listed.androidAvdsUnavailable).toBe(emulatorTooling || undefined);
+      }
     }),
+);
+
+it.effect("lists stopped AVDs when the hub finds avdmanager outside the emulator's SDK", () =>
+  Effect.gen(function* () {
+    const operations = makeDeviceHubOperations({
+      hostId: LOCAL_DEVICE_HOST_ID,
+      origin: "http://device.test",
+      http: HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(request, Response.json({ simulators: [], emulators: [] })),
+        ),
+      ),
+      run: (command) =>
+        Effect.succeed(
+          command === "emulator"
+            ? { code: 0, stdout: "Medium_Phone_API_31\n", stderr: "" }
+            : { code: 0, stdout: "", stderr: "" },
+        ),
+      platformAvailable: (platform) => Effect.succeed(platform === "android"),
+      avdsAvailable: Effect.succeed("Command-line Tools are missing."),
+    });
+    const listed = yield* operations.list;
+    expect(listed.devices).toContainEqual(
+      expect.objectContaining({ id: "Medium_Phone_API_31", booted: false }),
+    );
+    expect(listed.detail).toBeUndefined();
+  }),
 );
 
 const fixture = Effect.fn("fixture")(function* (
@@ -1764,6 +1799,36 @@ describe("locating a device id across hosts", () => {
             hostId: "mac-mini",
             deviceId: "emulator-5554",
             platform: "android",
+          });
+        }),
+    ),
+  );
+
+  it.effect("opens a running emulator by its AVD name while stopped AVDs are withheld", () =>
+    withHosts(
+      [
+        listingHost(thisMachine, [{ id: "emulator-5554", name: "Medium_Phone" }], {
+          list: (defaultList) =>
+            defaultList.pipe(
+              Effect.map((listed) => ({
+                ...listed,
+                androidAvdsUnavailable: "Command-line Tools are missing.",
+              })),
+            ),
+        }),
+      ],
+      (service) =>
+        Effect.gen(function* () {
+          const opened = yield* service.open({
+            threadId,
+            hostId: LOCAL_DEVICE_HOST_ID,
+            deviceId: DeviceId.make("Medium_Phone"),
+            platform: "android",
+          });
+          expect(opened).toMatchObject({ deviceId: "emulator-5554" });
+          const state = yield* service.list;
+          expect(state.hostStatuses[LOCAL_DEVICE_HOST_ID]).toMatchObject({
+            androidAvdsUnavailable: "Command-line Tools are missing.",
           });
         }),
     ),

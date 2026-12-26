@@ -44,6 +44,14 @@ export const isAndroidDiscoveryUncertain = (state: DeviceServiceState) =>
     incompleteListings(status).includes("android"),
   );
 
+/** Why ready hosts list none of their Android virtual devices (missing SDK tools). */
+export const androidAvdsUnavailableReasons = (state: DeviceServiceState) =>
+  Object.values(state.hostStatuses).flatMap((status) =>
+    status.status === "ready" && status.androidAvdsUnavailable
+      ? [status.androidAvdsUnavailable]
+      : [],
+  );
+
 /**
  * `hostStatus` only tracks this machine. A machine without simulator tooling never
  * starts its own hub, so setup and the panel must also count remote device hosts.
@@ -99,6 +107,10 @@ export function platformSetupStatus(
   resolve: MessageResolver = mSource,
 ) {
   const hasDevices = state.devices.some((device) => device.platform === platform);
+  const avdsUnavailable = platform === "android" ? androidAvdsUnavailableReasons(state) : [];
+  if (!hasDevices && avdsUnavailable[0]) {
+    return { ready: false, message: avdsUnavailable[0] };
+  }
   if (platform === "android" && !hasDevices && isAndroidDiscoveryUncertain(state)) {
     return {
       ready: false,

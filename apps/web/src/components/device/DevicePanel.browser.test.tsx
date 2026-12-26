@@ -247,3 +247,26 @@ describe("DevicePanel stopping devices", () => {
     );
   });
 });
+
+describe("DevicePanel Android virtual devices", () => {
+  // regression: #55264 AVDs that need Command-line Tools were reported as not found
+  it("names the missing tools instead of suggesting to create an AVD", async () => {
+    setup();
+    const reason = "Android virtual devices need Android SDK Command-line Tools (latest).";
+    currentState = {
+      ...deviceState,
+      hosts: [
+        {
+          ...deviceState.hosts[0]!,
+          platforms: [{ platform: "android", available: true }],
+        },
+      ],
+      hostStatuses: { local: { status: "ready", androidAvdsUnavailable: reason } },
+      devices: [],
+      sessions: [],
+    };
+    await using _screen = await render(devicePanel(threadA), { container });
+    expect(container.textContent).toContain(reason);
+    expect(container.textContent).not.toContain("No Android virtual devices found");
+  });
+});

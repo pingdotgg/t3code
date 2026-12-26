@@ -546,6 +546,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                   ...(previous?.androidDiscoveryIncomplete
                     ? { androidDiscoveryIncomplete: true }
                     : {}),
+                  ...(previous?.androidAvdsUnavailable
+                    ? { androidAvdsUnavailable: previous.androidAvdsUnavailable }
+                    : {}),
                   ...(previous?.incompletePlatforms
                     ? { incompletePlatforms: previous.incompletePlatforms }
                     : {}),
@@ -673,12 +676,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
 
   const fetchDevices = Effect.fn("DeviceService.fetchDevices")(function* (ready: DeviceReadiness) {
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* ready.devices.list;
+    const {
+      devices,
+      detail,
+      androidDiscoveryIncomplete,
+      androidAvdsUnavailable,
+      incompletePlatforms,
+    } = yield* ready.devices.list;
     return {
       devices: devices.map((device): DeviceSummary => ({ ...device, hostId: ready.hostId })),
       detail,
       androidDiscoveryIncomplete,
+      androidAvdsUnavailable,
       incompletePlatforms: incompletePlatforms ?? [],
     };
   });
@@ -693,12 +702,17 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const before = new Set(startState.sessions.map(sessionKey));
     const startedAt = listingRevisions.get(ready.hostId) ?? 0;
     const listingStart = ++listingStarts;
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* fetchDevices(ready).pipe(
-        Effect.tapError((error) =>
-          host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
-        ),
-      );
+    const {
+      devices,
+      detail,
+      androidDiscoveryIncomplete,
+      androidAvdsUnavailable,
+      incompletePlatforms,
+    } = yield* fetchDevices(ready).pipe(
+      Effect.tapError((error) =>
+        host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
+      ),
+    );
     const hostSummaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
     return yield* lifecycleLock.withPermit(
       Effect.gen(function* () {
@@ -757,6 +771,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               status: "ready",
               ...(detail ? { detail } : {}),
               ...(androidDiscoveryIncomplete ? { androidDiscoveryIncomplete } : {}),
+              ...(androidAvdsUnavailable ? { androidAvdsUnavailable } : {}),
               ...(incompletePlatforms.length > 0 ? { incompletePlatforms } : {}),
             },
           },
