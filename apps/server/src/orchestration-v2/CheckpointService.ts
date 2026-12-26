@@ -407,6 +407,10 @@ export const layer: Layer.Layer<
     const workspaceLocks = yield* KeyedLock.make<string>();
     const withWorkspaceLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       workspaceLocks.withLock(cwd, effect);
+    // A lookup ahead of the lock saves a wait only when there is one; otherwise it is a second Git
+    // process on every turn whose baseline is missing.
+    const isFolderBusy = (cwd: string) =>
+      Effect.map(workspaceLocks.activeKeys, (folders) => folders.includes(cwd));
 
     const captureTimeouts = yield* Cache.make<string, number>({
       capacity: 128,
@@ -664,6 +668,7 @@ export const layer: Layer.Layer<
         // Usually the last turn's checkpoint, with nothing to wait for but a rewind of the folder.
         if (
           !rewinding.has(cwd) &&
+          (yield* isFolderBusy(cwd)) &&
           (yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))
         ) {
           return;
@@ -739,10 +744,12 @@ export const layer: Layer.Layer<
               }).pipe(Effect.as("error" as const)),
             ),
           );
-          let status = repository === "repository" ? yield* lookup : repository;
-          // Only a baseline still being captured is worth waiting for.
-          if (repository === "repository" && status === "missing") {
-            status = yield* withWorkspaceLock(cwd, lookup);
+          let status: OrchestrationV2Checkpoint["status"] =
+            repository === "repository" ? "missing" : repository;
+          if (repository === "repository") {
+            if (yield* isFolderBusy(cwd)) status = yield* lookup;
+            // Only a baseline still being captured is worth waiting for.
+            if (status === "missing") status = yield* withWorkspaceLock(cwd, lookup);
           }
           return makeCheckpoint({
             id: checkpointId,
