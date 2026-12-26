@@ -94,16 +94,40 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/mobile/*
+            /apps/mobile/package.json
+            /apps/mobile/deps/
+            /apps/mobile/assets/bot-logos/
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/assets/dev/
+            !/assets/nightly/
+            !/assets/readme/
+            !/docs/
+            !/evals/*
+            /evals/package.json
+            !/infra/relay/*
+            /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
+      # Tag-scoped caches cannot be read by future tags and evict main-scoped caches.
+      # cue-ci-cache.yml warms main; only dispatches from main save back to the store.
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=t3... --filter=@t3tools/scripts...
+          save-pnpm-store: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Cache resource monitor
+      - name: Restore resource monitor cache
         id: resource_monitor_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: native/resource-monitor/target/${{ matrix.rust_target }}/release/t3-resource-monitor
           key: cue-resource-monitor-${{ matrix.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
@@ -120,23 +144,50 @@ jobs:
         shell: bash
         run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ matrix.rust_target }}"
 
+      - name: Save resource monitor cache
+        if: github.ref == 'refs/heads/main' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/resource-monitor/target/${{ matrix.rust_target }}/release/t3-resource-monitor
+          key: ${{ steps.resource_monitor_cache.outputs.cache-primary-key }}
+
       - name: Stamp release version
         shell: bash
         run: node scripts/update-release-package-versions.ts "${{ needs.prepare.outputs.version }}"
 
-      - name: Build server and web bundle
+      # build-cli-archive.ts reads only apps/server/dist/client and apps/server/dist-exe/t3,
+      # so bypass t3#build's unused server tsdown pass and run web + build-exe concurrently.
+      - name: Build web client and CLI single-executable
         shell: bash
         env:
           APP_VERSION: ${{ needs.prepare.outputs.version }}
           T3CODE_TELEMETRY_CHANNEL: ${{ needs.prepare.outputs.is_prerelease == 'true' && 'preview' || 'stable' }}
-        run: vp run --filter t3 build
-
-      - name: Build CLI single-executable
-        shell: bash
-        env:
-          APP_VERSION: ${{ needs.prepare.outputs.version }}
-          T3CODE_TELEMETRY_CHANNEL: ${{ needs.prepare.outputs.is_prerelease == 'true' && 'preview' || 'stable' }}
-        run: node apps/server/scripts/cli.ts build-exe --verbose
+          T3CODE_WEB_SOURCEMAP: "0"
+        run: |
+          set -euo pipefail
+          web_log="$RUNNER_TEMP/web-build.log"
+          exe_log="$RUNNER_TEMP/exe-build.log"
+          (vp run --filter @t3tools/web build) > "$web_log" 2>&1 &
+          web_pid=$!
+          (node apps/server/scripts/cli.ts build-exe --verbose) > "$exe_log" 2>&1 &
+          exe_pid=$!
+          web_rc=0
+          exe_rc=0
+          wait "$web_pid" || web_rc=$?
+          wait "$exe_pid" || exe_rc=$?
+          echo "::group::Web client build (exit $web_rc)"
+          cat "$web_log"
+          echo "::endgroup::"
+          echo "::group::CLI single-executable build (exit $exe_rc)"
+          cat "$exe_log"
+          echo "::endgroup::"
+          if [[ "$web_rc" -ne 0 || "$exe_rc" -ne 0 ]]; then
+            exit 1
+          fi
+          rm -rf apps/server/dist/client
+          mkdir -p apps/server/dist
+          cp -R apps/web/dist apps/server/dist/client
+          node scripts/apply-web-brand-assets.ts production apps/server/dist/client
 
       - name: Install patchelf
         shell: bash
@@ -152,6 +203,8 @@ jobs:
 
       - name: Package CLI archive
         shell: bash
+        env:
+          pnpm_config_prefer_offline: "true"
         run: |
           node scripts/build-cli-archive.ts \
             --platform linux \
