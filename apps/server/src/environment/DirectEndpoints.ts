@@ -73,6 +73,8 @@ export function resolveBoundEndpoints(input: {
   /** A cloud VM's private network is its provider's, which no client shares. */
   readonly onCloudVm?: boolean;
   readonly isolatedBridges?: ReadonlySet<string>;
+  /** Set while Tailscale Serve is on. It terminates TLS there, so plain HTTP fails on the tailnet. */
+  readonly tailscaleServePort?: number;
 }): ReadonlyArray<ServerDirectEndpoint> {
   if (isLoopbackHost(input.host)) return [];
   const tailscaleAddresses = new Set(
@@ -102,7 +104,9 @@ export function resolveBoundEndpoints(input: {
           isAdvertisableAddress(address) || (NodeNet.isIPv6(address) && isTailnetHost(address)),
       );
   return [...new Set(addresses)]
-    .filter((address) => !input.onCloudVm || tailscaleAddresses.has(address))
+    .filter((address) =>
+      tailscaleAddresses.has(address) ? input.tailscaleServePort !== input.port : !input.onCloudVm,
+    )
     .map((address) => ({
       kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
@@ -238,6 +242,7 @@ export const make = Effect.gen(function* () {
       interfaces,
       onCloudVm: isCloudVm,
       ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
+      ...(config.tailscaleServeEnabled ? { tailscaleServePort: config.tailscaleServePort } : {}),
     });
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
     return latestBoundCapture !== null && captureSeq < latestBoundCapture.seq

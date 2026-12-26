@@ -52,6 +52,8 @@ function isTailscaleInterface(
 
 function resolveTailscaleIpAdvertisedEndpoints(input: {
   readonly port: number;
+  readonly serveEnabled?: boolean;
+  readonly servePort?: number;
   readonly networkInterfaces: NetworkInterfaces;
   readonly status: TailscaleStatus | null;
 }): readonly AdvertisedEndpoint[] {
@@ -70,6 +72,9 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
       ([name, addresses]) => addresses !== undefined && isTailscaleInterface(name, addresses),
     );
 
+  // Serve terminates TLS for the whole port on the tailnet address, so plain HTTP fails there.
+  const serveHoldsPort = input.serveEnabled === true && input.servePort === input.port;
+
   for (const [interfaceName, interfaceAddresses] of interfaces) {
     if (!interfaceAddresses) continue;
     const onTailscaleInterface = isTailscaleInterface(interfaceName, interfaceAddresses);
@@ -81,7 +86,7 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
       if (seen.has(address.address)) continue;
       const isTailscaleAddress =
         onTailscaleInterface || tailnetIpv4Addresses.includes(address.address);
-      if (!isTailscaleAddress && hostRunsTailscale) continue;
+      if (isTailscaleAddress ? serveHoldsPort : hostRunsTailscale) continue;
       seen.add(address.address);
 
       const httpBaseUrl = `http://${address.address}:${input.port}`;

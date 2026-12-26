@@ -242,7 +242,7 @@ const layerConnect = (
     }),
   );
 
-const layerServeConfig = (host: string) =>
+const layerServeConfig = (host: string, tailscaleServePort = 443) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
@@ -250,7 +250,7 @@ const layerServeConfig = (host: string) =>
       host,
       port: 3773,
       tailscaleServeEnabled: true,
-      tailscaleServePort: 443,
+      tailscaleServePort,
     })),
   ).pipe(
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-direct-" })),
@@ -267,6 +267,39 @@ const layerServeConfig = (host: string) =>
   );
 
 describe("DirectEndpoints Tailscale Serve", () => {
+  effectIt.effect.each([
+    { servePort: 3773, tailnet: ["https://bb-1.tail1234.ts.net:3773/"] },
+    {
+      servePort: 443,
+      tailnet: ["http://100.101.102.103:3773/", "https://bb-1.tail1234.ts.net/"],
+    },
+  ])(
+    "reports the tailnet address over HTTP only off the port Serve holds ($servePort)",
+    ({ servePort, tailnet }) =>
+      Effect.gen(function* () {
+        const service = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("0.0.0.0", servePort),
+              layerConnect(),
+              Layer.succeed(HostProcess.Platform, "win32"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+              NodeFileSystem.layer,
+              layerTailscaleUp,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
+              ),
+            ),
+          ),
+        );
+        expect((yield* service.resolve()).map((endpoint) => endpoint.httpBaseUrl)).toEqual([
+          "http://192.168.1.10:3773/",
+          ...tailnet,
+        ]);
+      }),
+  );
+
   effectIt.effect(
     "returns bound endpoints during validation and reuses only a completed Serve result",
     () =>
