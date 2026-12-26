@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -725,6 +726,40 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           const task = p.subagents[0];
           assert.isDefined(task);
           assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66258] keeps a delegated result undelivered while background work refuses every wake",
+    () => {
+      const parent = Thread.ref("wake-refused-parent");
+      const child = Thread.ref("wake-refused-child");
+      const refusedStory = Story.make({ name: "delegated-wake-background-refusal" });
+      const refuseWake = [
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+        ),
+      ] as const;
+      return refusedStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        ...refuseWake,
+        Story.advance("5 seconds"),
+        ...refuseWake,
+        Story.advance("30 seconds"),
+        ...refuseWake,
+
+        Story.projection(parent, (p) => {
+          assert.notEqual(p.subagents[0]?.completionDelivery?.state, "delivered");
         }),
       );
     },
