@@ -5142,6 +5142,64 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #64452 changed MCP servers or skills must not fail as a model/setting change
+  it.effect.each(["renamed command", "skill turned off"] as const)(
+    "keeps background shell work when the thread's tools change (%s)",
+    (change) =>
+      Effect.gen(function* () {
+        const command = { type: "stdio", command: "files", args: [], env: [] } as const;
+        const { before, after } = {
+          "renamed command": {
+            before: agentTools([{ name: "files", transport: command }], []),
+            after: agentTools([{ name: "files-2", transport: command }], []),
+          },
+          "skill turned off": {
+            before: agentTools([], []),
+            after: agentTools([], ["review"]),
+          },
+        }[change];
+        let changed = false;
+        const h = yield* makeClaudeHarness({
+          // The gateway closes the route of a command that Settings no longer lists.
+          query: { mcp: { lostStdioRoute: () => changed && change === "renamed command" } },
+        });
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const session = makeMcpSession(h.threadId);
+        yield* sessions.set({ ...session, tools: before });
+        yield* h.startTurn("Request 1");
+        yield* h.claude.emitAndWait(wakeTaskStarted);
+        yield* h.finishTurn();
+
+        changed = true;
+        yield* sessions.set({ ...session, tools: after });
+        yield* h.startTurn("Request 2");
+        yield* h.finishTurn("Understood.");
+        assert.equal(h.claude.processCount(), 1);
+        assert.equal(h.claude.closeCount(), 0);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        // A new T3 credential is not a tool change: the old process could no longer call T3.
+        yield* sessions.set({ ...session, tools: after, authorizationHeader: "Bearer other" });
+        const refused = yield* h.startTurn("Request 3").pipe(Effect.flip);
+        assert.instanceOf(
+          refused.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+
+        // Once the work ends, the next message starts a process with the new tools.
+        yield* sessions.set({ ...session, tools: after });
+        yield* h.claude.emitAll([wakeNotification, F.bgTasksChanged([]), wakeTurnInit]);
+        yield* h.awaitContinuation(1);
+        yield* h.startWakeTurn(WAKE_SUMMARY);
+        yield* h.claude.emitAndWait(wakeAssistant);
+        yield* h.claude.emitAndWait(wakeResult);
+        yield* h.awaitTerminal(3);
+        yield* h.startTurn("Request 4");
+        assert.equal(h.claude.processCount(), 2);
+        yield* h.finishTurn();
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #34549 #45785 model changes sent with a steer or during a turn before a wake
   it.effect("applies a model change on a steer and before a following wake turn", () =>
     Effect.gen(function* () {

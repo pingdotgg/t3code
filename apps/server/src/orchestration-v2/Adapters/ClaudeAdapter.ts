@@ -6552,7 +6552,7 @@ interface ClaudeLiveQueryContext {
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
-  /** Leaves out what may change without ending background work: folders and renewed tokens. */
+  /** Leaves out what may change without ending background work: folders, renewed tokens and tools. */
   readonly backgroundWorkPolicyKey: string;
   readonly mcpToolsFingerprint: string | undefined;
   selection: CompiledClaudeModelSelection;
@@ -16753,8 +16753,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             { ...mcpOverrides, environmentKey },
             turnInput.runtimePolicy.workspace,
           );
+          const t3McpServer = mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER];
           const backgroundWorkPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, {
-            ...mcpOverrides,
+            ...(mcpOverrides.allowedTools && { allowedTools: mcpOverrides.allowedTools }),
+            // The process needs T3's current credential; the user's servers and skills can wait.
+            ...(t3McpServer && { mcpServers: { [CLAUDE_T3_MCP_SERVER]: t3McpServer } }),
             environmentKey: ProviderAdapter.runtimePolicyEnvironmentAccountKey(
               turnInput.runtimePolicy,
             ),
@@ -16785,19 +16788,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return existing;
           }
-          // A changed folder list or a renewed token alone must not end background work, including a
-          // finished task whose notification has not arrived yet; a later process picks them up.
+          const holdsBackgroundWork = Effect.fnUntraced(function* (live: ClaudeLiveQueryContext) {
+            return (
+              (yield* liveProcessRunsBackgroundWork(live)) ||
+              (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0
+            );
+          });
+          // A changed folder list, renewed token, MCP server or skill switch alone must not end
+          // background work, including a finished task whose notification has not arrived yet; a
+          // later process picks them up.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !hasClaudeQueryEnded(existing) &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              openAppToolCalls.size > 0 ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
+            ((yield* holdsBackgroundWork(existing)) || openAppToolCalls.size > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
+          // A lost command server only stops its own tools, so background work outranks it. Read
+          // at each check: the work can end while this turn is still being prepared.
+          const needsStdioRoute = Effect.fnUntraced(function* (live: ClaudeLiveQueryContext) {
+            return live.query.lostStdioRoute?.() === true && !(yield* holdsBackgroundWork(live));
+          });
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
           const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
           let replaceIdleProcess = false;
@@ -16892,7 +16905,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             canReuse &&
             existing.selection.queryIdentity !== compiledSelection.queryIdentity &&
-            !existing.query.lostStdioRoute?.()
+            !(yield* needsStdioRoute(existing))
           ) {
             // Claude Code refuses some switches, such as to a model the organization restricts.
             // The replacement process starts on the pick, and Claude Code settles the model there.
@@ -16906,7 +16919,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             canReuse &&
             !hasClaudeQueryEnded(existing) &&
-            !existing.query.lostStdioRoute?.() &&
+            !(yield* needsStdioRoute(existing)) &&
             existing.selection.queryIdentity === compiledSelection.queryIdentity
           ) {
             // A denied ExitPlanMode leaves Claude in plan mode. Restore only from plan:
@@ -16929,7 +16942,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               (yield* Ref.get(queryContext)) === existing &&
               !hasClaudeQueryEnded(existing) &&
-              !existing.query.lostStdioRoute?.()
+              !(yield* needsStdioRoute(existing))
             ) {
               return existing;
             }
