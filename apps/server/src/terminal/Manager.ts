@@ -123,6 +123,8 @@ const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
 const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
 const HISTORY_TEMP_PREFIX = ".history-";
+// mkdtemp adds six characters. The old log of a thread called ".history-..." ends in ".log".
+const HISTORY_TEMP_NAME = /^\.history-[a-zA-Z0-9]{6}$/;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const MAX_SUBPROCESS_POLL_INTERVAL_MS = 60_000;
 const SHELL_PREPARATION_TIMEOUT = "15 seconds";
@@ -2581,7 +2583,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   yield* fileSystem.readDirectory(logsDir).pipe(
     Effect.flatMap((names) =>
       Effect.forEach(
-        names.filter((name) => name.startsWith(HISTORY_TEMP_PREFIX)),
+        names.filter((name) => HISTORY_TEMP_NAME.test(name)),
         (name) =>
           fileSystem
             .remove(path.join(logsDir, name), { recursive: true, force: true })
@@ -2589,6 +2591,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         { discard: true },
       ),
     ),
+    // Whatever is left after the limit goes at a later start.
+    Effect.timeoutOption("1 second"),
     Effect.ignore({ log: true }),
   );
 
@@ -3096,9 +3100,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   // The old log stays until the new one is complete, so a kill during the write cannot lose it.
   const replaceHistoryFile = (filePath: string, contents: string) =>
-    Effect.acquireUseRelease(
-      fileSystem.makeTempDirectory({ directory: logsDir, prefix: HISTORY_TEMP_PREFIX }),
-      (directory) => {
+    fileSystem.makeTempDirectory({ directory: logsDir, prefix: HISTORY_TEMP_PREFIX }).pipe(
+      Effect.flatMap((directory) => {
         const temporaryPath = path.join(directory, "history.log");
         const rename = fileSystem.rename(temporaryPath, filePath).pipe(
           // Windows refuses the rename while a scanner or backup holds the log open.
@@ -3107,12 +3110,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             () => fileSystem.writeFileString(filePath, contents),
           ),
         );
-        return fileSystem.writeFileString(temporaryPath, contents).pipe(Effect.andThen(rename));
-      },
-      (directory) =>
-        fileSystem
-          .remove(directory, { recursive: true, force: true })
-          .pipe(Effect.ignore({ log: true })),
+        return fileSystem.writeFileString(temporaryPath, contents).pipe(
+          Effect.andThen(rename),
+          // A stuck removal costs a save at most a second and cannot extend the manager's limit.
+          Effect.ensuring(
+            fileSystem.remove(directory, { recursive: true, force: true }).pipe(
+              Effect.ignore({ log: true }),
+              Effect.forkDetach,
+              Effect.flatMap((removal) =>
+                Fiber.await(removal).pipe(Effect.timeoutOption("1 second"), Effect.interruptible),
+              ),
+            ),
+          ),
+        );
+      }),
     );
 
   const persistedHistory = new WeakMap<BoundedTerminalHistory, TerminalHistoryPersistenceCursor>();
