@@ -535,6 +535,7 @@ export async function startNewChat(input: {
   if (!appAtomRegistry.get(unsentNewChatsReadyAtom)) void restoreUnsentNewChats();
   armLiveActivityForLocalWork({
     environmentId,
+    threadId: draft.threadId,
     threadTitle: title,
     projectTitle: project.title,
   });

@@ -170,6 +170,7 @@ export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = "") {
     : undefined;
   armLiveActivityForLocalWork({
     environmentId: ref.environmentId,
+    threadId: ref.threadId,
     threadTitle: shell?.title || fallbackTitle,
     projectTitle: project?.title ?? "",
   });
