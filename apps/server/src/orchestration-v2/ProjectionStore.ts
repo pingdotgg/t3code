@@ -1440,10 +1440,15 @@ export class ProviderBatchProjectionState extends Context.Reference<
   defaultValue: () => undefined,
 }) {}
 
-const threadTouch = (sql: SqlClient.SqlClient, threadId: ThreadId, updatedAt: string) => sql`
+const threadTouch = (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  updatedAt: string,
+  guard = sql`updated_at <> ${updatedAt}`,
+) => sql`
   UPDATE orchestration_v2_projection_threads
   SET updated_at = ${updatedAt}
-  WHERE thread_id = ${threadId}
+  WHERE thread_id = ${threadId} AND ${guard}
 `;
 
 export const ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION = 2;
@@ -3806,11 +3811,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${nullableStringField(payload, "completedAt")},
                 ${payloadJson}
             `;
-              // An unchanged tool node inserts no event. Its projection and the thread touch must
-              // both leave the prior row alone, so the touch goes first and carries changes() on.
+              // The node upsert reads changes() through this touch to tell whether the event
+              // inserted. It must still match when the timestamp is identical.
               if (encoded !== undefined && event.cleanup !== true) {
                 const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
-                writes.push(sql`${threadTouch(sql, event.threadId, updatedAt)} AND changes() > 0`);
+                writes.push(threadTouch(sql, event.threadId, updatedAt, sql`changes() > 0`));
               }
               // As for messages, changes() must see the guarded upsert immediately before it.
               // Node readers use the provider IDs in payload_json. Clear older writers' copies on update.
