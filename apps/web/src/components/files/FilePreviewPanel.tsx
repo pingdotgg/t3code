@@ -34,6 +34,7 @@ import {
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import {
+  DEFAULT_CODE_VIEW_FILE_METRICS,
   uniformLineEndings,
   VirtualizedFile,
   type File as FileInstance,
@@ -1424,8 +1425,10 @@ function EditableFileSurface({
             intersectionObserverMargin: 1200,
           }}
         >
+          {/* Match CodeView's line-sized batches so Pierre's fixed-height range reaches the last row. */}
           <File<FileCommentAnnotationGroup>
             file={externalFile}
+            metrics={DEFAULT_CODE_VIEW_FILE_METRICS}
             edit={editable}
             editorOptions={editorOptions}
             onEditChange={handleEditChange}
