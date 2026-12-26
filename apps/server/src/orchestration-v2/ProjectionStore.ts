@@ -5411,12 +5411,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // For a few runs, the unary + keeps SQLite on the run index. It rates the type index as good,
     // and that one visits every item of the type in the thread.
-    const turnItemMatch = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => {
+    const turnItemWhere = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => {
       const runIds = filter?.turnItemRunIds;
       const fewRuns =
         runIds !== undefined && runIds.length <= MAX_RUN_INDEX_RUNS && !runIds.includes(null);
+      if (
+        fewRuns &&
+        filter?.turnItemTypes?.length === 1 &&
+        filter.turnItemTypes[0] === "run_interrupt_request"
+      ) {
+        // The literal matches the partial index, so checking Stop skips even a single run's tools.
+        const { turnItemTypes: _, ...rest } = filter;
+        return sql`
+          INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
+          WHERE thread_id = ${threadId} AND type = 'run_interrupt_request'
+            ${turnItemPredicates(threadId, rest)}
+        `;
+      }
       return sql`
-        ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}
+        WHERE ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}
           ${turnItemPredicates(threadId, filter, fewRuns ? "+type" : "type")}
       `;
     };
@@ -5970,11 +5983,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   filter?.turnItemStatuses === undefined &&
                   filter?.turnItemRunId === undefined &&
                   filter?.turnItemRunIds === undefined
-                    ? sql`WHERE ${turnItemMatch(threadId, filter)}`
+                    ? turnItemWhere(threadId, filter)
                     : // Matches on the type/status or run index and fetches only those payloads. Sorted, SQLite would walk the thread by ordinal instead.
                       sql`WHERE rowid IN (
                     SELECT rowid FROM orchestration_v2_projection_turn_items
-                    WHERE ${turnItemMatch(threadId, filter)}
+                    ${turnItemWhere(threadId, filter)}
                   )`
                 }
                 ORDER BY ordinal ASC, turn_item_id ASC
