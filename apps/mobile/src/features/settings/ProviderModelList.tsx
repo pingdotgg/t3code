@@ -15,7 +15,14 @@ import {
 } from "@t3tools/client-runtime/provider-models";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Animated,
   Pressable,
@@ -140,6 +147,8 @@ export function ProviderModelList(props: {
   /** Where the row was when it was lifted, in the container, and how the finger moved since. */
   const lift = useRef({ top: 0, offset: 0, height: 0, from: 0, translation: 0 });
   const lifted = useRef<string | null>(null);
+  /** The model whose row is hidden, which the list shows again only some frames after the drop. */
+  const [hiddenPlace, setHiddenPlace] = useState<Place | null>(null);
   const [previewTop] = useState(() => new Animated.Value(0));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops the scroll frames of a drag the page left behind
   useEffect(() => scroller.stop, [scroller]);
@@ -162,6 +171,8 @@ export function ProviderModelList(props: {
   );
   const draggedItem = items[draggedAt];
   const dragged = draggedItem?.kind === "model" ? draggedItem.place : null;
+
+  const floating = dragged ?? hiddenPlace;
 
   const landing = (place: Place) => {
     const { offset, from, translation } = lift.current;
@@ -319,6 +330,7 @@ export function ProviderModelList(props: {
                 shift={gapShift(place, dragged, drag?.to ?? 0, rowHeight)}
                 dragging={dragged !== null}
                 lifted={place === dragged}
+                onHidden={(hidden) => setHiddenPlace(hidden ? place : null)}
                 onStart={(view, translation) => start(place, view, translation)}
                 onMove={(translation) => move(place, translation)}
                 onEnd={(translation, cancelled) => end(place, translation, cancelled)}
@@ -328,13 +340,13 @@ export function ProviderModelList(props: {
             );
           }}
         />
-        {dragged === null ? null : (
+        {floating === null ? null : (
           <Animated.View
             pointerEvents="none"
             className="absolute left-5 right-5 rounded-xl bg-grouped-card shadow-md"
             style={{ top: 0, height: rowHeight, transform: [{ translateY: previewTop }] }}
           >
-            {modelRow(dragged, false, true)}
+            {modelRow(floating, false, true)}
           </Animated.View>
         )}
       </View>
@@ -349,6 +361,7 @@ function DragRow(props: {
   readonly shift: number;
   readonly dragging: boolean;
   readonly lifted: boolean;
+  readonly onHidden: (hidden: boolean) => void;
   readonly onStart: (view: ViewInstance, translation: number) => void;
   readonly onMove: (translation: number) => void;
   readonly onEnd: (translation: number, cancelled: boolean) => void;
@@ -363,6 +376,13 @@ function DragRow(props: {
   const onEnd = useEffectEvent((translation: number, cancelled: boolean) =>
     props.onEnd(translation, cancelled),
   );
+  const onHidden = useEffectEvent((hidden: boolean) => props.onHidden(hidden));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the list commits its rows apart from this page, so only the row knows when it is drawn again
+  useLayoutEffect(() => {
+    if (!lifted) return;
+    onHidden(true);
+    return () => onHidden(false);
+  }, [lifted]);
   // Built once, as a gesture replaced in the middle of a drag could lose it.
   const [gestures] = useState(() => {
     const pan = () =>
