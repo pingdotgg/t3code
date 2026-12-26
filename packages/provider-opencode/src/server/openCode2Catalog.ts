@@ -43,6 +43,8 @@ const readAgents = (
       memory.delete(directory);
       memory.set(directory, agents);
       for (const oldest of memory.keys()) {
+        // The machine catalog is watched separately and must not be evicted by workspace reads.
+        if (oldest === undefined) continue;
         if (memory.size <= WATCHED_DIRECTORIES) break;
         memory.delete(oldest);
       }
