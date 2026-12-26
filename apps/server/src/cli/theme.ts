@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Argument from "effect/cli/Argument";
+import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import { lock } from "proper-lockfile";
@@ -623,7 +624,15 @@ const themeSetCommand = Command.make("set", {
           ? `Published ${target} as "${themeId}" and set it as the environment theme.\n`
           : `Environment theme set to "${themeId}" in ${paths.settingsPath}.\n`,
       );
-    }).pipe(Effect.scoped),
+    }).pipe(
+      Effect.scoped,
+      // Without a cause, the message is the whole story: print it, not a stack.
+      Effect.catchIf(
+        (error) => error.cause === undefined,
+        (error) =>
+          Effect.fail(new CliError.UserError({ cause: error, userMessage: error.message })),
+      ),
+    ),
   ),
 );
 
