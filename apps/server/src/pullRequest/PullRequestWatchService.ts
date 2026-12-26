@@ -184,6 +184,7 @@ const make = Effect.gen(function* () {
     // A pending rollup has no failure yet, so any failure the first read finds is news.
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
+    let pendingGateChecksAtStart: ReadonlyArray<string> = [];
     if (watching && !wasWatching) {
       const read = yield* pullRequests
         .summary(
@@ -206,6 +207,46 @@ const make = Effect.gen(function* () {
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
+      if (
+        read?.checksState === "passing" ||
+        read?.checksState === "pending" ||
+        (read !== undefined && before?.endedWatch?.passed === true)
+      ) {
+        // A restarted run can outlive a passing rollup, and a pending rollup can
+        // include advisory checks. Read the checks to seed the gate by name.
+        const reference = {
+          projectId: thread.projectId,
+          host: target.host,
+          repository: target.repository,
+          number: target.number,
+          allowStale: false,
+        };
+        const checks = yield* pullRequests.checks(reference, { bypassCache: true }).pipe(
+          Effect.catchTags({
+            // A failed checks read leaves the summary's answer standing.
+            PullRequestOperationError: () => Effect.succeed(null),
+            PullRequestUnavailableError: () => Effect.succeed(null),
+          }),
+        );
+        const current = (checks?.checks ?? []).filter((check) => check.placeholder !== true);
+        const hasRequired = current.some((check) => check.required === true);
+        const pending = current.filter(
+          (check) => check.status === "pending" || check.status === "action-required",
+        );
+        pendingGateChecksAtStart = pending
+          .filter((check) => !hasRequired || check.required === true)
+          .map((check) => check.name);
+        if (
+          read?.checksState === "passing" &&
+          current.some((check) => check.status === "failure" || check.status === "cancelled")
+        ) {
+          checksStateAtStart = "failing";
+          checksPendingAtStart = false;
+        } else if (read?.checksState === "passing" && pending.length > 0) {
+          checksStateAtStart = "pending";
+          checksPendingAtStart = true;
+        }
+      }
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     const update = Effect.gen(function* () {
@@ -237,6 +278,7 @@ const make = Effect.gen(function* () {
           ...(watching && checksPendingAtStart !== undefined
             ? { checksPending: checksPendingAtStart }
             : {}),
+          ...(pendingGateChecksAtStart.length > 0 && { pendingGateChecksAtStart }),
         })
         .pipe(
           Effect.catchCause((cause) =>

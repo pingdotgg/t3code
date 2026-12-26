@@ -285,6 +285,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
+    (left.pendingGateChecksAtStart ?? []).join("\n") ===
+      (right.pendingGateChecksAtStart ?? []).join("\n") &&
     left.checksExpected === right.checksExpected &&
     left.until === right.until
   );
@@ -717,8 +719,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       threadTails.delete(group.key);
     }
     const reference = referenceOf(group);
-    // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
-    if (fingerprint !== null || restart) yield* pullRequests.invalidate({ reference });
+    // Even without a fingerprint, a new watch must not read a pass cached before registration.
+    if (newWatch || restart || fingerprint !== null) yield* pullRequests.invalidate({ reference });
     const [detailRead, activityRead] = yield* Effect.all(
       [
         Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),

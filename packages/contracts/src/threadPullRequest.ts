@@ -129,6 +129,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * watch keep its thread waiting; absent on watches not read since it existed.
    */
   checksPending: Schema.optional(Schema.Boolean),
+  /** Gate checks registration saw running before the reactor could read them. */
+  pendingGateChecksAtStart: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /**
    * Checks were running before a push, so none showing up on the new head is news on any host.
    * Unset once a check shows up or the agent is told.

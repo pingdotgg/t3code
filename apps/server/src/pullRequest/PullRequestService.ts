@@ -290,6 +290,10 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
     readonly checks: (
       input: PullRequestRef,
+      options?: {
+        /** Registration preflights must reach the provider despite a successful cached read. */
+        readonly bypassCache?: boolean;
+      },
     ) => Effect.Effect<PullRequestChecks | null, PullRequestError>;
     /** A dedicated checks read can stand in for host events while CI runs. */
     readonly pollsChecks: (kind: SourceControlProviderKind) => boolean;
@@ -4101,56 +4105,50 @@ const make = Effect.gen(function* () {
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
       };
     });
-  const checksCache = yield* Cache.makeWith(
-    (key: string) => {
-      const input = refOfCacheKey(key);
-      return requireProject(input).pipe(
-        Effect.flatMap((project) =>
-          project.api.getChangeRequestChecks === undefined
-            ? Effect.succeed(null)
-            : project.api
-                .getChangeRequestChecks({
-                  cwd: project.project.workspaceRoot,
-                  repository: project.repository,
-                  host: project.host,
-                  number: input.number,
-                })
-                .pipe(
-                  Effect.mapError(toPullRequestError("checks")),
-                  observeRead,
-                  Effect.map(
-                    ({
-                      value,
-                      observedAt,
-                    }): PullRequestChecks & { readonly observedAt: number } => ({
-                      ...value,
-                      checks: value.checks.map(({ nativeId: _, ...check }) => check),
-                      observedAt,
-                    }),
-                  ),
-                  (read) => orChecksOfRunningDetail(project.api.kind, key, read),
-                ),
-        ),
+  const readChecks = Effect.fn("PullRequestService.readChecks")(function* (
+    input: PullRequestRef,
+    cacheKey?: string,
+  ) {
+    const project = yield* requireProject(input);
+    if (project.api.getChangeRequestChecks === undefined) return null;
+    const ref = { repository: project.repository, number: input.number };
+    // Registration must also bypass detail held by the provider, such as GitLab's merge request.
+    if (cacheKey === undefined && project.api.forgetChangeRequestReads !== undefined) {
+      yield* project.api.forgetChangeRequestReads(ref);
+    }
+    const read = project.api
+      .getChangeRequestChecks({ ...ref, cwd: project.project.workspaceRoot, host: project.host })
+      .pipe(
+        Effect.mapError(toPullRequestError("checks")),
+        observeRead,
+        Effect.map(({ value, observedAt }): HeldChecks => ({
+          ...value,
+          checks: value.checks.map(({ nativeId: _, ...check }) => check),
+          observedAt,
+        })),
       );
-    },
-    {
-      capacity: DETAIL_CACHE_CAPACITY,
-      // Expire from the read's start so checks seeded from a slow detail read keep their age.
-      timeToLive: (exit) =>
-        !Exit.isSuccess(exit)
-          ? Duration.zero
-          : exit.value === null
-            ? CHECKS_CACHE_TTL
-            : Duration.millis(
-                Math.max(
-                  0,
-                  (exit.value[checksAskedAt] ?? exit.value.observedAt) +
-                    Duration.toMillis(CHECKS_CACHE_TTL) -
-                    clock.currentTimeMillisUnsafe(),
-                ),
+    return yield* cacheKey === undefined
+      ? read
+      : orChecksOfRunningDetail(project.api.kind, cacheKey, read);
+  });
+
+  const checksCache = yield* Cache.makeWith((key: string) => readChecks(refOfCacheKey(key), key), {
+    capacity: DETAIL_CACHE_CAPACITY,
+    // Expire from the read's start so checks seeded from a slow detail read keep their age.
+    timeToLive: (exit) =>
+      !Exit.isSuccess(exit)
+        ? Duration.zero
+        : exit.value === null
+          ? CHECKS_CACHE_TTL
+          : Duration.millis(
+              Math.max(
+                0,
+                (exit.value[checksAskedAt] ?? exit.value.observedAt) +
+                  Duration.toMillis(CHECKS_CACHE_TTL) -
+                  clock.currentTimeMillisUnsafe(),
               ),
-    },
-  );
+            ),
+  });
 
   const watchFingerprintCache = yield* Cache.makeWith(
     (key: string) => {
@@ -5380,7 +5378,11 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: credentialCached((input, options?: { readonly bypassCache?: boolean }) =>
+      options?.bypassCache === true
+        ? readChecks(input)
+        : Cache.get(checksCache, refCacheKey(input)),
+    ),
     pollsChecks: (kind) =>
       registry
         .loaded()

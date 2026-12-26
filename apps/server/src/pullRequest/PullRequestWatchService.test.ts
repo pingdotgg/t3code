@@ -6,7 +6,7 @@ import type {
   OrchestrationV2ServerCommand as OrchestrationCommand,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { PullRequestCheck, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -127,6 +127,7 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
+  readonly readChecks?: ReadonlyArray<Pick<PullRequestCheck, "status" | "required">>;
   readonly snoozedUntil?: string;
 }
 
@@ -194,6 +195,16 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
                   ? {}
                   : { checksState: options.readChecksState }),
               }),
+        getChangeRequestChecks: () =>
+          Effect.succeed({
+            state: "open" as const,
+            checks: (options.readChecks ?? []).map((check, index) => ({
+              name: `check-${index}`,
+              ...check,
+              description: null,
+              url: null,
+            })),
+          }),
       }),
     ],
   });
@@ -272,6 +283,34 @@ describe("PullRequestWatchService", () => {
         expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
       }),
     ),
+  );
+
+  // regression: #56993 a CI run restarted on the same head (draft -> ready) is pending while the
+  // summary rollup still reports the earlier run passing, so the watch never woke for it.
+  it.effect.each(["pending", "action-required"] as const)(
+    "seeds only the required check when a restarted run is %s",
+    (status) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            readChecksState: "passing",
+            readChecks: [
+              { status, required: true },
+              { status, required: false },
+            ],
+          });
+          const result = yield* harness.setWatching(true, {
+            url: "https://github.com/t3tools/t3code/pull/9",
+          });
+          expect(result).toMatchObject({ wasWatching: false, checksState: "pending" });
+          const [command] = yield* Ref.get(harness.commands);
+          expect(command).toMatchObject({
+            type: "thread.pull-request.watch",
+            checksPending: true,
+            pendingGateChecksAtStart: ["check-0"],
+          });
+        }),
+      ),
   );
 
   it.effect("watches and unwatches a PR named by number alone in the project's repository", () =>

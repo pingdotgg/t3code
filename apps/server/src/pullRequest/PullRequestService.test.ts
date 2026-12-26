@@ -2459,6 +2459,45 @@ it.effect("preserves check observation time on cache hits and advances it on ref
   }),
 );
 
+it.effect("bypasses both the checks cache and the provider's held merge request", () =>
+  Effect.gen(function* () {
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    let status: "success" | "pending" = "success";
+    let held: "success" | "pending" | undefined;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          getChangeRequestChecks: () =>
+            Effect.sync(() => ({
+              state: "open" as const,
+              checks: [{ name: "test", status: (held ??= status), description: null, url: null }],
+            })),
+          forgetChangeRequestReads: (scope) =>
+            Effect.sync(() => {
+              if (scope?.repository === reference.repository && scope.number === reference.number)
+                held = undefined;
+            }),
+        }),
+      ],
+    });
+    const first = yield* service.checks(reference);
+    expect(first?.checks[0]?.status).toBe("success");
+    status = "pending";
+    expect(yield* service.checks(reference)).toEqual(first);
+    const fresh = yield* service.checks(reference, { bypassCache: true });
+    expect(fresh?.checks[0]?.status).toBe("pending");
+  }),
+);
+
 it.effect("takes the checks of a detail read that runs, unless it fails or is too old", () =>
   Effect.gen(function* () {
     let checksReads = 0;
