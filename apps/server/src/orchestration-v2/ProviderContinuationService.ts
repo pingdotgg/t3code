@@ -132,10 +132,10 @@ export const layer = Layer.effectDiscard(
           Stream.runHead,
           // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
           Effect.flatMap((ended) =>
-            onRunEndedWithoutStarting !== undefined &&
             Option.isSome(ended) &&
-            ended.value.startedAt === null
-              ? onRunEndedWithoutStarting()
+            ended.value.startedAt === null &&
+            ThreadManagementService.isTerminalRunStatus(ended.value.status)
+              ? (onRunEndedWithoutStarting?.() ?? request.clearIfCurrent?.() ?? Effect.void)
               : Effect.void,
           ),
           Effect.ensuring(Effect.sync(() => settle?.())),
@@ -293,7 +293,7 @@ export const layer = Layer.effectDiscard(
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
           .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
-        yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
+        const delivered = yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
           Effect.catchTags({
             ThreadManagementProviderInstanceDisabledError: (error) =>
@@ -302,9 +302,23 @@ export const layer = Layer.effectDiscard(
                 providerThreadId: request.providerThreadId,
                 projectId: error.projectId,
                 instanceId: error.instanceId,
-              }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
+              }).pipe(
+                Effect.andThen(request.clearIfCurrent?.() ?? Effect.void),
+                Effect.as(Option.none()),
+              ),
           }),
         );
+        // The orchestrator drops a buffered wake from a session the thread left behind and stores
+        // nothing. The latch is released here because dispatchIfCurrent can hold the same permit.
+        if (
+          request.delivery !== "message_text" &&
+          Option.isSome(delivered) &&
+          !delivered.value.storedEvents.some(
+            ({ event }) => event.type === "message.updated" && event.payload.id === messageId,
+          )
+        ) {
+          yield* clearWake(request);
+        }
       },
     );
 

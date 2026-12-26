@@ -663,15 +663,12 @@ describe("ProviderContinuationService", () => {
       }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
   );
 
-  it.effect("[#63693] a wake runs on the session it came from, not the active one", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-      const send = (
-        name: string,
-        options: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = {},
-      ) =>
+  const send = (
+    name: string,
+    options: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = {},
+  ) =>
+    Orchestrator.OrchestratorV2.pipe(
+      Effect.flatMap((orchestrator) =>
         orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`dispatch:${name}`),
@@ -683,33 +680,58 @@ describe("ProviderContinuationService", () => {
           createdBy: "user",
           creationSource: "web",
           ...options,
-        });
-      const completeRun = Effect.fnUntraced(function* (ordinal: number) {
-        const { runs } = yield* orchestrator.getThreadProjection(threadId);
-        const run = runs.find((candidate) => candidate.ordinal === ordinal)!;
-        const now = yield* DateTime.now;
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make(`evt:complete-run-${ordinal}`),
-              type: "run.updated",
-              threadId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
-            },
-          ],
-        });
-        return run;
-      });
-      const awaitRun = (ordinal: number, status: OrchestrationV2Run["status"]) =>
-        awaitEvent(
-          (event) =>
-            (event.type === "run.created" || event.type === "run.updated") &&
-            event.payload.ordinal === ordinal &&
-            event.payload.status === status,
-        );
+        }),
+      ),
+    );
+  const readProjection = Orchestrator.OrchestratorV2.pipe(
+    Effect.flatMap((orchestrator) => orchestrator.getThreadProjection(threadId)),
+  );
+  const completeRun = Effect.fnUntraced(function* (ordinal: number) {
+    const run = (yield* readProjection).runs.find((candidate) => candidate.ordinal === ordinal)!;
+    const now = yield* DateTime.now;
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          id: EventId.make(`evt:complete-run-${ordinal}`),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+        },
+      ],
+    });
+    return run;
+  });
+  const awaitRun = (ordinal: number, status: OrchestrationV2Run["status"]) =>
+    awaitEvent(
+      (event) =>
+        (event.type === "run.created" || event.type === "run.updated") &&
+        event.payload.ordinal === ordinal &&
+        event.payload.status === status,
+    );
+  /** The latch shares one permit with the dispatch, as in the ACP adapter. */
+  const offerWake = Effect.fnUntraced(function* (
+    from: ProviderThreadId,
+    delivery?: ProviderContinuationRequests.ProviderContinuationRequest["delivery"],
+  ) {
+    const permit = yield* Semaphore.make(1);
+    const cleared = yield* Deferred.make<void>();
+    yield* (yield* ProviderContinuationRequests.ProviderContinuationRequests).offer({
+      threadId,
+      providerThreadId: from,
+      driver,
+      detail: null,
+      ...(delivery === undefined ? {} : { delivery }),
+      dispatchIfCurrent: (effect) => permit.withPermit(Effect.asSome(effect)),
+      clearIfCurrent: () => permit.withPermit(Effect.asVoid(Deferred.succeed(cleared, undefined))),
+    });
+    return { cleared: Deferred.await(cleared) };
+  });
 
+  it.effect("[#63693] a wake runs on the session it came from, on that session's model", () =>
+    Effect.gen(function* () {
+      const picked = { instanceId, model: "gpt-5.4-pro" };
       yield* createThread(threadId);
       yield* send("main-1");
       const main = (yield* completeRun(1)).providerThreadId!;
@@ -722,26 +744,82 @@ describe("ProviderContinuationService", () => {
       assert.notEqual(schedule, main);
 
       const started = yield* awaitRun(3, "starting");
-      yield* requests.offer({ threadId, providerThreadId: main, driver, detail: null });
+      yield* offerWake(main);
       yield* Fiber.join(started);
       assert.equal((yield* completeRun(3)).providerThreadId, main);
 
-      // A wake that waits behind a turn on the other session keeps its own.
-      yield* send("main-4");
+      // Queued behind a turn of the conversation, which has moved to another model.
+      yield* send("main-4", { modelSelection: picked });
       const queued = yield* awaitRun(5, "queued");
-      yield* requests.offer({
-        threadId,
-        providerThreadId: schedule,
-        driver,
-        detail: "Monitor reported new output",
-        notification: { source: { kind: "monitor" }, outcome: "updated", summary: "Monitor" },
-        delivery: "message_text",
-      });
+      yield* offerWake(schedule, "message_text");
       yield* Fiber.join(queued);
       const queuedStarted = yield* awaitRun(5, "starting");
       yield* completeRun(4);
       yield* Fiber.join(queuedStarted);
-      assert.equal((yield* completeRun(5)).providerThreadId, schedule);
+      const queuedWake = yield* completeRun(5);
+      assert.equal(queuedWake.providerThreadId, schedule);
+      assert.deepEqual(queuedWake.modelSelection, modelSelection);
+
+      yield* send("main-6");
+      assert.equal((yield* completeRun(6)).providerThreadId, main);
+      const immediate = yield* awaitRun(7, "starting");
+      yield* offerWake(schedule);
+      yield* Fiber.join(immediate);
+      const immediateWake = yield* completeRun(7);
+      assert.equal(immediateWake.providerThreadId, schedule);
+      assert.deepEqual(immediateWake.modelSelection, modelSelection);
+      assert.deepEqual((yield* readProjection).thread.modelSelection, picked);
     }).pipe(Effect.provide(harnessLayer("continuation-owning-session")), Effect.scoped),
   );
+
+  it.effect("drops a buffered wake from a provider the thread switched away from", () => {
+    const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+    const claudeModel = { instanceId: claudeInstanceId, model: "claude-haiku-4-5" };
+    return Effect.gen(function* () {
+      yield* createThread(threadId);
+      yield* send("codex-1");
+      const codex = (yield* readProjection).runs[0]!.providerThreadId!;
+      yield* send("claude-2", {
+        modelSelection: claudeModel,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* TestClock.adjust("1 second");
+      const queued = yield* awaitRun(3, "queued");
+      const queuedWake = yield* offerWake(codex);
+      yield* Fiber.join(queued);
+
+      const switched = yield* awaitRun(2, "starting");
+      yield* completeRun(1);
+      yield* Fiber.join(switched);
+      const cancelled = yield* awaitRun(3, "cancelled");
+      yield* completeRun(2);
+      yield* Fiber.join(cancelled);
+      yield* queuedWake.cleared;
+
+      yield* (yield* offerWake(codex)).cleared;
+      assert.lengthOf((yield* readProjection).runs, 3);
+
+      // Its text is the whole result, so the provider now doing the work is told.
+      const told = yield* awaitRun(4, "starting");
+      yield* offerWake(codex, "message_text");
+      yield* Fiber.join(told);
+      assert.equal((yield* completeRun(4)).providerInstanceId, claudeInstanceId);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "continuation-provider-switch" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            idleAdapter,
+            {
+              ...idleAdapter,
+              instanceId: claudeInstanceId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+            },
+          ]),
+          { runEffectWorker: false },
+        ),
+      ),
+      Effect.scoped,
+    );
+  });
 });

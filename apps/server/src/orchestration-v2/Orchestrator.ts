@@ -1349,12 +1349,13 @@ function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): ModelSelection {
   return (
-    queuedRunsInDeliveryOrder(projection).findLast(
-      (run) =>
-        !followsCurrentConversation(
-          projection.messages.find((message) => message.id === run.userMessageId),
-        ),
-    )?.modelSelection ?? projection.thread.modelSelection
+    queuedRunsInDeliveryOrder(projection).findLast((run) => {
+      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+      // A wake for another session never picks the thread's model.
+      return (
+        !followsCurrentConversation(message) && message?.continuationProviderThreadId === undefined
+      );
+    })?.modelSelection ?? projection.thread.modelSelection
   );
 }
 
@@ -1930,39 +1931,73 @@ function askingScheduledSession(
 }
 
 /**
- * The session a wake came from, while it is one of the thread's own on the run's provider and in
- * its current context. Any other wake acts on the active session.
+ * Where a provider wake that names its session goes, when that is not the active session. A
+ * session of the thread's provider in the current context takes it, a fresh scheduled one on the
+ * model it started with. "obsolete" is a session the thread left behind: a replaced provider's,
+ * or one from before the last clear.
  */
-function wakingProviderThread(
+function wakingSession(
   projection: Pick<
     OrchestrationV2ThreadProjection,
     "thread" | "providerThreads" | "runs" | "turnItems"
   >,
-  continuationProviderThreadId: ProviderThreadId | undefined,
-  providerInstanceId: ProviderInstanceId,
-): OrchestrationV2ProviderThread | undefined {
+  message:
+    | Pick<OrchestrationV2ConversationMessage, "notification" | "continuationProviderThreadId">
+    | undefined,
+):
+  | {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly modelSelection: ModelSelection | undefined;
+    }
+  | "obsolete"
+  | undefined {
+  const id = message?.notification === undefined ? undefined : message.continuationProviderThreadId;
+  if (id === undefined || id === projection.thread.activeProviderThreadId) return undefined;
+  const providerThread = projection.providerThreads.find((candidate) => candidate.id === id);
   if (
-    continuationProviderThreadId === undefined ||
-    continuationProviderThreadId === projection.thread.activeProviderThreadId
+    providerThread === undefined ||
+    providerThread.appThreadId !== projection.thread.id ||
+    providerThread.ownerNodeId !== null
   ) {
     return undefined;
   }
-  const waking = projection.providerThreads.find(
-    (candidate) => candidate.id === continuationProviderThreadId,
-  );
-  return waking !== undefined &&
-    waking.appThreadId === projection.thread.id &&
-    waking.ownerNodeId === null &&
-    waking.providerInstanceId === providerInstanceId &&
-    !providerThreadPredatesBoundary(waking, contextBoundaryOrdinal(projection))
-    ? waking
+  if (
+    providerThread.providerInstanceId !== projection.thread.modelSelection.instanceId ||
+    providerThreadPredatesBoundary(providerThread, contextBoundaryOrdinal(projection))
+  ) {
+    return "obsolete";
+  }
+  const first = startedByScheduledFreshRun(projection, providerThread)
+    ? projection.runs.find((run) => run.ordinal === providerThread.firstRunOrdinal)
     : undefined;
+  return {
+    providerThread,
+    modelSelection:
+      first?.modelSelection.instanceId === providerThread.providerInstanceId
+        ? first.modelSelection
+        : undefined,
+  };
+}
+
+/** A buffered wake only its own session can drain, from a session the thread left behind. */
+function isObsoleteBufferedWake(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
+  message: OrchestrationV2ConversationMessage | undefined,
+): boolean {
+  return (
+    message !== undefined &&
+    isBufferedProviderNotification(message) &&
+    wakingSession(projection, message) === "obsolete"
+  );
 }
 
 /**
- * Fresh starts act on the active session, and so does a wake unless another session of the run's
- * provider sent it; a message continues the conversation. A delegated task's completion goes back
- * to the session its dispatching run ran on, and a resumed run stays on its own.
+ * Wakes and fresh starts act on the active session; a message continues the conversation. A
+ * delegated task's completion goes back to the session its dispatching run ran on, and a resumed
+ * run stays on its own. A wake that names another session is resolved by wakingSession first.
  */
 function dispatchProviderThread(
   projection: Pick<
@@ -1971,27 +2006,14 @@ function dispatchProviderThread(
   >,
   message: Pick<
     OrchestrationV2ConversationMessage,
-    | "notification"
-    | "delegatedCompletion"
-    | "askingProviderThreadId"
-    | "continuationProviderThreadId"
+    "notification" | "delegatedCompletion" | "askingProviderThreadId"
   > &
     Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "usageLimitContinuationOfRunId">,
   freshContext: boolean,
-  providerInstanceId: ProviderInstanceId,
 ): OrchestrationV2ProviderThread | undefined {
   if (freshContext || message.notification !== undefined) {
-    return (
-      (freshContext
-        ? undefined
-        : wakingProviderThread(
-            projection,
-            message.continuationProviderThreadId,
-            providerInstanceId,
-          )) ??
-      projection.providerThreads.find(
-        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-      )
+    return projection.providerThreads.find(
+      (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
   }
   const asking = askingScheduledSession(projection, message.askingProviderThreadId);
@@ -3276,7 +3298,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       while (
         storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
+        (isStalePullRequestWatchWake(projection, storedQueuedRun) ||
+          isObsoleteBufferedWake(
+            projection,
+            projection.messages.find((message) => message.id === storedQueuedRun?.userMessageId),
+          ))
       ) {
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
@@ -3312,7 +3338,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
-      const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      const wake = wakingSession(projection, queuedMessage);
+      const waking = wake === "obsolete" ? undefined : wake;
+      const modelSelection =
+        waking?.modelSelection ?? queuedRunModelSelection(projection, storedQueuedRun);
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
@@ -3475,16 +3504,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         freshContext && queuedMessage.scheduledTaskId === undefined
           ? pendingForkTransferForThread(projection)
           : undefined;
-      const activeProviderThread = dispatchProviderThread(
-        projection,
-        {
-          ...queuedMessage,
-          manualContinuationOfRunId: queuedRun.manualContinuationOfRunId,
-          usageLimitContinuationOfRunId: queuedRun.usageLimitContinuationOfRunId,
-        },
-        freshContext,
-        queuedRun.providerInstanceId,
-      );
+      const activeProviderThread =
+        waking?.providerThread ??
+        dispatchProviderThread(
+          projection,
+          {
+            ...queuedMessage,
+            manualContinuationOfRunId: queuedRun.manualContinuationOfRunId,
+            usageLimitContinuationOfRunId: queuedRun.usageLimitContinuationOfRunId,
+          },
+          freshContext,
+        );
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
       // Read at delivery: another instance may have compacted since this run reserved its session.
       const retiredByCompaction = yield* readProviderThreadsRetiredByCompaction(projection);
@@ -3572,10 +3602,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rewindStarts.set(threadId, start);
         return;
       }
-      const selectionChanged = !modelSelectionsEqual(
-        projection.thread.modelSelection,
-        queuedRun.modelSelection,
-      );
+      // A fresh scheduled session's wake keeps that session's model and leaves the thread's pick.
+      const selectionChanged =
+        waking?.modelSelection === undefined &&
+        !modelSelectionsEqual(projection.thread.modelSelection, queuedRun.modelSelection);
       const activeProviderDiffers =
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
@@ -9077,6 +9107,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
+    const wake = wakingSession(projection, command);
+    // Its buffer is out of reach of any session a run could start on, so the wake is dropped.
+    if (wake === "obsolete" && isBufferedProviderNotification(command)) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: yield* DateTime.now,
+        payload: projection.thread,
+      });
+      return;
+    }
+    const waking = wake === "obsolete" ? undefined : wake;
     const destination = command.modelSelection ?? projection.thread.modelSelection;
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
@@ -9091,12 +9136,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) ||
         [
           askingSession ??
-            dispatchProviderThread(
-              projection,
-              command,
-              command.freshContext === true,
-              destination.instanceId,
-            ),
+            dispatchProviderThread(projection, command, command.freshContext === true),
           projection.providerThreads.find(
             (candidate) => candidate.id === projection.thread.activeProviderThreadId,
           ),
@@ -9445,7 +9485,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       projection = applyToProjection(projection, event);
     }
-    let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    let modelSelection =
+      waking?.modelSelection ?? command.modelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -9965,12 +10006,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The session was checked above; the projection may have been read again since.
     const activeProviderThread =
       askingProviderThreadId === undefined
-        ? dispatchProviderThread(
-            projection,
-            { ...command, delegatedCompletion },
-            freshContext,
-            modelSelection.instanceId,
-          )
+        ? (waking?.providerThread ??
+          dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext))
         : projection.providerThreads.find((candidate) => candidate.id === askingProviderThreadId);
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
@@ -10024,6 +10061,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A message that names no model runs on the thread's pick when it starts, not a copy from now.
     const followsThreadSelection =
       command.modelSelection === undefined &&
+      waking?.modelSelection === undefined &&
       (command.scheduledTaskId !== undefined ||
         (shouldQueue &&
           !followsCurrentConversation(incomingMessage) &&
@@ -10034,6 +10072,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queueBehindRun !== steerFollowUpSource &&
       steerWhenReadyRunId === undefined &&
       command.modelSelection === undefined &&
+      waking?.modelSelection === undefined &&
       queuedRunStop === undefined &&
       !followsCurrentConversation(incomingMessage) &&
       !isBufferedProviderNotification(incomingMessage)
@@ -10536,8 +10575,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const now = yield* DateTime.now;
     if (
-      !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
-      projection.thread.providerInstanceId !== modelSelection.instanceId
+      waking?.modelSelection === undefined &&
+      (!modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
+        projection.thread.providerInstanceId !== modelSelection.instanceId)
     ) {
       yield* emit(
         events,

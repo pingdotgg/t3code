@@ -518,9 +518,9 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect(
-  "holds a fresh-session occurrence while the previous one awaits its background work",
-  () =>
+it.effect.each(["its session ended and was detached", "the thread moved to another provider"])(
+  "holds a fresh-session occurrence while the previous one awaits its background work, until %s",
+  (release) =>
     Effect.gen(function* () {
       const startIso = "2026-07-01T09:00:00.000Z";
       const startAt = DateTime.makeUnsafe(startIso);
@@ -569,6 +569,12 @@ it.effect(
           driver: ProviderDriverKind.make("claudeAgent"),
           providerInstanceId: claudeInstanceId,
         });
+        const thread = makeThread(threadId, startAt, {
+          projectId,
+          providerInstanceId: claudeInstanceId,
+          modelSelection: claudeModel,
+          activeProviderThreadId: providerThreadId,
+        });
         yield* eventSink.write({
           events: [
             {
@@ -576,12 +582,7 @@ it.effect(
               type: "thread.created",
               threadId,
               occurredAt: startAt,
-              payload: makeThread(threadId, startAt, {
-                projectId,
-                providerInstanceId: claudeInstanceId,
-                modelSelection: claudeModel,
-                activeProviderThreadId: providerThreadId,
-              }),
+              payload: thread,
             },
             {
               id: EventId.make("seed:awaiting:provider-session"),
@@ -660,24 +661,40 @@ it.effect(
 
         expect(yield* Ref.get(sends)).toBe(0);
 
-        // The session ends with the command still listed, then is detached: nothing clears the list.
+        // Either way the command stays listed and nothing is left to clear it.
+        const codexInstanceId = ProviderInstanceId.make("codex");
         yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make("seed:awaiting:session-stopped"),
-              type: "provider-session.updated",
-              threadId,
-              occurredAt: startAt,
-              payload: { ...session, status: "stopped" },
-            },
-            {
-              id: EventId.make("seed:awaiting:session-detached"),
-              type: "provider-session.detached",
-              threadId,
-              occurredAt: startAt,
-              payload: { providerSessionId, detachedAt: startAt, reason: "Restarted" },
-            },
-          ],
+          events:
+            release === "its session ended and was detached"
+              ? [
+                  {
+                    id: EventId.make("seed:awaiting:session-stopped"),
+                    type: "provider-session.updated",
+                    threadId,
+                    occurredAt: startAt,
+                    payload: { ...session, status: "stopped" },
+                  },
+                  {
+                    id: EventId.make("seed:awaiting:session-detached"),
+                    type: "provider-session.detached",
+                    threadId,
+                    occurredAt: startAt,
+                    payload: { providerSessionId, detachedAt: startAt, reason: "Restarted" },
+                  },
+                ]
+              : [
+                  {
+                    id: EventId.make("seed:awaiting:provider-switched"),
+                    type: "thread.provider-switched",
+                    threadId,
+                    occurredAt: startAt,
+                    payload: {
+                      ...thread,
+                      providerInstanceId: codexInstanceId,
+                      modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+                    },
+                  },
+                ],
         });
         yield* TestClock.adjust("61 seconds");
         yield* Effect.flatten(Ref.get(runDueWork));
