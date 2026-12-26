@@ -185,6 +185,15 @@ const trimNonEmpty = (value: string | null | undefined): Option.Option<string> =
 const nonEmptyPath = (value: string | null | undefined): Option.Option<string> =>
   Option.fromNullishOr(value).pipe(Option.filter((entry) => entry.length > 0));
 
+// macOS ICU has a null default locale, which segfaults Electron at startup, when the language in
+// LANG or LC_ALL is longer than 11 bytes. ICU counts an "i-" or "x-" prefix as part of it.
+const usableLocale = (value: string | null | undefined): Option.Option<string> =>
+  trimNonEmpty(value).pipe(
+    Option.filter(
+      (locale) => Buffer.byteLength(/^(?:[ix][_-])?[^_.@-]*/iu.exec(locale)?.[0] ?? "") <= 11,
+    ),
+  );
+
 const readEnvPath = (env: NodeJS.ProcessEnv): Option.Option<string> =>
   nonEmptyPath(env.PATH ?? env.Path ?? env.path);
 
@@ -659,7 +668,7 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       LOCALE_ENV_NAMES.every((name) => Option.isNone(trimNonEmpty(config.env[name])))
     ) {
       for (const name of LOCALE_ENV_NAMES) {
-        const value = trimNonEmpty(shellEnvironment[name]);
+        const value = usableLocale(shellEnvironment[name]);
         if (Option.isSome(value)) {
           config.env[name] = value.value;
         }

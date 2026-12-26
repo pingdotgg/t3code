@@ -700,6 +700,16 @@ export interface ProviderAdapterTurnInput {
    * fails, fail the start without sending the prompt.
    */
   readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
+  /**
+   * Set when `message` carries pending context and the user's own text probably names a grouped
+   * command such as `/git/hello`. An adapter whose provider has that command now sends this text
+   * with no files instead, marks its provider turn `contextDeferred`, and runs `onSend` in place of
+   * `onPromptOffer`. Otherwise it sends `message` as usual.
+   */
+  readonly bareCommand?: {
+    readonly text: string;
+    readonly onSend: Effect.Effect<void>;
+  };
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly appContext?: ReadonlyArray<{
@@ -792,6 +802,8 @@ export interface ProviderAdapterRollbackThreadInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly target: ProviderAdapterRollbackTarget;
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  /** Whether files are restored next, which background work left running could overwrite. */
+  readonly restoreFiles?: boolean;
 }
 
 export interface ProviderAdapterForkThreadInput {
@@ -933,6 +945,10 @@ export interface ProviderAdapterSessionRuntime {
     providerThread: OrchestrationV2ProviderThread,
     options?: { readonly includeSubagents?: boolean },
   ) => Effect.Effect<boolean>;
+  /** Snapshot of which native tasks may still be running after Stop, excluding reports in flight. */
+  readonly backgroundTaskProbeAfterStop?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<(nativeTaskId: string) => boolean>;
   /** Work ended but its wake turn has not started; the stored roster still lists it as running. */
   readonly owesBackgroundWake?: (
     providerThread: OrchestrationV2ProviderThread,
@@ -1198,6 +1214,7 @@ export class ProviderAdapter extends Context.Service<
     /**
      * True when `steerTurn` on the provider thread's running turn would decline this text, so
      * promoting it can only run it next. Runs inside a command decision, so it must not do I/O.
+     * `text` is the expanded prompt `steerTurn` would receive, not the stored message.
      */
     readonly needsOwnTurn?: (input: {
       readonly text: string;
