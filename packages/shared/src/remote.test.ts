@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { buildPairingAppLink, readPairingAppLink, resolveRemotePairingTarget } from "./remote.ts";
 
@@ -64,6 +64,28 @@ describe("remote", () => {
       httpBaseUrl: "https://myserver.com:3000/",
       wsBaseUrl: "wss://myserver.com:3000/",
     });
+  });
+
+  it.each([
+    ["172.31.12.143:38773", "http"],
+    ["studio.lan:3773", "http"],
+    ["desktop.tailnet.ts.net:8443", "https"],
+  ])("reaches %s over %s when no scheme is typed", (host, scheme) => {
+    expect(resolveRemotePairingTarget({ host, pairingCode: "pairing-token" }).httpBaseUrl).toBe(
+      `${scheme}://${host}/`,
+    );
+  });
+
+  it("keeps https for a private address on an https page, which cannot call plain http", () => {
+    vi.stubGlobal("location", { protocol: "https:" });
+    try {
+      expect(
+        resolveRemotePairingTarget({ host: "172.31.12.143:38773", pairingCode: "pairing-token" })
+          .httpBaseUrl,
+      ).toBe("https://172.31.12.143:38773/");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("round-trips pairing urls through app links on every channel scheme", () => {

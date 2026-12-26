@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { isPrivateNetworkHost, normalizeHostname } from "./hostClassification.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
@@ -76,6 +77,20 @@ export type RemotePairingTargetError = typeof RemotePairingTargetError.Type;
 const hasSupportedRemoteBackendProtocol = (url: URL): boolean =>
   SUPPORTED_REMOTE_BACKEND_PROTOCOLS.has(url.protocol);
 
+/**
+ * Adds the scheme an address was typed without. T3 Code serves plain HTTP on a private network,
+ * except under `.ts.net` names, which Tailscale Serve puts behind HTTPS. An HTTPS page keeps HTTPS
+ * for every address, because browsers block its plain HTTP requests as mixed content.
+ */
+export const withDefaultRemoteScheme = (address: string): string => {
+  if (/^[a-zA-Z][a-zA-Z\d+.-]*:\/\//.test(address)) return address;
+  const hostname = normalizeHostname(parseUrl(`http://${address}`)?.hostname ?? "");
+  const servesPlainHttp =
+    (isPrivateNetworkHost(hostname) || hostname.endsWith(".lan")) && !hostname.endsWith(".ts.net");
+  const onHttpsPage = globalThis.location?.protocol === "https:";
+  return `${servesPlainHttp && !onHttpsPage ? "http" : "https"}://${address}`;
+};
+
 const normalizeRemoteBaseUrl = (
   rawValue: string,
   source: RemoteBackendUrlInvalidError["source"],
@@ -85,10 +100,7 @@ const normalizeRemoteBaseUrl = (
     throw new RemoteBackendUrlMissingError();
   }
 
-  const withoutLeadingSlashes = trimmed.replace(/^\/+/, "");
-  const normalizedInput = /^[a-zA-Z][a-zA-Z\d+-]*:\/\//.test(withoutLeadingSlashes)
-    ? withoutLeadingSlashes
-    : `https://${withoutLeadingSlashes}`;
+  const normalizedInput = withDefaultRemoteScheme(trimmed.replace(/^\/+/, ""));
   let url: URL;
   try {
     url = new URL(normalizedInput);
