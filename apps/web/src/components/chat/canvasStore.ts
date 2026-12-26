@@ -7,7 +7,10 @@ import {
   resolveChatCanvasLayout,
   type ChatCanvasPreview,
 } from "./chatCanvasLayout";
-import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
+import {
+  resolveThreadDetailsCardLayout,
+  THREAD_DETAILS_CARD_WIDTH,
+} from "./threadDetailsCardLayout";
 
 interface CanvasEdges {
   readonly left: number;
@@ -261,7 +264,7 @@ function layoutBesideCard(
     minChatWidth: measurements.minChatWidth,
     detailsCard: {
       left: width - cardReserve,
-      right: width - cardReserve + measurements.detailsCardWidth,
+      right: width - cardReserve + THREAD_DETAILS_CARD_WIDTH,
       bottom: 0,
     },
   });
@@ -272,7 +275,6 @@ function layoutBesideCard(
 function settledCardLane(measurements: ChatCanvasMeasurements, width: number): CardLaneAnchor {
   const card = resolveThreadDetailsCardLayout({
     container: { width, height: measurements.height },
-    width: measurements.detailsCardWidth,
     lane: { padding: measurements.padding, minChatWidth: measurements.minChatWidth },
     frame: null,
     topInset: measurements.findBar?.bottom ?? 0,

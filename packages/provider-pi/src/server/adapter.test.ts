@@ -8560,7 +8560,7 @@ describe("PiAdapterV2", () => {
         fake.reloadExtensions(sessionFile);
         const footer =
           "\n\n\x1b[38;2;136;136;136m✻ Turn took 4s (Total time 141h 29m 39s · 147 turns)\x1b[0m";
-        const forkFake = yield* makeFakePiWithResponses((record, response) =>
+        const forkFake: FakePi = yield* makeFakePiWithResponses((record, response) =>
           record["type"] === "prompt"
             ? Effect.gen(function* () {
                 yield* forkFake.emit(response);

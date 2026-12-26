@@ -35,6 +35,7 @@ function Composer(props: { readonly hidden: boolean }) {
 
 function setup() {
   const session = new VoiceInputSession({
+    canStart: () => true,
     recorder: {
       uri: "file:///voice.m4a",
       prepareToRecordAsync: async () => {},

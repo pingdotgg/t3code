@@ -509,6 +509,9 @@ export function createSteadyShellAtoms<E>(input: {
   readonly connectionStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, E>>;
+  readonly serverConfigAtom?: (environmentId: EnvironmentId) => Atom.Atom<{
+    readonly environment?: { readonly environmentId?: EnvironmentId; readonly alwaysOn?: boolean };
+  } | null>;
   /** Counts returns of the app from the background. Without it, there are none. */
   readonly foregroundAtom?: Atom.Atom<number>;
   /** Whether a list shows the rows. Without it, one always does. */
@@ -583,6 +586,13 @@ export function createSteadyShellAtoms<E>(input: {
   );
   const checkingInAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => checkingIn(get(connectionAtom(environmentId)))),
+  );
+  const alwaysOnAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      input.serverConfigAtom === undefined
+        ? undefined
+        : get(input.serverConfigAtom(environmentId))?.environment?.alwaysOn,
+    ),
   );
 
   /** Whether the environment shows rows that this connection has not refreshed yet. */

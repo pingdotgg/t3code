@@ -197,9 +197,9 @@ describe("requireCloudSpeechKey", () => {
         return Promise.resolve(Response.json({ openai: true, xai: false, openrouter: true }));
       });
 
-      yield* getCloudSpeechKeys(SPEECH_PREPARED).pipe(Effect.provide(httpLayer));
-      yield* requireCloudSpeechKey(SPEECH_PREPARED, "openai").pipe(Effect.provide(httpLayer));
-      yield* requireCloudSpeechKey(SPEECH_PREPARED, "openrouter").pipe(Effect.provide(httpLayer));
+      yield* getCloudSpeechKeys(PREPARED).pipe(Effect.provide(httpLayer));
+      yield* requireCloudSpeechKey(PREPARED, "openai").pipe(Effect.provide(httpLayer));
+      yield* requireCloudSpeechKey(PREPARED, "openrouter").pipe(Effect.provide(httpLayer));
 
       expect(urls).toEqual([
         "/api/voice/cloud/keys",

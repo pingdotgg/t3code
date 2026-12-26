@@ -1895,28 +1895,59 @@ it.each([
 it.each(["draft", "thread"] as const)(
   "reads an unknown-size %s workspace file instead of treating it as empty",
   async (source) => {
+    const { persistence } = ensureLocalApi();
+    let savedSettings: ClientSettings | null = null;
+    using _readSettings = vi
+      .spyOn(persistence, "getClientSettings")
+      .mockImplementation(async () => savedSettings);
+    using _writeSettings = vi
+      .spyOn(persistence, "setClientSettings")
+      .mockImplementation(async (settings) => {
+        savedSettings = settings;
+      });
+    __resetClientSettingsPersistenceForTests();
+    const setLanguage = async (language: string) => {
+      await act(async () => {
+        await updateClientSettings({ language });
+        await whenLocaleReady();
+      });
+    };
     refresh.mockResolvedValue("https://example.test/binary.txt");
     using _fetch = stubGlobal(
       "fetch",
       vi.fn(async () => new Response("invalid\0text")),
     );
-    await using screen = await render(
-      <AttachmentFilePreview
-        name="binary.txt"
-        mimeType="application/octet-stream"
-        sizeBytes={0}
-        asset={{
-          environmentId: EnvironmentId.make("test"),
-          resource:
-            source === "draft"
-              ? { _tag: "draft-workspace-file", cwd: "/repo", path: "/repo/binary.txt" }
-              : { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/binary.txt" },
-        }}
-      />,
-      { locale: "de" },
-    );
-    await expect.element(screen.getByText("Diese Datei enthält Binärdaten.")).toBeVisible();
-    expect(fetch).toHaveBeenCalled();
+    try {
+      startI18n();
+      await setLanguage("de");
+      await using screen = await render(
+        <I18nProvider>
+          <AttachmentFilePreview
+            name="binary.txt"
+            mimeType="application/octet-stream"
+            sizeBytes={0}
+            asset={{
+              environmentId: EnvironmentId.make("test"),
+              resource:
+                source === "draft"
+                  ? { _tag: "draft-workspace-file", cwd: "/repo", path: "/repo/binary.txt" }
+                  : {
+                      _tag: "media-file",
+                      threadId: ThreadId.make("test"),
+                      path: "/repo/binary.txt",
+                    },
+            }}
+          />
+        </I18nProvider>,
+      );
+      await expect.element(screen.getByText("Diese Datei enthält Binärdaten.")).toBeVisible();
+      expect(fetch).toHaveBeenCalled();
+    } finally {
+      await setLanguage("en");
+      __resetClientSettingsPersistenceForTests();
+      // Restore the GT fallback locale for tests that render without an I18nProvider.
+      initializeI18n(() => {});
+    }
   },
 );
 

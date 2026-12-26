@@ -139,11 +139,11 @@ describe("GrokAdapterV2 capabilities", () => {
           code: -32603,
           errorMessage: "Internal error",
         }),
-      ).class,
+      )?.class,
       "provider_error",
     );
     assert.equal(
-      flavor.promptFailure?.(new Error("Rate limit mentioned in an ordinary error")).class,
+      flavor.promptFailure?.(new Error("Rate limit mentioned in an ordinary error"))?.class,
       "provider_error",
     );
   });

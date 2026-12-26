@@ -609,13 +609,13 @@ describe("device setup consent", () => {
   it.effect("stops helpers started before the settings notification arrives", () =>
     Effect.gen(function* () {
       const { service, settings, starts, agentStops } = yield* fixture();
-      yield* settings.updateSettings({ enableDeviceSupport: true });
+      yield* Ref.update(settings, (current) => ({ ...current, enableDeviceSupport: true }));
       yield* service.readiness();
       yield* service.configure({ enabled: false });
       expect(starts).toEqual(["start", "stop"]);
 
       yield* service.configure({ enabled: true });
-      yield* settings.updateSettings({ enableAgentDeviceAccess: true });
+      yield* Ref.update(settings, (current) => ({ ...current, enableAgentDeviceAccess: true }));
       expect(yield* service.agentReadinessIfSupported()).not.toBeNull();
       yield* service.configure({ agentAccessEnabled: false });
       expect(agentStops).toEqual(["stop"]);
@@ -625,18 +625,19 @@ describe("device setup consent", () => {
   it.effect("applies direct settings changes to the running service", () =>
     Effect.gen(function* () {
       const { service, settings, starts, agentStops } = yield* fixture();
-      yield* settings.updateSettings({
+      yield* Ref.update(settings, (current) => ({
+        ...current,
         enableDeviceSupport: true,
         enableAgentDeviceAccess: true,
         deviceOnboardingCompleted: true,
-      });
+      }));
       const enabled = yield* service.list;
       expect(enabled.agentAccessEnabled).toBe(true);
       expect(enabled.onboardingCompleted).toBe(true);
-      yield* settings.updateSettings({ enableAgentDeviceAccess: false });
+      yield* Ref.update(settings, (current) => ({ ...current, enableAgentDeviceAccess: false }));
       expect((yield* service.list).agentAccessEnabled).toBe(false);
       expect(agentStops).toEqual(["stop"]);
-      yield* settings.updateSettings({ enableDeviceSupport: false });
+      yield* Ref.update(settings, (current) => ({ ...current, enableDeviceSupport: false }));
       expect(yield* service.list).toMatchObject({
         hostStatus: "disabled",
         devices: [],

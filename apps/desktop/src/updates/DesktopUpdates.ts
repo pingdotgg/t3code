@@ -915,8 +915,9 @@ const make = Effect.gen(function* () {
             yield* setState({ ...state, message });
           }
         });
+        const runFork = Effect.runForkWith(yield* Effect.context<never>());
         const unsubscribe = onLocaleChange(() => {
-          Effect.runFork(refreshMessage);
+          runFork(refreshMessage);
         });
         yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
         return;

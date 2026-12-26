@@ -84,6 +84,30 @@ const odfMarkerlessItem = (item: XmlNode) =>
 // parent style, and a span whose styles set nothing inherits from the enclosing span.
 // ODF 1.3 Part 3 §19.510: parent-style-name names a common style, never an automatic one.
 // Paragraph styles hide their paragraph's text the same way, within the paragraph family.
+function odfStyleMarks(
+  styles: Map<string, XmlNode>,
+  family: "text" | "paragraph",
+  name = "",
+): { readonly script?: "sup" | "sub" | null } {
+  let style = styles.get(`auto\n${family}\n${name}`) ?? styles.get(`common\n${family}\n${name}`);
+  for (const seen = new Set<XmlNode>(); style && !seen.has(style);) {
+    seen.add(style);
+    const position = find(style, "style:text-properties")[0]?.attrs["style:text-position"]?.trim();
+    if (position) {
+      const first = position.split(/\s+/)[0]?.toLowerCase() ?? "";
+      if (first === "super") return { script: "sup" };
+      if (first === "sub") return { script: "sub" };
+      const percent = Number.parseFloat(first);
+      if (Number.isFinite(percent)) {
+        return { script: percent > 0 ? "sup" : percent < 0 ? "sub" : null };
+      }
+      return { script: null };
+    }
+    style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
+  }
+  return {};
+}
+
 function odfStyleHidden(
   styles: Map<string, XmlNode>,
   family: "text" | "paragraph",
@@ -601,7 +625,7 @@ function tracebackLines(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   const frames = value
     .filter((frame): frame is string => typeof frame === "string")
-    .map(terminalOutputPlainText);
+    .map(notebookPlainText);
   return frames.map((frame, index) =>
     index && !frames[index - 1]!.endsWith("\n") ? `\n${frame}` : frame,
   );
@@ -664,7 +688,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]
           .filter((part) => typeof part === "string")
-          .map((part) => terminalOutputPlainText(notebookText(part)))
+          .map((part) => notebookPlainText(notebookText(part)))
           .filter((part) => part.trim().length > 0)
           .join(": ");
         return { kind: "text" as const, text: summary };
@@ -1032,9 +1056,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         else if (!hidden()) {
           flush();
           html += lineBreak();
-          if (arg === 0x2029) endParagraph();
         }
         fallback = state.uc;
+      } else if (!hidden() && word === "pagebb") {
+        if (html) finishPage();
       } else if (word === "footnote") {
         if (hidden() || noteDepth !== undefined) state.skip = true;
         else [noteDepth, noteParent, html] = [stack.length, html, ""];

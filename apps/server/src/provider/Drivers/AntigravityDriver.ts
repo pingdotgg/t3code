@@ -657,6 +657,10 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
     // The probe must not spawn. The agent is a PyInstaller one-file bundle
     // that unpacks about 1 GB per launch, and the health check runs every
     // minute.
+    let activeObservation:
+      | { readonly executable: AntigravityInstallation.AntigravityExecutable }
+      | undefined;
+
     const probe = Effect.gen(function* () {
       yield* modelCatalog.refreshInBackground;
       if (authConfigIssue !== null) {
@@ -666,6 +670,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           detail: authConfigIssue,
         });
       }
+      activeObservation = undefined;
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
         Effect.mapError(
           (cause) =>
@@ -677,6 +682,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
             }),
         ),
       );
+      activeObservation = { executable };
       const previousRejection = rejectedExternalRuntime;
       const identity =
         executable.version === null && previousRejection

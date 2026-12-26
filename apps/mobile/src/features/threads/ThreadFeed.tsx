@@ -3354,6 +3354,7 @@ const nextThoughtToastUntil = () => Date.now() + THOUGHT_TOAST_DURATION_MS;
 export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useLocale();
   const formatMessageTime = useMessageTimeFormatter();
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);

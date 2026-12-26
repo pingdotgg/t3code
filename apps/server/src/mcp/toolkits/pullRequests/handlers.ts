@@ -729,7 +729,10 @@ const make = Effect.gen(function* () {
         Effect.catch((error) =>
           error.reason === "not-found" ||
           error.reason === "provider-unsupported" ||
-          forgeFailureReason(error).reason === "forbidden"
+          (typeof error.cause === "object" &&
+            error.cause !== null &&
+            "reason" in error.cause &&
+            error.cause.reason === "forbidden")
             ? Effect.undefined
             : Effect.fail(forgeFailure(error)),
         ),

@@ -297,7 +297,6 @@ describe("isServerNetworkAccessible", () => {
 describe("resolveLocalVersionStatusLabel", () => {
   const baseState: DesktopUpdateState = {
     enabled: true,
-    channel: "latest",
     status: "up-to-date",
     currentVersion: "0.1.16",
     hostArch: "arm64",

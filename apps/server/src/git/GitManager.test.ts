@@ -929,7 +929,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           started: yield* Deferred.make<void>(),
           release: yield* Deferred.make<void>(),
         };
-        providerScenario.prListGate = gate;
+        providerScenario.prListGate = () =>
+          Deferred.succeed(gate.started, undefined).pipe(
+            Effect.andThen(Deferred.await(gate.release)),
+          );
         const fs = yield* FileSystem.FileSystem;
         yield* fs.writeFileString(NodePath.join(repoDir, "README.md"), "changed before refresh\n");
         const completed = yield* Deferred.make<void>();

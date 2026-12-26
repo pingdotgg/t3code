@@ -21,7 +21,6 @@ import {
 import {
   base as baseCss,
   bootstrap,
-  escape,
   nativeOpenImage,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
@@ -256,11 +255,6 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
   "A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights.",
   "Let content set height; vh or height:100% on html/body is rejected or loops.",
 ].join(" ");
-
-export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
-
-// Served with the fullscreen document so previously published pages get the bridge too.
-export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
 
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
   if (typeof data !== "object" || data === null) return undefined;

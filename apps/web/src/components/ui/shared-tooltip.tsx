@@ -206,16 +206,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         commit({ ...active, ...content });
       },
       hide,
-      blur(anchor, next) {
-        // A menu moves focus to the item under the pointer, which blurs the trigger it just left.
-        const guard = safePolygon.current;
-        if (
-          guard?.anchor === anchor &&
-          next instanceof Node &&
-          (guard.pending?.contains(next) || popupRef.current?.contains(next))
-        ) {
-          return;
-        }
+      blur(anchor) {
         hide(anchor);
       },
       dismiss(anchor) {

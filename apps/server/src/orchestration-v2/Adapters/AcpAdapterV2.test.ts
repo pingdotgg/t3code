@@ -53,6 +53,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Ref from "effect/Ref";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
@@ -6611,7 +6612,7 @@ describe("AcpAdapterV2", () => {
             },
           }),
         },
-        selfInvocation,
+        selfInvocation: yield* resolveSelfInvocation(),
       });
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
@@ -15828,30 +15829,30 @@ describe("AcpAdapterV2", () => {
       const threadId = ThreadId.make("thread-acp-prompt-suggestions");
       const enabled = yield* Ref.make(true);
       let sessionUpdateHandler:
-        | ((notification: EffectAcpSchema.SessionNotification) => Effect.Effect<void>)
+        | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
         | undefined;
       let initializeCapabilities: unknown;
+      const baseMakeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          handleSessionUpdate: (handler) =>
+            Effect.sync(() => {
+              sessionUpdateHandler = handler;
+            }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+        }),
+      });
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
         flavor: {
           driver: ACP_TEST_DRIVER,
           capabilities: AcpProviderCapabilitiesV2,
-          makeRuntime: makeMockRuntime({
-            childProcessSpawner,
-            mockAgentPath,
-            wrapRuntime: (runtime) => ({
-              ...runtime,
-              initialize: (input) => {
-                initializeCapabilities = input.clientCapabilities;
-                return runtime.initialize(input);
-              },
-              handleSessionUpdate: (handler) =>
-                Effect.sync(() => {
-                  sessionUpdateHandler = handler;
-                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
-            }),
-          }),
+          makeRuntime: (runtimeInput) => {
+            initializeCapabilities = runtimeInput.clientCapabilities;
+            return baseMakeRuntime(runtimeInput);
+          },
         },
       });
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({

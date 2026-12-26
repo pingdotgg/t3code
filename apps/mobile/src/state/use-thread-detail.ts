@@ -16,9 +16,9 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
-import { environmentThreadDetails, useEnvironmentThread } from "./threads";
+import { environmentThreadDetails, environmentThreads, useEnvironmentThread } from "./threads";
 import { useThreadSelection } from "./use-thread-selection";
 
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
@@ -53,6 +53,30 @@ export function useSelectedThreadDetailState() {
   return useEnvironmentThread(
     selectedThreadDetailRef?.environmentId ?? null,
     selectedThreadDetailRef?.threadId ?? null,
+  );
+}
+
+const EMPTY_THREAD_CACHE_READ_ATOM: Atom.Atom<boolean> = Atom.make(false).pipe(
+  Atom.withLabel("mobile-thread-cache-read:empty"),
+);
+const threadDetailCacheReadAtom = Atom.family((key: string) => {
+  const separator = key.indexOf("\0");
+  const environmentId = key.slice(0, separator) as EnvironmentId;
+  const threadId = key.slice(separator + 1) as ThreadId;
+  return Atom.map(
+    environmentThreads.stateAtom(environmentId, threadId),
+    (result) => AsyncResult.isSuccess(result) && result.value !== EMPTY_ENVIRONMENT_THREAD_STATE,
+  ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`mobile-thread-cache-read:${key}`));
+});
+
+export function useSelectedThreadDetailCacheRead(): boolean {
+  const { selectedThreadDetailRef } = useThreadSelection();
+  return useAtomValue(
+    selectedThreadDetailRef === null
+      ? EMPTY_THREAD_CACHE_READ_ATOM
+      : threadDetailCacheReadAtom(
+          `${selectedThreadDetailRef.environmentId}\0${selectedThreadDetailRef.threadId}`,
+        ),
   );
 }
 

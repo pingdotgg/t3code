@@ -655,10 +655,12 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
-    | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
+    | {
+        readonly pendingRuntimeRequest?: SidebarThreadSummary["source"]["pendingRuntimeRequest"];
+        readonly latestRunQuiet?: SidebarThreadSummary["source"]["latestRunQuiet"];
+      }
     | undefined;
   blockedOnThreadWait?: boolean | undefined;
-  source?: Pick<SidebarThreadSummary["source"], "latestRunQuiet"> | undefined;
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
@@ -957,12 +959,16 @@ type SidebarThreadStatusInput = Pick<
   | "blockedOnThreadWait"
   | "connectionPhase"
 > & {
-  readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"];
-  readonly source?: Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest"> | undefined;
+  readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
+  readonly source?:
+    | {
+        readonly pendingRuntimeRequest?: SidebarThreadSummary["source"]["pendingRuntimeRequest"];
+      }
+    | undefined;
 };
 
 /** Input with no question to answer: the agent waits on work only the user can finish. */
-export function waitsOnlyOnUserAction(
+function waitsOnlyOnUserAction(
   thread: Pick<
     SidebarThreadStatusInput,
     "pendingSubagentRequest" | "source" | "pendingBackgroundTasks"
@@ -1431,7 +1437,7 @@ function sortProjectsByActivity<TProject extends SidebarProject>(
     .map(({ project }) => project);
 }
 
-export function sortLogicalProjectsForSidebar<
+function sortLogicalProjectsForSidebar<
   TProject extends LogicalSidebarProject,
   TThread extends ScopedSidebarThread,
 >(
@@ -1439,6 +1445,9 @@ export function sortLogicalProjectsForSidebar<
   threads: readonly TThread[],
   sortOrder: SidebarProjectSortOrder,
 ): TProject[] {
+  if (sortOrder === "manual") {
+    return [...projects];
+  }
   const groupKeyByProjectRef = new Map(
     projects.flatMap((project) =>
       project.memberProjectRefs.map(

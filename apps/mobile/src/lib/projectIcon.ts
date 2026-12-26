@@ -68,12 +68,12 @@ interface ProjectChipIconSource {
 }
 
 export function resolveProjectChipIcon<Project extends ProjectChipIconSource>(
-  project: Project,
+  project: Project | null | undefined,
   scratchWorkspaceRoot: string | null | undefined,
   faviconUrl: (source: Project) => string | null,
   fallbacks: ReadonlyArray<Project> = [],
 ): ProjectChipIcon | null {
-  if (isScratchProject(project, scratchWorkspaceRoot)) return null;
+  if (!project || isScratchProject(project, scratchWorkspaceRoot)) return null;
   for (const source of [project, ...fallbacks]) {
     const glyph = resolveProjectIconGlyph(source.projectIcon, project.title);
     if (glyph) return glyph;

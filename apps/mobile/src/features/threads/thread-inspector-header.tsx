@@ -22,7 +22,6 @@ export function ThreadInspectorHeader(
       <AppBar
         title={props.title}
         subtitle={props.subtitle}
-        onBack={props.onBack}
         menus={menus}
         actions={[
           {

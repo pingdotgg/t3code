@@ -55,6 +55,37 @@ function normalizeRelativePath(value: string): string | null {
   return segments.length > 0 ? segments.join("/") : null;
 }
 
+function resolveParentRelativePath(targetPath: string, workspaceRoot: string): string | null {
+  const isWindows = isWindowsPathStyle(workspaceRoot);
+  const normalizedRoot = workspaceRoot.replaceAll("\\", "/");
+  let prefix = "";
+  let rootRest = normalizedRoot;
+  if (/^[A-Za-z]:\//.test(normalizedRoot)) {
+    prefix = normalizedRoot.slice(0, 3);
+    rootRest = normalizedRoot.slice(3);
+  } else if (normalizedRoot.startsWith("//")) {
+    const shareParts = normalizedRoot.slice(2).split("/");
+    if (shareParts.length < 2) return null;
+    prefix = `//${shareParts[0]}/${shareParts[1]}/`;
+    rootRest = shareParts.slice(2).join("/");
+  } else if (normalizedRoot.startsWith("/")) {
+    prefix = "/";
+    rootRest = normalizedRoot.slice(1);
+  }
+  const segments = rootRest.split("/").filter((segment) => segment.length > 0);
+  for (const segment of targetPath.replaceAll("\\", "/").split("/")) {
+    if (segment.length === 0 || segment === ".") continue;
+    if (segment === "..") {
+      if (segments.length === 0) return null;
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  const joined = `${prefix}${segments.join("/")}`;
+  return isWindows ? joined.replaceAll("/", "\\") : joined;
+}
+
 export function resolveFileLinkPath(
   workspaceRoot: string | null | undefined,
   targetPath: string,
@@ -70,9 +101,8 @@ export function resolveFileLinkPath(
   if (relativePath !== null || !workspaceRoot || !targetPath.split(/[\\/]/).includes("..")) {
     return relativePath;
   }
-  // Above `/` there is nothing to collapse, so the result keeps its `..`.
-  const resolved = resolveMarkdownLinkPath(targetPath, workspaceRoot);
-  return resolved.split(/[\\/]/).includes("..") ? null : resolved;
+  // Above `/` there is nothing to collapse, so reject links that escape the root.
+  return resolveParentRelativePath(targetPath, workspaceRoot);
 }
 
 export function resolveMarkdownFileLinkPath(

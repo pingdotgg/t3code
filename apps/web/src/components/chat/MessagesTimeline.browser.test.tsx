@@ -4132,6 +4132,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
   const ref = createRef<{
     setCurrentIndex(index: number | null): void;
     setAtEnd(atEnd: boolean): void;
+    step(direction: "next" | "previous"): boolean;
   }>();
   await using screen = await render(
     <div style={{ position: "relative", height: "240px", width: "200px" }}>

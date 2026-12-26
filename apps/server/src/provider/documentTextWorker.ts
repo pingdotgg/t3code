@@ -1089,6 +1089,7 @@ function xml(
   const office = extension === ".docx" || extension === ".pptx";
   const root: XmlNode = { name: "root", attrs: {}, children: [] };
   const stack = [root];
+  const openTags: Array<{ readonly name: string }> = [];
   const wordMergeTables = new WeakSet<XmlNode>();
   const epubBranches = extension === ".epub" ? new WeakMap<XmlNode, XmlNode>() : undefined;
   let rootTagName: string | undefined;
@@ -1131,12 +1132,17 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    openTags.push(tag);
     // Keep adjacent numbers distinct without inserting whitespace around operators.
-    if (extension === ".epub" && name === "mspace" && namespaceOf(tag.name, stack) === MATHML_NS)
+    if (
+      extension === ".epub" &&
+      node.name === "mspace" &&
+      namespaceOf(tag.name, stack) === MATHML_NS
+    )
       node.mathExpression = hasPositiveMathmlWidth(tag.attributes.width);
     if (
       extension === ".epub" &&
-      MATHML_ACCENT_NODES.has(name) &&
+      MATHML_ACCENT_NODES.has(node.name) &&
       namespaceOf(tag.name, stack) === MATHML_NS
     ) {
       // Resolve defaults before the formatter unwraps the operator. Nested styles override only the attributes they set.
@@ -1147,7 +1153,7 @@ function xml(
           if (value !== undefined) node.attrs[key] ??= value;
         }
       }
-      if (name === "math" || name === "mstyle") node.mathmlStyle = true;
+      if (node.name === "math" || node.name === "mstyle") node.mathmlStyle = true;
     }
     if (
       extension === ".odt" &&
@@ -1270,6 +1276,7 @@ function xml(
   });
   parser.on("closetag", (tag) => {
     const node = stack.pop()!;
+    openTags.pop();
     const parent = stack.at(-1)!;
     if (epubBranches && ["switch", "case", "default"].includes(node.name)) {
       if (namespaceOf(tag.name, [...stack, node]) === EPUB_OPS_NS) {

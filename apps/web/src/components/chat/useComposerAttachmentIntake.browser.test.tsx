@@ -397,7 +397,8 @@ it.each(["thread", "session"] as const)(
     expect(getPreparingComposerImages(targetKey)).toHaveLength(0);
     expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
     const undo = vi.mocked(showThreadUndoNotice).mock.calls.at(-1)![0].undo;
-    expect(AsyncResult.isSuccess(await undo())).toBe(true);
+    const undoResult = await undo();
+    expect(undoResult._tag !== "Refused" && AsyncResult.isSuccess(undoResult)).toBe(true);
     const restored = useComposerDraftStore.getState().getComposerDraft(target);
     expect(restored?.prompt).toBe("half-written prompt");
     expect(restored?.images).toEqual([]);

@@ -39,8 +39,8 @@ it("submits only the line comments still in the draft when dictation finishes", 
       reference={reference}
       headSha="reviewed-head"
       completionScope={null}
-      term="pr"
       verdicts={["comment"]}
+      approvalAdvisory={false}
       requestChangesSummaryRequired={false}
       textareaRef={createRef()}
       pending={false}

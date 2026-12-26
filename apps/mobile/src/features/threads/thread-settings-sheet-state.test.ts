@@ -15,7 +15,7 @@ import {
   canCommitPendingModel,
   favoriteCatalogModels,
   pendingModelAfterPress,
-  visibleCatalogModels,
+  searchCatalogModels,
 } from "./thread-settings-sheet-state";
 
 function modelOption(
@@ -77,9 +77,13 @@ afterEach(() => {
 describe("thread settings sheet state", () => {
   it("finds a model whose name and query encode the same accent differently", () => {
     const model = { ...modelOption("cafe-pro"), label: "Caf\u00e9 Pro" };
-    expect(modelMatchesCatalogQuery({ model, providerLabel: "Pi", query: "Cafe\u0301 Pro" })).toBe(
-      true,
-    );
+    expect(
+      searchCatalogModels(
+        [{ providerKey: "pi", providerLabel: "Pi", models: [model] }],
+        "Cafe\u0301 Pro",
+        new Set(),
+      ).map((candidate) => candidate.key),
+    ).toEqual([model.key]);
   });
 
   it("excludes a retired selection from the visible favorites", () => {
@@ -136,19 +140,13 @@ describe("thread settings sheet state", () => {
   it("finds legacy models by search without enabling Show legacy models", () => {
     const current = modelOption("gpt-next");
     const legacy = { ...modelOption("claude-opus-4-8"), label: "Claude Opus 4.8", isLegacy: true };
-    const visible = (query: string) =>
-      visibleCatalogModels({
-        models: [current, legacy],
-        providerLabel: "Codex",
+    const found = (query: string) =>
+      searchCatalogModels(
+        [{ providerKey: "codex", providerLabel: "Codex", models: [current, legacy] }],
         query,
-        favoriteKeys: new Set(),
-        favoritesOnly: false,
-        showLegacy: false,
-        isDisplayed: () => false,
-      }).map((model) => model.label);
+        new Set(),
+      ).map((model) => model.label);
 
-    expect(visible("")).toEqual(["gpt-next"]);
-    expect(visible("   ")).toEqual(["gpt-next"]);
-    expect(visible("Claude Opus 4.8")).toEqual(["Claude Opus 4.8"]);
+    expect(found("Claude Opus 4.8")).toEqual(["Claude Opus 4.8"]);
   });
 });

@@ -92,9 +92,7 @@ function inOtherShortcutTarget(id: symbol, event: Event) {
     if (scope(own)?.contains(target)) return false;
     if (others.some((field) => scope(field)?.contains(target))) return true;
   }
-  const dialog = (target instanceof Element ? target : target.parentElement)?.closest(
-    '[role="dialog"]',
-  );
+  const dialog = target.closest('[role="dialog"]');
   return !!dialog && !dialog.contains(own ?? null);
 }
 

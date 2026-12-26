@@ -2085,7 +2085,7 @@ export function createServerEnvironmentAtoms<R, E>(
         { environmentId, input },
         registry,
         result,
-        startedProvider,
+        startedProvider: ServerProviderEntry | undefined,
       ) {
         const { instanceId, cwd } = input;
         if (instanceId === undefined || cwd === undefined) return;

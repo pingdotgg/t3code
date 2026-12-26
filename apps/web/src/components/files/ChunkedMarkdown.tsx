@@ -53,10 +53,7 @@ interface PieceFragment {
 
 const HEADING_TAG = /^h[1-6]$/;
 
-export function collectChunkFragments(
-  node: Nodes,
-  fragments: PieceFragment[] = [],
-): PieceFragment[] {
+function collectChunkFragments(node: Nodes, fragments: PieceFragment[] = []): PieceFragment[] {
   if (node.type !== "element" && node.type !== "root") return fragments;
   const rawId = node.type === "element" ? node.properties.id : undefined;
   if (typeof rawId === "string") {
@@ -104,7 +101,7 @@ function findScopedFragmentTarget(
  * Numbers repeated heading slugs across the whole file, as a single render would, and
  * returns the piece holding the target with the id that piece rendered for it.
  */
-export function findDocumentFragment(
+function findDocumentFragment(
   pieces: readonly { readonly index: number; readonly fragments: readonly PieceFragment[] }[],
   exactId: string,
   fallbackId: string,
@@ -140,7 +137,7 @@ export function findDocumentFragment(
   return fallback;
 }
 
-export function chunkedMarkdownFragmentIds(href: string, hasDocumentFootnotes: boolean) {
+function chunkedMarkdownFragmentIds(href: string, hasDocumentFootnotes: boolean) {
   const decodedId = decodeMarkdownFragmentId(href);
   const fallbackId = legacyMarkdownFragmentId(decodedId);
   const isFootnoteTarget = hasDocumentFootnotes && FOOTNOTE_TARGET_ID.test(fallbackId);
@@ -155,7 +152,7 @@ export function chunkedMarkdownFragmentIds(href: string, hasDocumentFootnotes: b
  * Picks the piece and rendered id a link scrolls to. Footnote routes are claimed only when
  * the note or reference exists; otherwise the link may name an authored id that looks like one.
  */
-export function findFragmentDestination(
+function findFragmentDestination(
   ids: ReturnType<typeof chunkedMarkdownFragmentIds>,
   footnotes: MarkdownFootnotes | undefined,
   footnotesItemIndex: number | null,

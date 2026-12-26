@@ -259,10 +259,13 @@ describe("headlessServeOutput", () => {
       let issued = 0;
       const layerConfig = Layer.effect(
         ServerConfig.ServerConfig,
-        Effect.map(ServerConfig.ServerConfig.asEffect(), (config) => ({
-          ...config,
-          ...configOverrides,
-        })),
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          return {
+            ...config,
+            ...configOverrides,
+          };
+        }),
       ).pipe(
         Layer.provide(
           ServerConfig.layerTest(process.cwd(), { prefix: "t3code-startup-access-test-" }).pipe(
@@ -339,6 +342,7 @@ describe("headlessServeOutput", () => {
                 }).pipe(Layer.provide(NodeServices.layer)),
               ),
             ),
+            NodeServices.layer,
           ),
         ),
       );
@@ -387,6 +391,7 @@ describe("headlessServeOutput", () => {
                 }).pipe(Layer.provide(NodeServices.layer)),
               ),
             ),
+            NodeServices.layer,
           ),
         ),
         Effect.forkChild({ startImmediately: true }),

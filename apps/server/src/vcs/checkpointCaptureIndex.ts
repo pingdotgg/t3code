@@ -589,5 +589,5 @@ export const make = (
       ),
   );
 
-  return { locate, checksum, fingerprint, claim, unchanged, attributesChanged, save };
+  return { locate, checksum, fingerprint, claim, attributesChanged, save };
 };

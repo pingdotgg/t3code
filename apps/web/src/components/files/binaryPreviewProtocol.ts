@@ -25,6 +25,13 @@ export function createArchiveModifiedDateFormatter(locales?: Intl.LocalesArgumen
   };
 }
 
+export function formatArchiveModifiedDate(
+  modified: string | null,
+  locales?: Intl.LocalesArgument,
+): string {
+  return createArchiveModifiedDateFormatter(locales)(modified);
+}
+
 export interface ArchiveEntry {
   path: string;
   size: number;

@@ -10,12 +10,12 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { useAtomCommand } from "../../rpc/useAtomCommand";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import { SettingsRow } from "./SettingsLayout";
+import { SettingsRow } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 interface RememberedApprovalRow {

@@ -123,7 +123,7 @@ it.effect("advertises standalone branch deletion for source repository writers",
     let action: string | undefined;
     const provider = yield* make.pipe(
       Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        mockApi({
           runPullRequestAction: (input) =>
             Effect.sync(() => {
               action = input.action;
@@ -571,7 +571,7 @@ it.effect("discovers workflow approval for a same-repository bot pull request", 
     ]);
   }).pipe(
     Effect.provide(
-      Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+      mockApi({
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () => Effect.succeed({ ...openDetail, isCrossRepository: false }),
         listUnfinishedWorkflowRuns: () => Effect.succeed([]),
@@ -620,7 +620,7 @@ it.effect("keeps an unsafe workflow approval scope visible as unknown", () =>
     ]);
   }).pipe(
     Effect.provide(
-      Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+      mockApi({
         revalidateChecks: (_input, read) => read,
         getPullRequestDetail: () => Effect.succeed(openDetail),
         listUnfinishedWorkflowRuns: () => Effect.succeed([]),
@@ -707,7 +707,7 @@ describe("getViewerPermissions", () => {
       expect(permissions.actions).not.toContain("update-branch");
     }).pipe(
       Effect.provide(
-        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+        mockApi({
           revalidateChecks: (_input, read) => read,
           getPullRequestDetail: () =>
             Effect.fail(
@@ -886,7 +886,7 @@ describe("getChangeRequestActivity", () => {
     viewer: { canUpdate: true, didAuthor: false },
   };
   const layerFor = (body: string) =>
-    Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+    mockApi({
       revalidateChecks: (_input, read) => read,
       getPullRequestActivity: () =>
         Effect.succeed({

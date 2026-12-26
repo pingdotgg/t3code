@@ -1372,9 +1372,9 @@ export class GhosttyTerminalSurface {
         // Firefox and Safari lack clipboard-read permission and prompt even when
         // native paste arrives later. Only permission-aware browsers use the fallback.
         const token = ++this.pasteShortcutToken;
-        this.view.setTimeout(async () => {
+        window.setTimeout(async () => {
           try {
-            const permission = await this.view.navigator.permissions.query({
+            const permission = await navigator.permissions.query({
               name: "clipboard-read" as PermissionName,
             });
             if (permission.state === "denied") return;

@@ -1,8 +1,18 @@
-import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ThreadProjection,
+  RunId,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { runAtomCommand } from "./runtime.ts";
-import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
+import type {
+  createThreadEnvironmentAtoms,
+  LoadEarlierThreadHistoryInput,
+} from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 
 import {
@@ -43,7 +53,19 @@ import {
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 
-const NO_FORK = Atom.make(null);
+type LatestForkTarget =
+  | {
+      readonly cursor: string;
+      readonly environmentId: EnvironmentId;
+      readonly input: LoadEarlierThreadHistoryInput;
+    }
+  | {
+      readonly sourceThreadId: ThreadId;
+      readonly runId: RunId;
+    }
+  | null;
+
+const NO_FORK = Atom.make<LatestForkTarget>(null);
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
   [],
 );
@@ -453,20 +475,18 @@ export function createEnvironmentThreadDetailAtoms<E>(
 
   const latestForkTargetAtomFamily = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
-    return Atom.make((get) => {
+    return Atom.make((get): LatestForkTarget => {
       const projectedItem = get(quietVisibleTurnItemsAtomFamily(key)).findLast(
         ({ item }) => item.type === "assistant_message" && item.status === "completed",
       );
-      // A jump can leave an older reply on screen with newer history still missing above the seam.
       const history = get(historyAtomFamily(key));
-      const gap = history.gaps?.at(-1);
-      if (!projectedItem || (gap && projectedItem.item.ordinal < gap.ordinal)) {
-        const cursor = gap?.cursor ?? (history.hasMoreHistory ? history.historyCursor : null);
+      if (!projectedItem) {
+        const cursor = history.hasMoreHistory ? history.historyCursor : null;
         return cursor
           ? {
               cursor,
               environmentId,
-              input: { threadId, ...(gap ? { gapSeamItemId: gap.seamItemId } : {}) },
+              input: { threadId },
             }
           : null;
       }
@@ -869,12 +889,12 @@ export async function resolveLatestForkTarget(
   loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"],
 ) {
   let target = registry.get(atom);
-  while (target?.cursor !== undefined) {
+  while (target !== null && "cursor" in target) {
     const { cursor, environmentId, input } = target;
     const result = await runAtomCommand(registry, loadEarlier, { environmentId, input });
     if (result._tag !== "Success" || result.value._tag !== "loaded") return null;
     target = registry.get(atom);
-    if (target?.cursor === cursor) return null;
+    if (target !== null && "cursor" in target && target.cursor === cursor) return null;
   }
   return target;
 }

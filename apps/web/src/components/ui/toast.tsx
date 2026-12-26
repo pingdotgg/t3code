@@ -44,6 +44,7 @@ export type ThreadToastData = {
   tooltipStyle?: boolean;
   onClose?: (() => void) | undefined;
   dismissAfterVisibleMs?: number;
+  fullDescription?: boolean;
   hideCopyButton?: boolean;
   additionalActions?: ReadonlyArray<{
     id: string;
@@ -266,7 +267,7 @@ function ToastDescriptionAndExpandable({
   const gt = useGT();
   const descriptionClassName = cn(
     "min-w-0 select-text wrap-break-word text-muted-foreground",
-    errorDescriptionClampClass(toastType, toastDescription),
+    errorDescriptionClampClass(toastType, toastDescription, toastData?.fullDescription),
   );
   const [open, setOpen] = useState(false);
 
@@ -321,7 +322,7 @@ function ToastDescriptionAndExpandable({
           <Toast.Description
             className={cn(
               "min-w-0 select-none wrap-break-word text-muted-foreground",
-              errorDescriptionClampClass(toastType, toastDescription),
+              errorDescriptionClampClass(toastType, toastDescription, toastData?.fullDescription),
               "underline-offset-2 decoration-muted-foreground/60 group-hover:underline",
             )}
             data-slot="toast-description"

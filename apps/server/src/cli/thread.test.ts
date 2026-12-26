@@ -205,6 +205,39 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     };
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool) => {
+          if (tool === "t3_project_list")
+            return Effect.succeed({
+              structuredContent: {
+                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+                nextCursor: null,
+              },
+            });
+          if (tool === "t3_thread_list")
+            return Effect.succeed({
+              structuredContent: {
+                projectId,
+                currentThreadId: null,
+                threads: [thread],
+                nextCursor: null,
+                total: 1,
+              },
+            });
+          if (tool === "list_thread_pull_requests")
+            return Effect.succeed({
+              structuredContent: {
+                pullRequests: numbers.map(entry),
+                chains: [],
+                nextCursor: null,
+                total: numbers.length,
+              },
+            });
+          return Effect.die(`unexpected ${tool} call`);
+        },
+      }),
+    );
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--project",
@@ -212,37 +245,7 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
       "--json",
       "--base-dir",
       baseDir,
-    ]).pipe(
-      provideToolSession((tool) => {
-        if (tool === "t3_project_list")
-          return Effect.succeed({
-            structuredContent: {
-              projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
-              nextCursor: null,
-            },
-          });
-        if (tool === "t3_thread_list")
-          return Effect.succeed({
-            structuredContent: {
-              projectId,
-              currentThreadId: null,
-              threads: [thread],
-              nextCursor: null,
-              total: 1,
-            },
-          });
-        if (tool === "list_thread_pull_requests")
-          return Effect.succeed({
-            structuredContent: {
-              pullRequests: numbers.map(entry),
-              chains: [],
-              nextCursor: null,
-              total: numbers.length,
-            },
-          });
-        return Effect.die(`unexpected ${tool} call`);
-      }),
-    );
+    ]);
     const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
       pullRequests?: Array<{ number: number }>;
     }>;
@@ -507,15 +510,9 @@ it.effect("list resolves external tracked folders without overriding registered 
     };
     let projects: ReadonlyArray<typeof first | typeof registered> = [first];
     const calls: unknown[] = [];
-    const list = (project?: string) =>
-      Command.runWith(threadCommand, { version: "0.0.0" })([
-        "list",
-        "--json",
-        "--base-dir",
-        baseDir,
-        ...(project === undefined ? [] : ["--project", project]),
-      ]).pipe(
-        provideToolSession((tool, args) => {
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
           if (tool === "t3_project_list")
             return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
           if (tool === "t3_thread_list") {
@@ -531,9 +528,17 @@ it.effect("list resolves external tracked folders without overriding registered 
             });
           }
           return Effect.die(`unexpected ${tool} call`);
-        }),
-        Effect.provideService(HostProcess.WorkingDirectory, cwd),
-      );
+        },
+      }),
+    );
+    const list = (project?: string) =>
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "list",
+        "--json",
+        "--base-dir",
+        baseDir,
+        ...(project === undefined ? [] : ["--project", project]),
+      ]).pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd));
 
     yield* list();
     yield* list(path.join(external, "src", "not-created.ts"));
@@ -693,7 +698,6 @@ it.effect(
         "--base-dir",
         baseDir,
       ]).pipe(
-        withSession,
         Effect.provideService(HostProcess.HomeDirectory, home),
         Effect.provideService(HostProcess.WorkingDirectory, cwd),
         Effect.flip,

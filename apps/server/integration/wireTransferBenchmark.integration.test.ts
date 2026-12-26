@@ -198,6 +198,7 @@ import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
 import * as TriageService from "../src/triage/TriageService.ts";
 import { LocalUsageService } from "../src/usage/LocalUsageService.ts";
 import * as VcsAutomaticFetchInterval from "../src/vcs/VcsAutomaticFetchInterval.ts";
+import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as VcsProvisioningService from "../src/vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
@@ -1385,6 +1386,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(DatabaseStorage.DatabaseStorage)({}),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
         Layer.mock(ThreadSearch.ThreadSearch)({}),
+        Layer.mock(CheckpointStore.CheckpointStore)({}),
         Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
         Layer.mock(WorkspaceEntries.WorkspaceEntries)({
           list: () =>

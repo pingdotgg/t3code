@@ -252,8 +252,11 @@ export function projectEnvironmentConnectionSummary(
 }
 
 function isExpectedOffline(environment: EnvironmentPresentation): boolean {
+  const descriptor = environment.serverConfig?.environment;
   return (
-    environment.serverConfig?.environment.alwaysOn === false &&
+    descriptor !== undefined &&
+    "alwaysOn" in descriptor &&
+    descriptor.alwaysOn === false &&
     (environment.connection.phase === "connecting" ||
       (environment.connection.phase === "reconnecting" &&
         environment.connection.awaitingApproval !== true))

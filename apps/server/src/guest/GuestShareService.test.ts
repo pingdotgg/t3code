@@ -81,19 +81,20 @@ const layerOrchestration = Layer.mergeAll(
 
 // The relay hostname the fake tunnel reports. Tests set it to null to simulate a disconnect.
 const hostname = Ref.makeUnsafe<string | null>("env.t3.test");
-const layerConnect = Layer.mock(RelayTunnelClient.RelayTunnelClient)({
-  getActiveEndpoint: () =>
-    Effect.map(Ref.get(hostname), (value) =>
-      value === null
-        ? null
-        : {
-            endpointKey: RelayEndpointKey.make("0123456789abcdef"),
-            pathPrefix: TrimmedNonEmptyString.make("/e/0123456789abcdef"),
-            httpBaseUrl: TrimmedNonEmptyString.make(`https://${value}`),
-            wsBaseUrl: TrimmedNonEmptyString.make(`wss://${value}`),
-          },
-    ),
-});
+const makeLayerConnect = (probe: Effect.Effect<string | null>) =>
+  Layer.mock(RelayTunnelClient.RelayTunnelClient)({
+    getActiveEndpoint: () =>
+      Effect.map(probe, (value) =>
+        value === null
+          ? null
+          : {
+              endpointKey: RelayEndpointKey.make("0123456789abcdef"),
+              pathPrefix: TrimmedNonEmptyString.make("/e/0123456789abcdef"),
+              httpBaseUrl: TrimmedNonEmptyString.make(`https://${value}`),
+              wsBaseUrl: TrimmedNonEmptyString.make(`wss://${value}`),
+            },
+      ),
+  });
 const layerProviders = Layer.mock(ProviderRegistry.ProviderRegistry)({
   getProviders: Effect.succeed([]),
 });
@@ -124,20 +125,22 @@ const layerCleanup = Layer.effect(
   Layer.provide(layerConfig),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
-const layerTest = GuestShareService.layer.pipe(
-  Layer.provideMerge(
-    CommandOutputHub.layer.pipe(
-      Layer.provideMerge(layerOrchestration.pipe(Layer.provide(layerCleanup))),
+const makeLayerTest = (probe: Effect.Effect<string | null> = Ref.get(hostname)) =>
+  GuestShareService.layer.pipe(
+    Layer.provideMerge(
+      CommandOutputHub.layer.pipe(
+        Layer.provideMerge(layerOrchestration.pipe(Layer.provide(layerCleanup))),
+      ),
     ),
-  ),
-  Layer.provide(layerProviders),
-  Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
-  Layer.provide(layerConnect),
-  Layer.provide(ServerSecretStore.layer),
-  Layer.provide(DocumentText.layer),
-  Layer.provideMerge(layerConfig),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+    Layer.provide(layerProviders),
+    Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
+    Layer.provide(makeLayerConnect(probe)),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(DocumentText.layer),
+    Layer.provideMerge(layerConfig),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+const layerTest = makeLayerTest();
 
 const threadId = ThreadId.make("thread:guest-share-service");
 

@@ -63,7 +63,7 @@ describe("fx subagent replies", () => {
 
 it.effect("propagates runtime policy GH_TOKEN to the spawned fx subprocess", () =>
   Effect.gen(function* () {
-    const spawnedEnvs: Array<Record<string, string | undefined>> = [];
+    const spawnedEnvs: Array<Record<string, string | Redacted.Redacted<string> | undefined>> = [];
     const capturingSpawner = ChildProcessSpawner.make((command) => {
       if (ChildProcess.isStandardCommand(command)) {
         spawnedEnvs.push({ ...command.options.env });

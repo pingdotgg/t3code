@@ -108,7 +108,7 @@ it.effect("keeps the thread a view showed while its reopened stream has read not
     let opened = 0;
     const follow = () =>
       followLinkedThread({
-        items: Stream.suspend(() => attempts[opened++]!),
+        items: () => Stream.suspend(() => attempts[opened++]!),
         historyPage: () => Effect.die("unused"),
       });
     let kept: LinkedThreadView | null = null;
@@ -200,7 +200,7 @@ it.effect("brings back the turns a closed view had loaded when it opens again", 
       Effect.gen(function* () {
         const views = yield* Queue.unbounded<LinkedThreadView>();
         yield* followLinkedThread({
-          items: Stream.fromIterable(items).pipe(Stream.concat(Stream.never)),
+          items: () => Stream.fromIterable(items).pipe(Stream.concat(Stream.never)),
           historyPage: (cursor) =>
             Effect.sync(() => {
               asked.push(cursor);

@@ -28,6 +28,7 @@ const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
   supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
+  surfaceMounts: [] as HTMLElement[],
   emitFocusInput: false,
   typeIntoSurface: null as ((data: string) => void) | null,
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
@@ -112,8 +113,9 @@ const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
   );
 vi.mock("~/terminal/ghostty/surface", () => ({
   GhosttyTerminalSurface: {
-    create: (_mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
+    create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
       new Promise((resolve) => {
+        fixture.surfaceMounts.push(mount);
         fixture.surfaceOptions.push(options);
         fixture.pendingSurfaces.push(() => {
           fixture.typeIntoSurface = options.onData;
@@ -382,6 +384,7 @@ function setup(originalStatus: "starting" | "exited" = "exited") {
     [other.threadId, "running"],
   ]);
   fixture.pendingSurfaces = [];
+  fixture.surfaceMounts = [];
   fixture.emitFocusInput = false;
   fixture.typeIntoSurface = null;
   fixture.pressKey = null;

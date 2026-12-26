@@ -24,6 +24,7 @@ import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2TurnItem,
   type ProviderReplayEntry,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -3939,7 +3940,6 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         yield* runtime.interruptTurn({
           providerThread: thread,
           providerTurnId: activeTurnId,
-          threadId,
         });
         const collected = yield* Fiber.join(events);
         assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "interrupted" });
@@ -4785,8 +4785,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         assert.equal(yield* Deferred.await(ended), "completed");
         assert.deepInclude(userInputItem?.questions[1], {
           id: "pair",
+          multiSelect: true,
           required: true,
-          minSelections: 2,
         });
       }),
   );

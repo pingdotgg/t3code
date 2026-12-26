@@ -440,9 +440,6 @@ describe("ResourceTelemetry", () => {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(MONITOR_PID),
             exitCode: Deferred.await(exitDeferred),
-            exitStatus: Deferred.await(exitDeferred).pipe(
-              Effect.map((code) => ({ _tag: "Exited" as const, code })),
-            ),
             isRunning: Effect.succeed(true),
             kill: () =>
               Deferred.succeed(exitDeferred, ChildProcessSpawner.ExitCode(0)).pipe(Effect.asVoid),

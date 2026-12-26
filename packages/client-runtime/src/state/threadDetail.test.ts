@@ -32,7 +32,7 @@ import {
   sameThreadStructure,
 } from "./threadDetail.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, ThreadSyncError } from "./threadState.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
 
 const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
 
@@ -176,7 +176,7 @@ it("exposes a thread sync error as data and clears it on recovery", () => {
   const unmount = registry.mount(error);
   try {
     expect(registry.get(error)).toBeNull();
-    const failure = new ThreadSyncError({ detail: "Connection interrupted" });
+    const failure = "Connection interrupted";
     registry.set(
       state,
       AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, error: Option.some(failure) }),

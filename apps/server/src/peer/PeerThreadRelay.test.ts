@@ -2,6 +2,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   EnvironmentId,
   EventId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
@@ -52,43 +53,60 @@ const input = { environmentId: box.environmentId, threadId: boxThread };
 const boxShell = { ...liveThreadShell(boxThread, { activeRunId: null }), title: "On the box" };
 const boxProjection = idleThreadProjection(boxShell);
 
+const archivedEvent = (id: string): OrchestrationV2DomainEvent => ({
+  id: EventId.make(id),
+  type: "thread.archived",
+  threadId: boxThread,
+  occurredAt: DateTime.makeUnsafe(0),
+  payload: boxProjection.thread,
+});
+
 const archived = (sequence: number): OrchestrationV2StoredEvent => ({
   sequence,
   commandId: null,
-  event: {
-    id: EventId.make(`event:${sequence}`),
-    type: "thread.archived",
-    threadId: boxThread,
-    occurredAt: DateTime.makeUnsafe(0),
-    payload: boxProjection.thread,
-  },
+  event: archivedEvent(`event:${sequence}`),
 });
 
 /**
  * B, serving one thread to its links: `live` feeds the thread's live events, and `closed`
  * completes when B's stream of them is torn down.
  */
-const serveBox = Effect.gen(function* () {
-  const live = yield* Queue.unbounded<OrchestrationV2StoredEvent, Cause.Done>();
-  const closed = yield* Deferred.make<void>();
-  const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
-    getThreadShell: (threadId) => Effect.succeed(threadId === boxThread ? boxShell : null),
-    ensureLegacyTranscript: () => Effect.void,
-    getThreadSnapshotWindow: () =>
-      Effect.succeed({ snapshotSequence: 7, projection: boxProjection } as never),
-    streamStoredEventsFrom: () =>
-      Stream.fromQueue(live).pipe(Stream.ensuring(Deferred.succeed(closed, undefined))),
-    getThreadHistoryPage: (_threadId, cursor) =>
-      Effect.succeed({ snapshotSequence: 7, items: [], hasMoreHistory: false, nextCursor: cursor }),
-    getTurnItem: () => Effect.succeed({ item: null }),
+const serveBoxWith = <E, R>(extraRoutes: Layer.Layer<never, E, R>) =>
+  Effect.gen(function* () {
+    const live = yield* Queue.unbounded<OrchestrationV2StoredEvent, Cause.Done>();
+    const closed = yield* Deferred.make<void>();
+    let nextSequence = 8;
+    const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (threadId) => Effect.succeed(threadId === boxThread ? boxShell : null),
+      ensureLegacyTranscript: () => Effect.void,
+      getThreadSnapshotWindow: () =>
+        Effect.succeed({ snapshotSequence: 7, projection: boxProjection } as never),
+      streamStoredEventsFrom: () =>
+        Stream.fromQueue(live).pipe(Stream.ensuring(Deferred.succeed(closed, undefined))),
+      getThreadHistoryPage: (_threadId, cursor) =>
+        Effect.succeed({
+          snapshotSequence: 7,
+          items: [],
+          hasMoreHistory: false,
+          nextCursor: cursor,
+        }),
+      getTurnItem: () => Effect.succeed({ item: null }),
+    });
+    const peer = yield* servePeer(
+      box,
+      Layer.empty,
+      Layer.merge(LinkThreadHttp.layer, extraRoutes),
+    ).pipe(
+      Effect.provide(
+        Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
+      ),
+    );
+    const publish = (event: OrchestrationV2DomainEvent) =>
+      Queue.offer(live, { sequence: nextSequence++, commandId: null, event }).pipe(Effect.asVoid);
+    return { ...peer, live, closed, publish };
   });
-  const peer = yield* servePeer(box, Layer.empty, LinkThreadHttp.layer).pipe(
-    Effect.provide(
-      Layer.merge(threads, Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
-    ),
-  );
-  return { ...peer, live, closed };
-});
+
+const serveBox = serveBoxWith(Layer.empty);
 
 /** A, holding the link and relaying B's threads to its own clients. */
 const makeLaptop = Effect.gen(function* () {
@@ -529,7 +547,7 @@ it.effect("streams linked text ticks as text-delta when the client opts in", () 
           ),
         { global: true },
       );
-      const b = yield* serveBox({ routes: recordUrls });
+      const b = yield* serveBoxWith(recordUrls);
       const a = yield* makeLaptop;
       yield* linkTo(a.links, b, "read-only");
       const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();

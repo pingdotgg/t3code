@@ -88,16 +88,12 @@ export const installingIdentity = (capabilities: MaintenanceIdentity): LocatedIn
  * it waits on that package at any location: its launch would fail anyway.
  */
 export const launchedInstallation = (
-  capabilities: MaintenanceIdentity &
-    Pick<ProviderMaintenanceCapabilities, "managedUpdate" | "installPath">,
+  capabilities: MaintenanceIdentity & Pick<ProviderMaintenanceCapabilities, "installPath">,
 ): Installation | null => {
   if (capabilities.commandPath !== undefined) {
     return installation(capabilities, capabilities.commandPath);
   }
-  const found =
-    capabilities.update !== null ||
-    capabilities.managedUpdate !== undefined ||
-    capabilities.installPath !== undefined;
+  const found = capabilities.update !== null || capabilities.installPath !== undefined;
   return found ? installingIdentity(capabilities) : installation(capabilities, null);
 };
 

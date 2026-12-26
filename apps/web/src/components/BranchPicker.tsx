@@ -31,6 +31,7 @@ export function BranchPicker({
   onSelectItem,
   hasNextPage,
   isFetchingNextPage,
+  isLoadingRefs = false,
   onLoadNext,
   statusText,
   notice,
@@ -50,6 +51,7 @@ export function BranchPicker({
   onSelectItem: (value: string) => void;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
+  isLoadingRefs?: boolean | undefined;
   onLoadNext: () => void;
   statusText: string | null;
   notice?: string | null | undefined;

@@ -1,3 +1,4 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawns a native child process with an explicit marker env for Windows FFI PEB inspection.
 import * as NodeChildProcess from "node:child_process";
 
 import { assert, it } from "@effect/vitest";

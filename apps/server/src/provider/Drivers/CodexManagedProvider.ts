@@ -11,7 +11,6 @@ import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
-import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -23,7 +22,7 @@ import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneratio
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
-import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
+import type { CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { createCodexAdapterV2 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
@@ -41,11 +40,6 @@ import { codexContinuationIdentity } from "./CodexHomeLayout.ts";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { HttpClient } from "effect/http";
 const DRIVER = ProviderDriverKind.make("codex");
-const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
-  "downloading",
-  "extracting",
-  "verifying",
-]);
 const manualMaintenance = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER,
   packageName: null,
@@ -80,40 +74,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     Effect.map((current) => current.enableProviderUpdateChecks),
     Effect.orElseSucceed(() => false),
   );
-  const updateManagedRuntime: ProviderMaintenanceManagedAction["run"] = Effect.fn(
-    "CodexManagedProvider.updateManagedRuntime",
-  )(function* (onProgress) {
-    const started = yield* installation.start;
-    // Download progress repeats one state many times, so each phase reports once.
-    const finished = yield* installation.changes.pipe(
-      Stream.takeUntil(
-        (state) => state.operationId !== started.operationId || !INSTALLING_PHASES.has(state.phase),
-      ),
-      Stream.changesWith(
-        (previous, next) => previous.phase === next.phase && previous.message === next.message,
-      ),
-      Stream.tap((state) =>
-        state.message !== null && INSTALLING_PHASES.has(state.phase)
-          ? onProgress(state.message)
-          : Effect.void,
-      ),
-      Stream.runLast,
-      Effect.map(Option.getOrElse(() => started)),
-    );
-    if (finished.phase !== "succeeded") {
-      return yield* new CodexInstallationError({
-        operation: "update",
-        detail: finished.message ?? "Could not update Codex.",
-      });
-    }
-  });
   // Only a managed install moves to the release the installation offers; a local Codex stays manual.
   const managedMaintenance = (state: ProviderInstallState): ProviderMaintenanceCapabilities =>
     state.source === "managed" && state.installedVersion != null
       ? {
           ...manualMaintenance,
           latestVersion: state.version,
-          managedUpdate: { lockKey: `${DRIVER}-managed`, run: updateManagedRuntime },
         }
       : manualMaintenance;
   const withVersionAdvisory =
@@ -124,15 +90,19 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         const state = yield* installation.state;
         if (state.installedVersion !== executable.version || state.version === null)
           return snapshot;
+        const advisory = createProviderVersionAdvisory({
+          driver: DRIVER,
+          currentVersion: state.installedVersion,
+          latestVersion: state.version,
+          checkedAt: snapshot.checkedAt,
+          maintenanceCapabilities: managedMaintenance(state),
+        });
         return {
           ...snapshot,
-          versionAdvisory: createProviderVersionAdvisory({
-            driver: DRIVER,
-            currentVersion: state.installedVersion,
-            latestVersion: state.version,
-            checkedAt: snapshot.checkedAt,
-            maintenanceCapabilities: managedMaintenance(state),
-          }),
+          versionAdvisory:
+            state.source === "managed" && advisory.status === "behind_latest"
+              ? { ...advisory, canUpdate: true }
+              : advisory,
         };
       });
   const setup = { canAuthenticate: true, canInstall: true };

@@ -275,7 +275,11 @@ import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/
 import { useEnvironmentQueryRefresh } from "../state/query";
 import { revisionedQuery } from "../state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
-import { primaryServerKeybindingsAtom, providersIgnoringCheckedAtAtom } from "../state/server";
+import {
+  primaryServerKeybindingsAtom,
+  providersIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -309,7 +313,8 @@ import {
   useQuietThreadShellSelector,
   useThreadCheckpointSummaries,
 } from "../state/entities";
-import { subagentRequest } from "@t3tools/client-runtime/state/thread-shell";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts";
+import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ConversationComposer, type ChatComposerHandle } from "./chat/ConversationComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
@@ -2178,7 +2183,33 @@ export default function ChatView(props: ChatViewProps) {
   if (childThreadInputs.length > 0) {
     const next = new Map<ThreadId, "approval" | "user_input">();
     for (const shell of childThreadInputs) {
-      const request = subagentRequest(shell.source);
+      const source = shell.source;
+      const isDelegatedChild =
+        (source.lineage.relationshipToParent === "subagent" ||
+          source.delegatedFrom !== undefined) &&
+        !isProviderNativeSubagentThread(source);
+      const pendingKind = source.pendingRuntimeRequest?.kind;
+      const directRequest =
+        pendingKind === undefined || pendingKind === "auth_refresh"
+          ? null
+          : pendingKind === "user_input"
+            ? "user_input"
+            : "approval";
+      const isChildRunLive =
+        source.activityRunStatus !== undefined
+          ? source.activityRunStatus !== null
+          : source.status === "preparing" ||
+            source.status === "starting" ||
+            source.status === "running" ||
+            source.status === "waiting";
+      const request = isDelegatedChild
+        ? ((isChildRunLive || source.pendingRuntimeRequest?.userOnly === true
+            ? directRequest
+            : null) ??
+          (backgroundWorkNeedsUserAction(source.pendingBackgroundTasks ?? [])
+            ? "user_input"
+            : null))
+        : null;
       if (request) next.set(shell.id, request);
     }
     if (next.size > 0) subagentRequests = next;
@@ -3286,8 +3317,6 @@ export default function ChatView(props: ChatViewProps) {
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
-  // Rebuilt on every item update but only read from key handlers, so the composer can skip those.
-  const readPromptHistoryStable = useStableCallback(readPromptHistory);
   // Read from the projection the footer renders, so the scroll below sees the new message.
   const pendingGuestMessageIds =
     serverProjection?.thread.guestShare?.messages.flatMap((message) =>
@@ -3945,7 +3974,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
-                                readPromptHistory={readPromptHistoryStable}
+                                promptHistoryEntries={timelineEntries}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
                                 }

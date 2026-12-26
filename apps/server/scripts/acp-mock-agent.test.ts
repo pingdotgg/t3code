@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Spawns the standalone mock-agent script directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

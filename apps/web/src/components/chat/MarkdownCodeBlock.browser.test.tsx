@@ -5,6 +5,7 @@ import { act, render } from "../../../test/render";
 import "../../index.css";
 
 import { ensureClientSettingsHydrated, persistClientSettingsPatch } from "../../hooks/useSettings";
+import { DIFF_THEME_NAMES } from "../../lib/diffRendering";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./MarkdownCodeBlock";
 
 const setWordWrap = (wordWrap: boolean) =>
@@ -63,7 +64,7 @@ it("keeps line breaks and completed lines' DOM while streaming", async () => {
         // oxlint-disable-next-line shadcn/no-unknown-classes -- the Markdown fence class that names the language
         className="language-ts"
         code={code}
-        themeName="pierre-light"
+        themeName={DIFF_THEME_NAMES.light}
         isStreaming
       />
     </Suspense>

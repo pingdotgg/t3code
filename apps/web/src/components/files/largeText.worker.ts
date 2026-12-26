@@ -15,6 +15,8 @@ import {
 } from "./largeTextProtocol";
 import { PreviewError, previewFailure } from "./previewFailure";
 
+const MAX_RECORD_BYTES = 1024 * 1024;
+
 const chunks: { start: number; blob: Blob }[] = [];
 const offsets: Uint32Array[] = [new Uint32Array(65536)];
 let entries = 1;
@@ -237,7 +239,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         )
           continue;
         if (byte === 0) throw new PreviewError({ code: "text-binary" });
-        if (pos - at(entries - 1) > 1024 * 1024)
+        if (pos - at(entries - 1) > MAX_RECORD_BYTES)
           throw new PreviewError({ code: "text-line-too-long" });
         if (cr) {
           cr = false;

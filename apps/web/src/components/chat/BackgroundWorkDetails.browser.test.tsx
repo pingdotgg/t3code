@@ -49,37 +49,39 @@ it("opens full command details for short labels and keeps pending tasks current"
       attention={null}
       syncPhase={null}
       goal={null}
-      work={backgroundWorkNowItem({
-        environmentId: EnvironmentId.make("test"),
-        threadId: ThreadId.make("thread"),
-        tasks: [
-          {
-            taskId: "native-task",
-            itemId: explicitItem ? TurnItemId.make("bash-1") : undefined,
-            kind: "command",
-            description,
-            command,
-            awaited: true,
-          },
-        ],
-        turnItems: [
-          commandItem(status),
-          {
-            ...commandItem("running"),
-            id: TurnItemId.make("native-match"),
-            nativeItemRef: {
-              driver: ProviderDriverKind.make("codex"),
-              nativeId: "native-task",
-              strength: "strong",
+      work={
+        backgroundWorkNowItems({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread"),
+          tasks: [
+            {
+              taskId: "native-task",
+              itemId: explicitItem ? TurnItemId.make("bash-1") : undefined,
+              kind: "command",
+              description,
+              command,
+              awaited: true,
             },
-            ordinal: 2,
-          },
-        ],
-        stopDisabled: false,
-        stopping: false,
-        onStop: async () => undefined,
-        onOpenThread: () => undefined,
-      })}
+          ],
+          turnItems: [
+            commandItem(status),
+            {
+              ...commandItem("running"),
+              id: TurnItemId.make("native-match"),
+              nativeItemRef: {
+                driver: ProviderDriverKind.make("codex"),
+                nativeId: "native-task",
+                strength: "strong",
+              },
+              ordinal: 2,
+            },
+          ],
+          stopDisabled: false,
+          stopping: false,
+          onStop: async () => undefined,
+          onOpenThread: () => undefined,
+        }).background
+      }
     />
   );
   await using screen = await render(view("Audit"));
@@ -109,23 +111,25 @@ it("gives a subagent the same status as the background work line", async () => {
       attention={null}
       syncPhase={null}
       goal={null}
-      work={backgroundWorkNowItem({
-        environmentId: EnvironmentId.make("test"),
-        threadId: ThreadId.make("thread"),
-        tasks: [
-          {
-            taskId: "subagent-task",
-            kind: "subagent",
-            description: "Review refactor diffs",
-            childThreadId: ThreadId.make("child"),
-          },
-        ],
-        turnItems: [],
-        stopDisabled: false,
-        stopping: false,
-        onStop: async () => undefined,
-        onOpenThread: () => undefined,
-      })}
+      work={
+        backgroundWorkNowItems({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread"),
+          tasks: [
+            {
+              taskId: "subagent-task",
+              kind: "subagent",
+              description: "Review refactor diffs",
+              childThreadId: ThreadId.make("child"),
+            },
+          ],
+          turnItems: [],
+          stopDisabled: false,
+          stopping: false,
+          onStop: async () => undefined,
+          onOpenThread: () => undefined,
+        }).background
+      }
     />,
   );
   await expect.element(page.getByText("Waiting · Review refactor diffs")).toBeVisible();

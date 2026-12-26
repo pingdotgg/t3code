@@ -683,7 +683,6 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     } else {
       if (!next.enabled) {
         yield* Effect.forEach(hosts.values(), (host) => host.stop, { discard: true });
-        failedListings.clear();
         discoveryDetails.clear();
       }
       yield* publish((state) => ({

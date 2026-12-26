@@ -129,7 +129,7 @@ const SKILL_TRIGGER_PATTERN = new RegExp(
 const COLON_SKILL_TRIGGER_PATTERN = /^:(?=[\p{L}\p{N}_-]|$)(\S*)$/u;
 
 /** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
-export function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
+function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
   const colonMatch = COLON_SKILL_TRIGGER_PATTERN.exec(token);
   const match = colonMatch ?? SKILL_TRIGGER_PATTERN.exec(token);
   if (!match) return undefined;

@@ -86,6 +86,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
@@ -211,6 +212,9 @@ function startWithMissingWorktree(
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
             Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+        }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          get: () => Effect.succeedNone,
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () => Effect.succeed(projection.runs.map((run) => run.id)),
@@ -1570,6 +1574,9 @@ function makeLocalCommandHarness(input: {
               workspaceRoot: input.workspaceRoot ?? "/tmp/native-account-project",
             } as never),
         }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          get: () => Effect.succeedNone,
+        }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () =>
             getThreadRecords(parentThreadId, ["runs"]).pipe(
@@ -2025,6 +2032,7 @@ effectIt.effect("preserves a replacement committed before exhausted start settle
             writeIfRunCurrent: harness.writeIfRunCurrent,
           }),
           IdAllocator.layer,
+          NodeServices.layer,
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: () =>

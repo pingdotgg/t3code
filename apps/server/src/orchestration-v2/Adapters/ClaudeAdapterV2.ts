@@ -8860,7 +8860,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               childRootNodeId,
               nextOrdinal: () => ++nextItemOrdinal,
               toolCalls,
-              stopRequestedAt: () => workflowStopRequestedAt.get(taskId),
+              stopRequestedAt: () => workflowStops.get(taskId)?.requestedAt,
             };
             const endOpenToolCalls = Effect.fnUntraced(function* () {
               if (toolCalls.size === 0) return;

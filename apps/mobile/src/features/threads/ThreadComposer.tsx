@@ -588,7 +588,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           draft.context !== undefined
         )
           return false;
-        onChangeDraftMessage("");
+        props.onChangeDraftMessage("");
         return true;
       });
       return;

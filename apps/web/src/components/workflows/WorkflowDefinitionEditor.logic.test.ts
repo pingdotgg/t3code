@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
+import { diskChange, isSaveChord, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
 
 describe("diskChange", () => {
   it.each([

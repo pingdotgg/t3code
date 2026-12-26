@@ -6,7 +6,7 @@ import { getQuestionAnswerText, questionAnswerEntries } from "@t3tools/shared/qu
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
-export { getQuestionAnswerText, questionAnswerEntries };
+export { getQuestionAnswerText };
 
 export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
   return item?.type === "user_input_request" ? item.questions : undefined;

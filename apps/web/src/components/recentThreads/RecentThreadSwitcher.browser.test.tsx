@@ -174,7 +174,7 @@ function createTestRegistry() {
     initialValues: [
       seed(primaryServerKeybindingsAtom, TEST_KEYBINDINGS),
       seed(environmentThreadShells.visibleThreadShellsAtom, ALL_THREADS),
-      seed(environmentThreadShells.liveNavigationThreadShellsAtom, ALL_THREADS),
+      seed(environmentThreadShells.navigationThreadShellsAtom, ALL_THREADS),
       ...ALL_THREADS.map((thread) =>
         seed(
           environmentThreadShells.quietThreadShellAtom(

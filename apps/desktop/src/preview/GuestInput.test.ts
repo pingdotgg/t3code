@@ -10,11 +10,25 @@ import {
   trackHostComposition,
 } from "./GuestInput.ts";
 
-const makeGuest = ({ focused }: { readonly focused: boolean }) => {
-  // No frame holds the page's focus.
-  const sendCommand = vi.fn(async (_method: string, _params?: Record<string, unknown>) => ({
-    result: { type: "object", subtype: "null", value: null },
-  }));
+const makeGuest = ({
+  focused,
+  focusedDocument = true,
+}: {
+  readonly focused: boolean;
+  readonly focusedDocument?: boolean;
+}) => {
+  const sendCommand = vi.fn(async (method: string, _params?: Record<string, unknown>) => {
+    if (!focusedDocument) {
+      if (method === "Runtime.evaluate") {
+        return { result: { type: "object", objectId: "cross-site-frame" } };
+      }
+      if (method === "DOM.describeNode") {
+        return { node: { frameId: "cross-site" } };
+      }
+    }
+    // No frame holds the page's focus.
+    return { result: { type: "object", subtype: "null", value: null } };
+  });
   const webContents = {
     focusedFrame: focused ? {} : null,
     insertText: vi.fn(async () => {}),

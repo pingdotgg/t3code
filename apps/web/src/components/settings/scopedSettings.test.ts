@@ -1069,7 +1069,7 @@ describe("project overrides at environment scope", () => {
     connection: { phase: "connected" as const },
     serverConfig: {
       settings: { ...DEFAULT_SERVER_SETTINGS, projectSettingsOverrides: overrides },
-      environment: { capabilities: { projectSettingsOverrides: true } },
+      environment: { serverVersion: "1.0.0", capabilities: { projectSettingsOverrides: true } },
     },
   });
 
@@ -1091,6 +1091,7 @@ describe("project overrides at environment scope", () => {
       {
         environmentId: laptop,
         label: laptop,
+        serverVersion: "1.0.0",
         previous: expect.anything(),
         patch: {
           projectSettingsOverrides: { [fleet]: { defaultThreadEnvMode: "local" }, [t3]: null },
@@ -1124,7 +1125,7 @@ describe("null patches at project scope", () => {
               [projectId]: { defaultThreadEnvMode: "worktree" as const, defaultAutoPull: true },
             },
           },
-          environment: { capabilities: { projectSettingsOverrides: true } },
+          environment: { serverVersion: "1.0.0", capabilities: { projectSettingsOverrides: true } },
         },
       },
     ];

@@ -30,6 +30,7 @@ import * as DateTime from "effect/DateTime";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -668,15 +669,23 @@ it.effect("snoozes a thread indefinitely when an agent gives no wake time", () =
     ]);
   }).pipe(
     Effect.provide(
-      layerThreadServer({
-        seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
-        wrapThreads: (real) => ({
-          dispatch: (command) =>
-            Effect.sync(() => {
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
+              ),
+            dispatch: (command) => {
               dispatched.push(command);
-            }).pipe(Effect.andThen(real.dispatch(command))),
-        }),
-      }),
+              return Effect.succeed({ sequence: 1 } as never);
+            },
+          }),
+        ),
+      ),
     ),
   );
 });

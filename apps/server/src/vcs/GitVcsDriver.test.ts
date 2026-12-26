@@ -2954,6 +2954,7 @@ it.effect("checkpoint capture outside a repository fails with the common dir loo
     const error = yield* captureRecordingGitCommands(
       cwd,
       CheckpointRef.make("refs/t3/checkpoints/test"),
+      "committed",
     ).pipe(Effect.flip);
 
     assert.instanceOf(error, VcsProcessExitError);
@@ -2973,7 +2974,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
       const originalIndex = yield* fileSystem.readFile(path.join(cwd, ".git", "index"));
 
-      const commands = yield* captureRecordingGitCommands(cwd, checkpointRef);
+      const commands = yield* captureRecordingGitCommands(cwd, checkpointRef, "committed");
 
       assert.deepStrictEqual(commands, [
         "rev-parse",

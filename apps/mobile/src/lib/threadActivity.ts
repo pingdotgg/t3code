@@ -2206,7 +2206,7 @@ function mobileAgentRows(
   display: ThreadFeedDisplay,
   groupId: string,
   expandedGroups: ReadonlySet<string>,
-  resolve: M,
+  resolve: MessageResolver,
 ) {
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];

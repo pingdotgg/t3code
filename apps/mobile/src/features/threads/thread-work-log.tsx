@@ -49,6 +49,7 @@ import {
   MessageId,
   type EnvironmentId,
   type RunId,
+  type ScopedThreadRef,
   type ThreadId,
   type TurnItemId,
   type ToolActivityIcon,

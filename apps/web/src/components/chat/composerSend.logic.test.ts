@@ -75,6 +75,8 @@ describe("loadBalancingSendWarning", () => {
         pending: true,
         threadContexts: [localThread, remoteThread],
         candidateEnvironmentIds: [],
+        draftEnvironmentId: null,
+        linkedEnvironments: new Map(),
       }).title,
     ).toBe("Checking machine resources");
   });
@@ -85,6 +87,8 @@ describe("loadBalancingSendWarning", () => {
         pending: false,
         threadContexts: [localThread, remoteThread],
         candidateEnvironmentIds: [local, remote],
+        draftEnvironmentId: null,
+        linkedEnvironments: new Map(),
       }).description,
     ).toMatch(/No machine can read every attached thread/);
   });
@@ -95,6 +99,8 @@ describe("loadBalancingSendWarning", () => {
         pending: false,
         threadContexts: [localThread],
         candidateEnvironmentIds: [remote, local],
+        draftEnvironmentId: null,
+        linkedEnvironments: new Map(),
       }).description,
     ).toMatch(/No eligible machine has available resources/);
   });

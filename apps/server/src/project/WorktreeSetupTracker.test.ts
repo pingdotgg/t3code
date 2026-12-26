@@ -86,7 +86,7 @@ describe("WorktreeSetupTracker", () => {
       yield* tracker.finish(threadId, "failed", "boom");
       const failedSequence = (yield* tracker.get(threadId))?.sequence ?? -1;
 
-      const collected = yield* tracker.stream(threadId).pipe(
+      const collected = yield* tracker.stream({ threadId }).pipe(
         Stream.takeUntil((snapshot) => snapshot?.branch === "second"),
         Stream.runCollect,
         Effect.forkChild,

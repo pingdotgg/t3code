@@ -185,7 +185,7 @@ function workflowUsage(source: {
 }
 
 /** Shown in place of a duration: a member whose answer a resumed run reused never ran in it. */
-export function workflowMemberCachedLabel(resolve: M = mFallback): string {
+export function workflowMemberCachedLabel(resolve: MFunctionType = mFallback): string {
   return resolve(
     msg("Cached", { $context: "workflow agent whose answer was reused from an earlier run" }),
   );

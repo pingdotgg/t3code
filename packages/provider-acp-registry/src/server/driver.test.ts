@@ -1742,18 +1742,17 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         yield* instance.snapshot.refresh;
         yield* Deferred.await(resolveGate.entered);
 
-        const optionsOnlyLive = normalizeAcpRegistryLiveConfiguration(
-          [],
-          undefined,
-          {
+        const optionsOnlyLive = {
+          ...normalizeAcpRegistryLiveConfiguration([], undefined, {
             currentModelId: "probed-c",
             availableModels: [
               { modelId: "old-a", name: "old-a" },
               { modelId: "probed-c", name: "probed-c" },
             ],
-          },
-          { includeCatalog: false },
-        );
+          }),
+          models: [],
+          modelsFromModelSelect: false,
+        };
         yield* coordinator.publishLiveConfiguration(instanceId, optionsOnlyLive);
 
         const reconciled = yield* waitForModels(["old-a", "probed-c"]);

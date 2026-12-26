@@ -8706,7 +8706,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.sync(() => {
                 archivedThreads.delete(threadId);
                 pinStdioMcpServers(threadId, stdioMcpServers);
-                if (Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`)) {
+                if (
+                  typeof params.config === "object" &&
+                  params.config !== null &&
+                  Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`)
+                ) {
                   threadsWithT3Mcp.add(threadId);
                 }
               }),

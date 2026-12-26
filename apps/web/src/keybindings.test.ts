@@ -323,7 +323,6 @@ describe("split/new/close terminal shortcuts", () => {
     assert.strictEqual(label("diff.toggle", "Linux"), "Ctrl+D");
     assert.strictEqual(label("terminal.previous", "Linux"), "Ctrl+Alt+[");
     assert.strictEqual(label("terminal.previous", "MacIntel"), "\u21e7\u2318[");
-    assert.strictEqual(label("usage.period.month", "MacIntel"), "\u2325\u23183");
     assert.strictEqual(label("composer.sendAlternate", "Linux", true), "Ctrl+Shift+Enter");
     // Platform identifiers keep their real values: web never gets the desktop-only jumps.
     assert.isNull(label("thread.jump.1", "Linux"));

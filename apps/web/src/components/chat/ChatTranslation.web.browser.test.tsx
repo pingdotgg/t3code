@@ -15,7 +15,12 @@ it("shows the reply without translation controls in the web client", async () =>
   await using screen = await render(
     <ChatTranslation thread={thread}>
       <p>Reply</p>
-      <AssistantSelectionToolbar viewport={viewport} threadRef={thread} onCite={undefined} />
+      <AssistantSelectionToolbar
+        viewport={viewport}
+        threadRef={thread}
+        isWorking={false}
+        onCite={undefined}
+      />
       <TranslateMessageButton text="Reply" />
     </ChatTranslation>,
   );

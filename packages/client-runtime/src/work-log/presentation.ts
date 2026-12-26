@@ -65,6 +65,31 @@ type CompactionLabelItem = Pick<
   "status" | "beforeTokenCount" | "afterTokenCount"
 >;
 
+const COMPACTION_TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
+
+function formatCompactionTokens(value: number, locale?: string): string {
+  if (locale === undefined) return formatTokens(value);
+  if (Math.abs(Math.round(value)) < 1e3) {
+    return new Intl.NumberFormat(locale).format(Math.round(value));
+  }
+  let scaled = value / 1e3;
+  let unit = 0;
+  const digitsFor = (amount: number) => {
+    const abs = Math.abs(amount);
+    return abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+  };
+  while (
+    Math.abs(Number(scaled.toFixed(digitsFor(scaled)))) >= 1e3 &&
+    unit < COMPACTION_TOKEN_SUFFIXES.length - 1
+  ) {
+    scaled /= 1e3;
+    unit += 1;
+  }
+  const digits = digitsFor(scaled);
+  const rounded = Number(scaled.toFixed(digits));
+  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(rounded)}${COMPACTION_TOKEN_SUFFIXES[unit]}`;
+}
+
 export function contextCompactionTokenCounts(
   item: CompactionLabelItem,
   locale?: string,
@@ -77,8 +102,8 @@ export function contextCompactionTokenCounts(
     return null;
   }
   return {
-    before: formatTokens(item.beforeTokenCount, locale),
-    after: formatTokens(item.afterTokenCount, locale),
+    before: formatCompactionTokens(item.beforeTokenCount, locale),
+    after: formatCompactionTokens(item.afterTokenCount, locale),
   };
 }
 

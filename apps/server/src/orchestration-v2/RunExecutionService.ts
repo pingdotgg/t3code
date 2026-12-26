@@ -1814,7 +1814,7 @@ export const layer: Layer.Layer<
         // A finished reply records its images' sizes once, so clients reserve their space on
         // first render instead of resizing rows as each asset URL arrives.
         const withMessageMediaSizes = Effect.fnUntraced(function* (
-          event: ProviderAdapter.ProviderAdapterEvent,
+          event: ProviderAdapter.ProviderAdapterV2Event,
         ) {
           if (
             event.type === "message.updated" &&

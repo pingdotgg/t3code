@@ -10,6 +10,7 @@ const REFERENCE_DEFINITION_PATTERN =
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 // A fence inside a list can also open on the marker line or past column three.
 const FENCE_PATTERN = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?![^`\n]*`)|~{3,})/;
+const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // Raw HTML that closes or scopes a paragraph in wordsHast can stay open past the next blank line.
 const UNCLOSED_HTML_PATTERN =
   /<(?:address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;

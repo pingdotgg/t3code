@@ -7816,8 +7816,9 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         yield* send(usage);
         yield* TestClock.adjust("11 seconds");
         const firstRun = yield* until((event) => event.type === "turn.terminal");
+        const firstRunTerminal = firstRun.at(-1);
         assert.equal(
-          firstRun.at(-1)?.type === "turn.terminal" && firstRun.at(-1)?.status,
+          firstRunTerminal?.type === "turn.terminal" ? firstRunTerminal.status : undefined,
           "completed",
         );
         const threadAtSettle = firstRun.findLast(
@@ -7882,8 +7883,9 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       yield* send(usage);
       yield* TestClock.adjust("11 seconds");
       const firstRun = yield* until((event) => event.type === "turn.terminal");
+      const firstRunTerminal = firstRun.at(-1);
       assert.equal(
-        firstRun.at(-1)?.type === "turn.terminal" && firstRun.at(-1)?.status,
+        firstRunTerminal?.type === "turn.terminal" ? firstRunTerminal.status : undefined,
         "completed",
       );
       const settled = firstRun.findLast((event) => event.type === "provider_thread.updated");
@@ -7984,7 +7986,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       const began = yield* opened.until(
         (event) =>
           event.type === "turn_item.updated" &&
-          event.turnItem.nativeItemRef?.nativeId === opened.shell.toolCallId,
+          event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
       );
       const running = began.find((event) => event.type === "provider_turn.updated");
       if (running === undefined) throw new Error("Missing provider turn");
@@ -8000,7 +8002,6 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           messageId: steerId,
           text: "Keep it brief",
           attachments: [],
-          createdAt: yield* DateTime.now,
         },
       });
       appendUserStep(1, "Keep it brief");
@@ -8015,13 +8016,11 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       const done = rest.findLast((event) => event.type === "turn.terminal");
       assert.equal(done?.type === "turn.terminal" ? done.status : undefined, "completed");
       const steers = [...began, ...rest].flatMap((event) =>
-        event.type === "turn.steer.updated"
-          ? [[event.messageId, event.status, event.pending] as const]
-          : [],
+        event.type === "steer.updated" ? [[event.messageId, event.status] as const] : [],
       );
       assert.deepEqual(steers, [
-        [steerId, "pending", false],
-        [steerId, "completed", false],
+        [steerId, "pending"],
+        [steerId, "completed"],
       ]);
     }).pipe(Effect.provide(layerSession)),
   );
@@ -8377,7 +8376,7 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
             ? Effect.die("the adapter must handle fs/read_text_file")
             : readTextFile(
                 { sessionId: "mock-session-1", path: sharedPath },
-                { method: "fs/read_text_file", id: "read-1" },
+                { method: "fs/read_text_file", requestId: "read-1" },
               ).pipe(Effect.orDie);
         const instanceId = ProviderInstanceId.make("antigravity-forwarded-child-test");
         const adapter = yield* makeAntigravityAdapterV2({

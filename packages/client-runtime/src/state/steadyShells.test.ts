@@ -2,7 +2,6 @@ import {
   EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   RuntimeRequestId,
-  type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -729,7 +728,9 @@ describe("createSteadyShellAtoms", () => {
       Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "cached" }),
     );
     const foreground = Atom.make(0);
-    const configs = Atom.family((_: EnvironmentId) => Atom.make<ServerConfig | null>(null));
+    const configs = Atom.family((_: EnvironmentId) =>
+      Atom.make<{ readonly environment?: { readonly alwaysOn?: boolean } } | null>(null),
+    );
     const steady = createSteadyShellAtoms({
       catalogValueAtom: catalog,
       snapshotAtom: Atom.family((environmentId: EnvironmentId) =>
@@ -738,6 +739,7 @@ describe("createSteadyShellAtoms", () => {
       shellStateAtom: shellStates,
       rowActionsAtom: Atom.family((_: EnvironmentId) => Atom.make(0)),
       connectionStateAtom: connections,
+      serverConfigAtom: configs,
       foregroundAtom: foreground,
     });
     const registry = AtomRegistry.make();
@@ -828,7 +830,7 @@ describe("createSteadyShellAtoms", () => {
     expect(shown()).toEqual([[], []]);
 
     // A sleeping laptop keeps its stale row, but B has caught up.
-    registry.set(configs(A), { environment: { alwaysOn: false } } as ServerConfig);
+    registry.set(configs(A), { environment: { alwaysOn: false } });
     setA({ phase: "connecting", stage: "preparing", attempt: 1 });
     vi.advanceTimersByTime(SYNCING_SHOW_DELAY_MS);
     expect(shown()).toEqual([[A], []]);

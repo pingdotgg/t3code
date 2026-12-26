@@ -99,16 +99,16 @@ describe("node-pty Windows exit flush", () => {
   });
 
   it("closes the output socket 100 ms after the exit, not a second later", () => {
-    const agent = makeAgent();
+    const { agent, inSocket, outSocket } = makeAgent();
     flush(agent);
 
     loopIteration(99);
-    expect(agent._outSocket.destroy).not.toHaveBeenCalled();
+    expect(outSocket.destroy).not.toHaveBeenCalled();
 
     loopIteration(1);
-    expect(agent._outSocket.destroy).toHaveBeenCalledTimes(1);
-    expect(agent._outSocket.readable).toBe(false);
-    expect(agent._inSocket.readable).toBe(false);
+    expect(outSocket.destroy).toHaveBeenCalledTimes(1);
+    expect(outSocket.readable).toBe(false);
+    expect(inSocket.readable).toBe(false);
   });
 
   // Timers run before the poll phase. After a main-thread stall longer than the window, output that is already
@@ -153,10 +153,10 @@ describe("node-pty Windows exit flush", () => {
   });
 
   it("closes after a stall when no output was buffered", () => {
-    const agent = makeAgent();
+    const { agent, outSocket } = makeAgent();
     flush(agent);
 
     loopIteration(150);
-    expect(agent._outSocket.destroy).toHaveBeenCalledTimes(1);
+    expect(outSocket.destroy).toHaveBeenCalledTimes(1);
   });
 });

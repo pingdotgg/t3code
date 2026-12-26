@@ -20,7 +20,7 @@ export type SecretRequestItem = Extract<
 
 export const secretRequestPrivacyLabel = (
   item: Pick<SecretRequestItem, "delivery">,
-  resolve: M = mFallback,
+  resolve: MFunctionType = mFallback,
 ) =>
   item.delivery === "file"
     ? resolve(msg("Agent access for 24h"))

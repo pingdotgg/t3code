@@ -96,13 +96,14 @@ it.effect(
           >();
         const views = yield* Queue.unbounded<LinkedThreadState>();
         yield* followLinkedThread({
-          items: Stream.make({
-            kind: "snapshot",
-            snapshotSequence: 1,
-            projection: v2Projection,
-            historyCursor: "before-recent",
-            hasMoreHistory: true,
-          } as const).pipe(Stream.concat(Stream.fail(unavailable))),
+          items: () =>
+            Stream.make({
+              kind: "snapshot",
+              snapshotSequence: 1,
+              projection: v2Projection,
+              historyCursor: "before-recent",
+              hasMoreHistory: true,
+            } as const).pipe(Stream.concat(Stream.fail(unavailable))),
           historyPage: () => Queue.take(pages).pipe(Effect.flatten),
         }).pipe(
           Stream.runForEach((view) => Queue.offer(views, view)),

@@ -47,6 +47,7 @@ const resources = vi.hoisted(() => ({
       ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
     >(),
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
+  pickedEnvironmentId: null as EnvironmentId | null,
   links: new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>(),
 }));
 // The machines each environment links to, as the composer's send guard reads them.
@@ -62,20 +63,22 @@ vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   ) => ({
     pending: false,
     failed: false,
-    environmentId: chooseLoadBalancedEnvironment(
-      ids.map((environmentId) => ({
-        environmentId,
-        weight: weights[environmentId] ?? 50,
-        resources: {
-          sampledAt: 100_000,
-          cpuUtilization: 0.2,
-          cpuCount: 8,
-          availableMemoryBytes: 8000,
-          totalMemoryBytes: 16000,
-        },
-      })),
-      100_000,
-    ),
+    environmentId:
+      resources.pickedEnvironmentId ??
+      chooseLoadBalancedEnvironment(
+        ids.map((environmentId) => ({
+          environmentId,
+          weight: weights[environmentId] ?? 50,
+          resources: {
+            sampledAt: 100_000,
+            cpuUtilization: 0.2,
+            cpuCount: 8,
+            availableMemoryBytes: 8000,
+            totalMemoryBytes: 16000,
+          },
+        })),
+        100_000,
+      ),
     refresh: () => {},
     refreshSelection: resources.refreshSelection,
   }),
@@ -170,6 +173,7 @@ function holdProjectFile() {
 
 function setup() {
   resources.refreshSelection.mockReset();
+  resources.pickedEnvironmentId = null;
   resources.listRefs.mockReset();
   resources.getProjectFileQueryAtom.mockReset().mockReturnValue(projectFileAtom("{}"));
   resources.refs = [];

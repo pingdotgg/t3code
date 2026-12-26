@@ -27,6 +27,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
@@ -421,6 +422,7 @@ it.layer(NodeServices.layer)("ProviderSubscriptionUsageService", (it) => {
             Layer.provideMerge(instanceRegistryLayer),
             Layer.provideMerge(ModelManifest.layerTest),
             Layer.provideMerge(ProviderLatestVersions.layer),
+            Layer.provideMerge(ServerSettings.layerTest()),
             Layer.provideMerge(
               ServerConfig.layerTest(process.cwd(), { prefix: "t3-usage-registry-test-" }),
             ),

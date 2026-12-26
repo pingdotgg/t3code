@@ -40,32 +40,6 @@ export function subagentGroupSummary(
   };
 }
 
-const SUBAGENT_STATUS_COUNTS = {
-  working: msg("{count} working"),
-  done: msg("{count} done"),
-  failed: msg("{count} failed"),
-  stopped: msg("{count} stopped"),
-  idle: msg("{count} idle"),
-};
-
-export function summarizeSubagentStatuses(
-  statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
-  resolve: MFunctionType = mFallback,
-): string {
-  const counts = { working: 0, done: 0, failed: 0, stopped: 0, idle: 0 };
-  for (const status of statuses) {
-    if (status === "pending" || status === "running" || status === "waiting") counts.working += 1;
-    else if (status === "completed") counts.done += 1;
-    else if (status === "failed") counts.failed += 1;
-    else if (status === "idle") counts.idle += 1;
-    else counts.stopped += 1;
-  }
-  return (Object.keys(counts) as Array<keyof typeof counts>)
-    .filter((key) => counts[key] > 0)
-    .map((key) => resolve(SUBAGENT_STATUS_COUNTS[key], { count: counts[key] }))
-    .join(" · ");
-}
-
 export function formatSubagentDisplayTitle(title: string): string {
   const displayTitle = title.replace(/^Subagent:\s*/i, "");
   const path = /^\/root\/(?:[^/]+\/)*([^/]+)\/?$/u.exec(displayTitle);

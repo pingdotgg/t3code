@@ -112,7 +112,9 @@ describe("assistant citation navigation", () => {
   it("opens the side chat tab when arriving on the parent with its citation", async () => {
     resetRightPanels();
     const linked = createCitationRouter("/environment-one/thread-parent");
-    await linked.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
+    await linked.navigate(
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(sideChatShell)),
+    );
     const router = createCitationRouter(linked.history.location.href);
     await router.load();
     await revealAtRoute(router);
@@ -158,7 +160,9 @@ describe("assistant citation navigation", () => {
   it("ignores a reveal for a side chat the location no longer quotes", async () => {
     resetRightPanels();
     const router = createCitationRouter("/environment-one/thread-parent");
-    await router.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
+    await router.navigate(
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(sideChatShell)),
+    );
     await revealAtRoute(router, ThreadId.make("side-chat-two"));
 
     expect(useRightPanelStore.getState().byThreadKey).toEqual({});

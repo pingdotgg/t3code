@@ -45,6 +45,7 @@ import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "./useEditableAfterHighlight";
 import { useFilesystemReadAccess } from "~/state/filesystem";
+import { useRightPanelStore } from "../../rightPanelStore";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

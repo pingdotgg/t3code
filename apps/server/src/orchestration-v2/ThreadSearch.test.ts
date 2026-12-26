@@ -1437,6 +1437,7 @@ it.effect.each([true, false])(
           readonly threadId: string;
         }>`${ThreadSearch.messageHitsQuery(sql, {
           match: null,
+          cjkMatch: null,
           substrings,
           shortSpellings: "[]",
           hitLimit: 2000,

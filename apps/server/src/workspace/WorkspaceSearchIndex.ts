@@ -1456,13 +1456,19 @@ function isIgnoredPath(
   return false;
 }
 
+export const FileFinderCreate = Context.Reference<typeof FileFinder.create>(
+  "t3/workspace/WorkspaceSearchIndex/FileFinderCreate",
+  { defaultValue: () => FileFinder.create.bind(FileFinder) },
+);
+
 const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
   cwd: string,
   variant: WorkspaceSearchIndexVariant,
 ) {
+  const create = yield* FileFinderCreate;
   const result = yield* Effect.try({
     try: () =>
-      FileFinder.create({
+      create({
         basePath: cwd,
         disableMmapCache: true,
         // Content indexing costs CPU/memory; path-only consumers use the lightweight index.

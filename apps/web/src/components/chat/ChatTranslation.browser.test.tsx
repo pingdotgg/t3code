@@ -157,7 +157,12 @@ function Fixture({
           <div ref={setViewport}>
             <p data-assistant-citation-source="message-1">Before selected after</p>
             <TranslateMessageButton text="Before selected after" />
-            <AssistantSelectionToolbar viewport={viewport} threadRef={current} onCite={undefined} />
+            <AssistantSelectionToolbar
+              viewport={viewport}
+              threadRef={current}
+              isWorking={false}
+              onCite={undefined}
+            />
           </div>
         </ChatTranslation>
       </HiddenThreadContext>

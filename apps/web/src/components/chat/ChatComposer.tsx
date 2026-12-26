@@ -133,6 +133,7 @@ import {
   type ComposerImageAttachment,
   type DraftId,
   composerFileNeedsReattach,
+  composerDraftHasNonPromptContent,
   composerDraftHasUserContent,
   composerTargetKey,
   readComposerDraftPrompt,
@@ -3369,8 +3370,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const requiresSelections =
     activePendingProgress?.activeQuestion?.multiSelect === true &&
-    activePendingProgress.activeQuestion.required === true &&
-    activePendingProgress.activeQuestion.minSelections !== undefined;
+    activePendingProgress.activeQuestion.required === true;
 
   const { addComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
@@ -3641,7 +3641,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         references.length &&
         insertComposerTextAtEndStable(references.join(" ") + " ", {
           ensureLeadingBoundary: true,
-          reservedDraftKey: attachmentTargetKey,
         })
       ) {
         const inserted = new Set(ready.map(({ key }) => key));
@@ -3711,7 +3710,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       offerToStorePastedSecret(
         paste,
         clipboardData,
-        appendAtEnd ? null : readLiveComposerSelection(),
+        appendAtEnd ? null : (composerEditorRef.current?.readSelectionRange() ?? null),
       );
     if (!pastedContext) {
       const imagesBesideText = imagesToAttachBesidePastedText({

@@ -364,7 +364,7 @@ export function AssistantCitationChip({
                       if (!offset || side !== "top") return 4;
                       // If the popup would shift sideways, keep the entire row clear of the pointer.
                       const right = resolveCommentAnchorRect(activeSourceAnchor).right + offset.x;
-                      return right > view.innerWidth - 8 || right - positioner.width < 8
+                      return right > window.innerWidth - 8 || right - positioner.width < 8
                         ? 4
                         : -offset.y;
                     }

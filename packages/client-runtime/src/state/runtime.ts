@@ -1165,7 +1165,7 @@ export function createEnvironmentRpcCommand<
       },
       registry: AtomRegistry.AtomRegistry,
       result: EnvironmentRpcSuccess<TTag>,
-      started: Started | undefined,
+      started: NoInfer<Started> | undefined,
     ) => Effect.Effect<void, never, R>;
     readonly onSettled?: (
       target: {

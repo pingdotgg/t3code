@@ -427,9 +427,9 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
         cwd: process.cwd(),
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
       passiveSubscriptionUsage: Stream.fromQueue(passiveUsageQueue),
-      invalidateCaches: codexHelper.invalidateAll,
+      invalidateCaches: probeSkills.invalidateAll,
       // On Windows the idle helper locks the executable the updater must replace.
-      beforeUpdate: codexHelper.invalidateAll,
+      beforeUpdate: probeSkills.invalidateAll,
       orchestrationAdapter,
       textGeneration,
       investigatesCheckout: true,

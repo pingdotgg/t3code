@@ -83,7 +83,9 @@ import {
   markPromotedDraftThreadByRef,
   restoreFailedDraftThread,
   checkoutPullRequestUrlToLink,
+  composerDraftHasNonPromptContent,
   composerDraftHasUserContent,
+  composerTargetKey,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
@@ -138,7 +140,11 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { holdComposerSend, watchComposerSendEdits } from "./preparingComposerImages";
+import {
+  countPreparingComposerImages,
+  holdComposerSend,
+  watchComposerSendEdits,
+} from "./preparingComposerImages";
 import {
   environmentFileAttachmentBytes,
   fileAttachmentCapabilityBlockReason,
@@ -449,6 +455,8 @@ export function useComposerSend(input: ComposerSendInput) {
   ) => {
     e?.preventDefault();
     let promptAtSend = quickText ?? detachedOverride?.prompt ?? promptRef.current;
+    const draftHasNonPromptContent = (target: ComposerThreadTarget) =>
+      composerDraftHasNonPromptContent(useComposerDraftStore.getState().getComposerDraft(target));
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
     const fork =
       quickText === undefined &&

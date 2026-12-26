@@ -226,8 +226,7 @@ export const layer = Layer.effect(
             ? openRouterBody(model!, audio, language)
             : audioBody(provider, audio, language, options),
         );
-        const unavailable = (cause: unknown) =>
-          new CloudSpeechError({ provider, reason: "unavailable", cause });
+        const unavailable = () => new CloudSpeechError({ provider, reason: "unavailable" });
         // A catalog fetch or vault lookup may have outlived the credential it started with.
         const current = (yield* credentials)[provider];
         if (!current || !sameCredential(source, current))
@@ -271,12 +270,11 @@ export const layer = Layer.effect(
               rejected.text.pipe(
                 Effect.timeout("2 seconds"),
                 Effect.orElseSucceed(() => ""),
-                Effect.flatMap((body) =>
+                Effect.flatMap(() =>
                   Effect.fail(
                     new CloudSpeechError({
                       provider,
                       reason,
-                      cause: new Error(`HTTP ${rejected.status}: ${body.slice(0, 2000)}`),
                     }),
                   ),
                 ),

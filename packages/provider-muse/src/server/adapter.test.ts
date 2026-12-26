@@ -1800,9 +1800,9 @@ describe("MuseAdapterV2", () => {
 
   it.effect("keeps the command and description when Muse only sends the result", () =>
     Effect.gen(function* () {
-      const fake = yield* makeMuse();
-      const { harness, thread } = yield* openMuse(fake);
-      const { nativeId: turnId } = yield* startTurn(thread, fake);
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const { nativeId: turnId } = yield* startConversation(harness, fake);
       const item = { itemId: "shell", turnId, kind: "toolCall" };
       yield* fake.emit("item/started", {
         turnId,
@@ -1818,7 +1818,7 @@ describe("MuseAdapterV2", () => {
         turnId,
         item: { ...item, revision: 2, status: "completed", visibleOutput: "/workspace" },
       });
-      const { turnItem } = yield* harness.awaitEventOf(
+      const { turnItem } = yield* harness.takeEvent(
         "turn_item.updated",
         (event) => event.turnItem.status === "completed",
       );
@@ -1828,7 +1828,7 @@ describe("MuseAdapterV2", () => {
         description: "Show working directory",
         output: "/workspace",
       });
-    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("projects native todos with stable identity and removes cancelled steps", () =>
