@@ -1148,6 +1148,13 @@ describe("releaseManagedTunnelOnShutdown", () => {
       status: "tunnel_off",
     },
     {
+      name: "stays without one after an update to a version that can go without",
+      mode: "managed",
+      access: null,
+      answer: "tunnel_off",
+      status: "tunnel_off",
+    },
+    {
       name: "gets a tunnel that was turned on while it was stopped",
       mode: "managed",
       access: CLOUD_ACCESS_WITHOUT_TUNNEL,
@@ -1155,13 +1162,11 @@ describe("releaseManagedTunnelOnShutdown", () => {
       status: "not_linked",
     },
   ])("a removed or restarted machine without a tunnel: $name", (test) => {
+    const { access = test.mode === "direct" ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true" } = test;
     const { requests, run } = makeReleaseHarness(
       [
         ...linkSecrets,
-        [
-          CLOUD_DIRECT_ACCESS,
-          test.access ?? (test.mode === "direct" ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true"),
-        ],
+        ...(access === null ? [] : [[CLOUD_DIRECT_ACCESS, access] as const]),
         [CLOUD_CLI_DESIRED_LINK_SECRET, test.mode],
         ...(test.marked ? [[CLOUD_LINK_REVOKED, "true"] as const] : []),
         ...(test.requested ? [[CLOUD_CLI_LINK_REQUESTED_SECRET, "true"] as const] : []),
@@ -1183,7 +1188,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     );
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
-      expect(yield* link.resumeDirectAccess()).toBe(test.marked !== true);
+      expect(yield* link.resumeDirectAccess()).toBe(test.marked !== true && access !== null);
       const registration = yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773");
       expect(registration.status).toBe(test.status);
       expect(requests).toHaveLength(test.requested ? 0 : 1);

@@ -955,12 +955,12 @@ export const Host = {
   setTunnel: (
     host: Runner.HostRef,
     enabled: boolean,
-    options?: { readonly handover?: boolean },
+    options?: { readonly handover?: boolean; readonly cloudUser?: Runner.UserRef },
   ): Runner.StoryStep =>
     step("host", `${host.id} turns its tunnel ${enabled ? "on" : "off"}`, (state) =>
       Effect.gen(function* () {
         const linked = state.getLinkedHost(host);
-        const cloudUserId = linked.owner.userId;
+        const cloudUserId = (options?.cloudUser ?? linked.owner).userId;
         const origin = { localHttpHost: "127.0.0.1", localHttpPort: 3773 };
         const proof = yield* Crypto.signRecoveryProof({
           host: state.ensureHost(host),

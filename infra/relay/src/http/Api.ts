@@ -706,13 +706,30 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     return yield* new HttpApiError.Unauthorized({});
   }
 
-  const recovered = yield* managedEndpointProvider.provision({
-    userId: input.userId,
-    environmentId: input.environmentId,
-    origin: input.origin,
-    // Reuse trusts the stored DNS record; a full provision restores it on the same tunnel.
-    reuseReadyTunnel: !input.dnsMissing,
-  });
+  const owner = { userId: input.userId, environmentId: input.environmentId };
+  // The tunnel can be turned off, or its machine unlinked, while it is recovered.
+  const discardIfOff = Effect.gen(function* () {
+    const target = yield* managedEndpointProvider.prepareDeprovision(owner);
+    if (target === null) return;
+    const current = yield* links.getForUser(owner);
+    if (current?.endpoint.providerKind === "cloudflare_tunnel") return;
+    yield* managedEndpointProvider.deprovision({ ...owner, target });
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("Failed to clean up a tunnel after its managed link was removed", {
+        ...owner,
+        cause,
+      }),
+    ),
+  );
+  const recovered = yield* managedEndpointProvider
+    .provision({
+      ...owner,
+      origin: input.origin,
+      // Reuse trusts the stored DNS record; a full provision restores it on the same tunnel.
+      reuseReadyTunnel: !input.dnsMissing,
+    })
+    .pipe(Effect.tapError(() => discardIfOff));
   const recoveredTunnelId = recovered.runtime.tunnelId;
   if (
     recoveredTunnelId === undefined ||
@@ -748,23 +765,7 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     origin: input.origin,
   });
   if (!enabled) {
-    const owner = { userId: input.userId, environmentId: input.environmentId };
-    const target = yield* managedEndpointProvider.prepareDeprovision(owner);
-    const currentLink = target === null ? null : yield* links.getForUser(input);
-    if (
-      target !== null &&
-      (currentLink === null || currentLink.endpoint.providerKind !== "cloudflare_tunnel")
-    ) {
-      yield* managedEndpointProvider.deprovision({ ...owner, target }).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to clean up a tunnel after its managed link was removed", {
-            userId: input.userId,
-            environmentId: input.environmentId,
-            cause,
-          }),
-        ),
-      );
-    }
+    yield* discardIfOff;
     return yield* new HttpApiError.Unauthorized({});
   }
   return {
@@ -1226,14 +1227,18 @@ export const layerClientApi = HttpApiBuilder.group(
         Effect.fn("relay.api.client.handOverEnvironmentTunnel")(function* ({ params, payload }) {
           yield* appendRelayCredentialResponseHeaders;
           const { userId } = yield* RelayClientPrincipal;
-          const link = yield* links.getForUser({ userId, environmentId: params.environmentId });
-          if (!link?.directAccess) return { handover: null };
+          const linked = yield* links.getWithAllocationForUser({
+            userId,
+            environmentId: params.environmentId,
+          });
+          if (!linked?.link.directAccess) return { handover: null };
           const now = yield* DateTime.now;
           const expiresAt = DateTime.add(now, { minutes: 10 });
           const handover = yield* relayTokens
             .issueTunnelHandover({
               userId,
               from: params.environmentId,
+              tunnelId: linked.allocation?.tunnelId ?? null,
               to: payload.to,
               jti: yield* random.uuidV4(),
               issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
@@ -1846,8 +1851,6 @@ export const layerServerApi = HttpApiBuilder.group(
               relayInternalErrorResponse("upstream_unavailable"),
             ManagedEndpointProvisioningFailed: () =>
               relayInternalErrorResponse("upstream_unavailable"),
-            ManagedEndpointDeprovisioningFailed: () =>
-              relayInternalErrorResponse("upstream_unavailable"),
             ManagedTunnelLimitExceeded: () => relayInternalErrorResponse("upstream_unavailable"),
           }),
           mapRelayCommonApiErrors("not_authorized"),
@@ -1878,7 +1881,10 @@ export const layerServerApi = HttpApiBuilder.group(
             }
             const links = yield* EnvironmentLinks.EnvironmentLinks;
             const link = yield* links.getForUser(key);
-            if (link === null || !(yield* turnOffEnvironmentTunnelRecord(key))) {
+            if (
+              link?.environmentPublicKey !== principal.environmentPublicKey ||
+              !(yield* turnOffEnvironmentTunnelRecord(key))
+            ) {
               return yield* new HttpApiError.Unauthorized({});
             }
             return { endpoint: link.endpoint, endpointRuntime: null };
@@ -1912,7 +1918,7 @@ export const layerServerApi = HttpApiBuilder.group(
               to: params.environmentId,
             });
             if (handover === null) return yield* new HttpApiError.Unauthorized({});
-            const { userId, from } = handover;
+            const { userId, from, tunnelId } = handover;
             const link = yield* links.getForUser({ userId, environmentId: params.environmentId });
             // The old tunnel can be the only way back to its machine, so this one must be on.
             if (
@@ -1921,7 +1927,11 @@ export const layerServerApi = HttpApiBuilder.group(
             ) {
               return yield* new HttpApiError.Unauthorized({});
             }
-            return { ok: yield* turnOffEnvironmentTunnelRecord({ userId, environmentId: from }) };
+            const old = { userId, environmentId: from };
+            const current = (yield* links.getWithAllocationForUser(old))?.allocation?.tunnelId;
+            // Already off, or the owner has since given that machine a new tunnel.
+            if ((current ?? null) !== tunnelId) return { ok: true };
+            return { ok: yield* turnOffEnvironmentTunnelRecord(old) };
           },
           Effect.catchTags({
             ManagedEndpointDeprovisioningFailed: () =>

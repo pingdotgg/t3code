@@ -1230,7 +1230,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
         // Otherwise a CLI link asks for a tunnel again on the next start.
         yield* setDesiredTunnel(false);
-        // Again, so the account learns the addresses this machine now depends on.
+        // The account forgot this machine's addresses when it got the tunnel, and needs them now.
+        publishedRoutes = null;
         yield* endpointRuntime.setAccessWanted(true);
       }),
     );
@@ -1337,11 +1338,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       return { status: "not_linked" as const };
     }
     const mode = yield* readDesiredMode;
-    // A clean stop forgets the tunnel but still counts on getting it back.
+    // A clean stop forgets the tunnel but still counts on getting it back. A link from before
+    // CLOUD_DIRECT_ACCESS always had one.
     const hadTunnel =
       Option.isSome(runtimeConfig) ||
-      (Option.isSome(directAccess) &&
-        bytesToString(directAccess.value) !== CLOUD_ACCESS_WITHOUT_TUNNEL);
+      Option.isNone(directAccess) ||
+      bytesToString(directAccess.value) !== CLOUD_ACCESS_WITHOUT_TUNNEL;
     const turnedOffWhileStopped = mode === "direct" && hadTunnel;
     if (Option.isNone(revoked)) {
       if (turnedOffWhileStopped) return yield* turnOffStoppedTunnel;

@@ -655,6 +655,9 @@ const make = Effect.gen(function* () {
                 endpointWsBaseUrl: input.endpoint.wsBaseUrl,
                 endpointProviderKind: input.endpoint.providerKind,
                 managedTunnelsEnabled: true,
+                // A new device finds the machine through its tunnel now.
+                routes: null,
+                routesUpdatedAt: null,
                 updatedAt,
               },
         )

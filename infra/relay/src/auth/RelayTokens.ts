@@ -38,10 +38,11 @@ const LinkChallengeClaims = Schema.Struct({
 });
 export type LinkChallengeClaims = typeof LinkChallengeClaims.Type;
 
-/** The owner's permission for one machine to take over another's tunnel. */
+/** The owner's permission for one machine to take over another's tunnel, and only that tunnel. */
 const TunnelHandoverClaims = Schema.Struct({
   sub: Schema.String,
   from: Schema.String,
+  tunnelId: Schema.NullOr(Schema.String),
   to: Schema.String,
 });
 
@@ -101,6 +102,7 @@ export class RelayTokens extends Context.Service<
     readonly issueTunnelHandover: (input: {
       readonly userId: string;
       readonly from: string;
+      readonly tunnelId: string | null;
       readonly to: string;
       readonly jti: string;
       readonly issuedAtEpochSeconds: number;
@@ -110,7 +112,11 @@ export class RelayTokens extends Context.Service<
     readonly verifyTunnelHandover: (input: {
       readonly token: string;
       readonly to: string;
-    }) => Effect.Effect<{ readonly userId: string; readonly from: string } | null>;
+    }) => Effect.Effect<{
+      readonly userId: string;
+      readonly from: string;
+      readonly tunnelId: string | null;
+    } | null>;
     readonly issueDpopAccessToken: (input: {
       readonly userId: string;
       readonly proofKeyThumbprint: string;
@@ -188,6 +194,7 @@ const make = Effect.gen(function* () {
         iat: input.issuedAtEpochSeconds,
         exp: input.expiresAtEpochSeconds,
         from: input.from,
+        tunnelId: input.tunnelId,
         to: input.to,
       },
     });
@@ -204,7 +211,9 @@ const make = Effect.gen(function* () {
         audience: issuer,
       })
       .pipe(
-        Effect.map(({ sub, from, to }) => (to === input.to ? { userId: sub, from } : null)),
+        Effect.map(({ sub, from, tunnelId, to }) =>
+          to === input.to ? { userId: sub, from, tunnelId } : null,
+        ),
         Effect.orElseSucceed(() => null),
       ),
   );

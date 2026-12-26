@@ -351,6 +351,8 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
       const machine = (name: string) => Story.Host.ref(`env-routes-${name}`);
       const [first, second, third] = [machine("one"), machine("two"), machine("three")];
       const [fourth, fifth] = [machine("four"), machine("five")];
+      const bob = Story.User.ref("user_routes_other");
+      const impostor = Story.Host.impostorOf(second);
       const oldHost = Story.Host.ref("env-routes-old");
       const activityOnly = Story.Host.ref("env-routes-activity");
       const tailnet = { kind: "tailnet", httpBaseUrl: "http://100.64.0.4:3773/" };
@@ -446,8 +448,17 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.User.handOverTunnel(alice, first, fourth),
         Story.Host.completeHandover(fourth),
         Story.ok({ ok: true }),
+        // Once redeemed, it says nothing about a tunnel the owner turns on again.
+        Story.User.turnOffTunnel(alice, second),
+        Story.Host.setTunnel(first, true),
+        Story.Host.completeHandover(fourth),
         Story.User.listEnvironments(alice, { version: 2 }),
-        listed(fourth.id, { tunnelActive: true, routes: [tailnet] }),
+        listed(first.id, { tunnelActive: true }),
+        Story.User.turnOffTunnel(alice, first),
+        Story.Host.setTunnel(second, true),
+        Story.ok(),
+        Story.User.listEnvironments(alice, { version: 2 }),
+        listed(fourth.id, { tunnelActive: true, routes: [] }),
         listed(first.id, { tunnelActive: false, endpoint: { providerKind: "manual" } }),
 
         // The first host learns its tunnel is off, which must not read as a revoked link.
@@ -459,6 +470,37 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         dnsRecords(3),
         Story.User.connectDirectly(alice, first),
         Story.ok({ ok: true }),
+
+        // Turned off while its DNS record is being restored, and the restore fails halfway.
+        Story.do("turn the tunnel off once Cloudflare has it again", ({ ctx }) => {
+          ctx.cloudflare.onTunnelOp = (op) =>
+            op === "tunnel.getToken"
+              ? Effect.promise(() =>
+                  ctx.db
+                    .update(RelaySchema.relayEnvironmentLinks)
+                    .set({ endpointProviderKind: "manual", managedTunnelsEnabled: false })
+                    .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, third.id)),
+                ).pipe(
+                  Effect.andThen(
+                    new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
+                      operation: "get-token",
+                      cause: new Error("injected getToken failure"),
+                    }),
+                  ),
+                )
+              : undefined;
+        }),
+        Story.Host.recoverTunnel(third, { dnsMissing: true }),
+        Story.status(500),
+        dnsRecords(2),
+        Story.Cloudflare.clearFailures(),
+
+        // Another account can use the same machine ID, but not to reach this account's machine.
+        Story.User.link(bob, impostor, direct),
+        Story.Host.setTunnel(impostor, false, { cloudUser: alice }),
+        Story.status(401),
+        Story.User.listEnvironments(alice, { version: 2 }),
+        listed(second.id, { tunnelActive: true }),
 
         // Unlinking forgets the machine's private addresses, and its DNS record stays gone.
         Story.User.unlink(alice, fourth),

@@ -255,12 +255,6 @@ export const RelaySetTunnelRequest = Schema.Struct({
 });
 export type RelaySetTunnelRequest = typeof RelaySetTunnelRequest.Type;
 
-export const RelaySetTunnelResponse = Schema.Struct({
-  endpoint: RelayManagedEndpoint,
-  endpointRuntime: Schema.NullOr(RelayManagedEndpointRuntimeConfig),
-});
-export type RelaySetTunnelResponse = typeof RelaySetTunnelResponse.Type;
-
 export const RelayLinkProofRequest = Schema.Struct({
   challenge: Schema.String,
   relayIssuer: Schema.String,
@@ -1530,7 +1524,7 @@ const RelayServerGroup = HttpApiGroup.make("server")
     HttpApiEndpoint.put("setTunnel", "/v1/environments/:environmentId/tunnel", {
       params: Schema.Struct({ environmentId: EnvironmentId }),
       payload: RelaySetTunnelRequest,
-      success: RelaySetTunnelResponse,
+      success: RelayManagedEndpointRecoveryResponse,
       error: [...RelayAuthAndInternalErrors, RelayEnvironmentLinkLimitExceededError],
     }).annotate(OpenApi.Summary, "Turn an environment's managed tunnel on or off"),
     HttpApiEndpoint.post(
