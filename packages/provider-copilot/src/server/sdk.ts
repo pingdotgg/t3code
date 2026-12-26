@@ -336,6 +336,7 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
     "session_missing",
     "init_suppress_attachments",
     "init_suppress_save",
+    "init_suppress_write",
     "request_failed",
   ]),
   /** The version that ran, when `unsupported_version` could still read it. */
@@ -366,6 +367,8 @@ export function copilotFailureMessage({ reason, operation, version }: CopilotSdk
       return "GitHub Copilot no longer has this conversation.";
     case "init_suppress_save":
       return "GitHub Copilot could not save this session. The preference is unchanged. Send /init suppress again to retry.";
+    case "init_suppress_write":
+      return "GitHub Copilot could not save the /init preference. Check that Copilot can write to its settings folder, then try again.";
     case "init_suppress_attachments":
       return "Send /init suppress without attachments.";
     case "request_failed":
@@ -703,7 +706,16 @@ function sessionHandle(
       }
     },
     suppressInitSuggestion: async () => {
-      const result = await session.rpc.commands.invoke({ name: "init", input: "suppress" });
+      const result = await session.rpc.commands
+        .invoke({ name: "init", input: "suppress" })
+        .catch((cause: unknown) => {
+          if (!errorText(cause).includes("Persistence error:")) throw cause;
+          throw new CopilotSdkError({
+            operation: "commands.invoke",
+            reason: "init_suppress_write",
+            cause,
+          });
+        });
       if (result.kind !== "text")
         throw new Error("Copilot could not suppress the init suggestion.");
       return result.text;

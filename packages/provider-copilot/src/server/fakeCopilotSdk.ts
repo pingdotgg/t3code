@@ -269,6 +269,7 @@ export class FakeCopilotRuntime {
           ? source.history.length
           : source.history.findIndex((event) => event.id === toEventId);
       const forkId = `${id}-fork`;
+      this.saved.add(forkId);
       this.sessions.push(
         new FakeCopilotSession(forkId, source.options, this, source.history.slice(0, end)),
       );
