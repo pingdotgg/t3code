@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -242,15 +243,18 @@ const layerConnect = (
     }),
   );
 
-const layerServeConfig = (host: string) =>
+const layerServeConfig = (
+  host: string,
+  options?: { readonly port?: number; readonly servePort?: number },
+) =>
   Layer.effect(
     ServerConfig.ServerConfig,
     Effect.map(ServerConfig.ServerConfig, (config) => ({
       ...config,
       host,
-      port: 3773,
+      port: options?.port ?? 3773,
       tailscaleServeEnabled: true,
-      tailscaleServePort: 443,
+      tailscaleServePort: options?.servePort ?? 443,
     })),
   ).pipe(
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-direct-" })),
@@ -419,6 +423,115 @@ describe("DirectEndpoints Tailscale Serve", () => {
 
         yield* Deferred.succeed(finishOlderResolveBridge, undefined);
         expect(yield* Fiber.join(olderResolve)).toEqual(expectedThird);
+      }),
+  );
+
+  effectIt.effect(
+    "omits plain-HTTP tailnet endpoints whenever Tailscale Serve terminates HTTPS on the backend port",
+    () =>
+      Effect.gen(function* () {
+        const probeOutcome = yield* Ref.make<"matched" | "other-https" | "unreachable">("matched");
+        const makeService = (input: {
+          readonly host?: string;
+          readonly port: number;
+          readonly servePort: number;
+          readonly interfaces?: ReturnType<typeof NodeOS.networkInterfaces>;
+        }) =>
+          DirectEndpoints.make.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                layerServeConfig(input.host ?? "0.0.0.0", {
+                  port: input.port,
+                  servePort: input.servePort,
+                }),
+                layerConnect(),
+                Layer.succeed(HostProcess.Platform, "darwin"),
+                Layer.succeed(HostProcess.NetworkInterfaces, () => input.interfaces ?? INTERFACES),
+                NodeFileSystem.layer,
+                layerTailscaleUp,
+                Layer.succeed(
+                  HttpClient.HttpClient,
+                  HttpClient.make((request) =>
+                    Ref.get(probeOutcome).pipe(
+                      Effect.flatMap((outcome) =>
+                        outcome === "unreachable"
+                          ? Effect.fail(
+                              new HttpClientError.HttpClientError({
+                                reason: new HttpClientError.TransportError({
+                                  request,
+                                  cause: new Error("ECONNREFUSED"),
+                                }),
+                              }),
+                            )
+                          : Effect.succeed(
+                              serveProbeResponse(request, outcome === "matched" ? 200 : 502),
+                            ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+        // Same port (3773) + matched Serve: omit http://<tailnet-ip>:3773/, keep LAN HTTP and Tailscale HTTPS.
+        const samePort = yield* makeService({ port: 3773, servePort: 3773 });
+        expect(yield* samePort.resolve()).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
+        ]);
+        expect(yield* samePort.resolveAvailable()).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
+        ]);
+
+        // Another HTTPS listener (or Serve 502) on the same port omits both HTTPS and plain-HTTP tailnet.
+        yield* Ref.set(probeOutcome, "other-https");
+        expect(yield* samePort.resolve()).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+        ]);
+
+        // If Serve stops listening (transport failure), plain-HTTP tailnet returns.
+        yield* Ref.set(probeOutcome, "unreachable");
+        expect(yield* samePort.resolve()).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+        ]);
+
+        // IPv4-only Tailscale tunnel (matched via TailscaleIPs) is stripped while non-Tailscale CGNAT stays.
+        yield* Ref.set(probeOutcome, "matched");
+        const ipv4OnlyTailnet = yield* makeService({
+          port: 3773,
+          servePort: 3773,
+          interfaces: {
+            en0: INTERFACES.en0,
+            utun3: virtualInterface("100.85.0.1"),
+            utun5: virtualInterface("100.64.1.2"),
+          },
+        });
+        expect(yield* ipv4OnlyTailnet.resolve()).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+          { kind: "lan", httpBaseUrl: "http://100.85.0.1:3773/" },
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
+        ]);
+
+        // Explicit non-canonical Tailscale IPv6 bind is still classified as tailnet and omitted.
+        const explicitIpv6 = yield* makeService({
+          host: "FD7A:115C:A1E0::1",
+          port: 3773,
+          servePort: 3773,
+        });
+        expect(yield* explicitIpv6.resolve()).toEqual([
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
+        ]);
+
+        // Different ports (443 vs 3773): keep both plain-HTTP tailnet and Tailscale HTTPS.
+        const differentPort = yield* makeService({ port: 3773, servePort: 443 });
+        expect(yield* differentPort.resolve()).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+        ]);
       }),
   );
 });

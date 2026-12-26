@@ -104,7 +104,7 @@ export function resolveBoundEndpoints(input: {
   return [...new Set(addresses)]
     .filter((address) => !input.onCloudVm || tailscaleAddresses.has(address))
     .map((address) => ({
-      kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
+      kind: tailscaleAddresses.has(address) || isTailnetHost(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
     }));
 }
@@ -213,7 +213,12 @@ export const make = Effect.gen(function* () {
   // Starts now so the first client does not wait for its timeout.
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
-  const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
+  const emptyServeState = {
+    servedUrl: Option.none<string>(),
+    httpsOwnsPort: false,
+    tailnetIpv4Addresses: new Set<string>() as ReadonlySet<string>,
+  };
+  const serveState = yield* Ref.make(emptyServeState);
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -270,34 +275,57 @@ export const make = Effect.gen(function* () {
     const endpoints = yield* config.loopbackByDefault
       ? resolveConnectOnly
       : resolveBound(config.host);
-    const servedUrl = yield* Ref.get(servedEndpoint);
+    const { servedUrl, httpsOwnsPort, tailnetIpv4Addresses } = yield* Ref.get(serveState);
+    // When Tailscale Serve terminates TLS on the backend port, plain HTTP on the tailnet IP hits
+    // Serve's HTTPS listener and fails with HTTP 400.
+    const visibleEndpoints =
+      httpsOwnsPort && config.tailscaleServePort === config.port
+        ? endpoints.filter((endpoint) => {
+            if (!endpoint.httpBaseUrl.startsWith("http:")) return true;
+            if (endpoint.kind === "tailnet") return false;
+            const hostname = new URL(endpoint.httpBaseUrl).hostname;
+            return !tailnetIpv4Addresses.has(hostname) && !isTailnetHost(hostname);
+          })
+        : endpoints;
     return Option.isSome(servedUrl)
-      ? [...endpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
-      : endpoints;
+      ? [...visibleEndpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
+      : visibleEndpoints;
   });
 
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
-      const servedUrl = yield* readTailscaleStatus.pipe(
-        Effect.map((status) => status.magicDnsName),
-        Effect.flatMap((magicDnsName) => {
-          if (magicDnsName === null) return Effect.succeed(null);
+      const nextServeState = yield* readTailscaleStatus.pipe(
+        Effect.flatMap((status) => {
+          const tailnetIpv4Addresses: ReadonlySet<string> = new Set(
+            status.running === false ? [] : status.tailnetIpv4Addresses,
+          );
+          if (status.magicDnsName === null) {
+            return Effect.succeed({
+              servedUrl: Option.none<string>(),
+              httpsOwnsPort: false,
+              tailnetIpv4Addresses,
+            });
+          }
           const httpBaseUrl = buildTailscaleHttpsBaseUrl({
-            magicDnsName,
+            magicDnsName: status.magicDnsName,
             servePort: config.tailscaleServePort,
           });
           return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((reachable) => (reachable ? httpBaseUrl : null)),
+            Effect.map((result) => ({
+              servedUrl: result === "matched" ? Option.some(httpBaseUrl) : Option.none<string>(),
+              httpsOwnsPort: result !== "unreachable",
+              tailnetIpv4Addresses,
+            })),
           );
         }),
         Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.flatMap(Option.fromNullishOr)),
-        Effect.orElseSucceed(() => Option.none<string>()),
+        Effect.map(Option.getOrElse(() => emptyServeState)),
+        Effect.orElseSucceed(() => emptyServeState),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(HttpClient.HttpClient, httpClient),
       );
-      yield* Ref.set(servedEndpoint, servedUrl);
+      yield* Ref.set(serveState, nextServeState);
     }
     return yield* resolveAvailable();
   });
