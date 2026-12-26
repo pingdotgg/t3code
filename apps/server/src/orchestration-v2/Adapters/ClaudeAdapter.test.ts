@@ -11831,6 +11831,69 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("shows a SubagentHandback report instead of the result that points at it", () =>
+    Effect.gen(function* () {
+      const POINTER = `This agent's report was delivered to you as a message from "agent" (its SubagentHandback call). Read it there; it is not repeated here.`;
+      const h = yield* makeClaudeHarness();
+      const subagentResult = (taskId: string) =>
+        h.harness
+          .eventsOf("subagent.updated")
+          .findLast((e) => e.subagent.nativeTaskRef?.nativeId === taskId)?.subagent.result;
+
+      yield* h.startTurn("Delegate in the foreground.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: "toolu-handback-fg",
+          name: "Agent",
+          input: { description: "Foreground", prompt: "Report back." },
+        }),
+        subagentStarted({
+          taskId: "task-handback-fg",
+          toolUseId: "toolu-handback-fg",
+          isBackgrounded: false,
+        }),
+        F.toolResult(
+          { toolUseId: "toolu-handback-fg", content: POINTER },
+          {
+            toolUseResult: {
+              status: "completed",
+              content: [{ type: "text", text: POINTER }],
+              handbackReport: { text: "FG_REPORT", warning: "FLAGGED" },
+            },
+          },
+        ),
+        F.result({ result: "Delegated." }),
+      ]);
+      yield* h.awaitTerminal(1);
+      assert.equal(subagentResult("task-handback-fg"), "FLAGGED\n\nFG_REPORT");
+
+      yield* h.startTurn("Delegate in the background.", { providerTurnOrdinal: 2 });
+      yield* h.claude.emitAll([
+        subagentStarted({
+          taskId: "task-handback-bg",
+          toolUseId: "toolu-handback-bg",
+          // A report equal to the title still shows.
+          description: "BG_REPORT",
+        }),
+        F.result({ result: "Launched." }),
+      ]);
+      yield* h.awaitTerminal(2);
+      yield* h.claude.emitAndWait(
+        F.taskNotification({
+          taskId: "task-handback-bg",
+          toolUseId: "toolu-handback-bg",
+          summary: POINTER,
+          handbackReport: "BG_REPORT",
+        }),
+      );
+      assert.equal((yield* h.awaitContinuation(1)).detail, "BG_REPORT");
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
+      yield* h.finishTurn("Noted.");
+      yield* h.awaitTerminal(3);
+      assert.equal(subagentResult("task-handback-bg"), "BG_REPORT");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps a nested subagent's launch in order while the root turn is idle", () =>
     Effect.gen(function* () {
       const OUTER_TASK = "task-idle-outer";

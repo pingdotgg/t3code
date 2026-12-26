@@ -292,6 +292,7 @@ export const ClaudeSdkFrames = {
     readonly toolUseId?: string;
     readonly status?: "completed" | "failed" | "stopped";
     readonly summary?: string;
+    readonly handbackReport?: string;
     readonly outputFile?: string;
     readonly ownedBySubagent?: boolean;
     readonly runId?: string;
@@ -307,6 +308,10 @@ export const ClaudeSdkFrames = {
       status: i.status ?? "completed",
       output_file: i.outputFile ?? `/tmp/${i.taskId}.output`,
       summary: i.summary ?? "Task completed",
+      handback_report:
+        i.handbackReport === undefined
+          ? undefined
+          : { text: i.handbackReport, toolUseId: "toolu-handback" },
       owned_by_subagent: i.ownedBySubagent,
       uuid: i.uuid ?? nextFrameUuid(),
       session_id: i.sessionId ?? DEFAULT_SESSION_ID,
