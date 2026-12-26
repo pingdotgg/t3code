@@ -12,6 +12,7 @@ import { useClosedViewStore } from "./closedViewStore";
 import { createTabMergedStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { readHtmlRenderReference, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import {
   decodeLinkedThreadSurface,
   linkedThreadSurface,
@@ -34,6 +35,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "html-render",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -123,7 +125,45 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
+    }
+  /** An inline `html_render` visual card pinned into the right panel. */
+  | {
+      id: `html-render:${string}`;
+      kind: "html-render";
+      htmlRender: HtmlRenderReference;
+      messageId?: string;
+      sourceThreadRef?: ScopedThreadRef;
     };
+
+export type HtmlRenderSurface = Extract<RightPanelSurface, { kind: "html-render" }>;
+
+export function htmlRenderSurface(
+  htmlRender: HtmlRenderReference,
+  messageId?: string,
+  sourceThreadRef?: ScopedThreadRef,
+): HtmlRenderSurface {
+  return {
+    id: `html-render:${htmlRender.attachmentId}`,
+    kind: "html-render",
+    htmlRender,
+    ...(typeof messageId === "string" && messageId.length > 0 ? { messageId } : {}),
+    ...(sourceThreadRef !== undefined ? { sourceThreadRef } : {}),
+  };
+}
+
+const decodeScopedThreadRef = (value: unknown): ScopedThreadRef | undefined => {
+  if (!value || typeof value !== "object") return undefined;
+  const { environmentId, threadId } = value as Record<string, unknown>;
+  if (
+    typeof environmentId !== "string" ||
+    environmentId.length === 0 ||
+    typeof threadId !== "string" ||
+    threadId.length === 0
+  ) {
+    return undefined;
+  }
+  return scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId));
+};
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -214,8 +254,21 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "html-render"
     >,
+  ) => void;
+  openHtmlRender: (
+    ref: ScopedThreadRef,
+    htmlRender: HtmlRenderReference,
+    messageId?: string,
+    sourceThreadRef?: ScopedThreadRef,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -351,6 +404,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "html-render"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -927,6 +981,22 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "html-render") {
+                      const htmlRender = readHtmlRenderReference(surface.htmlRender);
+                      if (htmlRender === undefined) return [];
+                      const messageId =
+                        typeof surface.messageId === "string" && surface.messageId.length > 0
+                          ? surface.messageId
+                          : undefined;
+                      const sourceThreadRef = decodeScopedThreadRef(
+                        "sourceThreadRef" in surface ? surface.sourceThreadRef : undefined,
+                      );
+                      const migrated = htmlRenderSurface(htmlRender, messageId, sourceThreadRef);
+                      if (migrated.id !== surface.id)
+                        renamedSurfaceIds.set(surface.id, migrated.id);
+                      savedIdOf.set(migrated, surface.id);
+                      return [migrated];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -1184,6 +1254,29 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return upsertSurface(current, existing ?? browserSurface(null));
             }
             return upsertSurface(current, singletonSurface(kind));
+          }),
+        ),
+      openHtmlRender: (ref, htmlRender, messageId, sourceThreadRef) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const hostRef = rightPanelHostRef(ref);
+            const origin = sourceThreadRef ?? ref;
+            const resolvedSourceRef =
+              scopedThreadKey(origin) !== scopedThreadKey(hostRef) ? origin : undefined;
+            const surface = htmlRenderSurface(htmlRender, messageId, resolvedSourceRef);
+            const next = upsertSurface(current, surface);
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) => {
+                if (entry.id !== surface.id || entry.kind !== "html-render") return entry;
+                const nextMessageId = surface.messageId ?? entry.messageId;
+                const nextSourceThreadRef =
+                  surface.messageId !== undefined
+                    ? surface.sourceThreadRef
+                    : (surface.sourceThreadRef ?? entry.sourceThreadRef);
+                return htmlRenderSurface(htmlRender, nextMessageId, nextSourceThreadRef);
+              }),
+            };
           }),
         ),
       openDevice: (ref, target, automatic = false) =>

@@ -6,6 +6,7 @@ import { useClosedViewStore } from "./closedViewStore";
 import { createMemoryStorage } from "./lib/storage";
 import {
   hostRightPanel,
+  htmlRenderSurface,
   isPreviewFileSurface,
   migratePersistedRightPanelState,
   openPanelInPlace,
@@ -1154,5 +1155,120 @@ describe("rightPanelStore", () => {
       "diff",
       "file:src/next.ts",
     ]);
+  });
+
+  it("opens, deduplicates, and coexists multiple html-render peer tabs", () => {
+    const store = useRightPanelStore.getState();
+    const chart = {
+      attachmentId: "att-chart",
+      title: "Revenue Chart",
+      height: 420,
+      heights: [[728, 420]] as const,
+    };
+    const board = {
+      attachmentId: "att-board",
+      title: "Sprint Board",
+      height: 600,
+    };
+
+    store.openHtmlRender(refA, chart, "msg-1");
+    store.open(refA, "diff");
+    store.openHtmlRender(refA, board, "msg-2");
+    store.openHtmlRender(refA, chart);
+
+    const releaseHost = hostRightPanel(refB, refA);
+    const sideCard = {
+      attachmentId: "att-side",
+      title: "Side Card",
+      height: 320,
+    };
+    try {
+      store.openHtmlRender(refB, sideCard, "side-msg-1");
+    } finally {
+      releaseHost();
+    }
+
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.isOpen).toBe(true);
+    expect(state.activeSurfaceId).toBe("html-render:att-side");
+    expect(state.surfaces).toEqual([
+      htmlRenderSurface(chart, "msg-1"),
+      { id: "diff", kind: "diff" },
+      htmlRenderSurface(board, "msg-2"),
+      htmlRenderSurface(sideCard, "side-msg-1", refB),
+    ]);
+  });
+
+  it("validates persisted html-render surfaces and drops malformed ones", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "html-render:stale-id",
+          surfaces: [
+            {
+              id: "html-render:stale-id",
+              kind: "html-render",
+              htmlRender: {
+                attachmentId: "att-1",
+                title: "  Dashboard  ",
+                height: 360,
+                heights: [[728, 360]],
+              },
+              messageId: "msg-42",
+              sourceThreadRef: refB,
+            },
+            {
+              id: "html-render:att-2",
+              kind: "html-render",
+              htmlRender: {
+                attachmentId: "att-2",
+                title: "Notes",
+                height: 240,
+              },
+              messageId: "",
+              sourceThreadRef: { environmentId: "", threadId: "bad" },
+            },
+            {
+              id: "html-render:broken",
+              kind: "html-render",
+              htmlRender: { attachmentId: "", title: "Broken", height: 240 },
+            },
+            {
+              id: "html-render:missing",
+              kind: "html-render",
+            },
+          ],
+        },
+      },
+    });
+
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "html-render:att-1",
+      surfaces: [
+        {
+          id: "html-render:att-1",
+          kind: "html-render",
+          htmlRender: {
+            attachmentId: "att-1",
+            title: "Dashboard",
+            height: 360,
+            heights: [[728, 360]],
+          },
+          messageId: "msg-42",
+          sourceThreadRef: refB,
+        },
+        {
+          id: "html-render:att-2",
+          kind: "html-render",
+          htmlRender: {
+            attachmentId: "att-2",
+            title: "Notes",
+            height: 240,
+          },
+        },
+      ],
+    });
   });
 });

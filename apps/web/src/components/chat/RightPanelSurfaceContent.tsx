@@ -1,4 +1,6 @@
 import { useGT } from "gt-react";
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -12,6 +14,7 @@ import type {
 } from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
+import { HtmlRenderPanel } from "./HtmlRenderPanel";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
@@ -34,7 +37,12 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
+import {
+  isHtmlRenderSurface,
+  isOfficeDocumentSurface,
+  keptDocumentSurfaceIds,
+  keptHtmlRenderSurfaceIds,
+} from "./rightPanelKeptDocuments.logic";
 import {
   IssueDetailPanel,
   loadPullRequestDetailPanel,
@@ -104,6 +112,8 @@ interface RightPanelSurfaceContentProps {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
+  readonly onCiteAssistantText?: ((citation: AssistantCitation) => boolean) | undefined;
+  readonly onAskAssistantTextInSideChat?: ((citation: AssistantCitation) => boolean) | undefined;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?:
     | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
@@ -123,20 +133,40 @@ const isAttachmentSurface = (surface: FilePanelSurface): boolean =>
 export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   const { surface, files } = props;
   const scope = scopedThreadKey(props.threadRef);
-  const [kept, setKept] = useState<{ scope: string; ids: ReadonlyArray<string> }>({
+  const [kept, setKept] = useState<{
+    scope: string;
+    ids: ReadonlyArray<string>;
+    htmlRenderIds: ReadonlyArray<string>;
+  }>({
     scope,
     ids: [],
+    htmlRenderIds: [],
   });
   const keptIds = keptDocumentSurfaceIds(
     kept.scope === scope ? kept.ids : [],
     props.surfaces,
     surface?.id ?? null,
   );
-  if (kept.scope !== scope || kept.ids !== keptIds) setKept({ scope, ids: keptIds });
+  const keptHtmlRenderIds = keptHtmlRenderSurfaceIds(
+    kept.scope === scope ? kept.htmlRenderIds : [],
+    props.surfaces,
+    surface?.id ?? null,
+  );
+  if (kept.scope !== scope || kept.ids !== keptIds || kept.htmlRenderIds !== keptHtmlRenderIds) {
+    setKept({ scope, ids: keptIds, htmlRenderIds: keptHtmlRenderIds });
+  }
   const keptSurfaces = keptIds.flatMap((id) => {
     const open = props.surfaces.find((candidate) => candidate.id === id);
     return open && isOfficeDocumentSurface(open) ? [open] : [];
   });
+  const htmlRenderPanels = keptHtmlRenderIds
+    .flatMap((id) => {
+      const open = props.surfaces.find((candidate) => candidate.id === id);
+      return open && isHtmlRenderSurface(open)
+        ? [{ panel: open, key: `${props.environmentId}:${open.id}` }]
+        : [];
+    })
+    .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
   const activeFile = surface?.kind === "files" || surface?.kind === "file" ? surface : null;
   const keptWorkspace = keptSurfaces.filter((candidate) => !isAttachmentSurface(candidate));
   // Workspace file tabs share one panel, which shows the selected one or else the last document.
@@ -165,6 +195,14 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
       };
     })
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+  const htmlRenderSelectionAction = (
+    action: ((citation: AssistantCitation) => boolean) | undefined,
+    sourceThreadRef: ScopedThreadRef,
+    messageId: string | undefined,
+  ) =>
+    action && messageId
+      ? (text: string) => action(htmlRenderCitation(sourceThreadRef, messageId, text))
+      : undefined;
   return (
     <>
       <SelectedSurface key="selected" {...props} />
@@ -196,6 +234,38 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
                 }
               />
             </Suspense>
+          </div>
+        );
+      })}
+      {htmlRenderPanels.map(({ panel, key }) => {
+        const shown = panel.id === surface?.id;
+        const citationThreadRef = panel.sourceThreadRef ?? props.threadRef;
+        return (
+          <div
+            key={key}
+            data-right-panel-kept-surface
+            inert={!shown}
+            className={
+              shown
+                ? "contents"
+                : "pointer-events-none invisible absolute inset-0 flex flex-col overflow-hidden"
+            }
+          >
+            <HtmlRenderPanel
+              environmentId={props.environmentId}
+              surface={panel}
+              threadRef={props.threadRef}
+              onCite={htmlRenderSelectionAction(
+                props.onCiteAssistantText,
+                citationThreadRef,
+                panel.messageId,
+              )}
+              onAskInSideChat={htmlRenderSelectionAction(
+                props.onAskAssistantTextInSideChat,
+                citationThreadRef,
+                panel.messageId,
+              )}
+            />
           </div>
         );
       })}
@@ -456,6 +526,7 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
       );
     case "files":
     case "file":
+    case "html-render":
       return null;
   }
 }

@@ -10,6 +10,7 @@ import { __setClientSettingsForTests } from "./hooks/useSettings";
 import { readThreadPreviewState, resetPreviewStateForTests } from "./previewStateStore";
 import { planNextReopen, type ReopenOwnerState, reopenClosedView } from "./reopenClosedView";
 import {
+  hostRightPanel,
   selectThreadRightPanelState,
   showPanelOnPage,
   type ThreadRightPanelState,
@@ -134,6 +135,66 @@ describe("reopenClosedView", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
         .activeSurfaceId,
     ).toBe("browser:new-tab");
+  });
+
+  it("restores a closed html-render tab with its reference and messageId", async () => {
+    const panels = useRightPanelStore.getState();
+    const htmlRender = {
+      attachmentId: "att-h5",
+      title: "Interactive Report",
+      height: 500,
+      heights: [[728, 500]] as const,
+    };
+    const sideThreadRef = {
+      environmentId: "local" as ScopedThreadRef["environmentId"],
+      threadId: "side-thread-2" as ScopedThreadRef["threadId"],
+    };
+    const releaseHost = hostRightPanel(sideThreadRef, threadRef);
+    try {
+      panels.openHtmlRender(sideThreadRef, htmlRender, "row-99");
+    } finally {
+      releaseHost();
+    }
+    panels.closeSurface(threadRef, "html-render:att-h5");
+
+    const entries = useClosedViewStore.getState().entries;
+    expect(entries).toEqual([
+      {
+        id: expect.any(String),
+        kind: "panel-tab",
+        threadRef,
+        surface: {
+          id: "html-render:att-h5",
+          kind: "html-render",
+          htmlRender,
+          messageId: "row-99",
+          sourceThreadRef: sideThreadRef,
+        },
+      },
+    ]);
+
+    const openPreview = vi.fn();
+    const reopened = await reopenClosedView(entries[0]!, {
+      openPreview,
+      workspaceAvailable: false,
+    });
+    expect(reopened).toBe(true);
+    expect(openPreview).not.toHaveBeenCalled();
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+    ).toEqual({
+      isOpen: true,
+      activeSurfaceId: "html-render:att-h5",
+      surfaces: [
+        {
+          id: "html-render:att-h5",
+          kind: "html-render",
+          htmlRender,
+          messageId: "row-99",
+          sourceThreadRef: sideThreadRef,
+        },
+      ],
+    });
   });
 });
 
