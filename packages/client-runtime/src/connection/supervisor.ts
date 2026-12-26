@@ -1167,6 +1167,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const isRelayLease = (lease: ConnectionDriver.EnvironmentConnectionLease) =>
     lease.prepared.target._tag === "RelayConnectionTarget";
+  const routeStillUsable = (entry: ConnectionCatalogEntry, routeId: string) =>
+    usableRoutes(entry).some((route) => connectionRouteId(route.target) === routeId);
 
   const connectedLeaseEnd = Effect.fnUntraced(function* (
     next: ConnectedLeaseSignal,
@@ -1179,10 +1181,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     if (next._tag === "BetterRouteAvailable") {
       if (!upgradeConnected()) return undefined;
-      const stillUsable = usableRoutes(yield* Ref.get(currentEntry)).some(
-        (route) => connectionRouteId(route.target) === next.routeId,
-      );
-      if (!stillUsable) {
+      if (!routeStillUsable(yield* Ref.get(currentEntry), next.routeId)) {
         yield* dropReplacement;
         return undefined;
       }
@@ -1430,7 +1429,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           (replacement ? Fiber.await(replacement) : Effect.never).pipe(
             Effect.flatMap((exit) =>
               Exit.isSuccess(exit)
-                ? Effect.succeed({ _tag: "ReplacementReady" as const })
+                ? Effect.succeed({
+                    _tag: "ReplacementReady" as const,
+                    routeId: connectionRouteId(exit.value.lease.prepared.target),
+                  })
                 : Effect.never,
             ),
           ),
@@ -1444,6 +1446,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
+          if (!routeStillUsable(yield* Ref.get(currentEntry), probeEvent.routeId)) {
+            yield* dropReplacement;
+            continue;
+          }
           yield* stopSilentSocketCheck;
           replacementReady = true;
           return true;
@@ -1637,7 +1643,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
     const active = establishment.exit.value;
     const currentIntent = yield* Ref.get(intent);
-    if (!currentIntent.desired || (currentIntent.network === "offline" && !ignoreOffline)) {
+    const latest = yield* Ref.get(currentEntry);
+    const activeRouteId = connectionRouteId(active.lease.prepared.target);
+    // A silent socket can hand off a dial that was still pending when the probe ended.
+    if (
+      !currentIntent.desired ||
+      (currentIntent.network === "offline" && !ignoreOffline) ||
+      (adopting !== undefined && !routeStillUsable(latest, activeRouteId))
+    ) {
       return {
         _tag: "Interrupted",
         established: false,
@@ -1646,8 +1659,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       } satisfies AttemptOutcome;
     }
 
-    const routes = yield* currentRoutes;
-    const activeRouteId = connectionRouteId(active.lease.prepared.target);
+    const routes = connectionRoutes(latest);
     const activeRoute = routes.find((route) => connectionRouteId(route.target) === activeRouteId);
     const baseLease: ConnectedLease = {
       ...active.lease,
