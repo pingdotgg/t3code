@@ -113,8 +113,8 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   ) => Effect.Effect<A, E, R>;
   readonly persistence?: QueryPersistence<A>;
   readonly staleTimeMs?: number;
-  /** How long a failure stands before a mount asks again. By default every mount does. */
-  readonly failureStaleTimeMs?: FailureStaleTime;
+  /** Whether a mount reuses a failure. Without it, one is as stale as the success before it. */
+  readonly isFailureFresh?: IsFailureFresh;
   readonly idleTtlMs?: number;
   readonly refreshIntervalMs?: number;
   /** Each change of the returned signal refreshes the query; `query` is the data it refreshes. */
@@ -134,7 +134,7 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   readonly onAnswer?: QueryAnswerHandler<Input, A>;
 }
 
-type FailureStaleTime = (cause: Cause.Cause<unknown>) => number;
+type IsFailureFresh = (cause: Cause.Cause<unknown>) => boolean;
 
 export type QueryAnswerHandler<Input, A> = (
   target: { readonly environmentId: EnvironmentIdType; readonly input: Input },
@@ -655,22 +655,13 @@ const refreshEveryUntilFinal =
       { initialValueTarget: self },
     );
 
-/** When a reader first saw each failure: unlike a success, a failed `AsyncResult` has no timestamp. */
-const failureSeenAt = new WeakMap<AsyncResult.AsyncResult<unknown, unknown>, number>();
-
 const isStale = (
   result: AsyncResult.AsyncResult<unknown, unknown>,
   staleTimeMs: number,
-  failureStaleTimeMs?: FailureStaleTime,
+  isFailureFresh?: IsFailureFresh,
 ) => {
   if (result.waiting) return false;
-  if (result._tag === "Failure" && failureStaleTimeMs !== undefined) {
-    const seenAt = failureSeenAt.get(result);
-    // oxlint-disable-next-line effecttsgo/global-date -- Compared with `failureSeenAt`.
-    if (seenAt !== undefined && Date.now() - seenAt < failureStaleTimeMs(result.cause)) {
-      return false;
-    }
-  }
+  if (result._tag === "Failure" && isFailureFresh) return !isFailureFresh(result.cause);
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
   if (success?._tag !== "Success") return result._tag === "Failure";
@@ -684,7 +675,7 @@ const isStale = (
  * It reads `self` as a dependency, not a subscription, so `self` goes idle with its last reader.
  */
 export const revalidateOnMount =
-  (staleTimeMs: number, failureStaleTimeMs?: FailureStaleTime) =>
+  (staleTimeMs: number, isFailureFresh?: IsFailureFresh) =>
   <A, E>(
     self: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
   ): Atom.Atom<AsyncResult.AsyncResult<A, E>> =>
@@ -692,16 +683,7 @@ export const revalidateOnMount =
       self,
       (get) => {
         const current = get(self);
-        if (
-          failureStaleTimeMs !== undefined &&
-          current._tag === "Failure" &&
-          !current.waiting &&
-          !failureSeenAt.has(current)
-        ) {
-          // oxlint-disable-next-line effecttsgo/global-date -- Matches `AsyncResult` timestamps.
-          failureSeenAt.set(current, Date.now());
-        }
-        if (Option.isNone(get.self()) && isStale(current, staleTimeMs, failureStaleTimeMs)) {
+        if (Option.isNone(get.self()) && isStale(current, staleTimeMs, isFailureFresh)) {
           let active = true;
           get.addFinalizer(() => {
             active = false;
@@ -709,9 +691,7 @@ export const revalidateOnMount =
           // Deferred out of the build, which runs while React renders. A plain read drops this
           // node before the task runs, so only a mount refetches.
           get.registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
-            if (active && isStale(get.once(self), staleTimeMs, failureStaleTimeMs)) {
-              get.refresh(self);
-            }
+            if (active && isStale(get.once(self), staleTimeMs, isFailureFresh)) get.refresh(self);
           }, 0);
         }
         return current;
@@ -1008,7 +988,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
     const existing = entry.members.get(mountScope);
     if (existing !== undefined) return existing;
     const member = entry.active.pipe(
-      revalidateOnMount(options.staleTimeMs ?? 30_000, options.failureStaleTimeMs),
+      revalidateOnMount(options.staleTimeMs ?? 30_000, options.isFailureFresh),
       Atom.withLabel(`${options.label}:${key}${mountScope === undefined ? "" : `:${mountScope}`}`),
     );
     entry.members.set(mountScope, member);
