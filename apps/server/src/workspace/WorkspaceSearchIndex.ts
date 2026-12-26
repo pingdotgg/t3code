@@ -1027,8 +1027,11 @@ function parseGlobQuery(query: string) {
   const filters: Array<(path: string) => boolean> = [];
   const fuzzy: string[] = [];
   for (const word of query.split(/\s+/).filter(Boolean)) {
-    // fff reads `!` plus fewer than three characters as ordinary text, not an exclusion.
-    if (word.startsWith("!") && word.length > 3) {
+    // fff counts UTF-8 bytes after "!" and recognizes folder filters even for short names.
+    if (
+      word.startsWith("!") &&
+      (GLOB_WORD.test(word) ? Buffer.byteLength(word) > 3 : isGrepFilterWord(word))
+    ) {
       const excluded = exclusionMatcher(word.slice(1));
       filters.push((path) => !excluded(path));
       continue;
