@@ -1996,23 +1996,32 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         forkDir,
       );
 
+      const forkPr: FakeChangeRequest = {
+        number: 777,
+        title: "Fork PR from main",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/777",
+        baseRefName: "main",
+        headRefName: "main",
+        state: "open",
+        updatedAt: "2026-03-10T07:00:00Z",
+        isCrossRepository: true,
+        headRepositoryNameWithOwner: "contributor/codething-mvp",
+        headRepositoryOwnerLogin: "contributor",
+      };
       const { manager, providerCalls } = yield* makeManager({
         providerScenario: {
           headBranchProbe: ({ headSelectors }) => ({ headSelectors, limit: 100 }),
+          pullRequest: forkPr,
           prListByHeadSelector: {
             "contributor:main": [
               {
-                number: 777,
-                title: "Fork PR from main",
-                url: "https://github.com/pingdotgg/codething-mvp/pull/777",
-                baseRefName: "main",
-                headRefName: "main",
-                state: "open",
-                updatedAt: "2026-03-10T07:00:00Z",
-                isCrossRepository: true,
-                headRepositoryNameWithOwner: "contributor/codething-mvp",
-                headRepositoryOwnerLogin: "contributor",
+                ...forkPr,
+                number: 778,
+                url: "https://github.com/pingdotgg/codething-mvp/pull/778",
+                baseRefName: "develop",
+                updatedAt: "2026-03-09T07:00:00Z",
               },
+              forkPr,
             ],
           },
         },
@@ -4084,15 +4093,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
       expect(created(ahead.providerCalls)).toHaveLength(1);
 
-      // Matching the repository owner doesn't make this new branch a fork PR checkout.
+      // Even an owner-prefixed branch tracking a fork's default branch may just have a base.
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
+      yield* runGit(repoDir, ["push", "fork", "feature/unpushed:main"]);
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
-        "origin",
+        "fork",
         "git@github.com:pingdotgg/codething-mvp.git",
-        remoteDir,
+        forkDir,
       );
-      const selected = "pingdotgg/feature/unpushed";
-      yield* runGit(repoDir, ["checkout", "--track", "-b", selected, "origin/feature/unpushed"]);
+      const selected = "pingdotgg/main";
+      yield* runGit(repoDir, ["checkout", "--track", "-b", selected, "fork/main"]);
       const tracked = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
       yield* tracked.manager.createPullRequest({
         cwd: repoDir,
@@ -4106,7 +4118,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { headSelector: selected, baseRefName: "main" },
       ]);
       expect(yield* remoteHead(selected)).toBe(yield* localHead());
-      yield* runGit(repoDir, ["remote", "set-url", "origin", remoteDir]);
+      yield* runGit(repoDir, ["remote", "remove", "fork"]);
       yield* runGit(repoDir, ["checkout", "feature/unpushed"]);
 
       // A rejected push fails with git's reason and opens nothing; it never forces.

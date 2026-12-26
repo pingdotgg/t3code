@@ -1088,7 +1088,7 @@ export const make = Effect.gen(function* () {
   ) {
     const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
       expectedBranch,
-      confirmForkHead: (input) => confirmForkHead(cwd, input),
+      confirmForkHead,
     });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
@@ -1142,9 +1142,11 @@ export const make = Effect.gen(function* () {
     if (!status.branch) return false;
     if (!status.hasUpstream || status.aheadCount > 0) return true;
     // The branch may track its base or push to a separate remote.
-    const target = yield* gitCore
-      .resolvePushTarget(cwd, { branch: status.branch, hasUpstream: true })
-      .pipe(Effect.orElseSucceed(() => null));
+    const target = yield* gitCore.resolvePushTarget(
+      cwd,
+      { branch: status.branch, hasUpstream: true },
+      confirmForkHead,
+    );
     return target?.needsPushWhenCurrent === true;
   });
   const readWorktreeCreationSettings = serverSettingsService.getSettings.pipe(
@@ -2679,21 +2681,43 @@ export const make = Effect.gen(function* () {
   });
 
   // An alias or a stale checkout marker alone cannot authorize a push to a shared branch.
-  const confirmForkHead = Effect.fn("GitManager.confirmForkHead")(
-    function* (cwd: string, input: { branch: string; remoteName: string; upstreamRef: string }) {
+  const confirmForkHead: GitVcsDriver.ConfirmForkHead = Effect.fn("GitManager.confirmForkHead")(
+    function* (cwd, input) {
       const head = yield* resolveBranchHeadContext(cwd, input);
       if (!head.isCrossRepository) return false;
-      const pr = yield* findOpenPr(cwd, head, head.preferredHeadSelector);
-      if (!pr?.isCrossRepository) return false;
-      const checkedOut = yield* gitCore.readConfigValue(
-        cwd,
-        checkedOutPullRequestKey(input.branch),
-      );
-      if (checkedOut) return checkedOut === pr.url;
-      const number = /^(?:t3code[/-])?pr-(\d+)[/-]/u.exec(input.branch)?.[1];
-      return number === undefined || Number(number) === pr.number;
+      // Several open PRs can share this head. Look up the checkout itself when we know its number.
+      const { checkedOutUrl } = input;
+      const number = checkedOutUrl
+        ? sourceControlDefinitions.parseChangeRequestUrl(checkedOutUrl)?.link.number
+        : /^(?:t3code[/-])?pr-(\d+)[/-]/u.exec(input.branch)?.[1];
+      let pr: PullRequestInfo | null;
+      if (number !== undefined) {
+        const provider = yield* branchChangeRequestProvider(cwd, input.remoteName);
+        pr = toPullRequestInfo(
+          yield* provider.getChangeRequest({ cwd, reference: String(number) }),
+        );
+        if (pr.number !== Number(number) || (checkedOutUrl && pr.url !== checkedOutUrl))
+          return false;
+      } else {
+        if (checkedOutUrl) return false;
+        pr = yield* findOpenPr(cwd, head, head.preferredHeadSelector);
+      }
+      if (
+        !pr ||
+        pr.state !== "open" ||
+        !pr.isCrossRepository ||
+        !matchesBranchHeadContext(pr, head)
+      ) {
+        return false;
+      }
+      const link = sourceControlDefinitions.parseChangeRequestUrl(pr.url)?.link;
+      const repository = resolveHeadRepositoryNameWithOwner(pr);
+      if (!link || link.number !== pr.number || !repository || !head.headRemoteUrlKey) return null;
+      const destination = sourceControlDefinitions.canonicalRepositoryKey(head.headRemoteUrlKey);
+      const fork = sourceControlDefinitions.canonicalRepositoryKey(`${link.host}/${repository}`);
+      return destination === fork ? true : null;
     },
-    Effect.orElseSucceed(() => false),
+    Effect.orElseSucceed(() => null),
   );
 
   // A host that targets another repository (gh's upstream) misses a pull request merged
@@ -3163,7 +3187,7 @@ export const make = Effect.gen(function* () {
     status: { branch: string; upstreamRef: string | null; hasUpstream: boolean },
     changeRequestLabel: string,
   ) {
-    const target = yield* gitCore.resolvePushTarget(cwd, status);
+    const target = yield* gitCore.resolvePushTarget(cwd, status, confirmForkHead);
     if (!target) return;
     const headContext = yield* resolveBranchHeadContext(cwd, {
       branch: status.branch,

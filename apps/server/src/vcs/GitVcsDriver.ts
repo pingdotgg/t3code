@@ -255,6 +255,17 @@ export interface GitPushResult {
   setUpstream?: boolean | undefined;
 }
 
+/** False means no matching PR. Null means the host could not verify the destination. */
+export type ConfirmForkHead = (
+  cwd: string,
+  input: {
+    readonly branch: string;
+    readonly remoteName: string;
+    readonly upstreamRef: string;
+    readonly checkedOutUrl: string | null;
+  },
+) => Effect.Effect<boolean | null>;
+
 export interface GitPushTarget {
   remoteName: string;
   branchName: string;
@@ -510,12 +521,7 @@ export class GitVcsDriver extends Context.Service<
         readonly remoteName?: string | null;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
-        /** Confirm the fork head before writing to a differently named upstream. */
-        readonly confirmForkHead?: (input: {
-          readonly branch: string;
-          readonly remoteName: string;
-          readonly upstreamRef: string;
-        }) => Effect.Effect<boolean>;
+        readonly confirmForkHead?: ConfirmForkHead;
       },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
@@ -524,6 +530,7 @@ export class GitVcsDriver extends Context.Service<
     readonly resolvePushTarget: (
       cwd: string,
       current: { readonly branch: string; readonly hasUpstream: boolean },
+      confirmForkHead?: ConfirmForkHead,
     ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
     readonly readRangeContext: (
       cwd: string,
