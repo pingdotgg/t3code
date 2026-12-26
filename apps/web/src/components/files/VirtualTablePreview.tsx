@@ -6,7 +6,6 @@ import { observeResize } from "~/lib/observeResize";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-import { isSignedNumberDisplay } from "./office/sheet-cells";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedRowPositions = createPositionMemory<{
@@ -14,12 +13,41 @@ const savedRowPositions = createPositionMemory<{
   revealKey: string | null;
 }>();
 
-/** The selected cells as spreadsheet text, or undefined when they are fewer than two. */
+/** Signed digits and separators only, such as "-1:30" or "-1 1/2": a value, never a formula. */
+const SIGNED_NUMBER =
+  /^[-+]\p{Zs}?\p{Sc}?\p{Zs}?[.,٫]?\d+(?:[.,:'’٬٫\p{Zs}]\d+)*(?:\p{Zs}\d+\/\d+|[.,])?(?:e[-+]?\d+)?\p{Zs}?[%\p{Sc}]?\p{Zs}*$/iu;
+
+/** A drag that overshoots into empty space also ends behind the table, but over hidden text at most. */
+function selectsTextBehind(table: HTMLElement, range: Range): boolean {
+  const behind = range.cloneRange();
+  behind.setStartAfter(table);
+  if (behind.collapsed) return false;
+  const texts = table.ownerDocument.createTreeWalker(
+    behind.commonAncestorContainer,
+    NodeFilter.SHOW_TEXT,
+    (node) =>
+      behind.intersectsNode(node) &&
+      node
+        .textContent!.slice(0, node === behind.endContainer ? behind.endOffset : undefined)
+        .trim() &&
+      node.parentElement!.checkVisibility({ visibilityProperty: true })
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_REJECT,
+  );
+  return texts.nextNode() !== null;
+}
+
+/** The selected cells as spreadsheet text, or undefined when the browser should copy them itself. */
 function selectedCellsAsTsv(
   table: HTMLElement,
   range: Range,
   props: Pick<Parameters<typeof VirtualTablePreview>[0], "columns" | "getRows" | "header">,
 ): string | undefined {
+  if (selectsTextBehind(table, range)) return undefined;
+  // While a wide table scrolls, the browser can move the selection's start to a later cell. Blanks
+  // before that cell could then stand for selected values.
+  const { scrollWidth, clientWidth } = table.parentElement!;
+  const wide = scrollWidth > clientWidth;
   let rows: { from: number; cells: string[] }[] = [];
   let lastIndex = -1;
   let selected = 0;
@@ -31,13 +59,19 @@ function selectedCellsAsTsv(
       row.dataset.previewRow === undefined
         ? props.header
         : props.getRows(Math.floor(index / PREVIEW_PAGE_ROWS))?.[index % PREVIEW_PAGE_ROWS];
-    if (!data) continue;
+    if (!data) {
+      if (row.dataset.previewRow === undefined) continue;
+      // Its values are still loading, and a blank row would paste as if they were empty.
+      return undefined;
+    }
     // A boundary cell gives only its selected text, and none when the selection stops at its edge.
     const partial = new Map<number, string>();
+    const mounted: number[] = [];
     const columns: number[] = [];
     for (const cell of row.querySelectorAll("[aria-colindex]")) {
-      if (!range.intersectsNode(cell)) continue;
       const column = Number(cell.getAttribute("aria-colindex")) - 1;
+      mounted.push(column);
+      if (!range.intersectsNode(cell)) continue;
       const startsHere = cell.contains(range.startContainer);
       const endsHere = cell.contains(range.endContainer);
       if (startsHere || endsHere) {
@@ -56,6 +90,10 @@ function selectedCellsAsTsv(
     const from = range.comparePoint(row, 0) === 0 ? 0 : columns[0]!;
     const to =
       range.comparePoint(row, row.childNodes.length) === 0 ? props.columns - 1 : columns.at(-1)!;
+    // The outermost mounted column is out of view: the browser moved the selection's end there
+    // when the cell it was in left the page.
+    if ((from > 0 && from === mounted[0]) || (to < props.columns - 1 && to === mounted.at(-1)))
+      return undefined;
     // Rows that scrolled away after the header must not vanish from between two copied ones.
     if (index !== lastIndex + 1) {
       rows = [];
@@ -65,9 +103,8 @@ function selectedCellsAsTsv(
     selected += columns.length;
     rows.push({
       from,
-      cells: Array.from(
-        { length: to - from + 1 },
-        (_, i) => partial.get(from + i) ?? data[from + i] ?? "",
+      cells: Array.from({ length: to + 1 }, (_, i) =>
+        i < from && !wide ? "" : (partial.get(i) ?? data[i] ?? ""),
       ),
     });
   }
@@ -75,9 +112,9 @@ function selectedCellsAsTsv(
   const left = Math.min(...rows.map((row) => row.from));
   return toTsv(
     rows.map((row) =>
-      [...Array<string>(row.from - left).fill(""), ...row.cells].map((input) => ({
+      row.cells.slice(left).map((input) => ({
         input,
-        isFormula: isSignedNumberDisplay(input),
+        isFormula: SIGNED_NUMBER.test(input),
       })),
     ),
   );

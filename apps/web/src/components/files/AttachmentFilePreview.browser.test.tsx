@@ -1098,29 +1098,33 @@ it("copies selected CSV cells as rows and columns", async () => {
     'Ann,,"tab\there"',
     'Bob,Rome,"say ""hi""\nbye"',
     "שלום,=1+1,-5",
-    ...Array.from({ length: 300 }, (_, i) => `n${i + 4},c,d`),
+    "-1 item,-1:30,-5%",
+    ...Array.from({ length: 300 }, (_, i) => `n${i + 5},c,d`),
   ];
   await using screen = await render(
-    <div className="flex h-96 w-[600px]">
+    <div className="flex h-96 w-[700px]">
       <LargeTextViewer name="people.csv" text={lines.join("\n")} delimiter="," />
+      <div className="invisible">another open file</div>
+      <p>after</p>
     </div>,
   );
-  const cell = (row: number, column: number) => {
+  const cell = (row: number, column: number, container = screen.container) => {
     const line = row ? `[data-preview-row="${row}"]` : '[role="row"]:not([data-preview-row])';
-    const node = screen.container.querySelector(`${line} [aria-colindex="${column}"]`);
+    const node = container.querySelector(`${line} [aria-colindex="${column}"]`);
     if (!node) throw new Error(`Cell ${row}:${column} is not on the page`);
     return node;
   };
   await vi.waitFor(() => cell(3, 3));
-  /** What Copy writes for a selection between two points, or null when the browser copies itself. */
+  /** What Copy writes for the selection, or null when the browser copies itself. */
+  const copySelection = (start: Element) => {
+    const clipboardData = new DataTransfer();
+    const event = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData });
+    return start.dispatchEvent(event) ? null : clipboardData.getData("text/plain");
+  };
   const copy = (from: [Element, number], to: [Element, number]) => {
     const point = ([node, offset]: [Element, number]) => [node.firstChild ?? node, offset] as const;
     document.getSelection()!.setBaseAndExtent(...point(from), ...point(to));
-    const clipboardData = new DataTransfer();
-    const event = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData });
-    return screen.container.querySelector('[role="table"]')!.dispatchEvent(event)
-      ? null
-      : clipboardData.getData("text/plain");
+    return copySelection(from[0]);
   };
   const all =
     'name\tcity\tnote\r\nAnn\t\t"tab\there"\r\nBob\tRome\t"say ""hi""\nbye"\r\nשלום\t\'=1+1\t-5';
@@ -1128,6 +1132,12 @@ it("copies selected CSV cells as rows and columns", async () => {
   expect(copy([cell(3, 3), 2], [cell(0, 1), 0])).toBe(all);
   // A half-selected cell gives its selected half, and the first row keeps its columns.
   expect(copy([cell(2, 2), 2], [cell(3, 1), 2])).toBe('\tme\t"say ""hi""\nbye"\r\nשל');
+  // Only a plain signed number goes without the apostrophe.
+  expect(copy([cell(4, 1), 0], [cell(4, 3), 3])).toBe("'-1 item\t-1:30\t-5%");
+  // Text selected past the table stays the browser's; a drag that overshoots without any does not.
+  const after = screen.container.querySelector("p")!;
+  expect(copy([cell(4, 2), 0], [after, 5])).toBeNull();
+  expect(copy([cell(0, 1), 0], [after, 0])).toMatch(/^name\tcity\tnote\r\nAnn\t/);
   // One cell stays the browser's: a drag inside it, and a triple click that ends in the next cell.
   expect(copy([cell(2, 1), 0], [cell(2, 1), 2])).toBeNull();
   expect(copy([cell(2, 1), 0], [cell(2, 2), 0])).toBeNull();
@@ -1137,10 +1147,44 @@ it("copies selected CSV cells as rows and columns", async () => {
     scroller.scrollTop = 100 * 29;
     expect(cell(101, 1).textContent).toBe("n101");
   });
-  const scrolled = copy([cell(0, 1), 0], [cell(102, 3), 1])!.split("\r\n");
   // The rows between the header and the first one on the page are gone, so the header goes too.
-  const first = Number(scrolled[0]!.match(/^n(\d+)\t/)?.[1]);
-  expect(scrolled).toEqual(Array.from({ length: 103 - first }, (_, i) => `n${first + i}\tc\td`));
+  const mounted = [...screen.container.querySelectorAll<HTMLElement>("[data-preview-row]")];
+  const first = Number(mounted[0]!.dataset.previewRow);
+  expect(first).toBeLessThan(102);
+  expect(copy([cell(0, 1), 0], [cell(102, 3), 1])).toBe(
+    Array.from({ length: 103 - first }, (_, i) => `n${first + i}\tc\td`).join("\r\n"),
+  );
+
+  const row = (r: number, from = 1, to = 10) =>
+    Array.from({ length: to - from + 1 }, (_, i) => `r${r}c${from + i}`);
+  await using wide = await render(
+    <div className="flex h-96 w-[560px]">
+      <LargeTextViewer
+        name="wide.csv"
+        text={[0, 1, 2, 3].map((r) => row(r).join(",")).join("\n")}
+        delimiter=","
+      />
+    </div>,
+  );
+  const start = await vi.waitFor(() => cell(1, 2, wide.container));
+  // Where a selection starts is not certain in a table that can scroll sideways, so the first row
+  // has the values before it, not blanks.
+  expect(copy([cell(1, 3, wide.container), 0], [cell(2, 4, wide.container), 4])).toBe(
+    [row(1), row(2, 1, 4)].map((cells) => cells.join("\t")).join("\r\n"),
+  );
+  document.getSelection()!.collapse(start.firstChild, 0);
+  start.closest('[role="table"]')!.parentElement!.scrollLeft = 10_000;
+  const end = await vi.waitFor(() => cell(3, 9, wide.container));
+  document.getSelection()!.extend(end.firstChild!, 4);
+  // The browser moved the start when its cell scrolled out of view, so it copies what it highlights.
+  expect(copySelection(end)).toBeNull();
+
+  // A row whose values are still loading must not paste as an empty one, so the browser copies.
+  using _unanswered = vi.spyOn(Worker.prototype, "postMessage").mockReturnValue();
+  scroller.scrollTop = 120 * 29;
+  await vi.waitFor(() => cell(128, 2));
+  expect([cell(127, 1).textContent, cell(128, 1).textContent]).toEqual(["n127", ""]);
+  expect(copy([cell(126, 1), 0], [cell(128, 2), 0])).toBeNull();
 });
 
 it.each([
