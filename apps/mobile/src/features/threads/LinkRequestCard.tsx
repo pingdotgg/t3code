@@ -344,7 +344,7 @@ function LinkRequestSheet(props: {
           <Text className="font-sans text-sm leading-5 text-foreground-muted">
             <T>
               Agents here can then launch, message and wait on threads there. It appears under
-              Authorized clients in that machine's Sharing & access, where it can be revoked.
+              Clients in that machine's Sharing & access, where it can be revoked.
             </T>
           </Text>
           {item.url !== undefined && target.kind === "machine" ? (
@@ -461,13 +461,13 @@ function LinkRequestSheet(props: {
                 <Text className="font-sans text-xs text-foreground-muted">
                   {targetName === null ? (
                     <T>
-                      Create a link on a machine: Settings → Sharing & access → Authorized clients →
-                      Create link, then paste its code here.
+                      Create a link on a machine: Settings → Sharing & access → Clients → Create
+                      link, then paste its code here.
                     </T>
                   ) : (
                     <T>
                       Create a link on <Var>{targetName}</Var>: Settings → Sharing & access →
-                      Authorized clients → Create link, then paste its code here.
+                      Clients → Create link, then paste its code here.
                     </T>
                   )}
                 </Text>

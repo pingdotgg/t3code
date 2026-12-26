@@ -61,6 +61,7 @@
     "./model-search": "./src/modelSearch.ts",
     "./speech-model-search": "./src/speechModelSearch.ts",
     "./upload-progress": "./src/uploadProgress.ts",
+    "./lone-video-frame": "./src/loneVideoFrame.ts",
     "./image-attachment-size": "./src/imageAttachmentSize.ts",
     "./diff-file-order": "./src/diffFileOrder.ts",
     "./handoff": "./src/handoff.ts",
