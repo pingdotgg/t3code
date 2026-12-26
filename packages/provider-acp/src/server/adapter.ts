@@ -2645,7 +2645,10 @@ interface SnapshotMessageState {
 /** Each part's shown text is a prefix of its uncut text; `parts` holds both lengths. */
 interface UncutUserText {
   readonly text: string;
-  readonly parts: ReadonlyArray<readonly [shown: number, uncut: number, attachment?: boolean]>;
+  readonly hasAttachment?: boolean;
+  readonly parts: ReadonlyArray<
+    readonly [shown: number, uncut: number, kind?: "attachment" | "separator" | undefined]
+  >;
 }
 
 const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number => {
@@ -2661,11 +2664,14 @@ const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number
 };
 
 /** Keep the display text's own unwrap when the cut left the envelope intact. */
-const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): string => {
-  if (uncut === undefined) return stripT3PromptInstructions(text);
+const unwrapLoadedUserText = (
+  text: string,
+  uncut: UncutUserText,
+  atMessageEnd: boolean,
+): string => {
   if (!startsWithT3PromptInstructions(uncut.text)) {
     // The cut can clip a quoted block or split a real one: judge on the uncut text, cut only the block.
-    const end = t3RuntimeSuffixStart(uncut.text);
+    const end = atMessageEnd ? t3RuntimeSuffixStart(uncut.text) : -1;
     return end === -1 ? text : text.slice(0, shownOffset(uncut.parts, end));
   }
   const shown = stripT3PromptInstructions(text);
@@ -2675,47 +2681,55 @@ const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): s
 };
 
 const unwrapLoadedUserMessage = (text: string, uncut: UncutUserText | undefined): string => {
-  if (!uncut?.parts.some(([, , attachment]) => attachment)) {
-    return unwrapLoadedUserText(text, uncut);
-  }
+  if (uncut === undefined) return stripT3PromptInstructions(text);
+  if (!uncut.hasAttachment) return unwrapLoadedUserText(text, uncut, true);
   const segments: string[] = [];
   let shown = 0;
   let full = 0;
   let shownStart = 0;
   let fullStart = 0;
   let startPart = 0;
+  let changed = false;
   const flushText = (endPart: number) => {
-    segments.push(
-      unwrapLoadedUserText(text.slice(shownStart, shown), {
-        text: uncut.text.slice(fullStart, full),
-        parts: uncut.parts.slice(startPart, endPart),
-      }),
+    const leading = uncut.parts[startPart]?.[2] === "separator" ? 1 : 0;
+    const trailing =
+      endPart > startPart + leading && uncut.parts[endPart - 1]?.[2] === "separator" ? 1 : 0;
+    const displayed = text.slice(shownStart + leading, shown - trailing);
+    const cleaned = unwrapLoadedUserText(
+      displayed,
+      {
+        text: uncut.text.slice(fullStart + leading, full - trailing),
+        parts: uncut.parts.slice(startPart + leading, endPart - trailing),
+      },
+      endPart === uncut.parts.length,
     );
+    if (cleaned === displayed) {
+      segments.push(text.slice(shownStart, shown));
+    } else {
+      changed = true;
+      if (cleaned) segments.push(`${leading ? "\n" : ""}${cleaned}${trailing ? "\n" : ""}`);
+    }
   };
-  for (const [index, [shownLength, fullLength, attachment]] of uncut.parts.entries()) {
-    if (attachment) {
+  for (const [index, [shownLength, fullLength, kind]] of uncut.parts.entries()) {
+    if (kind === "attachment") {
       flushText(index);
       segments.push(text.slice(shown, shown + shownLength));
+      shownStart = shown + shownLength;
+      fullStart = full + fullLength;
+      startPart = index + 1;
     }
     shown += shownLength;
     full += fullLength;
-    if (attachment) {
-      shownStart = shown;
-      fullStart = full;
-      startPart = index + 1;
-    }
   }
   flushText(uncut.parts.length);
-  if (segments.join("") === text) return text;
-  return segments
-    .filter(Boolean)
-    .reduce(
-      (shown, segment) =>
-        !shown || shown.endsWith("\n") || segment.startsWith("\n")
-          ? shown + segment
-          : `${shown}\n${segment}`,
-      "",
-    );
+  if (!changed) return text;
+  return segments.reduce(
+    (shown, segment) =>
+      !segment || !shown || shown.endsWith("\n") || segment.startsWith("\n")
+        ? shown + segment
+        : `${shown}\n${segment}`,
+    "",
+  );
 };
 
 const emptySnapshotState = (): SnapshotMessageState => ({
@@ -7494,16 +7508,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.fnUntraced(function* (
             notification: EffectAcpSchema.SessionNotification,
             role: "user" | "assistant" | "thought",
-            blocks: ReadonlyArray<{
-              readonly display: string;
-              readonly uncut: string;
-              readonly attachment: boolean;
-            }>,
+            content: ReadonlyArray<EffectAcpSchema.ContentBlock>,
             replace = false,
           ) {
+            const blocks = content.flatMap((block) => {
+              const display = acpContentBlockDisplayText(block);
+              return display === undefined
+                ? []
+                : [
+                    {
+                      display,
+                      uncut: block.type === "text" ? block.text : display,
+                      attachment: block.type !== "text",
+                    },
+                  ];
+            });
             const text = blocks.map((block) => block.display).join("\n");
-            const uncutText = blocks.map((block) => block.uncut).join("\n");
-            if (text.length === 0 && !replace) return;
+            if (!replace && (text.length === 0 || acpIsMonitorChatter(text))) return;
             const now = yield* DateTime.now;
             yield* Ref.update(snapshot, (current) => {
               const update = notification.update;
@@ -7532,29 +7553,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (role === "user") {
                 const uncutBefore = replace ? undefined : current.uncutUserText.get(key);
                 const shownBefore = replace ? "" : (previous?.text ?? "");
-                const parts = blocks.flatMap((block, index) => [
-                  ...(index === 0 ? [] : [[1, 1] as const]),
-                  [block.display.length, block.uncut.length, block.attachment] as const,
-                ]);
-                const uncut: UncutUserText | undefined =
-                  uncutBefore !== undefined ||
-                  uncutText.length > text.length ||
-                  blocks.some((block) => block.attachment)
-                    ? {
-                        text: `${uncutBefore?.text ?? shownBefore}${uncutText}`,
-                        parts: [
-                          ...(uncutBefore?.parts ?? [[shownBefore.length, shownBefore.length]]),
-                          ...parts,
-                        ],
-                      }
+                const hasAttachment =
+                  uncutBefore?.hasAttachment === true || blocks.some((block) => block.attachment);
+                const clipped = blocks.some((block) => block.uncut.length > block.display.length);
+                const uncutText = clipped ? blocks.map((block) => block.uncut).join("\n") : text;
+                const fullText =
+                  uncutBefore !== undefined || hasAttachment || clipped
+                    ? `${uncutBefore?.text ?? shownBefore}${uncutText}`
                     : undefined;
                 if (
-                  uncut !== undefined &&
-                  (uncut.parts.some(([, , attachment]) => attachment) ||
-                    mayContainT3PromptInstructions(uncut.text))
+                  fullText !== undefined &&
+                  (uncutBefore !== undefined ||
+                    hasAttachment ||
+                    mayContainT3PromptInstructions(fullText))
                 ) {
-                  current.uncutUserText.set(key, uncut);
-                } else {
+                  const parts = blocks.flatMap((block, index): UncutUserText["parts"] => [
+                    ...(index === 0 ? [] : [[1, 1, "separator"] as const]),
+                    [
+                      block.display.length,
+                      block.uncut.length,
+                      block.attachment ? "attachment" : undefined,
+                    ],
+                  ]);
+                  current.uncutUserText.set(key, {
+                    text: fullText,
+                    hasAttachment,
+                    parts: [
+                      ...(uncutBefore?.parts ??
+                        (shownBefore ? [[shownBefore.length, shownBefore.length]] : [])),
+                      ...parts,
+                    ],
+                  });
+                } else if (replace) {
                   current.uncutUserText.delete(key);
                 }
               }
@@ -8071,8 +8101,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "agent_message_chunk" ||
             update.sessionUpdate === "agent_thought_chunk"
           ) {
-            const text = acpContentBlockDisplayText(update.content);
-            if (text === undefined || acpIsMonitorChatter(text)) return;
             yield* appendLoadedHistory(
               notification,
               update.sessionUpdate === "user_message_chunk"
@@ -8080,13 +8108,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : update.sessionUpdate === "agent_thought_chunk"
                   ? "thought"
                   : "assistant",
-              [
-                {
-                  display: text,
-                  uncut: update.content.type === "text" ? update.content.text : text,
-                  attachment: update.content.type !== "text",
-                },
-              ],
+              [update.content],
             );
           } else if (
             update.sessionUpdate === "user_message" ||
@@ -8094,18 +8116,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "agent_thought"
           ) {
             if (update.content === undefined) return;
-            const blocks = (update.content ?? []).flatMap((content) => {
-              const display = acpContentBlockDisplayText(content);
-              return display === undefined
-                ? []
-                : [
-                    {
-                      display,
-                      uncut: content.type === "text" ? content.text : display,
-                      attachment: content.type !== "text",
-                    },
-                  ];
-            });
             yield* appendLoadedHistory(
               notification,
               update.sessionUpdate === "user_message"
@@ -8113,7 +8123,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : update.sessionUpdate === "agent_thought"
                   ? "thought"
                   : "assistant",
-              blocks,
+              update.content ?? [],
               true,
             );
           } else if (

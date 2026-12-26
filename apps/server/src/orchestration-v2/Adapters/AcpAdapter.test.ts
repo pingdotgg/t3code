@@ -3358,9 +3358,32 @@ describe("AcpAdapter", () => {
         });
 
       const image = { type: "image", mimeType: "image/png", data: "aGVsbG8=" } as const;
-      const expected = `${prompt.slice(0, 65_536)}\n[ACP image (image/png)]`;
-      assert.deepEqual(yield* replayed([envelope, image, runtimeBlock]), [expected]);
-      assert.deepEqual(yield* replayed([envelope, image, runtimeBlock], true), [expected]);
+      const imageLabel = "[ACP image (image/png)]";
+      const imageEnvelope = t3AcpPromptWithInstructions({ prompt: "Explain the image.", state });
+      const spacedEnvelope = t3AcpPromptWithInstructions({
+        prompt: "\nExplain the image.\n",
+        state,
+      });
+      const quotedRuntime = `Explain this:${runtimeBlock}`;
+      const question = "\nWhy is this here?";
+      for (const whole of [false, true]) {
+        const separator = whole ? "\n" : "";
+        assert.deepEqual(yield* replayed([envelope, image, runtimeBlock], whole), [
+          `${prompt.slice(0, 65_536)}\n${imageLabel}`,
+        ]);
+        assert.deepEqual(yield* replayed([image, imageEnvelope], whole), [
+          `${imageLabel}\nExplain the image.`,
+        ]);
+        assert.deepEqual(yield* replayed([quotedRuntime, image, question], whole), [
+          [quotedRuntime, imageLabel, question].join(separator),
+        ]);
+      }
+      assert.deepEqual(yield* replayed([image, `\n${imageEnvelope}`], true), [
+        `${imageLabel}\n\n${imageEnvelope}`,
+      ]);
+      assert.deepEqual(yield* replayed([image, spacedEnvelope, image], true), [
+        `${imageLabel}\n\nExplain the image.\n\n${imageLabel}`,
+      ]);
 
       // A model change can resend just the runtime block after a plain follow-up.
       const followUp = prompt.slice(0, 65_000);
