@@ -1796,17 +1796,6 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
-  const listFailure = (error: unknown) =>
-    failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
-  // Candidate counts and shell rows must describe the same page even if a run starts mid-read.
-  const readListSnapshot = (read: ReturnType<OrchestratorMcpServiceShape["listThreads"]>) =>
-    sql
-      .withTransaction(read)
-      .pipe(
-        NodeSqliteClient.readOnly,
-        Effect.catchTags({ SqlError: (error) => Effect.fail(listFailure(error)) }),
-      );
-
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
       Effect.mapError((error) =>
@@ -4241,10 +4230,7 @@ const make = Effect.gen(function* () {
         return { threads: created };
       },
     ),
-    listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (
-      scope: McpInvocationScope,
-      input: OrchestratorMcpThreadListInput,
-    ) {
+    listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       const { parent } = yield* loadCaller(scope, []);
       const projectId = input.allProjects
         ? null
@@ -4262,6 +4248,8 @@ const make = Effect.gen(function* () {
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);
       }
+      const listFailure = (error: unknown) =>
+        failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
       const archived = input.archived === true;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
@@ -4290,90 +4278,101 @@ const make = Effect.gen(function* () {
         input.settled === undefined &&
         statuses === null &&
         input.snoozed === undefined;
-      const listing = unfiltered
-        ? yield* threadManagement
-            .listActiveThreadPage({ projectId, cursor, limit })
-            .pipe(Effect.mapError(listFailure))
-        : yield* threadManagement
-            .listProjectThreads({
-              threadId,
-              projectId: projectId ?? undefined,
-              includeSubagents: input.includeSubagents !== false,
-              archived,
-              // The index can rule out inactive threads. Shells still determine the exact status.
-              liveCandidatesOnly,
-              statuses: statuses === null || liveCandidatesOnly ? undefined : [...statuses],
-            })
-            .pipe(Effect.mapError(listFailure));
-      const nowMs = yield* Clock.currentTimeMillis;
-      // Shells are the costly part, so build them only for the threads the page needs.
-      const shellsOf = (threads: ReadonlyArray<{ readonly id: ThreadId }>) =>
-        threads.length === 0
-          ? Effect.succeed([])
-          : threadManagement
-              .getShellSnapshot({
-                location: archived ? "archive" : "active",
-                threadIds: threads.map(({ id }) => id),
+      // Caller hydration and project sync may write. Only the list reads share a snapshot.
+      const readPage = Effect.gen(function* () {
+        const listing = unfiltered
+          ? yield* threadManagement
+              .listActiveThreadPage({ projectId, cursor, limit })
+              .pipe(Effect.mapError(listFailure))
+          : yield* threadManagement
+              .listProjectThreads({
+                threadId,
+                projectId: projectId ?? undefined,
+                includeSubagents: input.includeSubagents !== false,
+                archived,
+                // The index can rule out inactive threads. Shells still determine the exact status.
+                liveCandidatesOnly,
+                statuses: statuses === null || liveCandidatesOnly ? undefined : [...statuses],
               })
-              .pipe(
-                Effect.map((snapshot) => {
-                  const shells = archived ? snapshot.archivedThreads : snapshot.threads;
-                  const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
-                  return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
-                }),
-                Effect.mapError(listFailure),
-              );
-      let page: ReadonlyArray<OrchestrationV2ThreadShell>;
-      // What `cursor` counts. A thread with no shell is in here and not in `page`.
-      let counted: ReadonlyArray<{ readonly id: ThreadId }>;
-      let total: number;
-      if ("total" in listing) {
-        total = listing.total;
-        counted = listing.threads;
-        page = yield* shellsOf(counted);
-      } else {
-        const titleContains =
-          input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);
-        // Only a snooze that ends later can hold.
-        const maySnooze = ({ snoozedUntil }: ActiveThreadListEntry) =>
-          snoozedUntil != null && DateTime.toEpochMillis(snoozedUntil) > nowMs;
-        const candidates = listing
-          .filter(
-            (thread) =>
-              input.settled === undefined || threadSettlement(thread).settled === input.settled,
-          )
-          .filter(
-            (thread) =>
-              titleContains === undefined || foldSearchText(thread.title).includes(titleContains),
-          )
-          .filter((thread) => input.snoozed !== true || maySnooze(thread))
-          .filter(
-            ({ knownStatus }) =>
-              statuses === null || knownStatus === undefined || statuses.has(knownStatus),
-          );
-        // Status and snooze state are derived from the shell where the listing cannot settle them.
-        const undecided = candidates.filter(
-          (thread) =>
-            (statuses !== null && thread.knownStatus === undefined) ||
-            (input.snoozed !== undefined && maySnooze(thread)),
-        );
-        const undecidedIds = new Set(undecided.map(({ id }) => id));
-        const shells = new Map(
-          (yield* shellsOf(undecided))
-            .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
+              .pipe(Effect.mapError(listFailure));
+        const nowMs = yield* Clock.currentTimeMillis;
+        // Shells are the costly part, so build them only for the threads the page needs.
+        const shellsOf = (threads: ReadonlyArray<{ readonly id: ThreadId }>) =>
+          threads.length === 0
+            ? Effect.succeed([])
+            : threadManagement
+                .getShellSnapshot({
+                  location: archived ? "archive" : "active",
+                  threadIds: threads.map(({ id }) => id),
+                })
+                .pipe(
+                  Effect.map((snapshot) => {
+                    const shells = archived ? snapshot.archivedThreads : snapshot.threads;
+                    const shellsById = new Map(shells.map((shell) => [shell.id, shell]));
+                    return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
+                  }),
+                  Effect.mapError(listFailure),
+                );
+        let page: ReadonlyArray<OrchestrationV2ThreadShell>;
+        // What `cursor` counts. A thread with no shell is in here and not in `page`.
+        let counted: ReadonlyArray<{ readonly id: ThreadId }>;
+        let total: number;
+        if ("total" in listing) {
+          total = listing.total;
+          counted = listing.threads;
+          page = yield* shellsOf(counted);
+        } else {
+          const titleContains =
+            input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);
+          // Only a snooze that ends later can hold.
+          const maySnooze = ({ snoozedUntil }: ActiveThreadListEntry) =>
+            snoozedUntil != null && DateTime.toEpochMillis(snoozedUntil) > nowMs;
+          const candidates = listing
             .filter(
-              (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
+              (thread) =>
+                input.settled === undefined || threadSettlement(thread).settled === input.settled,
             )
-            .map((shell) => [shell.id, shell]),
-        );
-        const matches = candidates.filter(({ id }) => !undecidedIds.has(id) || shells.has(id));
-        total = matches.length;
-        counted = matches.slice(cursor, cursor + limit);
-        for (const shell of yield* shellsOf(counted.filter(({ id }) => !shells.has(id)))) {
-          shells.set(shell.id, shell);
+            .filter(
+              (thread) =>
+                titleContains === undefined || foldSearchText(thread.title).includes(titleContains),
+            )
+            .filter((thread) => input.snoozed !== true || maySnooze(thread))
+            .filter(
+              ({ knownStatus }) =>
+                statuses === null || knownStatus === undefined || statuses.has(knownStatus),
+            );
+          // Status and snooze state are derived from the shell where the listing cannot settle them.
+          const undecided = candidates.filter(
+            (thread) =>
+              (statuses !== null && thread.knownStatus === undefined) ||
+              (input.snoozed !== undefined && maySnooze(thread)),
+          );
+          const undecidedIds = new Set(undecided.map(({ id }) => id));
+          const shells = new Map(
+            (yield* shellsOf(undecided))
+              .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
+              .filter(
+                (thread) =>
+                  input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
+              )
+              .map((shell) => [shell.id, shell]),
+          );
+          const matches = candidates.filter(({ id }) => !undecidedIds.has(id) || shells.has(id));
+          total = matches.length;
+          counted = matches.slice(cursor, cursor + limit);
+          for (const shell of yield* shellsOf(counted.filter(({ id }) => !shells.has(id)))) {
+            shells.set(shell.id, shell);
+          }
+          page = counted.flatMap(({ id }) => shells.get(id) ?? []);
         }
-        page = counted.flatMap(({ id }) => shells.get(id) ?? []);
-      }
+        return { page, nowMs, counted, total };
+      });
+      const { page, nowMs, counted, total } = yield* sql.withTransaction(readPage).pipe(
+        // When no reader worker is available, don't take the writer lock for this read.
+        Effect.provideService(SqlClient.BeginTransaction, "BEGIN"),
+        NodeSqliteClient.readOnly,
+        Effect.catchTags({ SqlError: (error) => Effect.fail(listFailure(error)) }),
+      );
       const currentThreadId = parent?.thread.id ?? null;
       const rows = page.map((shell) =>
         threadListRowFor(scope, projectId, listItemFromShell(scope, shell, nowMs)),
@@ -4392,7 +4391,7 @@ const make = Effect.gen(function* () {
         nextCursor: resumeAt < total ? resumeAt : null,
         total,
       } satisfies OrchestratorMcpThreadListResult;
-    }, readListSnapshot),
+    }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
       const requestedRunLimit =
         input.runLimit ??
