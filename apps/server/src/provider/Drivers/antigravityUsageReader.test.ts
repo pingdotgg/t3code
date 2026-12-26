@@ -712,4 +712,132 @@ describe("readAntigravityUsage", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("counts an Antigravity call without request ids once, also from a v3 cache", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const start = 1780000000;
+      const usage = (input: number, modelId = 0) => [
+        ...(modelId > 0 ? protoNumber(1, modelId) : []),
+        ...protoNumber(2, input),
+        ...protoNumber(3, 10),
+      ];
+      const generation = (at: number, primary: number[], ...retries: number[][]) =>
+        new Uint8Array(
+          protoBytes(1, [
+            ...protoBytes(4, primary),
+            ...retries.flatMap((retry) => protoBytes(17, protoBytes(2, retry))),
+            ...protoText(19, "gemini-3.8-flash-n"),
+            ...protoBytes(9, protoBytes(4, protoNumber(1, start + at))),
+          ]),
+        );
+      const step = (at: number, primary: number[], ...retries: number[][]) =>
+        new Uint8Array([
+          ...protoBytes(9, primary),
+          ...retries.flatMap((retry) => protoBytes(28, protoBytes(2, retry))),
+          ...protoBytes(8, protoNumber(1, start + at)),
+          ...protoBytes(24, protoText(12, "Gemini 3.8 Flash High")),
+        ]);
+      const generations = [
+        // Two turns with equal tokens; the first also has a failed retry on another model.
+        generation(0, usage(100), usage(100), usage(100, 1026)),
+        generation(10, usage(100), usage(100)),
+        // Pairing each generation with its nearest step would leave one of these four over.
+        generation(1000, usage(200)),
+        generation(1599, usage(200)),
+        // Equal tokens an hour apart are two calls.
+        generation(5000, usage(300)),
+      ];
+      const steps = [
+        step(5, usage(100), usage(100)),
+        step(15, usage(100)),
+        step(1600, usage(200)),
+        step(1601, usage(200)),
+        step(8600, usage(300)),
+      ];
+      const seed = (file: string, generationCount: number, stepCount: number) =>
+        seedDatabase(file, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [idx, data] of generations.slice(0, generationCount).entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [idx, data]);
+            }
+            for (const [idx, data] of steps.slice(0, stepCount).entries()) {
+              yield* db.run("INSERT INTO steps VALUES (?, ?)", [idx, data]);
+            }
+          }),
+        );
+      const calls = (result: Parameters<typeof records>[0]) =>
+        records(result)
+          .map(({ timestampMs, totals, model, rateModel }) => [
+            timestampMs / 1000 - start,
+            totals.uncachedInputTokens,
+            rateModel ?? model,
+          ])
+          .sort((a, b) => Number(a[0]) - Number(b[0]) || String(a[2]).localeCompare(String(b[2])));
+      const flash = "gemini-3.8-flash";
+      const expected = [
+        [0, 100, "claude-opus-4-6"],
+        [0, 100, flash],
+        [10, 100, flash],
+        [1000, 200, flash],
+        [1599, 200, flash],
+        [5000, 300, flash],
+        [8600, 300, flash],
+      ];
+
+      const database = path.join(dir, "keyless.db");
+      yield* seed(database, generations.length, steps.length);
+      const cache = makeAntigravityUsageCache();
+      const fresh = yield* readAntigravityUsage(dir, 0, cache);
+      assert.deepStrictEqual(calls(fresh), expected);
+
+      // An older copy of the same conversation adds nothing.
+      const backup = yield* tempDir;
+      yield* seed(path.join(backup, "keyless.db"), 3, 2);
+      assert.deepStrictEqual(calls(yield* readAntigravityUsage([dir, backup], 0)), expected);
+
+      // v3 kept every copy under its own key. The database is gone, so the cache is all that is left of it.
+      const row = (at: number, model: number, input: number, modelId: number, origin: string) => [
+        (start + at) * 1000,
+        model,
+        0,
+        input,
+        0,
+        0,
+        10,
+        0,
+        `antigravity:keyless:${origin}`,
+        modelId,
+        4,
+        2,
+        [],
+      ];
+      const upgraded = makeAntigravityUsageCache();
+      for (const [canonical, entry] of decodeAntigravityUsageCache({
+        version: 3,
+        strings: ["keyless", "gemini-3.8-flash-n", "gemini-3.8-flash-high", "claude-opus-4-6"],
+        databases: {
+          [path.join(dir, "deleted.db")]: {
+            f: "1:1:1/-",
+            m: [],
+            c: [
+              row(5, 2, 100, 0, "step:0:0"),
+              row(5, 2, 100, 0, "step:0:1"),
+              row(0, 1, 100, 0, "generation:0:0"),
+              row(0, 1, 100, 0, "generation:0:1"),
+              row(0, 3, 100, 1026, "generation:0:2"),
+            ],
+          },
+        },
+      })) {
+        upgraded.databases.set(canonical, entry);
+      }
+      assert.deepStrictEqual(
+        calls(yield* readAntigravityUsageFromCache([dir], 0, upgraded)),
+        expected.slice(0, 2),
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
