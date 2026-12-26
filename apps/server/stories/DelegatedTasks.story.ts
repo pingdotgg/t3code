@@ -569,6 +569,9 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         // Stopping the child holds the queued agent run, so the parent must receive the failure.
         Story.when(Thread.stop(child)),
         Story.runs(child, ["failed", "queued:held"]),
+        // The parent shares the child's account, so the result waits for the reset.
+        Story.runs(parent, ["completed", "queued"]),
+        Story.advance("60 minutes"),
         Story.turnStarts(parent),
         Story.emit(Provider.turnCompleted(parent)),
         Story.projection(parent, (p) => {

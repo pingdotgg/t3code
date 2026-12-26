@@ -1,12 +1,52 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
 
+import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt-5.5" };
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
+
+const failedCheck = (watched: ThreadId): CommandBuilder => ({
+  _tag: "CommandBuilder",
+  label: "report failed check",
+  threadId: watched,
+  build: (ctx, threadId) =>
+    projectionOf(ctx.orchestrator, threadId).pipe(
+      Effect.map(({ thread }) => {
+        const watch = thread.pullRequests?.find((link) => link.number === 7)?.watch;
+        assert.isDefined(watch);
+        return {
+          type: "thread.pull-request-watch.sync" as const,
+          commandId: ctx.nextCommandId("check"),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 7,
+          startedAt: watch.startedAt,
+          watch: {
+            ...watch,
+            headSha: "abc123",
+            checksPending: false,
+            failedChecks: ["lint"],
+            wakes: watch.wakes + 1,
+          },
+          wake: {
+            messageId: ctx.nextMessageId("check"),
+            text: "Lint failed",
+            notification: {
+              source: { kind: "monitor" as const },
+              outcome: "updated" as const,
+              summary: "Lint failed",
+            },
+          },
+        };
+      }),
+    ),
+});
 
 describe("Spec: Queue and Holds", () => {
   it.effect.each(["provider_error", "usage_limit"] as const)(
@@ -310,4 +350,82 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+
+  it.effect(
+    "[#65779] a PR check waits for the account's reset after another thread's limit",
+    () => {
+      const story = Story.make({
+        name: "shared-limit",
+        defaultModel: claudeModel,
+        providers: { claude: { driver: "claudeAgent" } },
+        continueThreadsAfterServerUpdate: false,
+      });
+      const watched = Thread.ref("watched");
+      const limited = Thread.ref("limited");
+      return story(
+        Story.runningTurn(watched, "Watch the PR"),
+        Story.when(Thread.watchPr(watched, 7)),
+        Story.emit(Provider.turnCompleted(watched)),
+        Story.runningTurn(limited, "Use the allowance"),
+        Story.emit(
+          Provider.turnFailed(limited, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            resetInMs: 60_000,
+          }),
+        ),
+        Story.when(failedCheck(watched)),
+        Story.runs(watched, ["completed", "queued"]),
+        Story.advance("60 seconds"),
+        Story.turnStarts(watched, "Lint failed"),
+        Story.emit(Provider.turnCompleted(watched)),
+        Story.runs(watched, ["completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect.each(["unwatch", "switch model"] as const)(
+    "[#65779] a PR check waiting for another thread's limit after a failed turn: %s",
+    (action) => {
+      const story = Story.make({
+        name: "shared-limit-end",
+        defaultModel: claudeModel,
+        providers: { claude: { driver: "claudeAgent" }, codex: { driver: "codex" } },
+        continueThreadsAfterServerUpdate: false,
+      });
+      const watched = Thread.ref("watched");
+      const limited = Thread.ref("limited");
+      return story(
+        Story.runningTurn(watched, "Watch the PR"),
+        Story.when(Thread.watchPr(watched, 7)),
+        Story.emit(
+          Provider.turnFailed(watched, { message: "Provider failed", class: "provider_error" }),
+        ),
+        Story.runningTurn(limited, "Use the allowance"),
+        Story.emit(
+          Provider.turnFailed(limited, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            resetInMs: 60_000,
+          }),
+        ),
+        Story.when(failedCheck(watched)),
+        Story.runs(watched, ["failed", "queued"]),
+        ...(action === "unwatch"
+          ? [
+              Story.when(Thread.unwatchPr(watched, 7)),
+              Story.advance("60 seconds"),
+              Story.runs(watched, ["failed", "cancelled"]),
+            ]
+          : [
+              Story.when(Thread.setModel(watched, codexModel)),
+              Story.call(Provider.unloadThread, { threadId: watched }),
+              Story.succeed(Provider.unloadThread),
+              Story.turnStarts(watched, /Lint failed/),
+              Story.emit(Provider.turnCompleted(watched)),
+              Story.runs(watched, ["failed", "completed"]),
+            ]),
+      );
+    },
+  );
 });

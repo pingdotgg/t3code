@@ -228,6 +228,7 @@ import {
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
@@ -1433,6 +1434,18 @@ function monitorPullRequestStamps(
   return [source.pullRequest, ...(source.otherPullRequests ?? [])];
 }
 
+/** Pull request updates and delegated results wait while another thread's limit blocks their account. */
+function waitsForAccountLimit(
+  message:
+    | Pick<OrchestrationV2ConversationMessage, "delegatedCompletion" | "notification">
+    | undefined,
+): boolean {
+  return (
+    message?.delegatedCompletion !== undefined ||
+    monitorPullRequestStamps(message?.notification?.source).length > 0
+  );
+}
+
 function isStalePullRequestWatchStamp(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   stamp: MonitorPullRequestStamp,
@@ -2098,6 +2111,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
+  const launches = yield* DelegateLaunches.DelegateLaunches;
   const contextHandoffService = yield* ContextHandoffServiceV2;
   const eventSink = yield* EventSinkV2;
   const commandReceipts = yield* CommandReceiptStoreV2;
@@ -3244,6 +3258,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = nextQueuedRun(projection);
       }
+      const { messages, thread } = projection;
+      const waitsForAccount = (run: OrchestrationV2Run) =>
+        waitsForAccountLimit(messages.find((message) => message.id === run.userMessageId));
+      let accountLimited =
+        storedQueuedRun !== undefined &&
+        options?.userStarted !== true &&
+        waitsForAccount(storedQueuedRun) &&
+        (yield* launches.holdWake(
+          threadId,
+          thread.modelSelection.instanceId,
+          thread.modelSelection.model,
+        ));
+      if (accountLimited) {
+        // Other queued work goes ahead of a wake that waits for the account.
+        const ready = queuedRunsInDeliveryOrder(projection).find(
+          (run) => run.queueHeld !== true && !waitsForAccount(run),
+        );
+        if (ready !== undefined) {
+          storedQueuedRun = ready;
+          accountLimited = false;
+        }
+      }
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
         storedQueuedRun === undefined
@@ -3318,7 +3354,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const providerFailed =
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
-        failedRun?.providerInstanceId === queuedRun.providerInstanceId;
+        failedRun?.providerInstanceId === queuedRun.providerInstanceId &&
+        // A wake that arrived after the failure queued only for the account's limit.
+        !(
+          waitsForAccount(storedQueuedRun) &&
+          failedRun.completedAt !== null &&
+          DateTime.isGreaterThanOrEqualTo(storedQueuedRun.requestedAt, failedRun.completedAt)
+        );
       if (worktreeMissing || instanceDisabled || providerFailed) {
         // Holding the next fresh occurrence blocks every later tick of the same task.
         const failedTaskId =
@@ -3357,6 +3399,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         return unheld.length > 0;
       }
+      if (accountLimited) return;
       // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
       // Started runs have prompts; cancelled queued messages do not.
       const newerRunIds = projection.runs
@@ -9959,8 +10002,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       deferred === undefined || command.restartContinuationOfRunId !== undefined
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
+    const queueBehindEarlierRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun;
+    // Behind the thread's own limit the queue waits for the user, not the reset, so a wake must not
+    // join it. A pending merge-back cannot be queued.
+    const accountLimitedRun =
+      queueBehindEarlierRun === undefined &&
+      latestRun !== null &&
+      pendingMergeBackTransfers.length === 0 &&
+      waitsForAccountLimit({ delegatedCompletion, notification }) &&
+      !usageLimitHoldsQueue(projection, modelSelection.instanceId) &&
+      (yield* launches.holdWake(command.threadId, modelSelection.instanceId, modelSelection.model))
+        ? latestRun
+        : undefined;
+    const queueBehindRun = queueBehindEarlierRun ?? accountLimitedRun;
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
@@ -10212,6 +10268,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
+          accountLimitedRun === undefined &&
           !skipsInheritedHold &&
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
@@ -20522,6 +20579,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }
+    if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+      yield* launches.recheckWake(command.threadId);
+    }
     if (
       command.type === "notification.delivery.accept" ||
       // A restart or cancellation can reserve a new wake for a sibling.
@@ -21067,6 +21127,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // One thread's reactions run in event order; a reaction waiting on one thread's lock must
   // not hold up another thread's.
   const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
+
+  yield* launches.releasedWakes.pipe(
+    Stream.runForEach((threadId) =>
+      threadReactions.run(
+        threadId,
+        activated.pipe(
+          Effect.andThen(threadDispatch.withLock(threadId, startNextQueuedRun(threadId))),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to start the queue after an account limit lifted", {
+              threadId,
+              cause,
+            }),
+          ),
+        ),
+      ),
+    ),
+    withoutParentSpan,
+    Effect.forkScoped,
+  );
 
   // A failed capture writes no run update, so react again once it gives up; a successful one
   // repeats the update itself.
@@ -22006,6 +22085,7 @@ export const layer: Layer.Layer<
   | CommandPolicyV2
   | CommandReceiptStoreV2
   | ContextHandoffServiceV2
+  | DelegateLaunches.DelegateLaunches
   | EffectOutbox.EffectOutboxV2
   | EventSinkV2
   | IdAllocator.IdAllocatorV2
