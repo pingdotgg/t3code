@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
 import type * as Arr from "effect/Array";
@@ -629,7 +630,7 @@ export type ShellApplicationEvent =
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
       readonly acknowledgesCommand?: true;
-      readonly transcript?: true;
+      readonly workStep?: true;
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
@@ -685,11 +686,25 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
-/** Work inside a turn. It moves a row's counts and preview; a user message also moves the row. */
-function isTranscriptProgress(event: OrchestrationV2StoredEvent["event"]): boolean {
-  if (event.type === "message.updated") return event.payload.role !== "user";
-  if (event.type === "turn-item.updated" && event.payload.type === "subagent") return false;
-  return isSubagentTranscriptEvent(event);
+/**
+ * Work steps whose updates move a running thread's item counts. The other turn items, and T3's
+ * own tools (a thread wait), can change its status, error or pending request.
+ */
+function isWorkStep(event: OrchestrationV2StoredEvent["event"]): boolean {
+  if (event.type !== "turn-item.updated") return false;
+  switch (event.payload.type) {
+    case "assistant_message":
+    case "reasoning":
+    case "command_execution":
+    case "file_change":
+    case "file_search":
+    case "web_search":
+      return true;
+    case "dynamic_tool":
+      return resolveT3McpToolId(event.payload.toolName) === null;
+    default:
+      return false;
+  }
 }
 
 /** Focused subagents and streaming transcript deltas skip full shell rebuilds. */
@@ -732,8 +747,8 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
 /** Marks what `groupShellEvents` may hold back. Replayed events carry no mark and never wait. */
 export function toLiveShellEvent(stored: ApplicationStoredEvent): ShellApplicationEvent {
   const event = toShellApplicationEvent(stored);
-  return "event" in stored && "event" in event && isTranscriptProgress(stored.event)
-    ? { ...event, transcript: true }
+  return "event" in stored && "event" in event && isWorkStep(stored.event)
+    ? { ...event, workStep: true }
     : event;
 }
 
@@ -760,11 +775,11 @@ export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
 }
 
 const SHELL_EVENT_WINDOW_MS = 50;
-const SHELL_TRANSCRIPT_WINDOW_MS = 1_000;
+const SHELL_WORK_STEP_WINDOW_MS = 1_000;
 
 /**
- * Each changed row costs a read per subscriber, so transcript events wait for the next whole
- * second, where subscribers share the read. Any other event also sends the waiting ones: clients
+ * Each changed row costs a read per subscriber, so work steps wait for the next whole second,
+ * where subscribers share the read. Any other event also sends the waiting ones: clients
  * ignore a row whose sequence is behind the last one they got.
  */
 export const groupShellEvents = <E, R>(
@@ -807,9 +822,8 @@ export const groupShellEvents = <E, R>(
             group.push(event);
             dueAt = Math.min(
               dueAt,
-              "transcript" in event
-                ? (Math.floor(pulledAt / SHELL_TRANSCRIPT_WINDOW_MS) + 1) *
-                    SHELL_TRANSCRIPT_WINDOW_MS
+              "workStep" in event
+                ? (Math.floor(pulledAt / SHELL_WORK_STEP_WINDOW_MS) + 1) * SHELL_WORK_STEP_WINDOW_MS
                 : pulledAt + SHELL_EVENT_WINDOW_MS,
             );
           }
