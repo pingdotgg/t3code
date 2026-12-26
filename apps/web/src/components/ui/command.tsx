@@ -292,12 +292,10 @@ function CommandItem({
     <AutocompleteItem
       className={cn(
         "rounded-lg py-1.5 data-selected:bg-(--contrast-command-selected) data-highlighted:bg-(--contrast-command-highlight) data-highlighted:text-foreground [&[data-highlighted][data-selected]]:bg-(--contrast-command-highlight) [&[data-highlighted][data-selected]]:text-foreground",
-        active &&
-          "forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! forced-colors:[&_[data-slot=kbd]]:bg-transparent!",
+        // Keyed on data-active, not swapped classes: under :has() rules in custom theme CSS, a class
+        // change restyles the whole page on every arrow key.
         active !== undefined &&
-          "cursor-pointer hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
-        active &&
-          "bg-accent! text-accent-foreground! dark:not-forced-colors:bg-foreground/8! dark:not-forced-colors:text-foreground!",
+          "cursor-pointer hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit data-active:bg-accent! data-active:text-accent-foreground! dark:not-forced-colors:data-active:bg-foreground/8! dark:not-forced-colors:data-active:text-foreground! forced-colors:data-active:bg-[Highlight]! forced-colors:data-active:text-[HighlightText]! forced-colors:data-active:forced-color-adjust-none forced-colors:data-active:[&_*]:text-[HighlightText]! forced-colors:data-active:[&_[data-slot=kbd]]:bg-transparent!",
         className,
       )}
       data-active={active || undefined}

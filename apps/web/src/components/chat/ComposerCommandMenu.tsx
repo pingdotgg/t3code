@@ -329,8 +329,16 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     }
     const measure = () =>
       setDescriptionTruncated(description.scrollWidth > description.clientWidth);
-    measure();
-    return observeResize(description, measure);
+    // Skip layout and popup positioning for rows passed during key repeat.
+    let stop: (() => void) | undefined;
+    const timer = window.setTimeout(() => {
+      measure();
+      stop = observeResize(description, measure);
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      stop?.();
+    };
   }, [props.isActive]);
 
   return (
