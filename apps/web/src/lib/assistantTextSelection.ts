@@ -49,17 +49,27 @@ const EXCLUDED_SELECTOR = `button, ${NON_TEXT_SELECTOR}`;
 const BLOCK_SELECTOR =
   "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
 
+/** An audio chip's running time, which changes while it plays and is not the reply's text. */
+const AUDIO_TIME_SELECTOR = "[data-slot=audio-time]";
+
+/**
+ * Quotes saved before chip names were kept read a reply differently: without the name of a chip
+ * in a button, and with an audio chip's time. Text that only one reading has is marked with it.
+ */
+type Reading = "current" | "earlier";
+
 /** A text node, or a whole rendered formula standing for its TeX. */
 type TextChunk = {
   node: Text | Element;
+  /** Offsets in the stream's text; a chunk of the other reading is empty. */
   start: number;
   end: number;
+  text: string;
   /** A block or line break lies between this chunk and the one before it. */
   separated: boolean;
-  /** Text of a chip's name inside a button, which quotes left out before they kept chip names. */
-  chipName: boolean;
+  only: Reading | null;
 };
-type TextStream = { text: string; chunks: TextChunk[]; hasChipNames: boolean };
+type TextStream = { text: string; chunks: TextChunk[]; readingsDiffer: boolean };
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
 
@@ -77,20 +87,28 @@ function chipNameOf(excluded: Element): Element | null {
   return null;
 }
 
-function textStreamBuilder() {
+function textStreamBuilder(reading: Reading) {
   const parts: string[] = [];
-  const stream: TextStream = { text: "", chunks: [], hasChipNames: false };
+  const stream: TextStream = { text: "", chunks: [], readingsDiffer: false };
   let length = 0;
+  let separator = false;
   return {
-    append(node: Text | Element, text: string, separated: boolean, chipName: boolean) {
-      if (separated && length > 0) {
+    separate() {
+      separator = true;
+    },
+    append(node: Text | Element, text: string, only: Reading | null) {
+      const read = only === null || only === reading;
+      if (read && separator && length > 0) {
         parts.push("\n");
         length += 1;
       }
-      stream.chunks.push({ node, start: length, end: length + text.length, separated, chipName });
-      stream.hasChipNames ||= chipName;
+      const end = read ? length + text.length : length;
+      stream.chunks.push({ node, start: length, end, text, separated: separator, only });
+      stream.readingsDiffer ||= only !== null;
+      if (!read) return;
+      separator = false;
       parts.push(text);
-      length += text.length;
+      length = end;
     },
     finish(): TextStream {
       stream.text = parts.join("");
@@ -100,51 +118,44 @@ function textStreamBuilder() {
 }
 
 function readAssistantText(root: HTMLElement): TextStream {
-  const builder = textStreamBuilder();
-  let separator = false;
+  const builder = textStreamBuilder("current");
 
-  const append = (node: Text | Element, text: string, chipName: boolean) => {
-    builder.append(node, text, separator, chipName);
-    separator = false;
-  };
-
-  const visit = (node: Node, chipName: boolean) => {
+  const visit = (node: Node, only: Reading | null) => {
     if (node.nodeType === 3) {
       const text = node as Text;
-      if (text.length > 0) append(text, text.data, chipName);
+      if (text.length > 0) builder.append(text, text.data, only);
       return;
     }
     if (node.nodeType !== 1) return;
     const element = node as Element;
     if (element.matches(EXCLUDED_SELECTOR)) {
       const name = chipNameOf(element);
-      if (name !== null) for (const child of name.childNodes) visit(child, true);
+      if (name !== null) for (const child of name.childNodes) visit(child, "current");
       return;
     }
     // A chip's name is inline, and blocks inside it must not move the breaks of the text around it.
-    const block = !chipName && element.matches(BLOCK_SELECTOR);
-    if (block || (!chipName && element.tagName === "BR")) separator = true;
+    const inline = only === "current";
+    const block = !inline && element.matches(BLOCK_SELECTOR);
+    if (block || (!inline && element.tagName === "BR")) builder.separate();
     if (element.matches("[data-markdown-math]")) {
-      append(element, element.getAttribute("data-markdown-copy")?.trim() ?? "", chipName);
+      builder.append(element, element.getAttribute("data-markdown-copy")?.trim() ?? "", only);
     } else {
-      for (const child of element.childNodes) visit(child, chipName);
+      const within = only ?? (element.matches(AUDIO_TIME_SELECTOR) ? "earlier" : null);
+      for (const child of element.childNodes) visit(child, within);
     }
-    if (block) separator = true;
+    if (block) builder.separate();
   };
 
-  visit(root, false);
+  visit(root, null);
   return builder.finish();
 }
 
-/** The text as quotes read it before they kept chip names, rebuilt without walking the DOM again. */
-function withoutChipNames(stream: TextStream): TextStream {
-  const builder = textStreamBuilder();
-  let separator = false;
+/** The reply as quotes read it before they kept chip names, rebuilt without walking the DOM again. */
+function earlierReading(stream: TextStream): TextStream {
+  const builder = textStreamBuilder("earlier");
   for (const chunk of stream.chunks) {
-    separator ||= chunk.separated;
-    if (chunk.chipName) continue;
-    builder.append(chunk.node, stream.text.slice(chunk.start, chunk.end), separator, false);
-    separator = false;
+    if (chunk.separated) builder.separate();
+    builder.append(chunk.node, chunk.text, chunk.only);
   }
   return builder.finish();
 }
@@ -171,7 +182,7 @@ function isUsableRange(root: HTMLElement, range: Range): boolean {
 
 function isUnselectable(text: Text): boolean {
   const element = mathWrapperOf(text.parentElement) ?? text.parentElement;
-  if (element?.closest(MARKDOWN_CHROME_SELECTOR)) return true;
+  if (element?.closest(`${MARKDOWN_CHROME_SELECTOR}, ${AUDIO_TIME_SELECTOR}`)) return true;
   const view = element?.ownerDocument?.defaultView;
   return !!element && !!view && view.getComputedStyle(element).userSelect === "none";
 }
@@ -223,7 +234,7 @@ export function captureAssistantTextSelection(
   let rawStart: number | null = null;
   let rawEnd = 0;
   for (const chunk of stream.chunks) {
-    if (!range.intersectsNode(chunk.node)) continue;
+    if (chunk.start === chunk.end || !range.intersectsNode(chunk.node)) continue;
     const start = range.startContainer === chunk.node ? range.startOffset : 0;
     const end = range.endContainer === chunk.node ? range.endOffset : chunk.end - chunk.start;
     if (start === end) continue;
@@ -252,33 +263,55 @@ export function captureAssistantMessageOpening(
   return createAssistantTextSelector(text, rawStart, rawEnd);
 }
 
-function rawTextOffset(text: string, normalizedOffset: number): number {
+/** Where normalized offsets, given in ascending order, lie in the text, found in one pass. */
+function rawTextOffsets(text: string, normalizedOffsets: readonly number[]): number[] {
+  const raw: number[] = [];
   let offset = 0;
   for (const match of text.matchAll(/\s+|\S+/g)) {
     const whitespace = /\s/.test(match[0][0]!);
     const length = whitespace ? 1 : match[0].length;
-    if (normalizedOffset <= offset + length) {
-      return (
-        match.index +
-        (whitespace && normalizedOffset > offset ? match[0].length : normalizedOffset - offset)
-      );
+    while (raw.length < normalizedOffsets.length) {
+      const wanted = normalizedOffsets[raw.length]!;
+      if (wanted > offset + length) break;
+      raw.push(match.index + (whitespace && wanted > offset ? match[0].length : wanted - offset));
     }
+    if (raw.length === normalizedOffsets.length) return raw;
     offset += length;
   }
-  return text.length;
+  while (raw.length < normalizedOffsets.length) raw.push(text.length);
+  return raw;
 }
 
-/** A context shorter than its limit was cut off by the end of the reply, and an empty one fits
- * anywhere: a quote that ended the reply is at its saved place only if it still ends it. */
-function isAtSavedPlace(
-  text: string,
-  match: { start: number; end: number },
-  selector: AssistantTextSelector,
-): boolean {
-  if (match.start !== selector.start) return false;
-  // One short of the limit is a context that stopped before a surrogate pair.
-  if (selector.suffix.length >= ASSISTANT_CITATION_CONTEXT_LENGTH - 1) return true;
-  return rawTextOffset(text, match.end + selector.suffix.length) === text.length;
+function locateAssistantCitation(stream: TextStream, selector: AssistantTextSelector) {
+  const match = findAssistantCitationText(stream.text, selector);
+  if (match === null) return null;
+  const [contextStart, start, end, contextEnd] = rawTextOffsets(stream.text, [
+    Math.max(0, match.start - selector.prefix.length),
+    match.start,
+    match.end,
+    match.end + selector.suffix.length,
+  ]) as [number, number, number, number];
+  return {
+    start,
+    end,
+    // A context shorter than its limit was cut off by the end of the reply, and an empty one fits
+    // anywhere: a quote that ended the reply is at its saved place only if it still ends it. One
+    // short of the limit is a context that stopped before a surrogate pair.
+    atSavedPlace:
+      match.start === selector.start &&
+      (selector.suffix.length >= ASSISTANT_CITATION_CONTEXT_LENGTH - 1 ||
+        contextEnd === stream.text.length),
+    /** The quote or its context holds text the other reading lacks, so that one may fit as well. */
+    readingsDiffer:
+      stream.readingsDiffer &&
+      stream.chunks.some(
+        (chunk) =>
+          chunk.only !== null &&
+          (chunk.start === chunk.end
+            ? chunk.start >= contextStart && chunk.start <= contextEnd
+            : chunk.start < contextEnd && chunk.end > contextStart),
+      ),
+  };
 }
 
 export function resolveAssistantCitationRange(
@@ -287,23 +320,25 @@ export function resolveAssistantCitationRange(
 ): Range | null {
   if (excludedAncestor(root) !== null) return null;
   let stream = readAssistantText(root);
-  let match = findAssistantCitationText(stream.text, selector);
-  // A quote saved before chip names were kept counts its place and context without them, and only
-  // a quote that is not at its saved place here is tried in that earlier reading.
-  if (stream.hasChipNames && (match === null || !isAtSavedPlace(stream.text, match, selector))) {
-    const earlier = withoutChipNames(stream);
-    const earlierMatch = findAssistantCitationText(earlier.text, selector);
-    if (earlierMatch !== null && (match === null || earlierMatch.start === selector.start)) {
+  let found = locateAssistantCitation(stream, selector);
+  // A quote saved in the earlier reading counts its place and context in it. Where the readings
+  // differ it is tried for a quote that is not at its saved place, and for one whose words and
+  // context differ between them: a saved selector does not say which reading it is from, so a
+  // quote at its saved place in both is taken to be an earlier one.
+  if (stream.readingsDiffer && (found === null || !found.atSavedPlace || found.readingsDiffer)) {
+    const earlier = earlierReading(stream);
+    const earlierFound = locateAssistantCitation(earlier, selector);
+    if (earlierFound !== null && (found === null || earlierFound.atSavedPlace)) {
       stream = earlier;
-      match = earlierMatch;
+      found = earlierFound;
     }
   }
-  if (match === null) return null;
+  if (found === null) return null;
 
-  const start = rawTextOffset(stream.text, match.start);
-  const end = rawTextOffset(stream.text, match.end);
-  const first = stream.chunks.find((chunk) => chunk.end > start);
-  const last = stream.chunks.findLast((chunk) => chunk.start < end);
+  const { start, end } = found;
+  const read = (chunk: TextChunk) => chunk.end > chunk.start || chunk.text.length === 0;
+  const first = stream.chunks.find((chunk) => read(chunk) && chunk.end > start);
+  const last = stream.chunks.findLast((chunk) => read(chunk) && chunk.start < end);
   if (first === undefined || last === undefined) return null;
 
   const range = root.ownerDocument.createRange();

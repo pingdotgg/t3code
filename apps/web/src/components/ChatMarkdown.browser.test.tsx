@@ -1097,34 +1097,44 @@ describe("ChatMarkdown quotes", () => {
     const model = quote(chip);
     expect(model.text).toBe("GPT-6.1");
     expect(chip.contains(resolveAssistantCitationRange(source, model)!.startContainer)).toBe(true);
-    expect(quote(audio!).text).toContain("Play talk.mp3");
+    expect(quote(audio!).text).toBe("Play talk.mp3 now.");
 
     // What a quote saved before this read: the same reply with no chip names.
-    const saved = "Design Kit\n is ready for the page you asked about.\nAsk  or .";
+    const time = audio!.querySelector("[data-slot=audio-time]")!.textContent;
+    const saved = `Design Kit\n is ready for the page you asked about.\nAsk  or .\nPlay ${time} now.`;
     const savedQuote = (text: string) =>
       createAssistantTextSelector(saved, saved.indexOf(text), saved.indexOf(text) + text.length)!;
     expect(resolveAssistantCitationRange(source, savedQuote("Ask  or ."))!.toString()).toBe(
       quoted.text,
     );
+    const savedAudio = resolveAssistantCitationRange(source, savedQuote(`Play ${time} now.`))!;
+    expect(savedAudio.toString()).toBe(audio!.textContent);
     // The heading's saved context also fits the chip that repeats its words.
     const savedHeading = resolveAssistantCitationRange(source, savedQuote("Design Kit"))!;
     expect(heading.contains(savedHeading.startContainer)).toBe(true);
 
-    // A saved quote that ended the reply, with a chip of the same words at its saved place.
+    // Saved quotes from a heading, with a chip of the same words standing at their saved place.
+    const name = "Design Systems and Accessibility Review Toolkit";
     await using reversed = await render(
       <div data-assistant-citation-source="reply">
         <ChatMarkdown
           cwd="/tmp/project"
-          skills={[{ name: "design-kit", displayName: "Design Kit" }]}
-          text={"# Tools\n\n$design-kit\n\n## Design Kit"}
+          skills={[{ name: "review-kit", displayName: name }]}
+          text={`# Tools\n\n$review-kit\n\n## ${name}`}
         />
       </div>,
     );
-    const ending = resolveAssistantCitationRange(
-      reversed.container.querySelector<HTMLElement>("[data-assistant-citation-source]")!,
-      createAssistantTextSelector("Tools\nDesign Kit", 6, 16)!,
+    const reply = reversed.container.querySelector<HTMLElement>(
+      "[data-assistant-citation-source]",
     )!;
-    expect(reversed.container.querySelector("h2")!.contains(ending.startContainer)).toBe(true);
+    // One has no text after it, the other a full one that the chip's name also has.
+    for (const end of [6 + name.length, 6 + "Design".length]) {
+      const found = resolveAssistantCitationRange(
+        reply,
+        createAssistantTextSelector(`Tools\n${name}`, 6, end)!,
+      )!;
+      expect(reply.querySelector("h2")!.contains(found.startContainer)).toBe(true);
+    }
   });
 });
 
