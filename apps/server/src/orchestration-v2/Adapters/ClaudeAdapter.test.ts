@@ -91,7 +91,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
-import { agentTools } from "../../mcp/resolveAgentTools.ts";
+import { agentTools, resolveAgentTools } from "../../mcp/resolveAgentTools.ts";
 import { StdioRoutes } from "../../mcp/StdioMcp.ts";
 import { prepareClaudeStdio } from "./ClaudeStdio.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
@@ -105,6 +105,7 @@ import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,
@@ -5142,6 +5143,119 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  describe("reverting a refused message during background work", () => {
+    const reply = "00000000-0000-4000-8000-00000000a001";
+    const transcriptLine = (type: "user" | "assistant", uuid: string, text: string) =>
+      `${encodeJsonString({ type, uuid, message: { role: type, content: [{ type: "text", text }] } })}\n`;
+    const keptTurn = transcriptLine("assistant", reply, "Started.");
+    const setup = Effect.fnUntraced(function* (transcript = keptTurn) {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-revert-" });
+      const projectDir = path.join(configDir, "projects", "-workspace");
+      yield* fileSystem.makeDirectory(projectDir, { recursive: true });
+      const h = yield* makeClaudeHarness({ environment: { CLAUDE_CONFIG_DIR: configDir } });
+      yield* h.startTurn("Start the build in the background.");
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.claude.emitAndWait(F.assistantText("Started.", { uuid: reply }));
+      yield* h.finishTurn();
+      yield* fileSystem.writeFileString(
+        path.join(projectDir, `${NATIVE_SESSION}.jsonl`),
+        transcript,
+      );
+      return { h, turn: h.lastProviderTurn() };
+    });
+    const sendRefused = (h: ClaudeHarness, providerThread: OrchestrationV2ProviderThread) =>
+      h
+        .startTurn("Refused", {
+          providerThread,
+          modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
+        })
+        .pipe(Effect.flip);
+    const revert = (
+      h: ClaudeHarness,
+      providerTurn: ReturnType<ClaudeHarness["lastProviderTurn"]>,
+      providerThread: OrchestrationV2ProviderThread,
+      restoreFiles = false,
+    ) =>
+      h.runtime.rollbackThread({
+        providerThread,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cp-revert"),
+          appRunOrdinal: 1,
+          providerTurn,
+        },
+        providerThreadTurns: [providerTurn],
+        restoreFiles,
+      });
+
+    it.effect("keeps the process, and later updates keep the reverted run's place", () =>
+      Effect.gen(function* () {
+        const { h, turn } = yield* setup();
+        const refusedThread = {
+          ...h.lastProviderThread(),
+          status: "error" as const,
+          lastRunOrdinal: 2,
+        };
+        yield* sendRefused(h, refusedThread);
+
+        const { providerThread } = yield* revert(h, turn, refusedThread);
+        assert.equal(providerThread.status, "idle");
+        assert.isTrue(providerThread.rollbackKeptBackgroundWork);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        yield* h.claude.emitAndWait(
+          F.taskStarted({
+            taskId: "second-job",
+            toolUseId: "second-job-tool",
+            isBackgrounded: true,
+            taskType: "local_bash",
+          }),
+        );
+        yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.pendingBackgroundTasks?.length === 2,
+        );
+        assert.equal(h.lastProviderThread().lastRunOrdinal, 1);
+        assert.isTrue(h.lastProviderThread().rollbackKeptBackgroundWork);
+
+        yield* h.startTurn("How is the build?", { providerThread });
+        assert.equal(h.claude.processCount(), 1);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect.each([
+      { name: "files are restored next", restoreFiles: true },
+      { name: "Claude received a later message it has not written yet", delivered: true },
+      {
+        name: "Claude's transcript goes past the kept turn",
+        transcript:
+          keptTurn +
+          transcriptLine("user", "later-1", "Build done") +
+          transcriptLine("assistant", "later-2", "Ok."),
+      },
+    ])("replaces the process when $name", ({ restoreFiles, delivered, transcript }) =>
+      Effect.gen(function* () {
+        const { h, turn } = yield* setup(transcript);
+        if (delivered) {
+          yield* h.startTurn("Two");
+          yield* h.finishTurn();
+        }
+        const { providerThread } = yield* revert(
+          h,
+          turn,
+          { ...h.lastProviderThread(), rollbackKeptBackgroundWork: true },
+          restoreFiles,
+        );
+        assert.isUndefined(providerThread.rollbackKeptBackgroundWork);
+        yield* h.startTurn("Next", { providerThread });
+        assert.equal(h.claude.processCount(), 2);
+        assert.equal(h.claude.latestOptions()?.resumeSessionAt, reply);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+  });
+
   // regression: #34549 #45785 model changes sent with a steer or during a turn before a wake
   it.effect("applies a model change on a steer and before a following wake turn", () =>
     Effect.gen(function* () {
@@ -6151,6 +6265,39 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
       }),
+  );
+
+  // regression: #65708
+  it.effect("does not report a startup failure for an MCP server removed during the turn", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const transport = { type: "stdio" as const, command: "mcp", args: [], env: [] };
+      yield* settings.updateSettings({
+        mcpServers: {
+          kept: { enabled: true, transport },
+          removed: { enabled: true, transport },
+        },
+      });
+      const failed = [
+        { name: "kept", status: "failed" as const },
+        { name: "removed", status: "failed" as const },
+      ];
+      const h = yield* makeClaudeHarness({
+        query: { mcp: { mcpServerStatus: Effect.succeed(failed) } },
+      });
+      yield* sessions.set(
+        makeMcpSession(h.threadId, { tools: resolveAgentTools(yield* settings.getSettings, null) }),
+      );
+      yield* h.startTurn("Read docs");
+      yield* h.claude.emitAndWait(F.init({ mcp_servers: failed }));
+      yield* settings.updateSettings({ mcpServers: { removed: null } });
+      yield* h.finishTurn();
+      assert.deepEqual(
+        (yield* sessions.startupFailures).map(({ name }) => name),
+        ["kept"],
+      );
+    }).pipe(Effect.provide(Layer.merge(layerAdapterTest, ServerSettings.layerTest()))),
   );
 
   // regression: #38284 #38541 MCP app model context rides on turns/steers once and resends after compaction
@@ -9751,7 +9898,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     ({ change, rescheduled, firedAfter }) =>
       Effect.gen(function* () {
         let changed = false;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-wake-" });
+        const projectDir = path.join(configDir, "projects", "-workspace");
+        yield* fileSystem.makeDirectory(projectDir, { recursive: true });
         const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: configDir },
           query: { mcp: { lostStdioRoute: () => changed && change === "shutdown" } },
         });
         if (change === "add server") {
@@ -9771,10 +9924,20 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* TestClock.adjust("10 seconds");
         yield* h.startTurn("What time is it?", { providerTurnOrdinal: 2 });
         yield* h.claude.emitAndWait(wakeTurnInit);
-        yield* h.claude.emitAndWait(F.assistantText("Noon."));
+        const noon = "00000000-0000-4000-8000-00000000a002";
+        yield* h.claude.emitAndWait(F.assistantText("Noon.", { uuid: noon }));
         yield* h.finishTurn("Noon.");
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
         assert.isTrue(yield* h.hasPendingBackgroundWork);
+        const keptTurn = h.lastProviderTurn();
+        yield* fileSystem.writeFileString(
+          path.join(projectDir, `${NATIVE_SESSION}.jsonl`),
+          `${encodeJsonString({
+            type: "assistant",
+            uuid: noon,
+            message: { role: "assistant", content: [{ type: "text", text: "Noon." }] },
+          })}\n`,
+        );
 
         changed = true;
         const refused = yield* h
@@ -9785,6 +9948,22 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
         );
         assert.equal(h.claude.closeCount(), 0);
+
+        // Reverting the refused message, which Claude never got, leaves the wakeup scheduled.
+        const reverted = yield* h.runtime.rollbackThread({
+          providerThread: h.lastProviderThread(),
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("cp-revert-refused"),
+            appRunOrdinal: 2,
+            providerTurn: keptTurn,
+          },
+          providerThreadTurns: [keptTurn],
+          restoreFiles: false,
+        });
+        assert.isTrue(reverted.providerThread.rollbackKeptBackgroundWork);
+        assert.equal(h.claude.closeCount(), 0);
+        assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
 
         yield* TestClock.adjust(firedAfter);
         yield* h.claude.emitAndWait(wakeTurnInit);
