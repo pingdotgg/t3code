@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -26,7 +27,11 @@ import { makeWorktreeCheckoutCache, type PreparedCheckout } from "./worktreeChec
 // Tests close their own scope first, so background cache builds finish before the temp folder goes.
 const layerTest = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-worktree-checkout-cache-test-",
-}).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+}).pipe(
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  // A Windows rename retry during scope cleanup cannot wait for the test to advance its clock.
+  Layer.provideMerge(Layer.succeed(Clock.Clock, Clock.Clock.defaultValue())),
+);
 
 const windows = HostProcess.Platform.defaultValue() === "win32";
 
