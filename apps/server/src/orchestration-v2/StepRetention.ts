@@ -120,7 +120,13 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                   OR json_type(thread.payload_json, '$.delegatedFrom') = 'object' END
               THEN ${idleSince(SUBAGENT_IDLE_DAYS)} ELSE ${idleSince(THREAD_IDLE_DAYS)}
             END
-            AND NOT ${protectedThread} AND NOT ${working} AS idle
+            AND NOT ${protectedThread} AND NOT ${working}
+            -- Most idle threads were emptied by an earlier pass; do not open a write for them.
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items
+                INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+              WHERE thread_id = thread.thread_id AND type IN ${stepTypes} AND ${unread}
+            ) AS idle
         FROM orchestration_v2_projection_threads AS thread
         WHERE thread.rowid > ${cursor}
         ORDER BY thread.rowid LIMIT ${THREAD_PAGE_SIZE}

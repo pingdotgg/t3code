@@ -2349,6 +2349,14 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || !gitAtLeast(
       const linked = path.join(yield* makeTmpDir(), "linked\ncheckout");
       yield* git(cwd, ["worktree", "add", "--detach", linked]);
       assert.deepEqual(yield* driver.listWorktreePaths(cwd), [cwd, linked]);
+      assert.strictEqual(yield* driver.findWorktreePath(cwd, linked), linked);
+      const fileSystem = yield* FileSystem.FileSystem;
+      const outside = yield* makeTmpDir();
+      const alias = path.join(outside, "alias");
+      yield* fileSystem.symlink(linked, alias);
+      assert.strictEqual(yield* driver.findWorktreePath(cwd, alias), linked);
+      assert.isNull(yield* driver.findWorktreePath(cwd, outside));
+      assert.isNull(yield* driver.findWorktreePath(cwd, path.join(outside, "missing")));
     }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
@@ -5628,6 +5636,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["commit", "-m", "add source file"]);
         yield* git(cwd, ["config", "core.splitIndex", "true"]);
         yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "now"]);
+        yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
         yield* git(cwd, ["update-index", "--split-index"]);
         const indexPath = yield* git(cwd, ["rev-parse", "--git-path", "index"]);
         const indexHashBefore = yield* git(cwd, ["hash-object", indexPath]);
@@ -5638,6 +5647,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const sharedIndexesBefore = (yield* fileSystem.readDirectory(gitDir))
           .filter((entry) => entry.startsWith("sharedindex."))
           .sort();
+        assert.isNotEmpty(sharedIndexesBefore);
         yield* fileSystem.rename(
           pathService.join(cwd, "before.ts"),
           pathService.join(cwd, "after.ts"),

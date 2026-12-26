@@ -4,6 +4,7 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
+import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1343,6 +1344,19 @@ const OUTPUT_LINE_SEPARATOR = /\r\n|\r|\n/;
 // With --output-indicator-new=~ only added lines start with "~". Records end at LF alone: a bare
 // CR is content, and Git takes one after the marker run as the whitespace that ends it.
 const ADDED_CONFLICT_BOUNDARY = /(?:^|\n)~(<+|>+)(?=[ \t\r\n])/g;
+const CONFLICT_CHECK_GROUP_SIZE = 50;
+
+// A lone "=======" is valid content such as a heading underline.
+const addsConflictMarkers = (added: string, markerSizes: ReadonlyArray<number>) => {
+  let hasOpen = false;
+  let hasClose = false;
+  for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
+    if (!markerSizes.includes(marker!.length)) continue;
+    if (marker![0] === "<") hasOpen = true;
+    else hasClose = true;
+  }
+  return hasOpen && hasClose;
+};
 
 // Git reads conflict-marker-size with atoi (a long clamped, then cut to an int) and uses 7
 // unless the result is positive.
@@ -5969,12 +5983,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             maxOutputBytes: Number.POSITIVE_INFINITY,
           },
         )).split("\0");
-        const conflicted: string[] = [];
-        for (const [index, file] of unmergedPaths.entries()) {
-          // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
-          // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
-          // lines "ours" already holds are content.
-          const added = yield* runGitStdoutWithOptions(
+        const markerSizeOf = (index: number) => conflictMarkerSize(attributes[index * 3 + 2]);
+        // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
+        // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
+        // lines "ours" already holds are content.
+        const readAddedLines = (files: ReadonlyArray<string>) =>
+          executeGit(
             operation,
             cwd,
             [
@@ -5990,10 +6004,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--unified=0",
               "--output-indicator-new=~",
               "--",
-              `:(top,literal)${file}`,
+              ...files.map((file) => `:(top,literal)${file}`),
             ],
-            { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
-          ).pipe(
+            {
+              ...(env ? { env } : {}),
+              maxOutputBytes:
+                files.length === 1 ? Number.POSITIVE_INFINITY : REVIEW_METADATA_MAX_OUTPUT_BYTES,
+            },
+          );
+        // Resolved files add no marker lines, so one read usually clears a whole group of them.
+        const suspects = (yield* Effect.forEach(
+          Arr.chunksOf([...unmergedPaths.entries()], CONFLICT_CHECK_GROUP_SIZE),
+          (group) =>
+            readAddedLines(group.map(([, file]) => file)).pipe(
+              Effect.map(({ stdout, stdoutTruncated }) =>
+                stdoutTruncated ||
+                addsConflictMarkers(
+                  stdout,
+                  group.map(([index]) => markerSizeOf(index)),
+                )
+                  ? group
+                  : [],
+              ),
+              Effect.orElseSucceed(() => group),
+            ),
+        )).flat();
+        const conflicted: string[] = [];
+        for (const [index, file] of suspects) {
+          const { stdout: added } = yield* readAddedLines([file]).pipe(
             Effect.mapError(
               (cause) =>
                 new GitCommandError({
@@ -6005,16 +6043,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 }),
             ),
           );
-          const markerSize = conflictMarkerSize(attributes[index * 3 + 2]);
-          // A lone "=======" is valid content such as a heading underline.
-          let hasOpen = false;
-          let hasClose = false;
-          for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
-            if (marker!.length !== markerSize) continue;
-            if (marker![0] === "<") hasOpen = true;
-            else hasClose = true;
-          }
-          if (hasOpen && hasClose) conflicted.push(file);
+          if (addsConflictMarkers(added, [markerSizeOf(index)])) conflicted.push(file);
         }
         if (conflicted.length > 0) {
           return yield* new GitCommandError({
@@ -7662,20 +7691,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { env },
         );
       }
-      if (!copiedRefreshed) {
-        yield* executeGit(
-          "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.expandSplitIndex",
-          cwd,
-          [...tempIndexConfig, "update-index", "--no-split-index"],
-          { env },
-        );
-      }
       if (!copiedRefreshed && stamp !== null) {
         // Runs beside the rest of this read for the reads after it, and ends with this read.
         refresh = yield* refreshReviewIndexCopy(cwd, indexPath, stamp).pipe(Effect.forkScoped);
       }
     }
     const addSparse = yield* gitAtLeast(cwd, 34);
+    // With core.splitIndex=false this add also writes a standalone index, even from a split copy.
     const added = yield* executeGit(
       "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
       cwd,
@@ -12317,6 +12339,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return valid.map(({ worktree }) => worktree);
   });
 
+  const findWorktreePath: GitVcsDriver.GitVcsDriver["Service"]["findWorktreePath"] = Effect.fn(
+    "GitVcsDriver.findWorktreePath",
+  )(function* (cwd, worktree) {
+    const real = (target: string) =>
+      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => null));
+    const requested = yield* real(worktree);
+    if (requested === null) return null;
+    const find = Effect.fnUntraced(function* (include?: (registered: string) => boolean) {
+      for (const registered of yield* listWorktreePaths(cwd, include)) {
+        if ((yield* real(registered)) === requested) return registered;
+      }
+      return null;
+    });
+    // Each listed worktree costs a Git probe, so try the usual spellings before all of them.
+    const spellings = new Set([requested, path.normalize(worktree)]);
+    return (yield* find((registered) => spellings.has(registered))) ?? (yield* find());
+  });
+
   const withListRefsInvalidation = <A, E>(
     cwd: string,
     effect: Effect.Effect<A, E>,
@@ -12499,5 +12539,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     listLocalBranchNames,
     listWorktreePaths,
+    findWorktreePath,
   });
 });
