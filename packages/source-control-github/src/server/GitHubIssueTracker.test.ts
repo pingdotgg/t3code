@@ -144,7 +144,7 @@ const decodeVariables = Schema.decodeUnknownSync(
   ),
 );
 
-function transport(httpClient: HttpClient.HttpClient) {
+function transport(httpClient: HttpClient.HttpClient, appSignedIn = false) {
   return GitHubRest.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -152,17 +152,18 @@ function transport(httpClient: HttpClient.HttpClient) {
         SourceControlRateLimit.layer,
         Layer.mock(GitHubCredentials.GitHubCredentials)({
           saved: () => Effect.succeedNone,
-          get: (host) =>
+          fingerprint: () => Effect.succeed("app"),
+          get: (host, repository) =>
             Effect.succeed({
               host,
-              token: Redacted.make("test-token"),
+              token: Redacted.make(repository === "acme/web" ? "acme" : "default"),
               source: "gh" as const,
-              fingerprint: "test",
+              fingerprint: repository === "acme/web" ? "work" : "personal",
             }),
         }),
         Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
-          enabled: false,
-          token: () => Effect.succeedNone,
+          enabled: appSignedIn,
+          token: () => (appSignedIn ? Effect.succeedSome("app") : Effect.succeedNone),
           invalidate: () => Effect.void,
         }),
         Layer.succeed(HttpClient.HttpClient, httpClient),
@@ -264,6 +265,7 @@ describe("GitHubIssueTracker", () => {
         stateReason: null,
       };
       const http = HttpClient.make((request) => {
+        expect(request.headers["authorization"]).toBe("Bearer acme");
         if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
         const text = new TextDecoder().decode(request.body.body);
         let response: unknown = {};
@@ -536,10 +538,42 @@ describe("GitHubIssueTracker", () => {
     }),
   );
 
+  it.effect("keeps reads that can fall back to a personal account out of the app cache", () =>
+    Effect.gen(function* () {
+      const attempts: string[] = [];
+      const http = HttpClient.make((request) => {
+        const fromApp = request.headers["authorization"] === "Bearer app";
+        attempts.push(request.headers["authorization"]!);
+        const body = fromApp
+          ? {
+              data: { viewer: null },
+              errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }],
+            }
+          : { data: { viewer: { login: "alice" } } };
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify(body), {
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+      });
+      const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http, true)));
+      const scope = { cwd: "/w", host: "github.com", scope: "acme/web" };
+      const result = yield* api.withCredentialScope(scope, (credential) =>
+        api.getViewer(scope).pipe(Effect.map((viewer) => ({ credential, viewer }))),
+      );
+      expect(attempts).toEqual(["Bearer app", "Bearer acme"]);
+      expect(result).toEqual({ credential: null, viewer: "alice" });
+    }),
+  );
+
   it.effect("reads and lists issues without statuses when GitHub refuses the status fields", () =>
     Effect.gen(function* () {
       const operations: string[] = [];
       const http = HttpClient.make((request) => {
+        expect(request.headers["authorization"]).toBe("Bearer acme");
         if (request.body._tag !== "Uint8Array") return Effect.die("Expected a JSON request.");
         const { query } = decodeVariables(new TextDecoder().decode(request.body.body));
         const operation = query.match(/query\s+(\w+)/)?.[1] ?? "";
@@ -551,20 +585,22 @@ describe("GitHubIssueTracker", () => {
           closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
         });
         const body =
-          operation === "IssueStatuses" || operation.endsWith("WithStatus")
-            ? {
-                data: null,
-                errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
-              }
-            : operation === "IssueDetail"
-              ? detail
-              : operation === "IssueNodeId"
-                ? {
-                    data: {
-                      repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } },
-                    },
-                  }
-                : { data: { search: { pageInfo: page, nodes: [] } } };
+          operation === "IssueViewer"
+            ? { data: { viewer: { login: "alice" } } }
+            : operation === "IssueStatuses" || operation.endsWith("WithStatus")
+              ? {
+                  data: null,
+                  errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
+                }
+              : operation === "IssueDetail"
+                ? detail
+                : operation === "IssueNodeId"
+                  ? {
+                      data: {
+                        repository: { issue: { id: "I_42", state: "OPEN", stateReason: null } },
+                      },
+                    }
+                  : { data: { search: { pageInfo: page, nodes: [] } } };
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -575,23 +611,29 @@ describe("GitHubIssueTracker", () => {
         );
       });
       const api = yield* GitHubIssueTracker.make.pipe(Effect.provide(transport(http)));
+      const scope = { cwd: "/w", host: "github.com", scope: "acme/web" };
+      const viewer = yield* api.withCredentialScope(scope, (credential) => {
+        expect(credential).toBe("work");
+        return api.getViewer(scope);
+      });
+      expect(viewer).toBe("alice");
       const listing = yield* api.listIssues({
-        cwd: "/w",
-        host: "github.com",
-        scope: "acme/web",
+        ...scope,
         state: "open",
-        involvement: "all",
+        involvement: "assigned",
+        viewer,
         sort: "updated",
         limit: 10,
       });
       expect(listing.items).toEqual([]);
-      const target = { cwd: "/w", host: "github.com", scope: "acme/web", key: "42" };
+      const target = { ...scope, key: "42" };
       expect((yield* api.getIssue(target)).key).toBe("42");
       // The issue is still proven to be one, and its states are GitHub's own.
       expect(yield* Effect.flip(api.setState({ ...target, state: "Backlog" }))).toMatchObject({
         detail: 'A GitHub issue has no "Backlog" state.',
       });
       expect(operations).toEqual([
+        "IssueViewer",
         "IssueSearchWithStatus",
         "IssueSearch",
         "IssueDetailWithStatus",
