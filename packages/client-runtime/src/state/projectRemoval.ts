@@ -17,7 +17,7 @@ export function planProjectRemoval<
     readonly groupMemberCount: number;
     readonly hasOtherMembers: boolean;
     /** Every checkout of the project, `members` included; only `nextCheckout` reads it. */
-    readonly checkouts?: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId">>;
+    readonly checkouts: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId">>;
     readonly displayName: string;
     readonly threads: ReadonlyArray<Thread>;
     /** The members' threads this client does not hold: older settled threads its shell left out. */
@@ -113,7 +113,7 @@ export function planProjectRemoval<
         };
   };
 
-  let left = options.checkouts ?? [];
+  let left = options.checkouts;
   /** Call once a member is gone: the checkout its unsent work moves to, if any is left by then. */
   const nextCheckout = (removed: Pick<EnvironmentProject, "id" | "environmentId">) => {
     left = left.filter(

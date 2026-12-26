@@ -1021,7 +1021,11 @@ export function NewTaskFlowProvider(
     selectedProviderStatus,
     providerGroups,
     setProject,
-    getSelectedProjectKey: () => readFlow().projectKey,
+    getSelectedProjectKey: () => {
+      const { draftKey, projectKey } = readFlow();
+      const stamp = draftKey === null ? undefined : getComposerDraftSnapshot(draftKey).project;
+      return stamp ? scopedProjectKey(stamp.environmentId, stamp.projectId) : projectKey;
+    },
     unopenableRouteDraft:
       draftId !== undefined &&
       (routeDraftResolution.kind === "missing" || routeDraftResolution.kind === "pickProject")

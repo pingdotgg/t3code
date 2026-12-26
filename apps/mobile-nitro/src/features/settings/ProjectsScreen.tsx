@@ -26,6 +26,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
+import { moveUnsentNewChats } from "../../state/newChat.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, sessionHasScope } from "../../state/server.ts";
@@ -87,6 +88,7 @@ function planRemoval(
       })),
       groupMemberCount: members.length,
       hasOtherMembers: false,
+      checkouts: members,
       displayName: deriveProjectGroupLabel({
         groupKey: group.key,
         representative: members[0]!,
@@ -101,14 +103,25 @@ function planRemoval(
   );
 }
 
-const deleteMember = (
+async function deleteMember(
   member: EnvironmentProject,
   removal: ReturnType<typeof planRemoval>,
-): Promise<AtomCommandResult<unknown, unknown>> =>
-  runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
+): Promise<AtomCommandResult<unknown, unknown>> {
+  const result = await runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
     environmentId: member.environmentId,
     input: { projectId: member.id, force: true, ...removal.confirmedThreads(member) },
   });
+  if (result._tag === "Success") {
+    const next = removal.nextCheckout(member);
+    if (next !== undefined) {
+      await moveUnsentNewChats(
+        { environmentId: member.environmentId, projectId: member.id },
+        { environmentId: next.environmentId, projectId: next.id },
+      );
+    }
+  }
+  return result;
+}
 
 let removing = false;
 

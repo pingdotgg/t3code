@@ -117,6 +117,7 @@ describe("project removal", () => {
       members: [local],
       groupMemberCount: 2,
       hasOtherMembers: false,
+      checkouts: [local, remote],
       displayName: "Repo",
       threads: [
         { id: parentId, environmentId: local.environmentId, projectId: local.id, lineage: listed },
