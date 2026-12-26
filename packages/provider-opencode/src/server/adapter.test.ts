@@ -3293,6 +3293,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
               return ok(sess(forkId));
             },
             update: async () => (calls.push("permissions"), ok({})),
+            delete: async ({ sessionID }: { sessionID: string }) => (
+              calls.push(`delete ${sessionID}`),
+              ok(true)
+            ),
             revert: async () => {
               throw new Error("Native revert would change workspace files");
             },
@@ -3311,7 +3315,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             (yield* effect.pipe(Effect.flip))._tag,
             "ProviderAdapterRollbackThreadError",
           );
-          assert.deepEqual(calls, ["fork"]);
+          assert.deepEqual(calls, ["fork", `delete ${forkId}`]);
         } else {
           const result = yield* effect;
           assert.equal(result.providerThread.nativeThreadRef?.nativeId, forkId);
