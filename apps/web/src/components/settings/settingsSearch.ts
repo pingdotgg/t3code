@@ -214,7 +214,7 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     title: commandLabel(command, untranslated),
     to: "/settings/keybindings" as const,
     keybindingCommand: command,
-    searchTerms: [command, ...defaultKeys],
+    searchTerms: [command, ...defaultKeys, ...(command.startsWith("pullRequest.") ? ["pr"] : [])],
     secondary: true,
   };
 });
@@ -1794,7 +1794,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Pull request sharing"),
     to: "/settings/connections",
     searchTerms: [
-      `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
+      `pull request pr routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
     ],
   },
   {
