@@ -508,8 +508,11 @@ export const layer: Layer.Layer<
       }
 
       const clearedNonTruncatingThread = () => {
-        const { deliveredInstructions: _discarded, ...nativeMetadata } =
-          providerThread.nativeMetadata ?? {};
+        const {
+          deliveredInstructions: _discarded,
+          openCodeSessionGrants: _discardedGrants,
+          ...nativeMetadata
+        } = providerThread.nativeMetadata ?? {};
         return {
           providerThread: {
             ...providerThread,
