@@ -2,7 +2,7 @@ import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contra
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 
-import { t3ConnectMcpUrl } from "../../../cloud/t3ConnectState.ts";
+import { t3ConnectMcpUrl } from "@t3tools/client-runtime/t3-connect-state";
 
 /**
  * apps/web's LocalEnvironmentMcpUrlRow address: the T3 Connect tunnel's when it is on, else this

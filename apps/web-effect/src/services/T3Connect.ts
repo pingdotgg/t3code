@@ -12,7 +12,7 @@ import {
   MarkedText as MarkedTextSchema,
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
-import { Discovery, ManagedRelay } from "@t3tools/client-runtime/relay";
+import { Discovery, ManagedRelay, relayFailureText } from "@t3tools/client-runtime/relay";
 import { type TunnelUse, tunnelUse } from "@t3tools/client-runtime/access-settings";
 import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
 import { linkableMachines, type LinkableMachine } from "@t3tools/client-runtime/link-request";
@@ -41,6 +41,7 @@ import type {
   RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
 import * as Context from "effect/Context";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -51,15 +52,16 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg, type Msg } from "gt-i18n";
 
 import {
-  CloudLinkError,
   checkCloudReachability,
-  isCloudLinkError,
+  CloudEnvironmentLinkError,
+  type CloudLinkChange,
+  type CloudLinkHost,
   linkEnvironmentToCloud,
   readCloudLinkState,
+  reconcileCloudLink,
   unlinkEnvironmentFromCloud,
   updateCloudPreferences,
-} from "../cloud/linkEnvironment.ts";
-import { cloudChangeReplacesLink, relayFailureReason } from "../cloud/t3ConnectState.ts";
+} from "@t3tools/client-runtime/cloud-link";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
 import * as RelayClientInstall from "./RelayClientInstall.ts";
@@ -138,10 +140,10 @@ export class T3Connect extends Context.Service<
   {
     readonly linkState: (
       environmentId: EnvironmentId,
-    ) => Effect.Effect<EnvironmentCloudLinkStateResult | null, CloudLinkError>;
+    ) => Effect.Effect<EnvironmentCloudLinkStateResult | null, CloudEnvironmentLinkError>;
     readonly checkReachability: (
       environmentId: EnvironmentId,
-    ) => Effect.Effect<EnvironmentConnectReachability, CloudLinkError>;
+    ) => Effect.Effect<EnvironmentConnectReachability, CloudEnvironmentLinkError>;
     readonly access: (environmentId: EnvironmentId) => Effect.Effect<CloudLinkAccess>;
     /** apps/web's reconcileCloudState: link, relink, unlink or change preferences. */
     readonly reconcile: (
@@ -178,7 +180,7 @@ export class T3Connect extends Context.Service<
     readonly connectRelayEnvironment: (
       environmentId: EnvironmentId,
       label: string,
-    ) => Effect.Effect<void, CloudLinkError>;
+    ) => Effect.Effect<void, CloudEnvironmentLinkError>;
     /**
      * The machines the primary environment can link to: every saved one, then those only the
      * T3 Connect account knows (client-runtime's linkableMachines). `linked` is always false.
@@ -190,21 +192,12 @@ export class T3Connect extends Context.Service<
     readonly mintPeerPairingCode: (
       environmentId: EnvironmentId,
       access: AuthMcpClientAccess,
-    ) => Effect.Effect<string, CloudLinkError>;
+    ) => Effect.Effect<string, CloudEnvironmentLinkError>;
   }
 >()("@t3tools/web-effect/services/T3Connect") {}
 
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
-const isManagedRelayClientError = Schema.is(ManagedRelay.ManagedRelayClientError);
-
-function tunnelLimitFromLinkFailure(cause: unknown): number | null {
-  if (!isCloudLinkError(cause)) return null;
-  const relayCause = cause.cause;
-  if (!isManagedRelayRequestFailedError(relayCause)) return null;
-  return relayCause.relayError?._tag === "RelayEnvironmentLinkLimitExceededError"
-    ? relayCause.relayError.maxTunnels
-    : null;
-}
+const isCloudEnvironmentLinkError = Schema.is(CloudEnvironmentLinkError);
 
 const textOf = (cause: unknown): MarkedText =>
   errorI18nMessage(cause) ??
@@ -213,18 +206,34 @@ const textOf = (cause: unknown): MarkedText =>
     : [msg("Could not update T3 Connect access.")]);
 
 function failure(cause: unknown, reason?: MarkedText): CloudLinkOutcome {
-  const traceId = (isCloudLinkError(cause) ? cause.traceId : undefined) ?? findErrorTraceId(cause);
+  const traceId =
+    (isCloudEnvironmentLinkError(cause) ? cause.traceId : undefined) ?? findErrorTraceId(cause);
   const text = textOf(cause);
   return {
     ok: false,
     error: traceId ? [msg`${{ message: text.join(" ") }} Trace ID: ${{ traceId }}`] : text,
-    reason: reason ?? relayFailureReason(cause) ?? text,
+    reason: reason ?? relayFailureText(cause) ?? text,
     traceId: traceId ?? null,
     tunnelLimit: null,
   };
 }
 
-const refusal = (text: string | Msg) => failure(CloudLinkError.of([text]));
+const refusal = (text: string | Msg) => failure(CloudEnvironmentLinkError.of([text]));
+
+/** client-runtime's reconcile answer as the rows read it. */
+const outcomeOf = (change: CloudLinkChange): CloudLinkOutcome => {
+  switch (change.kind) {
+    case "saved":
+      return SUCCESS;
+    case "interrupted":
+      return refusal(msg("The connection dropped before this finished."));
+    case "tunnel-limit":
+      // The caller shows an upgrade prompt instead of an error.
+      return { ...SUCCESS, ok: false, tunnelLimit: change.maxTunnels };
+    case "failed":
+      return failure(change.cause, change.reason === undefined ? undefined : [change.reason]);
+  }
+};
 
 const NO_TUNNEL_USE: TunnelUse = { throughTunnel: false, needsTunnel: false };
 
@@ -268,6 +277,27 @@ const make = Effect.gen(function* () {
       | Effect.Services<ReturnType<typeof readCloudLinkState>>
     >,
   ) => Effect.provideContext(effect, context);
+  const host: CloudLinkHost = {
+    relayUrl: relay.relayUrl,
+    prepareTunnel: (environmentId) =>
+      RelayClientInstall.ensureRelayClientAvailable(environmentId).pipe(
+        Effect.provideService(
+          RelayClientInstall.RelayClientInstall,
+          Context.get(context, RelayClientInstall.RelayClientInstall),
+        ),
+      ),
+  };
+  /** Runs one of client-runtime's link writes as the atom command its reconcile expects. */
+  const command = <A, E>(
+    effect: Effect.Effect<
+      A,
+      E,
+      | EnvironmentRegistry.EnvironmentRegistry
+      | ManagedRelay.ManagedRelayClient
+      | RelayClientInstall.RelayClientInstall
+      | Effect.Services<ReturnType<typeof readCloudLinkState>>
+    >,
+  ) => Effect.runPromiseExitWith(context)(effect).then(AsyncResult.fromExit);
 
   // apps/web's createCloudAccountService: a different account (or none) must not keep the
   // previous one's relay environments or relay tokens.
@@ -295,7 +325,7 @@ const make = Effect.gen(function* () {
   // A read while the environment is still connecting fails; retried, so the rows don't show the
   // unlinked state until the next 30 s poll.
   const linkState = (environmentId: EnvironmentId) =>
-    provide(readCloudLinkState(environmentId)).pipe(
+    provide(readCloudLinkState({ target: { environmentId } })).pipe(
       Effect.retry({ times: 8, schedule: Schedule.spaced("1 second") }),
     );
 
@@ -359,83 +389,67 @@ const make = Effect.gen(function* () {
     desired: CloudLinkDesiredState,
   ) {
     const permitted = yield* access(environmentId);
-    if (!permitted.canReadRelay || !permitted.canWriteRelay) {
-      return refusal(
-        msg("This connection needs permission to view and manage T3 Connect settings."),
-      );
-    }
-    const wantsLink = desired.managedTunnel || desired.publish;
-    const current = Option.getOrNull(yield* linkState(environmentId).pipe(Effect.option));
-    if (wantsLink && current === null) {
-      return refusal(msg("Wait until the current T3 Connect settings can be read."));
-    }
-    const token = yield* Effect.result(cloudAuth.relayToken);
+    // client-runtime's reconcile reads the link state as it goes; it is read here, retried.
+    const current =
+      permitted.canReadRelay && permitted.canWriteRelay
+        ? Option.getOrNull(yield* linkState(environmentId).pipe(Effect.option))
+        : null;
     const providerKind = yield* relayProviderKind(environmentId);
-
-    // A failed mutation may have partially applied; callers refresh server state on every exit.
-    if (!wantsLink) {
-      // Unlink needs no relay token; failed token reads must still allow it.
-      const unlinked = yield* provide(
-        unlinkEnvironmentFromCloud(
+    const { throughTunnel, ...wanted } = desired;
+    const change = yield* Effect.promise(() =>
+      reconcileCloudLink(
+        {
           environmentId,
-          token._tag === "Success" ? token.success : null,
-          desired.throughTunnel === true,
-        ),
-      ).pipe(Effect.result);
-      if (unlinked._tag === "Failure") {
-        const cause = unlinked.failure;
-        // Only the relay delete fails with a relay error, and it runs after the local unlink.
-        const relayKeptLink = isManagedRelayClientError(cause.cause);
-        yield* discovery.refresh;
-        return failure(
-          cause,
-          relayKeptLink
-            ? [msg("Disconnected here, but T3 Connect still lists it. Remove it in Account.")]
-            : undefined,
-        );
-      }
-    } else if (current !== null) {
-      if (token._tag === "Failure") {
-        return token.failure.reason === "signed-out"
-          ? refusal(msg("Sign in to T3 Connect before enabling this."))
-          : failure(token.failure);
-      }
-      if (cloudChangeReplacesLink(current, providerKind, desired)) {
-        if (!permitted.canConfigureRelay) {
-          return refusal(
-            msg(
-              "This connection needs the relay configuration permission to configure T3 Connect.",
+          desired: wanted,
+          relayProviderKind: providerKind,
+          ...(throughTunnel === undefined ? {} : { throughTunnel }),
+        },
+        {
+          hasScope: (scope) =>
+            scope === AuthRelayReadScope ? permitted.canReadRelay : permitted.canWriteRelay,
+          canConfigureRelay: () => permitted.canConfigureRelay,
+          readState: () => current,
+          // The writes' commands invalidate the link state once they answer.
+          refreshState: () => {},
+          // Signed out reads as no token; any other failure is the token read's own.
+          readClerkToken: () =>
+            Effect.runPromiseWith(context)(
+              cloudAuth.relayToken.pipe(
+                Effect.map((token): string | null => token),
+                Effect.catchIf(
+                  (error) => error.reason === "signed-out",
+                  () => Effect.succeed(null),
+                ),
+                Effect.result,
+              ),
+            ).then((token) => {
+              if (token._tag === "Failure") throw token.failure;
+              return token.success;
+            }),
+          link: ({ target, clerkToken, mode }) =>
+            command(
+              linkEnvironmentToCloud(host, {
+                target,
+                clerkToken,
+                ...(mode === undefined ? {} : { mode }),
+              }),
             ),
-          );
-        }
-        const linked = yield* provide(
-          linkEnvironmentToCloud(
-            environmentId,
-            token.success,
-            desired.managedTunnel ? "managed" : "publish_only",
-          ),
-        ).pipe(Effect.result);
-        if (linked._tag === "Failure") {
-          const limit = tunnelLimitFromLinkFailure(linked.failure);
-          // The caller shows an upgrade prompt instead of an error.
-          return limit === null
-            ? failure(linked.failure)
-            : { ...SUCCESS, ok: false, tunnelLimit: limit };
-        }
-      }
-      const updated = yield* provide(
-        updateCloudPreferences(environmentId, {
-          publishAgentActivity: desired.publish,
-          ...(desired.holdWebhooksWhileOffline === undefined
-            ? {}
-            : { holdWebhooksWhileOffline: desired.holdWebhooksWhileOffline }),
-        }),
-      ).pipe(Effect.result);
-      if (updated._tag === "Failure") return failure(updated.failure);
-    }
-    yield* discovery.refresh;
-    const refreshed = yield* SubscriptionRef.get(discovery.state);
-    return Option.isSome(refreshed.error) ? failure(refreshed.error.value) : SUCCESS;
+          unlink: (input) => command(unlinkEnvironmentFromCloud(host, input)),
+          updatePreferences: (input) => command(updateCloudPreferences(input)),
+          refreshRelayEnvironments: () =>
+            command(
+              discovery.refresh.pipe(
+                Effect.andThen(SubscriptionRef.get(discovery.state)),
+                Effect.flatMap((state) =>
+                  Option.isSome(state.error) ? Effect.fail(state.error.value) : Effect.void,
+                ),
+              ),
+            ),
+          onTunnelsChanged: () => {},
+        },
+      ),
+    );
+    return outcomeOf(change);
   });
 
   const withToken = <A>(
@@ -461,9 +475,7 @@ const make = Effect.gen(function* () {
             (cause) =>
               new T3ConnectRequestError({
                 operation,
-                text: (isManagedRelayRequestFailedError(cause)
-                  ? relayFailureReason(cause)
-                  : null) ??
+                text: (isManagedRelayRequestFailedError(cause) ? relayFailureText(cause) : null) ??
                   errorI18nMessage(cause) ?? [msg("Could not load T3 Connect data.")],
                 traceId: findErrorTraceId(cause) ?? null,
                 cause,
@@ -476,7 +488,7 @@ const make = Effect.gen(function* () {
   return T3Connect.of({
     linkState,
     checkReachability: Effect.fn("T3Connect.checkReachability")(function* (environmentId) {
-      return yield* provide(checkCloudReachability(environmentId));
+      return yield* provide(checkCloudReachability({ target: { environmentId } }));
     }),
     access,
     reconcile,
@@ -517,7 +529,7 @@ const make = Effect.gen(function* () {
           )
           .pipe(
             Effect.mapError((cause) =>
-              CloudLinkError.of(
+              CloudEnvironmentLinkError.of(
                 errorI18nMessage(cause) ??
                   (cause.message
                     ? [cause.message]
@@ -589,7 +601,7 @@ const make = Effect.gen(function* () {
     mintPeerPairingCode: Effect.fn("T3Connect.mintPeerPairingCode")(
       function* (environmentId, access) {
         const failed = (cause: unknown, reason: "not_allowed" | "unavailable") =>
-          CloudLinkError.of(
+          CloudEnvironmentLinkError.of(
             [
               reason === "not_allowed"
                 ? msg(
@@ -697,10 +709,10 @@ export const layerUnavailable = Layer.succeed(
   T3Connect,
   T3Connect.of({
     linkState: Effect.fn("T3Connect.linkState")(function* () {
-      return yield* CloudLinkError.of([NOT_CONFIGURED]);
+      return yield* CloudEnvironmentLinkError.of([NOT_CONFIGURED]);
     }),
     checkReachability: Effect.fn("T3Connect.checkReachability")(function* () {
-      return yield* CloudLinkError.of([NOT_CONFIGURED]);
+      return yield* CloudEnvironmentLinkError.of([NOT_CONFIGURED]);
     }),
     access: Effect.fn("T3Connect.access")(function* () {
       return yield* Effect.succeed({
@@ -736,14 +748,14 @@ export const layerUnavailable = Layer.succeed(
     decideHostRequest: Effect.fn("T3Connect.decideHostRequest")(function* () {}),
     relayManaged: Stream.make([]),
     connectRelayEnvironment: Effect.fn("T3Connect.connectRelayEnvironment")(function* () {
-      return yield* CloudLinkError.of([NOT_CONFIGURED]);
+      return yield* CloudEnvironmentLinkError.of([NOT_CONFIGURED]);
     }),
     linkableMachines: Effect.succeed([]),
     canMintPeerPairingCode: Effect.fn("T3Connect.canMintPeerPairingCode")(function* () {
       return yield* Effect.succeed(false);
     }),
     mintPeerPairingCode: Effect.fn("T3Connect.mintPeerPairingCode")(function* () {
-      return yield* CloudLinkError.of([NOT_CONFIGURED]);
+      return yield* CloudEnvironmentLinkError.of([NOT_CONFIGURED]);
     }),
   }),
 );

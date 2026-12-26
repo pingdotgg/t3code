@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Query from "effect/ui/Query";
 
-import { CloudLinkError } from "../../cloud/linkEnvironment.ts";
+import { CloudEnvironmentLinkError } from "@t3tools/client-runtime/cloud-link";
 import { T3Connect } from "../../services/T3Connect.ts";
 
 /**
@@ -16,7 +16,7 @@ export class GetManagedTunnel extends Query.Service<GetManagedTunnel>()(
   {
     args: { environmentId: EnvironmentId },
     success: Schema.NullOr(EnvironmentCloudLinkStateResult),
-    error: CloudLinkError,
+    error: CloudEnvironmentLinkError,
     staleTime: "0 seconds",
   },
 ) {

@@ -13,7 +13,7 @@ import { Check } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { managedTunnelCap } from "../../cloud/t3ConnectState.ts";
+import { managedTunnelCap } from "@t3tools/client-runtime/t3-connect-state";
 import { CloudAuthState } from "../../services/CloudAuth.ts";
 import { CloudLinkOutcome } from "../../services/T3Connect.ts";
 import { Button, Checkbox, Dialog, LucideIcon, Switch, Toast } from "../../ui/index.ts";

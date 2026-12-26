@@ -5,7 +5,7 @@ import type {
 import type { RelayManagedEndpoint } from "@t3tools/contracts/relay";
 import { msg } from "gt-i18n";
 
-import { isManagedTunnelActive, t3ConnectMcpUrl } from "../../cloud/t3ConnectState.ts";
+import { isManagedTunnelActive, t3ConnectMcpUrl } from "@t3tools/client-runtime/t3-connect-state";
 
 // Port of apps/web/src/components/mcp/mcpGate.ts. Messages stay marked; the view resolves them.
 

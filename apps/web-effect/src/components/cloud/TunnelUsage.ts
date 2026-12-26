@@ -11,7 +11,10 @@ import { TriangleAlert } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { managedTunnelCap, type ManagedTunnelUpgrade } from "../../cloud/t3ConnectState.ts";
+import {
+  managedTunnelCap,
+  type ManagedTunnelUpgrade,
+} from "@t3tools/client-runtime/t3-connect-state";
 import {
   Alert,
   AlertDescription,

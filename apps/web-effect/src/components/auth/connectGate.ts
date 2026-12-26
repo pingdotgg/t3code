@@ -132,7 +132,7 @@ export class RunReachabilityCheck extends Command.Service<RunReachabilityCheck>(
             service.checkReachability(environmentId).pipe(
               Effect.map((reachability) => ({ reachability, latest: null })),
               Effect.catchTags({
-                CloudLinkError: () =>
+                CloudEnvironmentLinkError: () =>
                   service.linkState(environmentId).pipe(
                     Effect.map((latest) => ({ reachability: null, latest })),
                     Effect.orElseSucceed(() => ({ reachability: null, latest: null })),
