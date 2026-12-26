@@ -475,13 +475,14 @@ const make = Effect.gen(function* () {
         taskEvent?.event.type === "subagent.updated"
           ? taskEvent.event.payload.id
           : // A replayed request recorded the task the first time.
-            yield* threads.getThreadRecords(scope.thread.threadId, ["subagents"]).pipe(
-              Effect.map(
-                ({ subagents }) =>
-                  subagents.find((task) => task.remoteChild?.threadId === launched.threadId)?.id,
-              ),
-              Effect.orElseSucceed(() => undefined),
-            );
+            yield* threads
+              .getThreadRecords(scope.thread.threadId, ["subagents"], {
+                subagentRemoteChild: remoteChild,
+              })
+              .pipe(
+                Effect.map(({ subagents }) => subagents[0]?.id),
+                Effect.orElseSucceed(() => undefined),
+              );
       if (taskId === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "orchestration_error",
@@ -499,16 +500,15 @@ const make = Effect.gen(function* () {
       if (scope.thread === undefined || (sent.delivery !== "started" && sent.delivery !== "queued"))
         return sent;
       const parentThreadId = scope.thread.threadId;
+      const subagentRemoteChild = { environmentId, threadId: sent.threadId };
       const parent = yield* threads
         .getThreadRecords(parentThreadId, ["runs", "subagents"], {
           runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES,
           includeLatestExecutedRun: true,
+          subagentRemoteChild,
         })
         .pipe(Effect.orElseSucceed(() => undefined));
-      const isThere = (task: OrchestrationV2Subagent) =>
-        task.remoteChild?.environmentId === environmentId &&
-        task.remoteChild.threadId === sent.threadId;
-      const finished = parent?.subagents.find((task) => isThere(task) && task.result !== null);
+      const finished = parent?.subagents.find((task) => task.result !== null);
       // Bound as a follow-up here is: a background caller's foreground run may have ended.
       const parentRun = parent === undefined ? null : followUpOwnerRun(parent.runs);
       if (
@@ -567,14 +567,15 @@ const make = Effect.gen(function* () {
         taskEvent?.event.type === "subagent.updated"
           ? taskEvent.event.payload.id
           : // A replayed request recorded the task the first time.
-            yield* threads.getThreadRecords(parentThreadId, ["subagents"]).pipe(
-              Effect.map(
-                ({ subagents }) =>
-                  subagents.find((task) => isThere(task) && task.remoteChild?.runId === sent.runId)
-                    ?.id,
-              ),
-              Effect.orElseSucceed(() => undefined),
-            );
+            yield* threads
+              .getThreadRecords(parentThreadId, ["subagents"], { subagentRemoteChild })
+              .pipe(
+                Effect.map(
+                  ({ subagents }) =>
+                    subagents.find((task) => task.remoteChild?.runId === sent.runId)?.id,
+                ),
+                Effect.orElseSucceed(() => undefined),
+              );
       if (taskId === undefined) return sent;
       yield* followOne(parentThreadId, taskId).pipe(Effect.forkIn(followers));
       return { ...sent, taskId };
@@ -1163,21 +1164,21 @@ const make = Effect.gen(function* () {
     const sharedThread =
       waited.resultRun !== undefined &&
       waited.resultRun.runId !== waited.runId &&
-      (yield* threads.getThreadRecords(parentThreadId, ["subagents"]).pipe(
-        Effect.map(({ subagents }) => {
-          const recordedAt = subagents.find((task) => task.id === taskId)?.startedAt ?? null;
-          return subagents.some(
-            (other) =>
-              other.id !== taskId &&
-              other.remoteChild?.environmentId === remote.environmentId &&
-              other.remoteChild.threadId === remote.threadId &&
-              // One that settled before this was recorded ran before it there.
-              (recordedAt === null ||
-                other.completedAt === null ||
-                DateTime.isGreaterThan(other.completedAt, recordedAt)),
-          );
-        }),
-      )) &&
+      (yield* threads
+        .getThreadRecords(parentThreadId, ["subagents"], { subagentRemoteChild: remote })
+        .pipe(
+          Effect.map(({ subagents }) => {
+            const recordedAt = subagents.find((task) => task.id === taskId)?.startedAt ?? null;
+            return subagents.some(
+              (other) =>
+                other.id !== taskId &&
+                // One that settled before this was recorded ran before it there.
+                (recordedAt === null ||
+                  other.completedAt === null ||
+                  DateTime.isGreaterThan(other.completedAt, recordedAt)),
+            );
+          }),
+        )) &&
       // A lookup that fails is retried with the wait rather than read as an older peer.
       !(yield* links
         .resolve(remote.environmentId)
@@ -1196,7 +1197,7 @@ const make = Effect.gen(function* () {
         const {
           subagents: [owner],
         } = yield* projections.getThreadRecords(parentThreadId, ["subagents"], {
-          subagentRemoteResult: { environmentId, threadId, runId },
+          subagentRemoteChild: { environmentId, threadId, result: { runId } },
         });
         const reply =
           owner?.result == null
