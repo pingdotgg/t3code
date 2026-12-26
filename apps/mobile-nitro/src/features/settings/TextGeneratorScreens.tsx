@@ -27,6 +27,7 @@ import {
   textGeneratorFailure,
   textGeneratorForm,
   textGeneratorHost,
+  textGeneratorConnectionLock,
   textGeneratorLock,
   textGeneratorLogo,
   textGeneratorModelRows,
@@ -139,7 +140,7 @@ export function TextGeneratorsSection(props: {
           }
         />
       )}
-      {online.some((environment) => textGeneratorLock(environment) === null) ? (
+      {online.some((environment) => textGeneratorConnectionLock(environment) === null) ? (
         <ActionRow
           key="add"
           icon="plus"
@@ -343,12 +344,19 @@ export function TextGeneratorScreen() {
     const cell = cells.find((entry) => entry.environment === environment);
     return cell === undefined ? null : textGeneratorLock(environment, cell.id);
   };
-  const editable = cells.filter(({ environment }) => lockOf(environment) === null);
+  const removable = cells.filter(({ environment }) => lockOf(environment) === null);
+  // Editing and testing list the service's models, which removing and switching off do not.
+  const connectionLockOf = (environment: ProvidersEnvironment) => {
+    const cell = cells.find((entry) => entry.environment === environment);
+    return cell === undefined ? null : textGeneratorConnectionLock(environment, cell.id);
+  };
+  const editable = cells.filter(({ environment }) => connectionLockOf(environment) === null);
   const testable = editable.filter(
     ({ environment, config }) => environment.online && config.enabled,
   );
   const single = environments.length === 1;
-  const onlyLock = single && environments[0] !== undefined ? lockOf(environments[0]) : null;
+  const onlyLock =
+    single && environments[0] !== undefined ? connectionLockOf(environments[0]) : null;
   const test = async () => {
     setBusy("test");
     setTested(null);
@@ -357,8 +365,8 @@ export function TextGeneratorScreen() {
     setTested({ problem: textGeneratorFailure(outcome, single, m) });
   };
   const remove = async () => {
-    const last = editable.length === cells.length;
-    const places = editable.map(({ environment }) => environment.label).join(", ");
+    const last = removable.length === cells.length;
+    const places = removable.map(({ environment }) => environment.label).join(", ");
     const confirmed = await confirm({
       title: m(msg`Remove ${{ label: page.name }}?`),
       message: m(
@@ -369,7 +377,7 @@ export function TextGeneratorScreen() {
     });
     if (!confirmed) return;
     setBusy("remove");
-    const outcome = await removeTextGenerator(editable, commands.update);
+    const outcome = await removeTextGenerator(removable, commands.update);
     setBusy(null);
     const failure = environmentWriteFailure(outcome, m);
     if (failure !== null) void showAlert(failure.title, failure.message);
@@ -452,7 +460,7 @@ export function TextGeneratorScreen() {
             single ? null : (
               <GroupedSection key="environments" separated title={m(msg("Environments"))}>
                 {sortMatrixEnvironments(row, environments).map((environment) => {
-                  const lock = lockOf(environment);
+                  const lock = connectionLockOf(environment);
                   return (
                     <MatrixListRow
                       key={environment.environmentId}
@@ -473,7 +481,7 @@ export function TextGeneratorScreen() {
                 })}
               </GroupedSection>
             ),
-            editable.length === 0 ? null : (
+            removable.length === 0 ? null : (
               <GroupedSection key="remove">
                 <ActionRow
                   icon="trash"
@@ -503,7 +511,7 @@ export function TextGeneratorModelsScreen() {
   const generator = buildTextGeneratorRows(environments, m).find(({ key }) => key === generatorKey);
   const cells = (generator?.cells ?? []).filter(
     ({ environment, id, config }) =>
-      environment.online && config.enabled && textGeneratorLock(environment, id) === null,
+      environment.online && config.enabled && textGeneratorConnectionLock(environment, id) === null,
   );
   const results = useAtomValue(
     generatorModels.catalogAtom(
