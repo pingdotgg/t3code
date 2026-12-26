@@ -115,10 +115,15 @@ const make = Effect.gen(function* () {
     resolved: Effect.Success<ReturnType<typeof resolve>>,
     name: string,
   ) {
+    const { resolveToolName } = resolved.mcpApps;
+    const toolName = resolveToolName
+      ? resolveToolName({ server: resolved.app.server, sourceTool: resolved.app.tool, name })
+      : name;
+    if (toolName === undefined) return undefined;
     const tools = yield* resolved.mcpApps
       .listTools({ providerThread: resolved.providerThread, server: resolved.app.server })
       .pipe(Effect.mapError(adapterFailure(threadId)));
-    return tools.find((tool) => tool.name === name);
+    return tools.find((tool) => tool.name === toolName);
   });
 
   const toolInfo = Effect.fn("McpAppRequests.toolInfo")(function* (input: McpAppToolInfoInput) {
@@ -144,7 +149,7 @@ const make = Effect.gen(function* () {
       .callTool({
         providerThread: resolved.providerThread,
         server: resolved.app.server,
-        tool: input.name,
+        tool: tool.name,
         arguments: input.arguments,
       })
       .pipe(Effect.mapError(adapterFailure(input.threadId)));
