@@ -1307,7 +1307,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       [...shells.values()].some((shell) => shell.state === state && shell.running) ||
       [...state.imageJobs.values()].some((job) => job.status === "running") ||
       state.wakes.length > 0 ||
-      state.reports.size > 0 ||
+      // OpenCode can park these reports on interrupt or start a wake to deliver them.
+      // Keep them for routing without counting cancelled work as live.
+      state.reports.values().some((entry) => !state.stoppedChildren.has(entry.childId)) ||
       (state.subagent !== undefined && busy.has(state.sessionId)) ||
       [...state.calls.values()].some((call) => call.background);
 
@@ -2179,7 +2181,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(call.state);
     });
 
-    const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
+    const backgroundTasks = (state: ThreadState) => {
       const sessions = sessionsOf(state);
       const roster: Array<
         import("@t3tools/contracts/orchestrationV2").OrchestrationV2PendingBackgroundTask
@@ -2225,7 +2227,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : [],
         ),
       );
-      const allTasks = roster.concat(imageTasks);
+      return roster.concat(imageTasks);
+    };
+
+    const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
+      const allTasks = backgroundTasks(state);
       const current = state.providerThread.pendingBackgroundTasks ?? [];
       if (
         state.publishedBackgroundWork === hasBackground(state) &&
@@ -3057,6 +3063,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         (candidate) => candidate.subagent === undefined && candidate.active !== undefined,
       );
       yield* setSessionStatus(pending.size > 0 ? "waiting" : anyActive ? "running" : "ready", null);
+      // A steering interrupt also leaves background calls reporting to this turn.
+      const childTurnsContinue =
+        (terminal.status === "failed" || terminal.status === "interrupted") &&
+        !endsBackground &&
+        runningCalls(state).some((call) => call.background);
       const base = {
         type: "turn.terminal" as const,
         driver,
@@ -3066,6 +3077,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         runOrdinal: turn.input.runOrdinal,
         threadDisposition,
         ...(promptDropped ? { promptDropped: true as const } : {}),
+        ...(childTurnsContinue ? { childTurnsContinue: true as const } : {}),
         ...retainedRequestsOf(turn),
       };
       yield* emit(
@@ -3075,9 +3087,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               status: "failed",
               failure: terminal.failure,
               failureItemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
-              ...(!endsBackground && runningCalls(state).some((call) => call.background)
-                ? { childTurnsContinue: true as const }
-                : {}),
               ...(turn.retry === undefined
                 ? {}
                 : { retry: turn.retry.retry, retryStartedAt: turn.retry.startedAt }),
@@ -3814,10 +3823,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const takeReports = Effect.fnUntraced(function* (state: ThreadState) {
       const delivered = [...state.reports.values()];
       state.reports.clear();
+      const call = state.subagent?.call;
       const stopped =
         delivered.length > 0 &&
+        state.externalPrompts.size === 0 &&
+        // A reused child can read a parked report alongside its new prompt.
+        (call === undefined || call.stopped || call.run !== undefined) &&
         delivered.every((entry) => state.stoppedChildren.has(entry.childId));
-      for (const entry of delivered) state.stoppedChildren.delete(entry.childId);
+      // A nested child can report twice when Stop also interrupts its own wake.
+      for (const entry of delivered) {
+        if (threads.get(entry.childId)?.subagent?.call.stopped !== true) {
+          state.stoppedChildren.delete(entry.childId);
+        }
+      }
       if (stopped) {
         markUnsettled(state);
         yield* client.session
@@ -4604,6 +4622,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         event.type === "session.execution.started" || event.type === "unreadable.execution.started";
       if (state.subagent !== undefined && state.active === undefined && started) {
         if ((yield* takeReports(state)).stopped) {
+          // Interrupting this wake also sends a cancellation report to the next parent.
+          state.subagent.call.state.stoppedChildren.add(state.sessionId);
           state.subagent.queued = undefined;
           return;
         }
@@ -6390,6 +6410,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const nativeId = providerThread.nativeThreadRef?.nativeId;
           const state = nativeId == null ? undefined : threads.get(nativeId);
           return state !== undefined && (hasBackground(state) || state.leftovers.size > 0);
+        }),
+      backgroundTaskProbeAfterStop: (providerThread) =>
+        Effect.sync(() => {
+          const nativeId = providerThread.nativeThreadRef?.nativeId;
+          const state = nativeId == null ? undefined : threads.get(nativeId);
+          if (state === undefined) return () => false;
+          // A stopped child can still be busy delivering its cancellation report.
+          const ids = new Set(backgroundTasks(state).map((task) => task.taskId));
+          if (sessionsOf(state).some((session) => session.pendingScriptDiscovery !== undefined)) {
+            // A failed script inventory leaves only the stored task IDs to go on.
+            for (const task of providerThread.pendingBackgroundTasks ?? []) {
+              if (task.kind === "background_task") ids.add(task.taskId);
+            }
+          }
+          // A reloaded child is tracked by its node until OpenCode reports its outcome.
+          const leftovers = new Set(state.leftovers);
+          return (nativeItemId: string) =>
+            ids.has(nativeItemId) ||
+            (leftovers.size > 0 &&
+              leftovers.has(idAllocator.derive.nodeFromProviderItem({ driver, nativeItemId })));
         }),
       getModelContextWindow: (selection, cwd) =>
         selection.instanceId === instanceId

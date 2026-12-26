@@ -2076,7 +2076,7 @@ type DyingNativeSubagent = {
   readonly projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "subagents" | "turnItems">;
   readonly subagent: Pick<
     Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>,
-    "subagentId" | "origin" | "childThreadId" | "providerInstanceId"
+    "subagentId" | "origin" | "childThreadId" | "providerInstanceId" | "nativeItemRef"
   >;
 };
 
@@ -2085,6 +2085,7 @@ const nativeSubagentRef = (subagent: OrchestrationV2Subagent): DyingNativeSubage
   origin: subagent.origin,
   childThreadId: subagent.childThreadId,
   providerInstanceId: subagent.providerInstanceId,
+  nativeItemRef: subagent.nativeTaskRef,
 });
 
 const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subagent>) =>
@@ -15867,6 +15868,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       >;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
       readonly dying: ReadonlyArray<DyingNativeSubagent>;
+      readonly isTaskRunning?: (nativeTaskId: string) => boolean;
       readonly childThreadIds: Set<ThreadId>;
       readonly now: DateTime.Utc;
     }) {
@@ -15878,6 +15880,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const dying = [...input.dying];
       const { childThreadIds } = input;
       for (const { projection, subagent } of dying) {
+        const taskId = subagent.nativeItemRef?.nativeId;
+        if (taskId != null && input.isTaskRunning?.(taskId)) continue;
         const ended = yield* endOrphanedNativeSubagent({
           projection,
           subagentId: subagent.subagentId,
@@ -15944,6 +15948,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly keepDelegatedTasks: boolean;
     readonly now: DateTime.Utc;
   }) {
+    const backgroundItems = pendingBackgroundTurnItems(input.projection);
+    if (
+      backgroundItems.length === 0 &&
+      !input.projection.providerThreads.some(
+        (thread) => (thread.pendingBackgroundTasks?.length ?? 0) > 0,
+      )
+    )
+      return;
     const emitEvent = emit(input.events, input.command);
     const runOrdinals = new Map(input.projection.runs.map((run) => [run.id, run.ordinal]));
     const childThreadIds = new Set<ThreadId>();
@@ -15965,30 +15977,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       liveness.set(providerThreadId, live);
       return live;
     });
-    const stillReportsBackgroundWork = Effect.fnUntraced(function* (
-      providerThread: OrchestrationV2ProviderThread,
-    ) {
-      if (providerThread.providerSessionId == null) return false;
-      const session = yield* providerSessions
-        .get(providerThread.providerSessionId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isNone(session) || session.value.hasPendingBackgroundWorkForThread === undefined) {
-        return false;
-      }
-      return yield* (
-        session.value
-          .hasPendingBackgroundWorkForThread(providerThread)
-          // A failed probe cannot confirm that the work ended.
-          .pipe(Effect.catchCause(() => Effect.succeed(true)))
-      );
-    });
-    const stoppedSessionId = input.projection.providerThreads.find(
+    const stoppedThread = input.projection.providerThreads.find(
       (candidate) => candidate.id === input.stoppedProviderThreadId,
-    )?.providerSessionId;
-    for (const item of pendingBackgroundTurnItems({
-      turnItems: input.projection.turnItems,
-      runs: input.projection.runs,
-    })) {
+    );
+    const stoppedSession =
+      stoppedThread?.providerSessionId == null
+        ? undefined
+        : Option.getOrUndefined(
+            yield* providerSessions
+              .get(stoppedThread.providerSessionId, { touchActivity: false })
+              .pipe(Effect.orElseSucceed(() => Option.none())),
+          );
+    const stillReportsBackgroundWork = (providerThread: OrchestrationV2ProviderThread) =>
+      stoppedSession?.hasPendingBackgroundWorkForThread?.(providerThread).pipe(
+        // A failed probe cannot confirm that the work ended.
+        Effect.catchCause(() => Effect.succeed(true)),
+      ) ?? Effect.succeed(false);
+    const isTaskRunning =
+      stoppedThread === undefined || stoppedSession?.backgroundTaskProbeAfterStop === undefined
+        ? undefined
+        : yield* stoppedSession
+            .backgroundTaskProbeAfterStop(stoppedThread)
+            .pipe(Effect.catchCause(() => Effect.succeed(() => true)));
+    for (const item of backgroundItems) {
       const itemRunOrdinal = item.runId === null ? undefined : runOrdinals.get(item.runId);
       if (itemRunOrdinal !== undefined && itemRunOrdinal > input.throughRunOrdinal) continue;
       // A delegated task runs in its own thread, so interrupting its parent's turn doesn't end it.
@@ -16004,6 +16015,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
         continue;
       const providerThreadId = item.providerThreadId ?? null;
+      // An interrupt can reach some children and fail to reach others.
+      if (
+        providerThreadId === input.stoppedProviderThreadId &&
+        item.nativeItemRef?.nativeId != null &&
+        isTaskRunning?.(item.nativeItemRef.nativeId)
+      )
+        continue;
       if (providerThreadId !== null && providerThreadId !== input.stoppedProviderThreadId) {
         const providerThread = input.projection.providerThreads.find(
           (candidate) => candidate.id === providerThreadId,
@@ -16011,7 +16029,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A native subagent can share the stopped thread's session, which stays live after Stop.
         const survives =
           providerThread?.providerSessionId != null &&
-          providerThread.providerSessionId === stoppedSessionId
+          providerThread.providerSessionId === stoppedThread?.providerSessionId
             ? yield* stillReportsBackgroundWork(providerThread)
             : yield* hasLiveSession(providerThreadId);
         if (survives) continue;
@@ -16032,21 +16050,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       });
       if (item.type !== "subagent") continue;
-      // A native subagent died with the process too.
       yield* endNativeSubagentTrees({
         command: input.command,
         events: input.events,
         dying: [{ projection: input.projection, subagent: item }],
+        ...(providerThreadId === input.stoppedProviderThreadId && isTaskRunning !== undefined
+          ? { isTaskRunning }
+          : {}),
         childThreadIds,
         now: input.now,
       });
     }
     for (const providerThread of input.projection.providerThreads) {
-      if ((providerThread.pendingBackgroundTasks?.length ?? 0) === 0) continue;
+      const roster = providerThread.pendingBackgroundTasks ?? [];
+      if (roster.length === 0) continue;
+      let pendingBackgroundTasks: typeof roster = [];
       if (providerThread.id === input.stoppedProviderThreadId) {
-        // A refused newer start can take ownership and reject the stopped
-        // turn's roster clear. Reconcile it without hiding surviving work.
-        if (yield* stillReportsBackgroundWork(providerThread)) continue;
+        // A newer start can reject the stopped turn's roster update.
+        if (isTaskRunning !== undefined) {
+          pendingBackgroundTasks = roster.filter((task) => isTaskRunning(task.taskId));
+          if (pendingBackgroundTasks.length === roster.length) continue;
+        } else if (yield* stillReportsBackgroundWork(providerThread)) continue;
       } else if (yield* hasLiveSession(providerThread.id)) {
         continue;
       }
@@ -16064,7 +16088,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThread.lastRunOrdinal <= input.throughRunOrdinal
               ? "idle"
               : providerThread.status,
-          pendingBackgroundTasks: [],
+          pendingBackgroundTasks,
           updatedAt: input.now,
         },
       });
@@ -16761,8 +16785,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now,
         });
       }
-      // A new turn may have started since Stop; its work is not this Stop's.
-      if (runs.some((run) => run.id !== stoppedRun.id && isLiveRun(run))) {
+      // A fresh send can claim the thread while Stop is in flight. Its start effect
+      // waits behind this interrupt, so it has no provider work of its own yet.
+      const waitingForStop = (run: OrchestrationV2Run) =>
+        run.status === "starting" && run.startedAt === null && run.ordinal > stoppedRun.ordinal;
+      if (runs.some((run) => run.id !== stoppedRun.id && isLiveRun(run) && !waitingForStop(run))) {
         return;
       }
       const { nodes } = yield* loadProjectionForCommand(command, ["nodes"], {
@@ -16971,6 +16998,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeProviderThreadId: projection.thread.activeProviderThreadId,
         runs: projection.runs,
       }).length > 0;
+    const latestProviderTurn = (providerThreadId: ProviderThreadId) =>
+      loadProjectionForCommand(command, ["providerTurns"], {
+        providerTurnThreadIds: [providerThreadId],
+        latestProviderTurnOnly: true,
+      }).pipe(Effect.map(({ providerTurns }) => providerTurns[0]));
     // A failed start has no provider turn. Background work still belongs
     // to the provider thread, so Stop reaches its latest accepted turn.
     const providerTurn =
@@ -16978,13 +17010,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate) =>
           candidate.runAttemptId === run.activeAttemptId &&
           (run.status === "running" || candidate.status === "running" || hasBackgroundWork),
-      ) ??
-      (hasBackgroundWork
-        ? (yield* loadProjectionForCommand(command, ["providerTurns"], {
-            providerTurnThreadIds: [providerThread.id],
-            latestProviderTurnOnly: true,
-          })).providerTurns[0]
-        : undefined);
+      ) ?? (hasBackgroundWork ? yield* latestProviderTurn(providerThread.id) : undefined);
     const now = yield* DateTime.now;
     const {
       messages: [completionMessage],
@@ -17054,7 +17080,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Stop and Force stop end the thread's work; a plain interrupt ends only the turn.
     const keepDelegatedTasks = command.holdQueue !== true && command.allowAlreadySettled !== true;
     const interruptScope = keepDelegatedTasks ? { keepDelegatedTasks: true as const } : {};
-    const otherProviderInterrupts: Array<PendingOrchestrationEffectV2> = [];
+    const additionalInterrupts = new Map<ProviderThreadId, PendingOrchestrationEffectV2>();
+    const addInterrupt = Effect.fnUntraced(function* (
+      turn: OrchestrationV2ProviderTurn,
+      reason: "background" | "superseded",
+    ) {
+      const owner = projection.providerThreads.find(
+        (candidate) => candidate.id === turn.providerThreadId,
+      );
+      if (owner?.providerSessionId == null) return;
+      const session = yield* providerSessions
+        .get(owner.providerSessionId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(session)) return;
+      if (reason === "superseded" && turn.status !== "running" && !session.value.closeSessionOnStop)
+        return;
+      additionalInterrupts.set(owner.id, {
+        id: `effect:${command.commandId}:provider-turn.interrupt:${turn.id}`,
+        commandId: command.commandId,
+        threadId: command.threadId,
+        request: {
+          type: "provider-turn.interrupt",
+          providerSessionId: owner.providerSessionId,
+          providerThreadId: owner.id,
+          providerTurnId: turn.id,
+          ...interruptScope,
+        },
+      });
+    });
     if (hasBackgroundWork || command.holdQueue === true) {
       const runOrdinals = new Map(
         projection.runs.map((candidate) => [candidate.id, candidate.ordinal]),
@@ -17080,7 +17133,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       >();
       for (const item of backgroundItems) {
         const turn = backgroundTurns.find((candidate) => candidate.id === item.providerTurnId);
-        if (turn === undefined || turn.providerThreadId === providerThread.id) continue;
+        // During startup there may be no foreground turn to interrupt on the same thread.
+        if (turn === undefined || turn.providerThreadId === providerTurn?.providerThreadId)
+          continue;
         const runOrdinal = runOrdinalOf(item);
         const latest = latestTurnByProviderThread.get(turn.providerThreadId);
         if (latest === undefined || runOrdinal > latest.runOrdinal) {
@@ -17088,26 +17143,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       for (const { turn } of latestTurnByProviderThread.values()) {
-        const owner = projection.providerThreads.find(
-          (candidate) => candidate.id === turn.providerThreadId,
-        );
-        if (owner === undefined || owner.providerSessionId === null) continue;
-        const ownerSession = yield* providerSessions
-          .get(owner.providerSessionId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isNone(ownerSession)) continue;
-        otherProviderInterrupts.push({
-          id: `effect:${command.commandId}:provider-turn.interrupt:${turn.id}`,
-          commandId: command.commandId,
-          threadId: command.threadId,
-          request: {
-            type: "provider-turn.interrupt",
-            providerSessionId: owner.providerSessionId,
-            providerThreadId: owner.id,
-            providerTurnId: turn.id,
-            ...interruptScope,
-          },
-        });
+        yield* addInterrupt(turn, "background");
+      }
+    }
+
+    // A nested subagent may appear only in a root provider thread's roster.
+    // A handoff can keep the previous provider's background work alive.
+    if (command.holdQueue === true) {
+      for (const owner of projection.providerThreads) {
+        if (
+          owner.appThreadId !== command.threadId ||
+          owner.ownerNodeId !== null ||
+          owner.id === providerTurn?.providerThreadId ||
+          owner.providerSessionId === null ||
+          additionalInterrupts.has(owner.id) ||
+          (owner.pendingBackgroundTasks?.length ?? 0) === 0
+        )
+          continue;
+        const turn = yield* latestProviderTurn(owner.id);
+        if (turn !== undefined) yield* addInterrupt(turn, "background");
       }
     }
 
@@ -17232,44 +17286,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         if (previous !== undefined) supersededTurn = interruptedByAttempt.get(previous.id);
       }
-      const supersededOwner =
-        supersededTurn === undefined
-          ? undefined
-          : projection.providerThreads.find(
-              (candidate) => candidate.id === supersededTurn.providerThreadId,
-            );
-      if (
-        supersededTurn !== undefined &&
-        supersededOwner !== undefined &&
-        supersededOwner.providerSessionId !== null &&
-        Option.exists(
-          yield* providerSessions
-            .get(supersededOwner.providerSessionId)
-            .pipe(Effect.orElseSucceed(() => Option.none())),
-          (session) => supersededTurn.status === "running" || session.closeSessionOnStop === true,
-        )
-      ) {
-        const id = `effect:${command.commandId}:provider-turn.interrupt:${supersededTurn.id}`;
-        if (!otherProviderInterrupts.some((effect) => effect.id === id)) {
-          otherProviderInterrupts.push({
-            id,
-            commandId: command.commandId,
-            threadId: command.threadId,
-            request: {
-              type: "provider-turn.interrupt",
-              providerSessionId: supersededOwner.providerSessionId,
-              providerThreadId: supersededOwner.id,
-              providerTurnId: supersededTurn.id,
-              ...interruptScope,
-            },
-          });
-        }
-      }
+      // The superseded turn also covers older work on its provider thread.
+      if (supersededTurn !== undefined) yield* addInterrupt(supersededTurn, "superseded");
       yield* stopRemainingWork();
       const scopeId = rootNode.checkpointScopeId;
       yield* Ref.update(effects, (existing) => [
         ...existing,
-        ...otherProviderInterrupts,
+        ...additionalInterrupts.values(),
         ...(scopeId === null
           ? []
           : [
@@ -17361,7 +17384,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         keepDelegatedTasks,
         now,
       });
-      yield* Ref.update(effects, (existing) => [...existing, ...otherProviderInterrupts]);
+      yield* Ref.update(effects, (existing) => [...existing, ...additionalInterrupts.values()]);
       return cancellation;
     }
     if (providerThread.providerSessionId === null) {
@@ -17405,7 +17428,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...interruptScope,
         },
       } satisfies PendingOrchestrationEffectV2,
-      ...otherProviderInterrupts,
+      ...additionalInterrupts.values(),
     ]);
     return undefined;
   });

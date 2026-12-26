@@ -558,6 +558,40 @@ describe("Spec: Thread Stop & Held Queues", () => {
     );
   });
 
+  it.effect.each(["new turn", "steering restart"] as const)(
+    "[#65727] Stop interrupts earlier background work during a %s",
+    (start) => {
+      const thread = Thread.ref("stop-during-start");
+      return story(
+        Story.runningTurn(thread, "start background work"),
+        ...(start === "new turn"
+          ? [
+              // A nested subagent can appear only in the provider's roster.
+              Story.emit(
+                Provider.backgroundTasks(thread, [{ taskId: "review", kind: "subagent" }]),
+              ),
+              Story.emit(Provider.turnCompleted(thread, { childTurnsContinue: true })),
+              Story.when(Thread.send(thread, "next")),
+            ]
+          : [
+              Story.emit(Provider.commandItem(thread, { id: "build", command: "vp build" })),
+              Story.when(Thread.restart(thread, "change direction")),
+              Story.turnInterrupts(thread),
+            ]),
+        Story.call(Provider.startTurn, { threadId: thread }),
+        Story.when(Thread.stop(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.runs(thread, start === "new turn" ? ["completed", "interrupted"] : ["interrupted"]),
+        // A send can claim the thread before the interrupt finishes clearing older work.
+        Story.when(Thread.send(thread, "follow-up")),
+        Story.succeed(Provider.interruptTurn),
+        Story.turnStarts(thread, /follow-up$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.shell(thread, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+      );
+    },
+  );
+
   it.effect("prevents a stopped run from delegating new tasks even after it ends", () => {
     const t1 = Thread.ref("stopped-cannot-delegate");
     return story(
