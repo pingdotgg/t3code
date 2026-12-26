@@ -1,7 +1,12 @@
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
-import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
+import {
+  isLocalLoopbackHost,
+  isTailnetHost,
+  normalizeHostname,
+} from "@t3tools/shared/hostClassification";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -245,6 +250,35 @@ export const parseTailscaleStatus = (
     }),
   );
 
+// The macOS CLI can start a disconnected VPN, even for a status read. Check before each
+// automatic Serve command, since the tunnel can disappear while the previous command runs.
+const AutomaticServe = Context.Reference<boolean>("@t3tools/tailscale/AutomaticServe", {
+  defaultValue: () => false,
+});
+
+const checkMacServeTunnel = Effect.fnUntraced(function* (
+  command: Pick<TailscaleCommandSpawnError, "executable" | "subcommand" | "argumentCount">,
+) {
+  if (!(yield* AutomaticServe)) return;
+  const interfaces = yield* HostProcess.NetworkInterfaces;
+  const addresses = yield* Effect.try({
+    try: interfaces,
+    catch: (cause) => new TailscaleCommandSpawnError({ ...command, cause }),
+  });
+  // Other VPNs use the same IPv4 range. Tailscale assigns every node a tailnet IPv6 address.
+  const active = Object.values(addresses).some((entries) =>
+    entries?.some(
+      (entry) => !entry.internal && entry.family === "IPv6" && isTailnetHost(entry.address),
+    ),
+  );
+  if (!active) {
+    return yield* new TailscaleCommandSpawnError({
+      ...command,
+      cause: "No active Tailscale tunnel",
+    });
+  }
+});
+
 const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function* (
   subcommand: "status" | "serve" | "debug",
   args: readonly string[],
@@ -258,6 +292,7 @@ const readTailscaleOutput = Effect.fn("tailscale.readTailscaleOutput")(function*
     subcommand,
     argumentCount: args.length,
   };
+  if (hostPlatform === "darwin") yield* checkMacServeTunnel(commandContext);
   const command = ChildProcess.make(executable, [...args], {
     forceKillAfter: TAILSCALE_KILL_GRACE,
   });
@@ -412,6 +447,7 @@ const runTailscaleCommand = Effect.fn("tailscale.runTailscaleCommand")(function*
     subcommand: "serve" as const,
     argumentCount: args.length,
   };
+  if (hostPlatform === "darwin") yield* checkMacServeTunnel(commandContext);
   const timeout = Duration.fromInputUnsafe(timeoutInput);
   return yield* Effect.gen(function* () {
     const child = yield* spawner
@@ -890,7 +926,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
             ),
           )
         : Effect.void,
-  );
+  ).pipe(Effect.provideService(AutomaticServe, true));
 
   if (configured === null) return false;
 
@@ -916,6 +952,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
     ),
     Effect.ignore,
     Effect.forever,
+    Effect.provideService(AutomaticServe, true),
     Effect.forkScoped,
   );
   return configured.published;
