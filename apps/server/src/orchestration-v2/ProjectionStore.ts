@@ -744,7 +744,7 @@ export interface ProjectionRecordFilter {
   readonly turnItemRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
   readonly turnItemStatuses?: ReadonlyArray<OrchestrationV2TurnItem["status"]>;
-  /** Keep live nodes, active provider threads, and the attempts and commands of unfinished runs. */
+  /** Keep live nodes, active provider threads, and the attempts, tool calls and subagent items of unfinished runs. */
   readonly archiveWorkOnly?: true;
   readonly omitSettledLeafNodes?: boolean;
   /**
@@ -5394,7 +5394,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql`
         ${
           filter?.archiveWorkOnly
-            ? sql`AND (type <> 'command_execution' OR run_id IN (
+            ? sql`AND (type NOT IN ('command_execution', 'dynamic_tool', 'subagent') OR run_id IN (
                 SELECT run_id FROM orchestration_v2_projection_runs
                 WHERE thread_id = ${threadId}
                   AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')

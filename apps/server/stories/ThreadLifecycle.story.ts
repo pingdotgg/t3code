@@ -520,9 +520,34 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     () => {
       const story = Story.make({ name: "lifecycle-archive-running-turn" });
       const t1 = Thread.ref("archive-running-turn");
+      const child = Thread.ref("archive-running-native-child");
       return story(
         Story.runningTurn(t1, "keep working"),
         Story.emit(Provider.commandItem(t1, { id: "archive-cmd", command: "sleep 60" })),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "archive-tool",
+            type: "dynamic_tool",
+            status: "running",
+            toolName: "image_generation",
+            input: {},
+          }),
+        ),
+        Story.emit(Provider.nativeChild(t1, { child, status: "running" })),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "archive-subagent",
+            type: "subagent",
+            status: "running",
+            subagentId: NodeId.make(`node:native:${child}`),
+            origin: "provider_native",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            childThreadId: child,
+            prompt: "help",
+            result: null,
+          }),
+        ),
         Story.when(Thread.archive(t1)),
         Story.call(Provider.interruptTurn, { threadId: t1 }),
         Story.succeed(Provider.interruptTurn),
@@ -534,14 +559,24 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
           assert.equal(p.attempts[0]?.status, "cancelled");
           assert.equal(p.providerTurns[0]?.status, "cancelled");
           assert.equal(p.providerThreads[0]?.status, "idle");
-          assert.equal(
-            p.turnItems.find((item) => item.id === "archive-cmd")?.status,
+          const statusOf = (id: string) => p.turnItems.find((item) => item.id === id)?.status;
+          assert.deepEqual(["archive-cmd", "archive-tool", "archive-subagent"].map(statusOf), [
             "interrupted",
+            "interrupted",
+            "interrupted",
+          ]);
+          assert.equal(p.subagents[0]?.status, "interrupted");
+          assert.isNotNull(p.runs[0]?.checkpointId);
+          assert.deepEqual(
+            p.checkpoints.map((checkpoint) => checkpoint.ordinalWithinScope).toSorted(),
+            [0, 1],
           );
         }),
+        Story.projection(child, (p) => assert.equal(p.nodes[0]?.status, "interrupted")),
         Story.when(Thread.unarchive(t1)),
         Story.shell(t1, (shell) => {
           assert.isNull(shell.activeRunId);
+          assert.deepEqual(shell.pendingBackgroundTasks ?? [], []);
         }),
         Story.runs(t1, ["cancelled"]),
       );

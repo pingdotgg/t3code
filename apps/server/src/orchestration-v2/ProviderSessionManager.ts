@@ -4570,10 +4570,11 @@ export const layerWithOptions = (
                     .map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
-                const activeTurns = [
-                  ...projection.value.providerTurns,
-                  ...(input.interruptProviderTurns ?? []),
-                ].filter((turn) => providerThreads.has(turn.providerThreadId));
+                const activeTurns = (
+                  input.interruptProviderTurns === undefined
+                    ? projection.value.providerTurns
+                    : [...projection.value.providerTurns, ...input.interruptProviderTurns]
+                ).filter((turn) => providerThreads.has(turn.providerThreadId));
                 yield* Effect.forEach(
                   activeTurns,
                   (turn) =>

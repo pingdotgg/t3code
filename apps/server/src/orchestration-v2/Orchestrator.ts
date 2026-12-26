@@ -5847,7 +5847,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               omitSettledSubagents: true,
               runningProviderTurnsOnly: true,
               runtimeRequestStatuses: ["pending"],
-              turnItemTypes: ["command_execution", "approval_request", "user_input_request"],
+              turnItemTypes: [
+                "command_execution",
+                "dynamic_tool",
+                "subagent",
+                "approval_request",
+                "user_input_request",
+              ],
               turnItemStatuses: ["pending", "running", "waiting"],
             },
           )
@@ -7216,6 +7222,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
     }
 
+    const checkpointCaptures: Array<PendingOrchestrationEffectV2> = [];
     if (command.type === "thread.archive" && archive) {
       const emitEvent = emit(events, command);
       const runsToCancel = archive.runs.filter(
@@ -7239,8 +7246,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: cancelled,
         });
       }
-      for (const item of archive.turnItems) {
-        if (item.type !== "command_execution" || item.runId === null) continue;
+      for (const item of pendingBackgroundTurnItems({ turnItems: archive.turnItems })) {
+        if (item.type === "subagent" || item.runId === null) continue;
         const run = cancelledRuns.get(item.runId);
         if (run === undefined) continue;
         yield* emitEvent({
@@ -7252,7 +7259,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...item,
-            ...(item.input === WORKSPACE_PREPARATION_INPUT
+            ...(item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT
               ? { status: "cancelled", title: "Workspace preparation cancelled" }
               : { status: "interrupted" }),
             completedAt: now,
@@ -7288,27 +7295,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: { ...node, status: "cancelled", completedAt: now },
         });
-      }
-      for (const subagent of archive.subagents) {
-        const run = subagent.runId === null ? undefined : cancelledRuns.get(subagent.runId);
-        if (
-          subagent.origin !== "provider_native" ||
-          run === undefined ||
-          !isOrchestrationV2WorkActive(subagent.status)
-        ) {
-          continue;
+        // The run is over before its provider turn ends, so turn finalization skips the capture.
+        if (node.id === run.rootNodeId && node.checkpointScopeId !== null) {
+          checkpointCaptures.push({
+            id: `effect:checkpoint.capture:${run.id}`,
+            commandId: CommandId.make(`command:effect:checkpoint.capture:${run.id}`),
+            threadId: command.threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: run.id,
+              scopeId: node.checkpointScopeId,
+            },
+          });
         }
-        yield* emitEvent({
-          type: "subagent.updated",
-          threadId: command.threadId,
-          runId: run.id,
-          nodeId: subagent.id,
-          driver: subagent.driver,
-          providerInstanceId: subagent.providerInstanceId,
-          occurredAt: now,
-          payload: { ...subagent, status: "cancelled", completedAt: now, updatedAt: now },
-        });
       }
+      yield* endNativeSubagentTrees({
+        command,
+        events,
+        dying: archive.subagents
+          .filter(
+            (subagent) =>
+              subagent.origin === "provider_native" &&
+              subagent.runId !== null &&
+              cancelledRuns.has(subagent.runId) &&
+              isOrchestrationV2WorkActive(subagent.status),
+          )
+          .map((subagent) => ({ projection: archive, subagent: nativeSubagentRef(subagent) })),
+        childThreadIds: new Set(),
+        now,
+      });
       for (const providerTurn of archive.providerTurns) {
         const run =
           providerTurn.runAttemptId === null
@@ -7480,6 +7495,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "thread.archive") {
       yield* Ref.update(effects, (existing) => [
         ...existing,
+        // After the detach, so the turn has stopped writing files.
+        ...checkpointCaptures,
         {
           id: `effect:${command.commandId}:terminal.cleanup`,
           commandId: command.commandId,
@@ -15924,7 +15941,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (input: {
       readonly command: Extract<
         OrchestrationV2ServerCommand,
-        { readonly type: "run.interrupt" | "thread.background-work.settle" | "thread.stop" }
+        {
+          readonly type:
+            | "run.interrupt"
+            | "thread.archive"
+            | "thread.background-work.settle"
+            | "thread.stop";
+        }
       >;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
       readonly dying: ReadonlyArray<DyingNativeSubagent>;
