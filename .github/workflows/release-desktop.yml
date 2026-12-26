@@ -134,6 +134,8 @@ jobs:
     # Windows waits for the Linux CLI archive inside its own budget (see
     # "Wait for Linux CLI archive"), so it gets that wait on top of the usual 30.
     timeout-minutes: ${{ inputs.platform == 'win' && 70 || 30 }}
+    outputs:
+      windows_signed: ${{ steps.build_desktop.outputs.windows_signed }}
     env:
       T3CODE_CLERK_PUBLISHABLE_KEY: ${{ inputs.clerk_publishable_key }}
       T3CODE_CLERK_JWT_TEMPLATE: ${{ inputs.clerk_jwt_template }}
@@ -167,9 +169,136 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
+      - uses: ./.github/actions/setup-apt-mirrors
+        if: inputs.platform == 'linux'
+
+      # Runs in the background while the job sets up and builds the CLI archive. This is
+      # the job's only apt process; "Finish installing Linux build packages" waits for it.
+      - name: Start installing Linux build packages
+        id: apt
+        if: inputs.platform == 'linux'
+        shell: bash
+        run: |
+          packages=(libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick ${{ inputs.launch_check && 'xvfb' || '' }})
+          if ! command -v patchelf; then
+            packages+=(patchelf)
+            echo "installs_patchelf=true" >> "$GITHUB_OUTPUT"
+          fi
+          # Fetch only the indexes these main and universe packages need, half of the full ~46 MB.
+          sudo find /etc/apt/sources.list.d -name ubuntu.sources \
+            -exec sed -i 's/^Components: .*/Components: main universe/' {} +
+          (
+            set +e
+            update() {
+              sudo apt-get update -o Acquire::Languages=none \
+                -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+                -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+            }
+            # A mirror host mid-sync can serve an index that does not match its InRelease
+            # ("Mirror sync in progress?"). A later try usually reaches a synced host.
+            { update || { sleep 10 && update; } || { sleep 10 && update; }; } &&
+              sudo apt-get install -y "${packages[@]}"
+            echo "$?" > "$RUNNER_TEMP/apt-status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
+
+      - name: Cache resource monitor
+        id: resource_monitor_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/resource-monitor/target/${{ inputs.rust_target }}/release/t3-resource-monitor${{ inputs.platform == 'win' && '.exe' || '' }}
+          key: resource-monitor-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
+
+      - name: Cache Linux capture helpers
+        if: inputs.platform == 'linux'
+        id: capture_helper_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            native/kde-snap-shot/target/${{ inputs.rust_target }}/release/t3-kde-snap-shot
+            native/hyprland-snap-shot/target/${{ inputs.rust_target }}/release/t3-hyprland-snap-shot
+          key: linux-capture-helpers-${{ inputs.rust_target }}-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**') }}
+
+      - name: Setup Rust
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true')
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ inputs.rust_target }}
+
+      - name: Install cargo-xwin
+        if: inputs.platform == 'win' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-xwin@0.23.1
+
+      # Built here rather than inside the desktop build so the CLI archive,
+      # which bundles the same binary, can be built and uploaded first.
+      # Ends at "Wait for background setup".
+      - name: Build resource monitor
+        id: build_resource_monitor
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
+        background: true
+        shell: bash
+        run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ inputs.rust_target }}"
+
+      # Polls instead of using `needs` so the setup below overlaps the bundle build
+      # and its download. Ends at "Wait for background setup".
+      # Resolves the artifact by ID, because a re-run of every job leaves the
+      # previous attempt's bundle in this run under the same name.
+      # Inline because `ref` can be older than this file.
+      - name: Fetch JS bundle
+        id: js_bundle
+        background: true
+        timeout-minutes: 30
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          BUNDLE_JOB: ${{ inputs.bundle_job }}
+        with:
+          script: |
+            const run = { ...context.repo, run_id: context.runId, per_page: 100 };
+            const attempt_number = Number(process.env.GITHUB_RUN_ATTEMPT);
+            const bundleJob = process.env.BUNDLE_JOB;
+            let giveUpAt = Date.now() + 2 * 60_000;
+            while (Date.now() < giveUpAt) {
+              try {
+                const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { ...run, attempt_number });
+                const job = jobs.find(({ name }) => name === bundleJob);
+                if (job?.conclusion && job.conclusion !== 'success') {
+                  return core.setFailed(`${bundleJob} ended (${job.conclusion}), so js-bundle will not arrive.`);
+                }
+                if (job && !job.conclusion) {
+                  giveUpAt = Date.now() + 2 * 60_000;
+                } else if (job || !bundleJob) {
+                  const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...run, name: 'js-bundle' });
+                  const bundle = data.artifacts
+                    .filter(({ created_at }) => !job || created_at >= job.started_at)
+                    .sort((a, b) => b.id - a.id)[0];
+                  if (bundle) {
+                    const { data: zip } = await github.rest.actions.downloadArtifact({
+                      ...context.repo,
+                      artifact_id: bundle.id,
+                      archive_format: 'zip',
+                      request: { signal: AbortSignal.timeout(60_000) },
+                    });
+                    const bytes = Buffer.from(zip);
+                    const digest = `sha256:${require('crypto').createHash('sha256').update(bytes).digest('hex')}`;
+                    if (digest !== bundle.digest) throw new Error(`js-bundle is ${digest}, expected ${bundle.digest}`);
+                    require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/js-bundle.zip`, bytes);
+                    return core.info(`Downloaded js-bundle ${bundle.id} (${digest}).`);
+                  }
+                }
+              } catch (error) {
+                core.warning(`Could not fetch js-bundle: ${error.message}`);
+              }
+              await new Promise((resolve) => setTimeout(resolve, 5_000));
+            }
+            core.setFailed('Could not get a js-bundle artifact from this run.');
+
       # pnpm checks the lockfile and policy before reusing this result. A missing
       # artifact leaves the cache empty, so installation runs the checks again.
+      # Linux runners restore the record CI cached; see release.yml for the Macs.
       - name: Download dependency verification
+        if: inputs.platform == 'mac'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -208,23 +337,6 @@ jobs:
         shell: bash
         run: mkdir -p "${{ steps.stage_pnpm.outputs.dir }}" && touch "$RUNNER_TEMP/desktop-stage-pnpm.marker"
 
-      - name: Cache resource monitor
-        id: resource_monitor_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: native/resource-monitor/target/${{ inputs.rust_target }}/release/t3-resource-monitor${{ inputs.platform == 'win' && '.exe' || '' }}
-          key: resource-monitor-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/Cargo.toml', 'native/resource-monitor/build.rs', 'native/resource-monitor/src/**') }}
-
-      - name: Cache Linux capture helpers
-        if: inputs.platform == 'linux'
-        id: capture_helper_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            native/kde-snap-shot/target/${{ inputs.rust_target }}/release/t3-kde-snap-shot
-            native/hyprland-snap-shot/target/${{ inputs.rust_target }}/release/t3-hyprland-snap-shot
-          key: linux-capture-helpers-${{ inputs.rust_target }}-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**') }}
-
       # Every Linux build makes electron-builder fetch the AppImage runtime, FPM
       # for the deb, and the 7-Zip that unpacks FPM from GitHub releases. It
       # checks an archive found here against the SHA-256 pinned in those toolset
@@ -247,44 +359,8 @@ jobs:
             sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
           fi
 
-      - name: Setup Rust
-        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || (inputs.platform == 'linux' && steps.capture_helper_cache.outputs.cache-hit != 'true')
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: stable
-          targets: ${{ inputs.rust_target }}
-
-      - name: Download relay client tracing config
-        if: inputs.relay_client_tracing
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: relay-client-tracing-config
-          path: ${{ runner.temp }}/relay-client-tracing
-
-      - name: Load relay client tracing config
-        if: inputs.relay_client_tracing
-        shell: bash
-        run: |
-          config_path="$RUNNER_TEMP/relay-client-tracing/relay-client-tracing.env"
-          tracing_token="$(sed -n 's/^T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
-          echo "::add-mask::$tracing_token"
-          cat "$config_path" >> "$GITHUB_ENV"
-
       - name: Align package versions to release version
         run: node scripts/update-release-package-versions.ts "${{ inputs.version }}"
-
-      - name: Install cargo-xwin
-        if: inputs.platform == 'win' && steps.resource_monitor_cache.outputs.cache-hit != 'true'
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: cargo-xwin@0.23.1
-
-      # Built here rather than inside the desktop build so the CLI archive,
-      # which bundles the same binary, can be built and uploaded first.
-      - name: Build resource monitor
-        if: steps.resource_monitor_cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "${{ inputs.rust_target }}"
 
       # Off Windows, scripts/lib/windows-jsign.ts signs through jsign instead of
       # the TrustedSigning PowerShell module.
@@ -358,54 +434,37 @@ jobs:
           (cd "$dir" && grep " $name.zip\$" SHASUMS256.txt | sha256sum -c -)
           unzip -p "$dir/$name.zip" "$name/node.exe" > "$dest/node.exe"
 
-      # Polls instead of using `needs` so the setup above overlaps the bundle build.
-      # Resolves the artifact by ID, because a re-run of every job leaves the
-      # previous attempt's bundle in this run under the same name.
-      # Inline because `ref` can be older than this file.
-      - name: Wait for JS bundle
-        id: js_bundle
-        timeout-minutes: 30
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
-        env:
-          BUNDLE_JOB: ${{ inputs.bundle_job }}
-        with:
-          script: |
-            const run = { ...context.repo, run_id: context.runId, per_page: 100 };
-            const attempt_number = Number(process.env.GITHUB_RUN_ATTEMPT);
-            const bundleJob = process.env.BUNDLE_JOB;
-            let giveUpAt = Date.now() + 2 * 60_000;
-            while (Date.now() < giveUpAt) {
-              try {
-                const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { ...run, attempt_number });
-                const job = jobs.find(({ name }) => name === bundleJob);
-                if (job?.conclusion && job.conclusion !== 'success') {
-                  return core.setFailed(`${bundleJob} ended (${job.conclusion}), so js-bundle will not arrive.`);
-                }
-                if (job && !job.conclusion) {
-                  giveUpAt = Date.now() + 2 * 60_000;
-                } else if (job || !bundleJob) {
-                  const { data } = await github.rest.actions.listWorkflowRunArtifacts({ ...run, name: 'js-bundle' });
-                  const bundle = data.artifacts
-                    .filter(({ created_at }) => !job || created_at >= job.started_at)
-                    .sort((a, b) => b.id - a.id)[0];
-                  if (bundle) return core.setOutput('artifact_id', bundle.id);
-                }
-              } catch (error) {
-                core.warning(`Could not read this run's jobs or artifacts: ${error.message}`);
-              }
-              await new Promise((resolve) => setTimeout(resolve, 5_000));
-            }
-            core.setFailed('No js-bundle artifact in this run.');
+      - name: Wait for background setup
+        wait: [build_resource_monitor, js_bundle]
 
       # The artifact root is `apps/` (upload-artifact keeps the least common
       # ancestor of its paths), so extracting into `apps` restores
       # apps/server/dist and apps/desktop/dist-electron at their build paths.
-      - name: Download JS bundle
+      # download-artifact takes about 10s to unpack these files on the Macs. Like
+      # it, this drops stored times and executable bits, which app.asar records.
+      - name: Unpack JS bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -qoDD "$RUNNER_TEMP/js-bundle.zip" -d apps
+          find apps/server/dist apps/desktop/dist-electron -type f -exec chmod a-x {} +
+
+      # After the bundle, which waits for this artifact. Loading it earlier could miss it.
+      - name: Download relay client tracing config
+        if: inputs.relay_client_tracing
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ steps.js_bundle.outputs.artifact_id }}
-          github-token: ${{ github.token }}
-          path: apps
+          name: relay-client-tracing-config
+          path: ${{ runner.temp }}/relay-client-tracing
+
+      - name: Load relay client tracing config
+        if: inputs.relay_client_tracing
+        shell: bash
+        run: |
+          config_path="$RUNNER_TEMP/relay-client-tracing/relay-client-tracing.env"
+          tracing_token="$(sed -n 's/^T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
+          echo "::add-mask::$tracing_token"
+          cat "$config_path" >> "$GITHUB_ENV"
 
       - name: Restore web asset manifest
         shell: bash
@@ -483,14 +542,19 @@ jobs:
           mkdir -p "$target_dir"
           cp "native/resource-monitor/target/${{ inputs.rust_target }}/release/${binary_name}" "$target_dir/$binary_name"
 
-      - uses: ./.github/actions/setup-apt-mirrors
-        if: inputs.platform == 'linux'
-
-      # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it.
-      - name: Install patchelf
-        if: inputs.cli_archive && inputs.platform == 'linux'
+      # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it. Runner
+      # images that carry patchelf skip this wait, so slow apt mirrors cannot delay the
+      # archive the Windows builds wait for.
+      - name: Wait for patchelf
+        if: inputs.cli_archive && steps.apt.outputs.installs_patchelf == 'true'
+        timeout-minutes: 5
         shell: bash
-        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+        run: &wait_for_apt |
+          # Give up before the step timeout so a stuck install still prints its log.
+          for _ in $(seq 280); do test -s "$RUNNER_TEMP/apt-status" && break; sleep 1; done
+          cat "$RUNNER_TEMP/apt.log"
+          test -s "$RUNNER_TEMP/apt-status" || { echo "::error::apt did not finish in 280s"; exit 1; }
+          exit "$(cat "$RUNNER_TEMP/apt-status")"
 
       - name: Build CLI archive
         id: build_cli
@@ -551,21 +615,11 @@ jobs:
           # The archive is already gzip or zip; deflating it again saves under 2%.
           compression-level: 0
 
-      - name: Install Linux desktop build libraries
+      - name: Finish installing Linux build packages
         if: inputs.platform == 'linux'
+        timeout-minutes: 5
         shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1
-          if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
-              sudo apt-get install -y imagemagick
-          fi
-
-          if command -v magick >/dev/null 2>&1; then
-              magick -version
-          else
-              convert -version
-          fi
+        run: *wait_for_apt
 
       # The WSL backend runs the Linux CLI archive inside the distro, so the
       # Windows desktop embeds the same-arch archive the release attaches.
@@ -633,6 +687,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Build desktop artifact
+        id: build_desktop
         shell: bash
         env:
           # pnpm only goes to the registry for packages or versions the cache lacks.
@@ -715,6 +770,7 @@ jobs:
               "$AZURE_TRUSTED_SIGNING_PUBLISHER_NAME"; then
               echo "Windows signing enabled (Azure Trusted Signing)."
               args+=(--signed)
+              echo "windows_signed=true" >> "$GITHUB_OUTPUT"
             else
               echo "Windows signing disabled (missing one or more Azure Trusted Signing secrets)."
             fi
@@ -748,6 +804,7 @@ jobs:
             --submission-file "$RUNNER_TEMP/t3-cli-notary-submission"
 
       - name: Upload notarized CLI archive
+        background: true
         if: inputs.cli_archive && inputs.platform == 'mac'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -768,6 +825,7 @@ jobs:
           echo "changed=$([[ "$new" -gt 0 ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Save staged install cache
+        background: true
         if: steps.stage_pnpm_changed.outputs.changed == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -791,7 +849,6 @@ jobs:
             executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
             "${check[@]}" --executable "$app/Contents/MacOS/$executable"
           else
-            sudo apt-get install -y xvfb
             appimage=$(ls "$GITHUB_WORKSPACE"/release/*.AppImage)
             chmod +x "$appimage"
             (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract >/dev/null)
@@ -815,7 +872,8 @@ jobs:
           set -euo pipefail
           mkdir -p verify
           unpacked=$(ls -d "${TMPDIR:-/tmp}"/t3code-desktop-${{ inputs.platform }}-stage-*/app/dist/"$UNPACKED_DIR")
-          tar -C "$(dirname "$unpacked")" -cf verify/unpacked.tar "$(basename "$unpacked")"
+          # Nothing in the verify job reads the WSL runtime, a third of this upload.
+          tar -C "$(dirname "$unpacked")" --exclude=wsl-runtime.tar.gz -cf verify/unpacked.tar "$(basename "$unpacked")"
           esbuild=scripts/node_modules/.bin/esbuild
           banner="import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);"
           # build-desktop-artifact.ts's own import.meta.main guard must not run
@@ -917,32 +975,85 @@ jobs:
     runs-on: ${{ inputs.verify_runner }}
     timeout-minutes: 15
     steps:
+      - name: Download CLI archive
+        id: cli_archive
+        if: inputs.cli_archive
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-${{ inputs.platform }}-${{ inputs.arch }}
+          path: release-cli
+
       - name: Download verification inputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verify-${{ inputs.platform }}-${{ inputs.arch }}
           path: verify
 
-      - name: Download CLI archive
-        if: inputs.cli_archive
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: cli-${{ inputs.platform }}-${{ inputs.arch }}
-          path: release-cli
+      - name: Unpack the packaged app
+        shell: bash
+        run: tar -C verify -xf verify/unpacked.tar
 
       - name: Verify packaged natives
+        id: natives
+        background: true
         shell: bash
         run: |
           set -euo pipefail
-          tar -C verify -xf verify/unpacked.tar
           node verify/verify-windows-desktop-artifact.mjs \
             --app-dir "$(cygpath -w "$PWD/verify/$UNPACKED_DIR")" \
             --arch "${{ inputs.arch }}" --build-version "${{ inputs.version }}" --verbose
 
+      - name: Wait for the CLI archive
+        wait: cli_archive
+
       - name: Smoke-test CLI archive
+        id: cli_smoke
         if: inputs.cli_archive
+        background: true
         shell: bash
         run: node verify/smoke-cli-archive.mjs --archive release-cli/* --expect-version "${{ inputs.version }}"
+
+      # Windows PowerShell runs on .NET Framework, so the PowerShell 7 crash on
+      # Windows ARM described below does not apply to it.
+      - name: Verify signatures
+        id: signatures
+        if: needs.build.outputs.windows_signed == 'true'
+        background: true
+        shell: powershell
+        run: |
+          # Otherwise the first cmdlet scans every module on the runner, about 45s on ARM.
+          $env:PSModulePath = "$PSHOME/Modules"
+          $app = Join-Path $PWD "verify/$env:UNPACKED_DIR"
+          $files = @(Get-ChildItem -LiteralPath $app -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll', '.node' })
+          $archive = Get-ChildItem release-cli -Filter *.zip -ErrorAction SilentlyContinue
+          if ($archive) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
+            $entry = $zip.Entries | Where-Object { $_.Name -eq 't3.exe' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$PWD/t3.exe")
+            $zip.Dispose()
+            $files += Get-Item t3.exe
+          }
+          # Every file carries the app's own certificate, including files their vendor had signed.
+          # Get-AuthenticodeSignature reports the catalog signer for files Windows also ships
+          # (DirectML.dll), so the signer is read from the file itself.
+          function Get-Signer($path) {
+            try { [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($path).Subject } catch { 'none' }
+          }
+          $publisher = Get-Signer (Get-ChildItem -LiteralPath $app -Filter 'T3 Code*.exe').FullName
+          $bad = @($files | ForEach-Object {
+            $signature = Get-AuthenticodeSignature -LiteralPath $_.FullName
+            $signer = Get-Signer $_.FullName
+            if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate -or $signer -ne $publisher) {
+              "$($_.FullName): $($signature.Status), signer '$signer', timestamp '$($signature.TimeStamperCertificate.Subject)'"
+            }
+          })
+          if ($bad) {
+            $bad | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          Write-Host "$($files.Count) files are signed by $publisher and timestamped."
 
       # cargo-xwin links this binary on Linux, and nothing else runs it before users do.
       # Node rather than pwsh: PowerShell on Windows ARM crashes intermittently
@@ -987,3 +1098,6 @@ jobs:
           }
           console.log(`Resource monitor sampled ${sample.scannedProcessCount} processes.`);
           EOF
+
+      - name: Wait for the checks
+        wait-all:

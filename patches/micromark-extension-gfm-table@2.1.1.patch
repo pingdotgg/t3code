@@ -144,3 +144,126 @@ diff --git a/package.json b/package.json
    },
    "files": [
      "dev/",
+diff --git a/lib/edit-map.js b/lib/edit-map.js
+index ecc8bce..f767e6e 100644
+--- a/lib/edit-map.js
++++ b/lib/edit-map.js
+@@ -34,6 +34,8 @@ export class EditMap {
+      * @type {Array<Change>}
+      */
+     this.map = [];
++    /** The change at each index, so an edit does not search all earlier ones. */
++    this.byIndex = new Map();
+   }
+ 
+   /**
+@@ -117,6 +119,7 @@ export class EditMap {
+ 
+     // Truncate everything.
+     this.map.length = 0;
++    this.byIndex.clear();
+   }
+ }
+ 
+@@ -130,29 +133,20 @@ export class EditMap {
+  * @returns {undefined}
+  */
+ function addImplementation(editMap, at, remove, add) {
+-  let index = 0;
+-
+   /* c8 ignore next 3 -- `resolve` is never called without tables, so without edits. */
+   if (remove === 0 && add.length === 0) {
+     return;
+   }
+-  while (index < editMap.map.length) {
+-    if (editMap.map[index][0] === at) {
+-      editMap.map[index][1] += remove;
+-
+-      // To do: before not used by tables, use when moving to micromark.
+-      // if (before) {
+-      //   add.push(...editMap.map[index][2])
+-      //   editMap.map[index][2] = add
+-      // } else {
+-      editMap.map[index][2].push(...add);
+-      // }
+-
+-      return;
+-    }
+-    index += 1;
++  const change = editMap.byIndex.get(at);
++  if (change) {
++    change[1] += remove;
++    change[2].push(...add);
++    return;
+   }
+-  editMap.map.push([at, remove, add]);
++  /** @type {Change} */
++  const added = [at, remove, add];
++  editMap.byIndex.set(at, added);
++  editMap.map.push(added);
+ }
+ 
+ // /**
+diff --git a/dev/lib/edit-map.js b/dev/lib/edit-map.js
+index 983d055..2089a45 100644
+--- a/dev/lib/edit-map.js
++++ b/dev/lib/edit-map.js
+@@ -34,6 +34,8 @@ export class EditMap {
+      * @type {Array<Change>}
+      */
+     this.map = []
++    /** The change at each index, so an edit does not search all earlier ones. */
++    this.byIndex = new Map()
+   }
+ 
+   /**
+@@ -124,6 +126,7 @@ export class EditMap {
+ 
+     // Truncate everything.
+     this.map.length = 0
++    this.byIndex.clear()
+   }
+ }
+ 
+@@ -137,32 +140,21 @@ export class EditMap {
+  * @returns {undefined}
+  */
+ function addImplementation(editMap, at, remove, add) {
+-  let index = 0
+-
+   /* c8 ignore next 3 -- `resolve` is never called without tables, so without edits. */
+   if (remove === 0 && add.length === 0) {
+     return
+   }
+ 
+-  while (index < editMap.map.length) {
+-    if (editMap.map[index][0] === at) {
+-      editMap.map[index][1] += remove
+-
+-      // To do: before not used by tables, use when moving to micromark.
+-      // if (before) {
+-      //   add.push(...editMap.map[index][2])
+-      //   editMap.map[index][2] = add
+-      // } else {
+-      editMap.map[index][2].push(...add)
+-      // }
+-
+-      return
+-    }
+-
+-    index += 1
++  const change = editMap.byIndex.get(at)
++  if (change) {
++    change[1] += remove
++    change[2].push(...add)
++    return
+   }
+-
+-  editMap.map.push([at, remove, add])
++  /** @type {Change} */
++  const added = [at, remove, add]
++  editMap.byIndex.set(at, added)
++  editMap.map.push(added)
+ }
+ 
+ // /**

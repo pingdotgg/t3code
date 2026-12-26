@@ -172,7 +172,7 @@ export function projectChangeRequestUrl(
   // `org/project/_git/web`), so the project's own repository uses its full key. A host
   // mounted under a path prefix names it with that prefix, which only its webUrl carries.
   const ownRepository =
-    sourceControlClients.repositorySelector(identity) === repository ||
+    sourceControlClients.repositorySelector(identity)?.toLowerCase() === repository.toLowerCase() ||
     webUrlRepositoryPath(identity.webUrl) === trimmedRepositoryPath(repository);
   return sourceControlClients.get(identity.provider).changeRequestUrl({
     host,
@@ -191,13 +191,18 @@ export function pullRequestReferenceHostTarget(
   reference: Pick<PullRequestRef, "host" | "repository" | "number">,
   identity: RepositoryIdentity | null | undefined,
 ): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
-  // Only another forge's own public host is foreign: a self-hosted project host has no public
-  // definition, and stays the project's.
+  // Only a forge's public host can be foreign: a self-hosted host has no public definition, and
+  // stays the project's.
   const definition =
     reference.host === undefined
       ? undefined
       : sourceControlClients.findByPublicHost(reference.host);
-  if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
+  if (
+    reference.host === undefined ||
+    !definition ||
+    (definition.kind === identity?.provider &&
+      sourceControlClients.changeRequestHost(identity, definition.kind) === definition.publicHost)
+  ) {
     return {
       provider: identity?.provider,
       url: projectChangeRequestUrl(identity, reference.repository, reference.number),

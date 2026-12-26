@@ -605,6 +605,9 @@ const checkContextsPage = (
         pullRequest: {
           state: "OPEN",
           headRefOid,
+          headRefName: "feat/page",
+          headRepositoryOwner: null,
+          isCrossRepository: false,
           commits: {
             nodes: [
               {
@@ -2047,6 +2050,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       assert.strictEqual(batch.items.length, 0);
       assert.strictEqual(mockedExecute.mock.calls.length, 1);
+    }),
+  );
+
+  it.effect("does not walk the listing of a repository search covers", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const batch = yield* cli.listPullRequests({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        state: "open",
+        involvement: "authored",
+        viewer: "bilal",
+        limit: 10,
+        searchCovers: Effect.succeed(true),
+      });
+
+      expect(batch).toEqual({ items: [], truncated: false, continues: true });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
     }),
   );
 
