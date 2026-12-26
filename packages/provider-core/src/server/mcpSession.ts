@@ -1,4 +1,4 @@
-import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import type { McpHttpTransport, ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -44,6 +44,11 @@ export interface McpProviderSessionTools {
    * secret. Adapters compare it to decide when a live process is stale.
    */
   readonly fingerprint: string;
+  /**
+   * The configured transport of each server that `servers` points at T3's gateway, where every
+   * session has its own bearer. Holds secrets: recognize a server by it, never give it to an agent.
+   */
+  readonly gatewayUpstreams?: ReadonlyMap<string, McpHttpTransport>;
 }
 
 export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {

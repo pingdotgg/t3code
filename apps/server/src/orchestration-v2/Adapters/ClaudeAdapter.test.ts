@@ -28,6 +28,7 @@ import {
   CheckpointId,
   EnvironmentId,
   MessageId,
+  ProjectId,
   NodeId,
   ProviderSessionId,
   ProviderTurnId,
@@ -1360,7 +1361,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
                   subtype: "success",
                   request_id: frame.request_id,
                   response: setServers
-                    ? { added: [], removed: [], errors: {} }
+                    ? { added: [], removed: [], errors: { tracker: "connection timed out" } }
                     : { mcp_servers_applied: true },
                 },
               })}\n`,
@@ -1402,6 +1403,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
           spawnClaudeCodeProcess: spawn,
         },
       });
+      // Only a server that got the full wait counts as timed out.
+      assert.isFalse(session.mcpRegistrationTimedOut?.("tracker"));
       yield* session.close;
       assert.deepInclude(controlRequests, {
         subtype: "mcp_set_servers",
@@ -5955,52 +5958,130 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("retries a timed-out MCP command until it connects or its wait expires", () =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness({
-        query: {
-          mcp: {
-            mcpServerStatus: Effect.succeed([
-              { name: "docs", status: "failed", error: "connection timed out" },
-            ]),
+  it.effect.each(["linux", "win32"] as const)(
+    "retries a timed-out MCP command until it connects or its wait expires on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        let timedOut = true;
+        const h = yield* makeClaudeHarness({
+          query: {
+            mcp: {
+              mcpRegistrationTimedOut: () => timedOut,
+              // Claude's own retry has replaced the timeout by the end of the turn.
+              mcpServerStatus: Effect.succeed([
+                { name: "docs", status: "failed", error: "HTTP 502" },
+              ]),
+            },
           },
-        },
-      });
-      yield* (yield* McpProviderSessions.McpProviderSessions).set(
-        makeMcpSession(h.threadId, {
-          tools: {
-            servers: [
-              { name: "docs", transport: { type: "stdio", command: "docs", args: [], env: [] } },
-            ],
-            disabledSkills: [],
-            fingerprint: "docs",
-          },
-        }),
-      );
-      const launch = Effect.fn(function* (status: "failed" | "connected", customWait = false) {
-        const environment = {
-          RUN: Redacted.make(String(h.claude.processCount())),
-          ...(customWait && { MCP_TIMEOUT: Redacted.make("10000") }),
-        };
-        yield* h.startTurn("Read docs", { runtimePolicy: { environment } });
-        const opened = h.claude.openedInputs().at(-1)!;
-        const retry = opened.retryMcpInBackground?.("docs") ?? false;
-        yield* h.claude.emitAndWait(
-          F.init({
-            claude_code_version: "2.1.326",
-            mcp_servers: [{ name: "docs", status }],
+        });
+        yield* (yield* McpProviderSessions.McpProviderSessions).set(
+          makeMcpSession(h.threadId, {
+            tools: {
+              servers: [
+                { name: "docs", transport: { type: "stdio", command: "docs", args: [], env: [] } },
+              ],
+              disabledSkills: [],
+              fingerprint: "docs",
+            },
           }),
         );
-        yield* h.finishTurn();
-        return retry;
-      });
-      assert.isFalse(yield* launch("failed"));
-      assert.isFalse(yield* launch("failed", true));
-      assert.isTrue(yield* launch("connected"));
-      assert.isFalse(yield* launch("failed"));
-      yield* TestClock.adjust("15 minutes");
-      assert.isFalse(yield* launch("failed"));
-    }).pipe(Effect.provide(layerAdapterTest)),
+        const launch = Effect.fn(function* (
+          directory: "one" | "two" | "other",
+          status: "failed" | "connected",
+          { customWait = false, clears = false } = {},
+        ) {
+          const environment = {
+            RUN: Redacted.make(String(h.claude.processCount())),
+            ...(customWait && { MCP_TIMEOUT: Redacted.make("10000") }),
+          };
+          const cwd = `/work/${directory}`;
+          yield* h.startTurn("Read docs", {
+            runtimePolicy: { environment, cwd },
+            appThread: { projectId: ProjectId.make(directory === "other" ? "other" : "repo") },
+          });
+          const opened = h.claude.openedInputs().at(-1)!;
+          const retry = opened.retryMcpInBackground?.("docs") ?? false;
+          const init = F.init({
+            claude_code_version: "2.1.326",
+            mcp_servers: [{ name: "docs", status }],
+          });
+          yield* h.claude.emitAndWait(init);
+          if (clears) {
+            yield* TestClock.adjust("15 minutes");
+            yield* h.claude.emitAndWait(init);
+          }
+          yield* h.finishTurn();
+          return retry;
+        });
+        assert.isFalse(yield* launch("one", "failed"));
+        assert.isFalse(yield* launch("one", "failed", { customWait: true }));
+        // Another project can run a different server from the same relative command.
+        assert.isFalse(yield* launch("other", "connected"));
+        assert.isTrue(yield* launch("two", "connected"));
+        assert.isFalse(yield* launch("one", "failed"));
+        yield* TestClock.adjust("10 minutes");
+        // Only a full wait that times out starts the 15 minutes.
+        timedOut = false;
+        assert.isTrue(yield* launch("two", "failed"));
+        yield* TestClock.adjust("5 minutes");
+        timedOut = true;
+        assert.isFalse(yield* launch("one", "failed", { clears: true }));
+        assert.isFalse(yield* launch("two", "failed"));
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, platform),
+        Effect.provide(layerAdapterTest),
+      ),
+  );
+
+  it.effect(
+    "recognizes a timed-out gateway server in another session until its config changes",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({
+          query: { mcp: { mcpRegistrationTimedOut: () => true } },
+        });
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const launch = Effect.fn(function* (bearer: string, upstream: string) {
+          const authorizationHeader = `Bearer ${bearer}`;
+          yield* sessions.set(
+            makeMcpSession(h.threadId, {
+              authorizationHeader,
+              tools: {
+                servers: [
+                  {
+                    name: "docs",
+                    transport: {
+                      type: "http",
+                      url: "http://127.0.0.1:43123/mcp/up/docs",
+                      headers: [
+                        { name: "Authorization", value: authorizationHeader, sensitive: true },
+                      ],
+                    },
+                  },
+                ],
+                disabledSkills: [],
+                fingerprint: bearer,
+                gatewayUpstreams: new Map([["docs", { type: "http", url: upstream, headers: [] }]]),
+              },
+            }),
+          );
+          yield* h.startTurn("Read docs", {
+            runtimePolicy: { environment: { RUN: Redacted.make(bearer) } },
+          });
+          const retry = h.claude.openedInputs().at(-1)!.retryMcpInBackground?.("docs") ?? false;
+          yield* h.claude.emitAndWait(
+            F.init({
+              claude_code_version: "2.1.326",
+              mcp_servers: [{ name: "docs", status: "failed" }],
+            }),
+          );
+          yield* h.finishTurn();
+          return retry;
+        });
+        assert.isFalse(yield* launch("first", "https://docs.example/mcp"));
+        assert.isTrue(yield* launch("second", "https://docs.example/mcp"));
+        assert.isFalse(yield* launch("third", "https://other.example/mcp"));
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
