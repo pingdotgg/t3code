@@ -946,9 +946,9 @@ describe("checkpoint ref cleanup", () => {
           const source = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-submodule-" });
           yield* command(source, ["clone", "--no-hardlinks", repo, "."]);
           const fileProtocol = ["-c", "protocol.file.allow=always"];
-          yield* command(repo, [...fileProtocol, "submodule", "add", source, "nested"]);
+          yield* command(repo, [...fileProtocol, "submodule", "add", source, "packages/nested"]);
           yield* command(repo, ["commit", "-m", "add submodule"]);
-          const nested = `${repo}/nested`;
+          const nested = `${repo}/packages/nested`;
           const scopeId = CheckpointScopeId.make("scope:nested");
           const ref = yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 0 });
           yield* command(nested, ["update-ref", ref, "HEAD"]);
@@ -964,23 +964,45 @@ describe("checkpoint ref cleanup", () => {
             payload_json: JSON.stringify({ cwd: nested, repositoryPath: nested }),
           })}`;
           // A checkpoint of the parent checkout has the same ref in both repositories.
-          const [, parentRef] = yield* addThread("parent", { deleted: true });
-          yield* command(nested, ["update-ref", parentRef!, "HEAD"]);
-          yield* sql`UPDATE orchestration_v2_projection_checkpoint_scopes
-          SET payload_json = ${JSON.stringify({ cwd: repo })} WHERE scope_id = 'scope:parent'`;
+          for (const [id, cwd] of [
+            ["parent", repo],
+            ["subfolder", `${repo}/packages`],
+          ] as const) {
+            const [, parentRef] = yield* addThread(id, { deleted: true });
+            yield* command(nested, ["update-ref", parentRef!, "HEAD"]);
+            yield* sql`UPDATE orchestration_v2_projection_checkpoint_scopes
+              SET payload_json = ${JSON.stringify({ cwd })} WHERE scope_id = ${`scope:${id}`}`;
+            yield* sql`INSERT INTO orchestration_v2_projection_checkpoints ${sql.insert({
+              checkpoint_id: `checkpoint:${id}`,
+              thread_id: id,
+              scope_id: `scope:${id}`,
+              node_id: `node:${id}`,
+              ordinal_within_scope: 1,
+              status: "ready",
+              captured_at: DateTime.formatIso(at(0)),
+              payload_json: "{}",
+            })}`;
+          }
           const scopes = sql<{ readonly scopeId: string }>`
           SELECT scope_id AS "scopeId" FROM orchestration_v2_projection_checkpoint_scopes
           ORDER BY scope_id
         `.pipe(Effect.map((rows) => rows.map((row) => row.scopeId)));
           // Git now answers from the parent repository, which holds none of the scope's refs.
-          yield* command(repo, ["submodule", "deinit", "-f", "nested"]);
+          yield* command(repo, ["submodule", "deinit", "-f", "packages/nested"]);
           yield* service.runNow;
-          expect(yield* scopes).toEqual([scopeId, "scope:parent"]);
-          yield* command(repo, [...fileProtocol, "submodule", "update", "--init", "nested"]);
+          expect(yield* scopes).toEqual([scopeId, "scope:parent", "scope:subfolder"]);
+          yield* command(repo, [
+            ...fileProtocol,
+            "submodule",
+            "update",
+            "--init",
+            "packages/nested",
+          ]);
           expect((yield* command(nested, ["for-each-ref", "refs/t3/"])).stdout).toContain(ref);
           yield* service.runNow;
           expect((yield* command(nested, ["for-each-ref", "refs/t3/"])).stdout).toBe("");
           expect(yield* scopes).toEqual([]);
+          expect(yield* sql`SELECT 1 FROM orchestration_v2_projection_checkpoints`).toEqual([]);
         }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
   );

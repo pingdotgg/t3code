@@ -3149,12 +3149,14 @@ const make = Effect.gen(function* () {
       {
         cwd: string;
         prefixes: Set<string>;
-        /** Prefixes whose refs here prove the scope's own repository was cleaned, not a submodule. */
+        /** Prefixes of scopes that belong to this repository itself, not to one it is a submodule of. */
         ownPrefixes: Set<string>;
         scopeIds: Set<string>;
       }
     >();
     const retainedScopeIds = new Set<string>();
+    const submoduleScopeIds = new Set<string>();
+    const unlistedPrefixes = new Set<string>();
     const scopeIdOf = (ref: string) => scopeIdByPrefix.get(ref.slice(0, ref.lastIndexOf("/") + 1));
     // Retain only on refs actually seen: a broken submodule would otherwise keep every scope forever.
     const retainScopesOf = (refs: ReadonlyArray<string>) => {
@@ -3265,7 +3267,10 @@ const make = Effect.gen(function* () {
       const ownedRefs = yield* listOwnedCheckpointRefs(cwd, prefixes).pipe(
         Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
       );
-      if (!ownedRefs) continue;
+      if (!ownedRefs) {
+        for (const prefix of ownPrefixes) unlistedPrefixes.add(prefix);
+        continue;
+      }
       if (ownedRefs.length === 0 && ownPrefixes.size === 0) continue;
       const owners = [...prefixes].map((prefix) => ownerByPrefix.get(prefix)!);
       yield* Effect.gen(function* () {
@@ -3300,9 +3305,10 @@ const make = Effect.gen(function* () {
         }
         // Refs found here prove this repository held the scope, wherever its cwd sat in it.
         for (const ref of refs) {
-          const scopeId = scopeIdOf(ref);
-          if (scopeId !== undefined && ownPrefixes.has(ref.slice(0, ref.lastIndexOf("/") + 1)))
-            cleanedScopeIds.add(scopeId);
+          const prefix = ref.slice(0, ref.lastIndexOf("/") + 1);
+          const scopeId = scopeIdByPrefix.get(prefix);
+          if (scopeId !== undefined)
+            (ownPrefixes.has(prefix) ? cleanedScopeIds : submoduleScopeIds).add(scopeId);
         }
       }).pipe(
         (effect) => withOwnerLocks(owners, effect),
@@ -3313,6 +3319,10 @@ const make = Effect.gen(function* () {
         ),
       );
     }
+    // After a retained scope's own refs are gone, the submodule's ref is the only proof left for a
+    // project in a repository subfolder. It counts unless the scope's own repository is unread.
+    for (const prefix of unlistedPrefixes) submoduleScopeIds.delete(scopeIdByPrefix.get(prefix)!);
+    for (const scopeId of submoduleScopeIds) cleanedScopeIds.add(scopeId);
     for (const scopeId of retainedScopeIds) cleanedScopeIds.delete(scopeId);
     if (cleanedScopeIds.size === 0) return;
     const scopes = [...cleanedScopeIds];
