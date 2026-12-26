@@ -299,6 +299,7 @@ export function AttachmentFileCard(props: {
     props.download ? props.threadRef.environmentId : null,
     attachmentResource(attachment),
   );
+  const [sharing, setSharing] = useState(false);
   const duration = voiceMessageDuration(attachment);
   if (duration !== null) {
     return (
@@ -315,8 +316,16 @@ export function AttachmentFileCard(props: {
       : typeLabel;
   const share = () => {
     if (url._tag !== "Success") return;
-    if (attachment.sizeBytes > SHARE_FILE_MAX_BYTES) shareUrl(url.url);
-    else void shareMediaUrl(url.url, { name: attachment.name, mimeType: attachment.mimeType }, m);
+    if (attachment.sizeBytes > SHARE_FILE_MAX_BYTES) {
+      shareUrl(url.url);
+      return;
+    }
+    setSharing(true);
+    void shareMediaUrl(
+      url.url,
+      { name: attachment.name, mimeType: attachment.mimeType },
+      m,
+    ).finally(() => setSharing(false));
   };
   return (
     <View
@@ -344,7 +353,11 @@ export function AttachmentFileCard(props: {
           layout={{ width: 40, height: 48, alignItems: "center", justifyContent: "center" }}
           style={{ background: theme.subtle, cornerRadius: 8 }}
         >
-          <Icon name={fileIconName(attachment.name)} size={26} color={theme.secondary} />
+          {sharing ? (
+            <ActivityIndicator />
+          ) : (
+            <Icon name={fileIconName(attachment.name)} size={26} color={theme.secondary} />
+          )}
         </View>
         <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
@@ -359,6 +372,7 @@ export function AttachmentFileCard(props: {
       {props.download ? (
         <Pressable
           onPress={share}
+          disabled={sharing}
           accessibilityTitle={m(msg`Download ${{ name: attachment.name }}`)}
           layout={{
             width: 44,
@@ -371,7 +385,7 @@ export function AttachmentFileCard(props: {
           <Icon
             name="arrow.down"
             size={16}
-            color={url._tag === "Success" ? theme.muted : theme.tertiary}
+            color={url._tag === "Success" && !sharing ? theme.muted : theme.tertiary}
           />
         </Pressable>
       ) : null}

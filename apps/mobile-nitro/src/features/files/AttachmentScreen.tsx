@@ -46,6 +46,7 @@ import {
   FittedImage,
   SystemFilePreview,
   urlMenuItems,
+  useVideoShare,
 } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
@@ -194,7 +195,7 @@ function AttachmentContent(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
-  const [sharing, setSharing] = useState(false);
+  const { videoShare, bar } = useVideoShare();
   const { state: asset } = useShownAssetUrl(
     props.environmentId,
     "id" in attachment
@@ -259,18 +260,10 @@ function AttachmentContent(props: {
                 url,
                 m,
                 { name: attachment.name, mimeType: attachment.mimeType },
-                { busy: sharing, onBusyChange: setSharing },
+                videoShare,
               ),
             }}
-            {...(sharing
-              ? {
-                  confirm: {
-                    label: m(msg("Opening share sheet…")),
-                    busyLabel: m(msg("Opening share sheet…")),
-                    onPress: () => {},
-                  },
-                }
-              : {})}
+            {...bar}
           />
           {viewer === "zip" ? (
             <ZipArchiveView name={attachment.name} url={url} sizeBytes={attachment.sizeBytes} />

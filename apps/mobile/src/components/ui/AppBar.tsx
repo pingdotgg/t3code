@@ -139,33 +139,39 @@ export function AppBar(props: AppBarProps) {
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
     (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const actions = groupTrailing ? [] : (props.actions ?? []);
-  const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
-    ? [
-        {
-          title: gt`More actions`,
-          icon: "ellipsis",
-          items: [
-            ...(props.actions ?? []).map((action) => ({
-              id: action.accessibilityLabel,
-              title: action.accessibilityLabel,
-              icon: iosIcon(action.icon),
-              subtitle: action.subtitle,
-              disabled: action.disabled || action.loading,
-              selected: action.selected,
-              destructive: action.destructive,
-              onPress: action.onPress,
-            })),
-            ...trailingMenus.map((menu) => ({
-              id: menu.title,
-              title: menu.title,
-              icon: iosIcon(menu.icon),
-              items: menu.items,
-            })),
-          ],
-        },
-      ]
-    : trailingMenus;
+  // A menu row cannot show progress, so a loading action's spinner takes the shared menu's place.
+  const groupedLoading = groupTrailing
+    ? (props.actions ?? []).filter((action) => action.loading).slice(0, 1)
+    : [];
+  const actions = groupTrailing ? groupedLoading : (props.actions ?? []);
+  const visibleMenus: ReadonlyArray<AppBarMenu> = !groupTrailing
+    ? trailingMenus
+    : groupedLoading.length > 0
+      ? []
+      : [
+          {
+            title: gt`More actions`,
+            icon: "ellipsis",
+            items: [
+              ...(props.actions ?? []).map((action) => ({
+                id: action.accessibilityLabel,
+                title: action.accessibilityLabel,
+                icon: iosIcon(action.icon),
+                subtitle: action.subtitle,
+                disabled: action.disabled || action.loading,
+                selected: action.selected,
+                destructive: action.destructive,
+                onPress: action.onPress,
+              })),
+              ...trailingMenus.map((menu) => ({
+                id: menu.title,
+                title: menu.title,
+                icon: iosIcon(menu.icon),
+                items: menu.items,
+              })),
+            ],
+          },
+        ];
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
   const duoBottomSearch =

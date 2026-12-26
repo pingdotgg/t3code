@@ -324,8 +324,6 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         }
         nativeViewer={nativeViewer}
         nativeError={nativeError}
-        onShare={() => void share()}
-        sharing={sharing}
         onOpenNative={() => {
           setNativeViewer((current) => (current === null ? null : "open"));
           setNativeOpen(true);
