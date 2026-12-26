@@ -46,6 +46,7 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import { htmlPhoneCopyPath } from "../attachmentPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
@@ -158,6 +159,7 @@ const AssetClaimsSchema = Schema.Union([
     version: Schema.Literal(1),
     kind: Schema.Literal("attachment"),
     attachmentId: Schema.String,
+    phoneCopy: Schema.optionalKey(Schema.Literal(true)),
     download: Schema.optionalKey(Schema.Boolean),
     fileName: Schema.optionalKey(Schema.String),
     mimeType: Schema.optionalKey(Schema.String),
@@ -218,6 +220,8 @@ export type ResolvedAsset =
   | {
       readonly kind: "file";
       readonly path: string;
+      /** Set when the URL was signed for the phone copy of a page, which may not exist. */
+      readonly phoneCopyPath?: string;
       readonly download?: boolean;
       readonly fileName?: string;
       readonly mimeType?: string;
@@ -772,6 +776,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         version: 1,
         kind: "attachment",
         attachmentId: input.resource.attachmentId,
+        ...(input.resource.phoneCopy && inlinePreviewMimeType === "text/html"
+          ? { phoneCopy: true as const }
+          : {}),
         ...(download ? { download: true } : {}),
         ...(input.resource.fileName !== undefined ? { fileName: input.resource.fileName } : {}),
         ...(mimeType !== undefined ? { mimeType } : {}),
@@ -1050,10 +1057,12 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       claims.mcpAppDocumentId !== undefined
         ? yield* signer.sign(`mcp-app-document:${encodedPayload}`).pipe(Effect.option)
         : Option.none();
+    const phoneCopyPath = claims.phoneCopy ? htmlPhoneCopyPath(attachmentPath) : null;
     return {
       kind: "file",
       path: attachmentPath,
       ...(claims.download ? { download: true } : {}),
+      ...(phoneCopyPath === null ? {} : { phoneCopyPath }),
       ...(claims.fileName !== undefined ? { fileName: claims.fileName } : {}),
       ...(claims.mimeType !== undefined ? { mimeType: claims.mimeType } : {}),
       ...(claims.renderIntent === "mcp-app" ? { renderIntent: "mcp-app" as const } : {}),

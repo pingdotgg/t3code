@@ -304,6 +304,67 @@ export const HTML_RENDER_LAYOUT_GUIDE = [
 ].join(" ");
 
 export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
+/** On a guest link, asks for a page's phone copy. A page without one is sent itself. */
+export const HTML_RENDER_PHONE_PARAM = "t3-phone";
+
+// A smaller image saves less than a round trip on a slow line.
+const MIN_EMBEDDED_IMAGE_LENGTH = 20_000;
+const SCRIPT_OR_IMAGE_SRC =
+  /<script\b|<img\b[^<>]{0,1000}?\ssrc\s*=\s*["'](?=data:image\/(?:png|jpe?g|webp);base64,)/gi;
+
+/** Only `<img>` sources: a script or a style sheet may need the exact pixels of its images. */
+function embeddedImageSpans(page: string) {
+  const spans: Array<{ readonly start: number; readonly end: number }> = [];
+  const tokens = new RegExp(SCRIPT_OR_IMAGE_SRC);
+  const scriptEnd = /<\/script[\t\n\f\r />]/gi;
+  for (let token = tokens.exec(page); token; token = tokens.exec(page)) {
+    const start = tokens.lastIndex;
+    if (/^<script/i.test(token[0])) {
+      scriptEnd.lastIndex = start;
+      if (scriptEnd.exec(page) === null) break;
+      tokens.lastIndex = scriptEnd.lastIndex;
+      continue;
+    }
+    // One regular expression over a whole image overflows the stack from about 4 MB.
+    const notBase64 = /[^A-Za-z0-9+/=]/g;
+    notBase64.lastIndex = page.indexOf(",", start) + 1;
+    const end = notBase64.exec(page)?.index;
+    if (end === undefined) break;
+    tokens.lastIndex = end;
+    if (page[end] === page[start - 1] && end - start >= MIN_EMBEDDED_IMAGE_LENGTH) {
+      spans.push({ start, end });
+    }
+  }
+  return spans;
+}
+
+/** The large images a page shows from inside itself, each one once. */
+export const htmlRenderEmbeddedImages = (page: string): ReadonlyArray<string> => [
+  ...new Set(embeddedImageSpans(page).map(({ start, end }) => page.slice(start, end))),
+];
+
+/** A page with other versions of its large images. */
+export function replaceHtmlRenderImages(
+  page: string,
+  replacements: ReadonlyMap<string, string>,
+): string {
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const { start, end } of embeddedImageSpans(page)) {
+    const replacement = replacements.get(page.slice(start, end));
+    if (replacement === undefined) continue;
+    parts.push(page.slice(cursor, start), replacement);
+    cursor = end;
+  }
+  return parts.join("") + page.slice(cursor);
+}
+
+// Wider frames show enough detail for the copy's compression to be visible.
+const MAX_PHONE_FRAME_WIDTH = 480;
+
+/** Whether an inline frame loads a page's phone copy. A frame not laid out yet has no width. */
+export const isHtmlRenderPhoneWidth = (frameWidth: number) =>
+  frameWidth > 0 && frameWidth <= MAX_PHONE_FRAME_WIDTH;
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;

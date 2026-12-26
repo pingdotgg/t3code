@@ -14,6 +14,7 @@ import {
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  isHtmlRenderPhoneWidth,
   readHtmlRenderImageRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
@@ -303,6 +304,7 @@ export function ThreadHtmlRender(props: {
     fileName,
     mimeType: "text/html",
     disposition: "inline" as const,
+    ...(isHtmlRenderPhoneWidth(props.frameWidth) ? { phoneCopy: true as const } : {}),
   };
   const asset = useAssetUrlState(props.environmentId, resource);
   const refresh = () => refreshAssetUrl(props.environmentId, resource).catch(() => null);

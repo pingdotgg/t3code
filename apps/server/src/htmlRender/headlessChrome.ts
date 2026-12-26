@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { HTML_RENDER_COLUMN_WIDTH } from "@t3tools/shared/htmlRender";
@@ -55,6 +57,24 @@ const PAGE_ORIGIN = "http://t3-page.localhost";
 const PAGE_URL = `${PAGE_ORIGIN}/page.html`;
 const PAGE_NAME = "page.html";
 const MEASURE_CONCURRENCY = 3;
+// Keeps the image's own size, which page layout and scripts can depend on. Text in screenshots
+// stays sharp from quality 68. Chrome cuts a WebP off at 16,383 pixels without an error.
+const PHONE_IMAGE_EXPRESSION = `async (url) => {
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (Math.max(image.naturalWidth, image.naturalHeight) > 16383) return null;
+    const canvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.68 });
+    const reader = new FileReader();
+    await new Promise((resolve) => { reader.onload = resolve; reader.readAsDataURL(blob); });
+    return blob.type === "image/webp" && reader.result.length < url.length * 0.8 ? reader.result : null;
+  } catch {
+    return null;
+  }
+}`;
 const TEXT_READ_TIMEOUT_MS = 500;
 
 const textEncoder = new TextEncoder();
@@ -213,6 +233,8 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
   readonly executable: string;
   readonly noSandbox: boolean;
   readonly profileDirectory: string;
+  /** Gives way to everything else on the machine. */
+  readonly background?: boolean;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
@@ -271,6 +293,14 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         ),
       ),
     );
+
+  if (input.background) {
+    yield* Effect.try({
+      try: () => NodeOS.setPriority(child.pid, NodeOS.constants.priority.PRIORITY_LOW),
+      catch: (cause) =>
+        new HtmlRenderBrowserError({ reason: "its priority could not be lowered", cause }),
+    }).pipe(Effect.ignore);
+  }
 
   let stderrTail = "";
   const stderrReader = yield* child.stderr.pipe(
@@ -583,6 +613,18 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         sessionId,
       ).pipe(Effect.map(({ data }) => data));
 
+    const phoneImage = (url: string) =>
+      send(
+        "Runtime.evaluate",
+        {
+          expression: `(${PHONE_IMAGE_EXPRESSION})(${JSON.stringify(url)})`,
+          awaitPromise: true,
+          returnByValue: true,
+        },
+        Schema.Struct({ result: Schema.Struct({ value: Schema.NullOr(Schema.String) }) }),
+        sessionId,
+      ).pipe(Effect.map(({ result }) => result.value));
+
     const consoleMessages = (): ReadonlyArray<ConsoleMessage> =>
       events.omittedConsoleMessages === 0
         ? [...events.consoleMessages]
@@ -599,7 +641,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.ignore,
     );
 
-    return { load, readText, screenshot, consoleMessages, close };
+    return { load, readText, screenshot, phoneImage, consoleMessages, close };
   });
 
   // Each capture opens one page per browser, so this note belongs to that page alone.
@@ -664,6 +706,28 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
         }),
       ),
   }),
+);
+
+/** Each image as WebP for a phone, in order. Null where that fails or saves too little. */
+export const shrinkImagesForPhone = Effect.fn("headlessChrome.shrinkImagesForPhone")(
+  function* (input: {
+    readonly executable: string;
+    readonly noSandbox: boolean;
+    readonly images: ReadonlyArray<string>;
+  }) {
+    const path = yield* Path.Path;
+    const directory = yield* scratchDirectory;
+    const browser = yield* launchBrowser({
+      executable: input.executable,
+      noSandbox: input.noSandbox,
+      profileDirectory: path.join(directory, "profile"),
+      background: true,
+    });
+    const page = yield* browser.openPage(1, "light");
+    yield* page.load(pageBody("<!doctype html>"), "");
+    return yield* Effect.forEach(input.images, page.phoneImage);
+  },
+  Effect.scoped,
 );
 
 /** Fresh load per width, since pages may lay out only at load. */

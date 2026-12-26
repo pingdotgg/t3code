@@ -2036,6 +2036,47 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     ),
   );
 
+  it.effect("serves a page's phone copy only from a URL signed for it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const shared = yield* Layer.build(
+          Layer.mergeAll(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+        );
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig.pipe(Effect.provide(shared));
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          { disableLogger: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const load = (relativeUrl: string) =>
+          Effect.promise(async () =>
+            (await handler(new Request(`http://localhost${relativeUrl}`))).text(),
+          );
+
+        const attachmentId = "thread-1-00000000-0000-4000-8000-000000000093-html";
+        const copyPath = path.join(attachmentsDir, `${attachmentId}.phone.html`);
+        yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+        yield* fs.writeFileString(path.join(attachmentsDir, `${attachmentId}.html`), "page");
+        yield* fs.writeFileString(copyPath, "copy");
+        const resource = { _tag: "attachment", attachmentId, disposition: "inline" } as const;
+        const page = yield* issueAssetUrl({ resource }).pipe(Effect.provide(shared));
+        const phone = yield* issueAssetUrl({ resource: { ...resource, phoneCopy: true } }).pipe(
+          Effect.provide(shared),
+        );
+
+        expect(yield* load(page.relativeUrl)).toBe("page");
+        expect(yield* load(`${page.relativeUrl}?t3-phone`)).toBe("page");
+        expect(yield* load(phone.relativeUrl)).toBe("copy");
+        expect(yield* load(`${phone.relativeUrl}?t3-fullscreen`)).toMatch(/^page/);
+        yield* fs.remove(copyPath);
+        expect(yield* load(phone.relativeUrl)).toBe("page");
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
   it.effect(
     "revalidates file-preview CSS dependencies by content hash through the signed asset route",
     () =>

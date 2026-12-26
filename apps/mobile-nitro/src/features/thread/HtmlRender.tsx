@@ -14,6 +14,7 @@ import {
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
+  isHtmlRenderPhoneWidth,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
@@ -312,7 +313,10 @@ export function TimelineHtmlRender(props: {
   const width = useTimelineEmbedWidth();
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, width);
-  const resource = htmlRenderResource(attachmentId, title);
+  const resource = {
+    ...htmlRenderResource(attachmentId, title),
+    ...(isHtmlRenderPhoneWidth(width) ? { phoneCopy: true as const } : {}),
+  };
   const page = useHtmlRenderPage(props.environmentId, resource);
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>

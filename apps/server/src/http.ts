@@ -914,28 +914,31 @@ export const layerAssetRoute = HttpRouter.add(
         ),
       );
     }
-    return yield* assetFileResponse(
-      {
-        ...asset,
-        htmlRenderScript:
-          (url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM)
-            ? HTML_RENDER_ESCAPE_SCRIPT
-            : "") +
-          (url.value.searchParams.has(HTML_RENDER_SELECTION_PARAM)
-            ? HTML_RENDER_SELECTION_SCRIPT
-            : ""),
-      },
-      request.method === "GET" ? request.headers.range : undefined,
-      request.headers["if-range"],
-      request.method === "HEAD" ? "HEAD" : "GET",
-      request.headers.origin === undefined &&
-        (request.headers["sec-fetch-mode"] ?? "navigate") === "navigate" &&
-        (request.headers["sec-fetch-dest"] ?? "iframe") === "iframe",
-      {
-        ifNoneMatch: request.headers["if-none-match"],
-        ifModifiedSince: request.headers["if-modified-since"],
-      },
-    ).pipe(
+    const isFullscreen = url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM);
+    const htmlRenderScript =
+      (isFullscreen ? HTML_RENDER_ESCAPE_SCRIPT : "") +
+      (url.value.searchParams.has(HTML_RENDER_SELECTION_PARAM) ? HTML_RENDER_SELECTION_SCRIPT : "");
+    const respond = (path: string) =>
+      assetFileResponse(
+        { ...asset, path, htmlRenderScript },
+        request.method === "GET" ? request.headers.range : undefined,
+        request.headers["if-range"],
+        request.method === "HEAD" ? "HEAD" : "GET",
+        request.headers.origin === undefined &&
+          (request.headers["sec-fetch-mode"] ?? "navigate") === "navigate" &&
+          (request.headers["sec-fetch-dest"] ?? "iframe") === "iframe",
+        {
+          ifNoneMatch: request.headers["if-none-match"],
+          ifModifiedSince: request.headers["if-modified-since"],
+        },
+      );
+    const phoneCopyPath = "phoneCopyPath" in asset ? asset.phoneCopyPath : undefined;
+    // Full screen shows the page itself. Many pages have no copy, and one can be deleted at any time.
+    const response =
+      phoneCopyPath === undefined || isFullscreen
+        ? respond(asset.path)
+        : respond(phoneCopyPath).pipe(Effect.catch(() => respond(asset.path)));
+    return yield* response.pipe(
       Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
     );
   }),

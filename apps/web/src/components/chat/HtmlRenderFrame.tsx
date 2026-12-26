@@ -9,6 +9,7 @@ import {
   HTML_RENDER_SELECTION_PARAM,
   htmlRenderFileName,
   htmlRenderFitHeight,
+  isHtmlRenderPhoneWidth,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
@@ -65,7 +66,7 @@ export function HtmlRenderFrame(props: {
 }) {
   const gt = useGT();
   const { attachmentId, title } = props.htmlRender;
-  const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
+  const [width, setWidth] = useState<number | null>(null);
   const observeBox = (box: HTMLDivElement) => {
     setWidth(box.clientWidth);
     return observeResize(box, ([entry]) => {
@@ -74,9 +75,10 @@ export function HtmlRenderFrame(props: {
   };
   const [contentHeight, setContentHeight] = useState<number>();
   const [remembered] = useState(readRenderHeights);
+  const frameWidth = width ?? HTML_RENDER_COLUMN_WIDTH;
   const knownHeight =
-    contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, width));
-  const height = htmlRenderFitHeight(props.htmlRender, width, knownHeight);
+    contentHeight ?? remembered.get(renderHeightKey(props.environmentId, attachmentId, frameWidth));
+  const height = htmlRenderFitHeight(props.htmlRender, frameWidth, knownHeight);
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -84,10 +86,14 @@ export function HtmlRenderFrame(props: {
     fileName,
     mimeType: "text/html",
     disposition: "inline" as const,
+    ...(width !== null && isHtmlRenderPhoneWidth(width) ? { phoneCopy: true as const } : {}),
   };
-  // The frame keeps the first URL it loads, so later mints do not reload the page.
+  // The frame keeps the first URL it loads, so later mints and widths do not reload the page.
   const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
-  const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
+  const assetUrl = useLongLivedAssetUrl(
+    loaded === null && width !== null ? props.environmentId : null,
+    resource,
+  );
   if (loaded === null && assetUrl._tag === "Success") {
     setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
   }
@@ -124,7 +130,7 @@ export function HtmlRenderFrame(props: {
               const held = displayHeight < clampHtmlRenderFitHeight(measured.height);
               // Older published pages only send a height.
               rememberRenderHeight(
-                renderHeightKey(props.environmentId, attachmentId, measured.width ?? width),
+                renderHeightKey(props.environmentId, attachmentId, measured.width ?? frameWidth),
                 held ? HTML_RENDER_MAX_FIT_HEIGHT : measured.height,
               );
               setContentHeight(displayHeight);
