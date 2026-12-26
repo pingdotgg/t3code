@@ -659,7 +659,9 @@ export const reloadIgnoringCache = DesktopIpc.makeIpcMethod({
       return false;
     }
     const webContents = window.value.webContents;
-    yield* Effect.promise(() => webContents.session.clearCache().catch(() => undefined));
+    yield* Effect.promise(() => webContents.session.clearCache().catch(() => undefined)).pipe(
+      Effect.timeoutOption("2 seconds"),
+    );
     if (window.value.isDestroyed()) return false;
     webContents.reloadIgnoringCache();
     return true;

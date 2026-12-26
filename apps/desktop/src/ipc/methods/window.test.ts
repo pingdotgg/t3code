@@ -6,9 +6,11 @@ import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
@@ -494,11 +496,23 @@ describe("reloadIgnoringCache", () => {
   it.effect("clears HTTP cache before reloading only for the main window", () =>
     Effect.gen(function* () {
       const order: string[] = [];
-      let failClear = false;
-      const clearCache = vi.fn(async () => {
-        order.push("clearCache");
-        if (failClear) throw new Error("cache busy");
-      });
+      let resolveClear: (() => void) | undefined;
+      let rejectClear: ((reason?: unknown) => void) | undefined;
+      let hangClear = false;
+      const clearCache = vi.fn(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            if (hangClear) return;
+            resolveClear = () => {
+              order.push("clearCache:done");
+              resolve();
+            };
+            rejectClear = (reason) => {
+              order.push("clearCache:rejected");
+              reject(reason);
+            };
+          }),
+      );
       const reload = vi.fn(() => {
         order.push("reloadIgnoringCache");
       });
@@ -522,13 +536,29 @@ describe("reloadIgnoringCache", () => {
       assert.isFalse(yield* invoke(2));
       assert.deepEqual(order, []);
 
-      assert.isTrue(yield* invoke(1));
-      assert.deepEqual(order, ["clearCache", "reloadIgnoringCache"]);
+      // Reload must wait for clearCache() to settle, not merely start.
+      const normalFiber = yield* Effect.forkChild(invoke(1));
+      yield* TestClock.adjust("1 millis");
+      assert.strictEqual(clearCache.mock.calls.length, 1);
+      assert.deepEqual(order, []);
+      resolveClear?.();
+      assert.isTrue(yield* Fiber.join(normalFiber));
+      assert.deepEqual(order, ["clearCache:done", "reloadIgnoringCache"]);
 
       order.length = 0;
-      failClear = true;
-      assert.isTrue(yield* invoke(1));
-      assert.deepEqual(order, ["clearCache", "reloadIgnoringCache"]);
+      const rejectedFiber = yield* Effect.forkChild(invoke(1));
+      yield* TestClock.adjust("1 millis");
+      rejectClear?.(new Error("cache busy"));
+      assert.isTrue(yield* Fiber.join(rejectedFiber));
+      assert.deepEqual(order, ["clearCache:rejected", "reloadIgnoringCache"]);
+
+      // A hung clearCache() must still proceed to reloadIgnoringCache() once the bound expires.
+      order.length = 0;
+      hangClear = true;
+      const hungFiber = yield* Effect.forkChild(invoke(1));
+      yield* TestClock.adjust("2 seconds");
+      assert.isTrue(yield* Fiber.join(hungFiber));
+      assert.deepEqual(order, ["reloadIgnoringCache"]);
     }),
   );
 });
