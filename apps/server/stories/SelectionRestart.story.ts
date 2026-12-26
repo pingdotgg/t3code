@@ -395,6 +395,177 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
     }),
   );
 
+  /** The provider accepts each restart interrupt but never reports the turn ended. */
+  const ignoredSoftInterrupts = (t1: ReturnType<typeof Thread.ref>) =>
+    Array.from({ length: 4 }, () => [
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("10 seconds"),
+    ]).flat();
+  const unconfirmedRestartInterrupts = (t1: ReturnType<typeof Thread.ref>) => [
+    ...ignoredSoftInterrupts(t1),
+    // The last attempt uses the hard stop before the server gives up.
+    Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+    Story.succeed(Provider.interruptTurn),
+    Story.advance("10 seconds"),
+  ];
+  const handoffStory = (name: string) =>
+    Story.make({
+      name,
+      defaultModel: codexModel,
+      providers: {
+        codex: {
+          driver: "codex",
+          planSelectionTransition: ({ current, target }) =>
+            Effect.succeed(
+              current.model === target.model
+                ? { type: "apply_on_next_turn" }
+                : { type: "create_with_handoff" },
+            ),
+        },
+      },
+    });
+  const otherModel = { ...codexModel, model: "restart-model-b" };
+
+  it.effect("[#66223] a restart starts once its last hard stop ends the old turn", () => {
+    const story = Story.make({ name: "restart-hard-stop", defaultModel: codexModel });
+    const t1 = Thread.ref("restart-hard-stop");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.restart(t1, "second")),
+      ...ignoredSoftInterrupts(t1),
+      Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.turnStarts(t1, "second"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+    );
+  });
+
+  it.effect.each(["same model", "create_with_handoff"] as const)(
+    "[#66223] Stop reaches the turn a restart gave up on (%s)",
+    (mode) => {
+      const story = handoffStory("restart-gave-up-stop");
+      const t1 = Thread.ref("restart-gave-up-stop");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(
+          Thread.restart(t1, "second", mode === "same model" ? {} : { modelSelection: otherModel }),
+        ),
+        ...unconfirmedRestartInterrupts(t1),
+        Story.runs(t1, ["failed"]),
+
+        Story.when(Thread.stop(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.projection(t1, (p) => {
+          assert.deepEqual(
+            p.providerTurns.map((turn) => turn.status),
+            ["interrupted"],
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("[#66223] the message after a restart gave up stops the old turn first", () => {
+    const story = handoffStory("restart-gave-up-send");
+    const t1 = Thread.ref("restart-gave-up-send");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.restart(t1, "second", { modelSelection: otherModel })),
+      ...unconfirmedRestartInterrupts(t1),
+      Story.runs(t1, ["failed"]),
+
+      Story.when(Thread.send(t1, "third", { modelSelection: otherModel })),
+      Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+      Story.succeed(Provider.interruptTurn),
+      Story.turnStarts(t1, /third/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(p.providerTurns.map((turn) => turn.status).toSorted(), [
+          "completed",
+          "interrupted",
+        ]);
+      }),
+    );
+  });
+
+  it.effect.each(["stop", "send"] as const)(
+    "[#66223] a failed release keeps a given-up turn on its old account (then %s)",
+    (next) => {
+      const primarySelection = {
+        instanceId: ProviderInstanceId.make("codex_primary"),
+        model: "gpt-5.4",
+      };
+      const shadowSelection = {
+        instanceId: ProviderInstanceId.make("codex_shadow"),
+        model: "gpt-5.4",
+      };
+      const account = {
+        driver: "codex",
+        scriptResumeThread: true,
+        continuationKey: "codex:home:/shared",
+      } as const;
+      const story = Story.make({
+        name: "account-switch-gave-up",
+        defaultModel: primarySelection,
+        providers: { codex_primary: account, codex_shadow: account },
+      });
+      const { codex_primary: primary, codex_shadow: shadow } = story.providers;
+      const t1 = Thread.ref("account-switch-gave-up");
+      const hardStop = [
+        Story.call(primary.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+        Story.succeed(primary.interruptTurn),
+      ];
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.turnStarts(t1, "first", { provider: primary }),
+        Story.when(Thread.restart(t1, "second", { modelSelection: shadowSelection })),
+        ...unconfirmedRestartInterrupts(t1),
+
+        Story.when(Thread.send(t1, "third", { modelSelection: shadowSelection })),
+        hardStop,
+        Story.call(primary.unloadThread, { threadId: t1 }),
+        Story.fail(
+          primary.unloadThread,
+          (call) =>
+            new ProviderAdapterProtocolError({ driver: call.driver, detail: "thread not closed" }),
+        ),
+        Story.runs(t1, ["failed", "failed"]),
+
+        ...(next === "stop"
+          ? [
+              Story.when(Thread.stop(t1)),
+              hardStop,
+              Story.emit(Provider.turnInterrupted(t1)),
+              Story.projection(t1, (p) => {
+                assert.deepEqual(
+                  p.providerTurns.map((turn) => turn.status),
+                  ["interrupted"],
+                );
+              }),
+            ]
+          : [
+              // Shadow starts only after the old account lets go of the native thread.
+              Story.when(Thread.send(t1, "fourth", { modelSelection: shadowSelection })),
+              hardStop,
+              Story.call(primary.unloadThread, { threadId: t1 }),
+              Story.succeed(primary.unloadThread),
+              Story.call(shadow.resumeThread, { threadId: t1 }),
+              Story.succeed(shadow.resumeThread),
+              Story.turnStarts(t1, /fourth/, { provider: shadow }),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["failed", "failed", "completed"]),
+            ]),
+      );
+    },
+  );
+
   it.effect(
     "[PR #27141] Stop during a restart interrupts the turn the restart could not stop",
     () => {

@@ -4565,6 +4565,12 @@ export const layerWithOptions = (
                     .map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
+                // An account switch rebinds the thread before releasing the source, so a turn
+                // still running there never confirmed it stopped. It needs the hard stop.
+                const handoffSource = input.handoffProviderThread;
+                if (handoffSource !== undefined) {
+                  providerThreads.set(handoffSource.id, handoffSource);
+                }
                 const activeTurns = projection.value.providerTurns.filter(
                   (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
                 );
@@ -4575,6 +4581,9 @@ export const layerWithOptions = (
                       .interruptTurn({
                         providerThread: providerThreads.get(turn.providerThreadId)!,
                         providerTurnId: turn.id,
+                        ...(turn.providerThreadId === handoffSource?.id
+                          ? { requestRuntimeRestart: true }
+                          : {}),
                       })
                       .pipe(
                         Effect.catchCause((cause) =>
