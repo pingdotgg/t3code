@@ -360,6 +360,84 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect("checks a steer again once the adapter knows its skills, keeping its place", () => {
+    const waitedFor: Array<string> = [];
+    const loadingStory = Story.make({
+      name: "skills-still-load",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) =>
+            Effect.sync(() =>
+              waitedFor.includes(text)
+                ? text.includes("$review")
+                : { knownAfter: Effect.sync(() => waitedFor.push(text) > 0) },
+            ),
+        },
+      },
+    });
+    const t1 = Thread.ref("skills-still-load");
+    return loadingStory(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.call(Provider.startTurn, { threadId: t1 }),
+      // Sent while the turn starts, so it is promoted as soon as the turn runs.
+      Story.when(Thread.steer(t1, "print $HOME")),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "print $HOME" }),
+      Story.succeed(Provider.steerTurn),
+
+      Story.when(Thread.queue(t1, "publish")),
+      Story.when(Thread.queue(t1, "$review")),
+      Story.when(Thread.promoteQueued(t1, 1)),
+      Story.when(Thread.queue(t1, "print $PATH")),
+      Story.when(Thread.promoteQueued(t1, 2)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "print $PATH" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "$review"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "publish"),
+    );
+  });
+
+  it.effect(
+    "runs undecided steers next, in order, when the turn ends before the skills load",
+    () => {
+      const loadingStory = Story.make({
+        name: "skills-load-after-turn",
+        providers: {
+          codex: {
+            driver: "codex",
+            needsOwnTurn: ({ text }) =>
+              Effect.succeed(text.includes("$") && { knownAfter: Effect.never }),
+          },
+        },
+      });
+      const t1 = Thread.ref("skills-load-after-turn");
+      return loadingStory(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.startTurn, { threadId: t1 }),
+        Story.when(Thread.queue(t1, "publish")),
+        Story.when(Thread.queue(t1, "$review")),
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        // Promoted while the turn runs; the command answers without waiting for the skills.
+        Story.when(Thread.queue(t1, "print $HOME")),
+        Story.when(Thread.promoteQueued(t1, 2)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "$review"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "print $HOME"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "publish"),
+      );
+    },
+  );
+
   it.effect("steers a promoted reply whose quoted response names a skill", () => {
     const skillStory = Story.make({
       name: "reply-quotes-skill",
