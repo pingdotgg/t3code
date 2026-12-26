@@ -294,7 +294,7 @@ const projectFaviconAsset = Effect.fn("AssetAccess.projectFaviconAsset")(functio
     return { kind: "file", path: filePath } satisfies ResolvedAsset;
   }
   const fileSystem = yield* FileSystem.FileSystem;
-  const bytes = yield* fileSystem.readFile(filePath).pipe(
+  const bytes = yield* WorkspacePaths.projectFileProbe(fileSystem.readFile(filePath)).pipe(
     Effect.tapError((cause) =>
       Effect.logError("Failed to read project icon image.", { filePath, cause }),
     ),
@@ -877,7 +877,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
             };
       if (sourceFaviconPath && canonicalFaviconPath) {
         const digest = yield* Digest.Digest;
-        const faviconBytes = yield* fileSystem.readFile(canonicalFaviconPath).pipe(
+        const faviconBytes = yield* WorkspacePaths.projectFileProbe(
+          fileSystem.readFile(canonicalFaviconPath),
+        ).pipe(
           Effect.mapError(
             (cause) =>
               new AssetProjectFaviconInspectionError({
