@@ -180,6 +180,7 @@ interface ActiveTurn {
       readonly name: string;
       input: Record<string, unknown>;
       canBackground?: boolean;
+      shellId?: string;
       /** T3 asked OpenCode to move this call for a steer; the agent was waiting on it. */
       movedForSteer?: boolean;
     }
@@ -2522,6 +2523,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               delete state.publishedBackgroundWork;
             }
             const target = requestTurn(owner.sessionId);
+            const movedForSteer =
+              owner.active !== undefined &&
+              [...owner.active.tools.values()].some(
+                (tool) => tool.shellId === info.id && tool.movedForSteer === true,
+              );
             const marked = state.providerThread.pendingBackgroundTasks?.find(
               (task) => task.taskId === info.id,
             );
@@ -2549,7 +2555,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     tool: { name: "shell", input: { command: info.command } },
                   }),
               command: info.command,
-              awaited: marked?.awaited === true || held?.awaited.has(info.id) === true,
+              ...(movedForSteer || marked?.awaited === true || held?.awaited.has(info.id) === true
+                ? { awaited: true }
+                : {}),
               ...(marked?.needsUserAction === true || held?.needsUserAction.has(info.id) === true
                 ? { needsUserAction: true }
                 : {}),
@@ -3627,10 +3635,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // OpenCode ignores a move requested before the job exists, which this event announces.
           if (tool?.name === "shell" || tool?.name === "execute") {
             const { metadata } = event.data;
+            const shellId = tool.name === "shell" ? stringField(metadata, "shellID") : undefined;
+            if (shellId !== undefined) tool.shellId = shellId;
             const started =
               tool.name === "shell"
-                ? tool.input["background"] !== true &&
-                  stringField(metadata, "shellID") !== undefined
+                ? tool.input["background"] !== true && shellId !== undefined
                 : metadata["background"] === true && tool.canBackground !== true;
             if (tool.name === "execute") tool.canBackground = metadata["background"] === true;
             else if (started) tool.canBackground = true;
@@ -3677,9 +3686,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               toolId: event.data.id,
               tool,
               command: stringField(tool.input, "command") ?? "Shell command",
-              ...(tool.movedForSteer === true || replaying?.awaited.has(shellId) === true
-                ? { awaited: true }
-                : {}),
+              ...(recovered?.awaited !== undefined
+                ? { awaited: recovered.awaited }
+                : tool.movedForSteer === true || replaying?.awaited.has(shellId) === true
+                  ? { awaited: true }
+                  : {}),
               ...(replaying?.needsUserAction.has(shellId) === true
                 ? { needsUserAction: true }
                 : {}),
@@ -4730,11 +4741,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (typeof part.state.input === "object" && part.state.input !== null) {
                 tool.input = part.state.input as Record<string, unknown>;
               }
+              const shellId =
+                tool.name === "shell" && "metadata" in part.state
+                  ? stringField(part.state.metadata, "shellID")
+                  : undefined;
+              if (shellId !== undefined) tool.shellId = shellId;
               tool.canBackground =
                 part.state.status === "running" &&
                 ((tool.name === "shell" && tool.input["background"] !== true) ||
                   (tool.name === "execute" && part.state.metadata["background"] === true));
               if (part.state.status === "completed") {
+                const runningShell = shellId === undefined ? undefined : shells.get(shellId);
+                if (
+                  tool.movedForSteer === true &&
+                  runningShell !== undefined &&
+                  runningShell.running &&
+                  runningShell.state === state &&
+                  runningShell.awaited === undefined
+                ) {
+                  runningShell.awaited = true;
+                  yield* syncRosterAncestors(state);
+                }
                 yield* emitTool(state, turn, part.id, "completed", {
                   output: textOf(part.state.content),
                   files: part.state.content.flatMap((content) =>
