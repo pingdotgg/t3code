@@ -38,7 +38,12 @@ import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
 import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "./keybindings.ts";
 import { isElementOfAnyWindow } from "./ownerWindow.ts";
-import { SourceSelection } from "./sourceSelection.ts";
+import { DiffTextSelection } from "@t3tools/client-runtime/diff-text-selection";
+import {
+  fileRows,
+  isEditableOrSearchTarget,
+  SourceSelection,
+} from "@t3tools/client-runtime/source-selection";
 
 // apps/web's t3-light: pierre-light with each syntax colour darkened until it reads on the
 // darkest light code surface (a changed word on a deleted line).
@@ -646,6 +651,54 @@ const REVIEW_DIFF_ARGS = {
   emptyLabel: Schema.optionalKey(Schema.String),
 };
 
+const viewerSelections = new WeakMap<
+  HTMLElement,
+  { readonly selection: DiffTextSelection; files: number; readonly stop: () => void }
+>();
+
+/**
+ * apps/web's StyledDiffCodeView selection, shared by the files of one diff list: a selection in a
+ * file outlives its rows, and the file itself, scrolling away, and Select All takes the file
+ * pressed last. Each file holds it until its release.
+ */
+function holdDiffTextSelection(viewer: HTMLElement) {
+  let held = viewerSelections.get(viewer);
+  if (held === undefined) {
+    const selection = new DiffTextSelection();
+    // Dragging the list's scrollbar keeps the selection.
+    const press = (event: PointerEvent) => {
+      if (event.target !== viewer) selection.press(viewer, event);
+    };
+    const selectAll = (event: KeyboardEvent) => {
+      if (!isScopedSelectAll(event, viewer) || isEditableOrSearchTarget(event)) return;
+      if (selection.selectAll(viewer)) event.preventDefault();
+    };
+    viewer.addEventListener("pointerdown", press);
+    viewer.addEventListener("keydown", selectAll);
+    held = {
+      selection,
+      files: 0,
+      stop: () => {
+        viewer.removeEventListener("pointerdown", press);
+        viewer.removeEventListener("keydown", selectAll);
+        selection.stop();
+      },
+    };
+    viewerSelections.set(viewer, held);
+  }
+  const entry = held;
+  entry.files += 1;
+  return {
+    selection: entry.selection,
+    release: () => {
+      entry.files -= 1;
+      if (entry.files > 0) return;
+      entry.stop();
+      viewerSelections.delete(viewer);
+    },
+  };
+}
+
 function reviewDiffStream<A extends ReviewDiffArgs>(
   node: HTMLElement,
   initial: A,
@@ -667,6 +720,13 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
       let drawnTheme = "";
       // Pierre asks for both file sides with a Promise; reads still running end with the mount.
       const runPromise = yield* FiberSet.makeRuntimePromise();
+      const viewer = node.closest<HTMLElement>("[data-diff-scroll]");
+      const textSelection = viewer === null ? null : holdDiffTextSelection(viewer);
+      if (textSelection !== null) {
+        yield* Effect.addFinalizer(() => Effect.sync(textSelection.release));
+      }
+      // Its next instance draws the same file once it scrolls back.
+      const fileKey = initial.fileName;
 
       const loadDiffFiles = (fileDiff: FileDiffMetadata) => {
         const source = args.contents;
@@ -723,9 +783,10 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           lineDiffType: "word",
           preferredHighlighter: PREFERRED_HIGHLIGHTER,
           unsafeCSS: cut ? `${DIFF_SURFACE_CSS}\n${CUT_LINES_CSS}` : DIFF_SURFACE_CSS,
-          onPostRender: (fileContainer: HTMLElement) => {
+          onPostRender: (fileContainer, drawn, phase) => {
             if (cut) markCutLineNotes(fileContainer);
             markLongLineNotes(fileContainer);
+            textSelection?.selection.onPostRender(fileContainer, drawn, phase, fileKey);
           },
           enableGutterUtility: args.commentable,
           enableLineSelection: args.commentable,
@@ -968,6 +1029,12 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
             let emptySlot: HTMLSlotElement | null = null;
             let drawnDrafting = "null";
             let relocatedKey: string | null = null;
+            const viewer = node.closest<HTMLElement>("[data-diff-scroll]");
+            const textSelection = viewer === null ? null : holdDiffTextSelection(viewer);
+            if (textSelection !== null)
+              yield* Effect.addFinalizer(() => Effect.sync(textSelection.release));
+            // Its next instance draws the same file once it scrolls back.
+            const fileKey = `${args.sectionId}\u0000${args.fileName}`;
 
             const fileDiffOf = () => {
               const key = `${args.fileName}\u0000${args.diffStr}`;
@@ -1038,6 +1105,8 @@ export const RenderCommentableReviewDiff = Mount.makeStream(
                 lineDiffType: "word",
                 preferredHighlighter: PREFERRED_HIGHLIGHTER,
                 unsafeCSS: DIFF_SURFACE_CSS,
+                onPostRender: (container, drawn, phase) =>
+                  textSelection?.selection.onPostRender(container, drawn, phase, fileKey),
                 enableGutterUtility: open,
                 enableLineSelection: open,
                 onLineSelected: (range: SelectedLineRange | null) => {
@@ -1210,17 +1279,22 @@ const isScopedSelectAll = (event: KeyboardEvent, surface: HTMLElement) =>
  * apps/web's ReadOnlySourcePreview selection: Select All takes the whole file and a selection
  * outlives the rows scrolled out of view, so copy returns all of it. Returns the cleanup.
  */
-function keepSourceSelection(node: HTMLElement, selection: SourceSelection, text: () => string) {
+function keepSourceSelection(
+  node: HTMLElement,
+  selection: SourceSelection,
+  rows: () => ReturnType<typeof fileRows>,
+) {
   const root = () => node.querySelector("diffs-container")?.shadowRoot ?? null;
   const sync = () => {
     const shadowRoot = root();
-    if (shadowRoot) selection.sync(shadowRoot, text());
+    if (shadowRoot) selection.sync(shadowRoot, rows());
   };
   // A drag that autoscrolls is usually released outside the preview.
-  const release = () => {
+  const release = (event: PointerEvent) => {
     const shadowRoot = root();
-    if (shadowRoot) selection.release(shadowRoot, text());
+    if (shadowRoot) selection.release(event, shadowRoot, rows());
   };
+  const allowCopy = (event: Event) => selection.allowCopy(event);
   const copy = (event: ClipboardEvent) => {
     if (event.composedPath().some((target) => isEditableElement(target) || isSearchElement(target)))
       return;
@@ -1228,7 +1302,7 @@ function keepSourceSelection(node: HTMLElement, selection: SourceSelection, text
       (isElementOfAnyWindow(event.target)
         ? event.target.closest("diffs-container")?.shadowRoot
         : undefined) ?? root();
-    const copied = shadowRoot ? selection.copy(shadowRoot, text()) : undefined;
+    const copied = shadowRoot ? selection.copy(shadowRoot, rows()) : undefined;
     if (copied === undefined || event.clipboardData === null) return;
     event.clipboardData.setData("text/plain", copied);
     event.preventDefault();
@@ -1239,16 +1313,16 @@ function keepSourceSelection(node: HTMLElement, selection: SourceSelection, text
     const shadowRoot = root();
     const pre = shadowRoot?.querySelector("pre");
     if (!shadowRoot || !pre || pre.childNodes.length === 0) return;
-    pre.ownerDocument.getSelection()?.selectAllChildren(pre);
-    selection.sync(shadowRoot, text());
+    selection.selectAll(shadowRoot, pre, rows());
   };
   const press = (event: PointerEvent) => {
     if (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]")) return;
-    selection.press(event.button !== 0 || event.shiftKey);
+    selection.press(event, root() ?? undefined, rows());
   };
   document.addEventListener("selectionchange", sync);
   window.addEventListener("pointerup", release, true);
   window.addEventListener("pointercancel", release, true);
+  node.addEventListener("beforecopy", allowCopy);
   node.addEventListener("copy", copy);
   node.addEventListener("keydown", selectAll);
   node.addEventListener("pointerdown", press);
@@ -1258,6 +1332,7 @@ function keepSourceSelection(node: HTMLElement, selection: SourceSelection, text
     document.removeEventListener("selectionchange", sync);
     window.removeEventListener("pointerup", release, true);
     window.removeEventListener("pointercancel", release, true);
+    node.removeEventListener("beforecopy", allowCopy);
     node.removeEventListener("copy", copy);
     node.removeEventListener("keydown", selectAll);
     node.removeEventListener("pointerdown", press);
@@ -1296,8 +1371,11 @@ export const drawPierreFile = Effect.fn("drawPierreFile")(function* <A extends P
   let current = initial;
   let drawnTheme = "";
   let version = 0;
+  let rows = fileRows(initial.contents);
+  const currentRows = () =>
+    rows.text === current.contents ? rows : (rows = fileRows(current.contents));
   yield* Effect.acquireRelease(
-    Effect.sync(() => keepSourceSelection(node, selection, () => current.contents)),
+    Effect.sync(() => keepSourceSelection(node, selection, currentRows)),
     (release) => Effect.sync(release),
   );
 
@@ -1319,7 +1397,7 @@ export const drawPierreFile = Effect.fn("drawPierreFile")(function* <A extends P
       layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
       onPostRender: (fileNode: HTMLElement, _instance, phase) => {
         if (phase !== "unmount" && fileNode.shadowRoot) {
-          selection.render(fileNode.shadowRoot, current.contents);
+          selection.render(fileNode.shadowRoot, currentRows());
           markLongLineNotes(fileNode);
         }
         const max = current.maxHeight;

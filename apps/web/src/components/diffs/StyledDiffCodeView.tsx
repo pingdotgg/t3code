@@ -79,7 +79,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   const noteLongLines = useLongLineNotes({ "change-deletion": removed, "change-addition": added });
   // Typed once for files and once for diffs, and a wrapper is called with either.
   const onPostRender = options?.onPostRender as ((...args: unknown[]) => unknown) | undefined;
-  const [selection] = useState(() => new DiffTextSelection<LAnnotation>());
+  const [selection] = useState(() => new DiffTextSelection());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the document listeners a press added
   useEffect(() => () => selection.stop(), [selection]);
   return (

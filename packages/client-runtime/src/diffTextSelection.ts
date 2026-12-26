@@ -95,6 +95,13 @@ function shownLines(view: DiffView, first: number, last: number) {
   return lines;
 }
 
+/** A file a viewer shows, and the rows of the instance that shows it. */
+interface Shown {
+  readonly file: unknown;
+  readonly instance: object;
+  readonly rows: () => DiffRows | undefined;
+}
+
 interface DiffRows extends SourceRows {
   readonly diff: FileDiffMetadata;
   readonly unified: boolean;
@@ -171,15 +178,12 @@ function lightNode(node: Node): Node {
  * that spans files stays the browser's. A caret is not kept, and the document is only listened to
  * from a press in the viewer until the selection is elsewhere.
  */
-export class DiffTextSelection<LAnnotation> {
+export class DiffTextSelection {
   #selection = new SourceSelection();
-  #files = new WeakMap<
-    HTMLElement,
-    { readonly file: unknown; readonly instance: DiffInstance<LAnnotation> }
-  >();
+  #files = new WeakMap<HTMLElement, Shown>();
   /** The file last pressed, as `onPostRender` names it. */
   #file: unknown;
-  #instance: DiffInstance<LAnnotation> | undefined;
+  #shown: Shown | undefined;
   /** The element that shows `#file`, unless it is scrolled away. */
   #host: HTMLElement | undefined;
   /** `#file`'s rows as its instance last showed them, while it shows none. */
@@ -230,7 +234,7 @@ export class DiffTextSelection<LAnnotation> {
   }
 
   #rows() {
-    if (this.#host && this.#instance) return diffRows(this.#instance);
+    if (this.#host && this.#shown) return this.#shown.rows();
     return this.#parkedRows;
   }
 
@@ -272,7 +276,7 @@ export class DiffTextSelection<LAnnotation> {
    * Call from the instance's `onPostRender`. `file` names the file across instances, for a viewer
    * that draws it with a new one each time it scrolls back.
    */
-  onPostRender(
+  onPostRender<LAnnotation>(
     host: HTMLElement,
     instance: DiffInstance<LAnnotation>,
     phase: PostRenderPhase,
@@ -280,17 +284,20 @@ export class DiffTextSelection<LAnnotation> {
   ) {
     if (phase === "unmount") {
       this.#files.delete(host);
-      if (file !== this.#file || instance !== this.#instance) return;
+      if (file !== this.#file || instance !== this.#shown?.instance) return;
       this.#parkedRows = diffRows(instance);
       this.#host = undefined;
-      this.#instance = undefined;
+      this.#shown = undefined;
       this.#selection.park();
       return;
     }
-    this.#files.set(host, { file, instance });
+    const shown = this.#files.get(host);
+    if (shown?.instance !== instance || shown.file !== file) {
+      this.#files.set(host, { file, instance, rows: () => diffRows(instance) });
+    }
     if (file !== this.#file) return;
     this.#host = host;
-    this.#instance = instance;
+    this.#shown = this.#files.get(host);
     this.#parkedRows = undefined;
     if (!this.#selection.held || !host.shadowRoot) return;
     const rows = diffRows(instance);
@@ -307,7 +314,7 @@ export class DiffTextSelection<LAnnotation> {
       const shown = host && this.#files.get(host);
       if (shown?.file !== this.#file || !this.#host) this.#selection.forget();
       this.#file = shown?.file;
-      this.#instance = shown?.instance;
+      this.#shown = shown;
       this.#host = shown && host;
       this.#parkedRows = undefined;
     }
