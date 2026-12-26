@@ -103,4 +103,18 @@ describe("AcpStderr", () => {
 
     expect(sanitizeAcpStderrExcerpt(tail, "/Users/ada", {})).toBe("Error: could not start");
   });
+
+  it.each(["x-api-key: key-value", "api-key: key-value", "key-value"])(
+    "hides a credential when the output held starts with %j and redaction shortens the rest",
+    (start) => {
+      const signInUrl = `https://accounts.google.com/?state=${"a".repeat(200)}\n`;
+      const end = "\nError: could not start";
+      const tail = `${start}\n${signInUrl.repeat(68)}`.padEnd(16_384 - end.length, "\n") + end;
+      const excerpt = sanitizeAcpStderrExcerpt(tail, "/Users/ada", {});
+
+      expect(tail).toHaveLength(16_384);
+      expect(excerpt).not.toContain("key-value");
+      expect(excerpt).toContain("Error: could not start");
+    },
+  );
 });
