@@ -300,25 +300,103 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect("reads the signed-in account, which az reports as a bare value", () =>
+  it.effect("reads the extension's authenticated identity", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(
-        Effect.succeed(output(JSON.stringify({ name: "bilal@acme.dev", type: "user" }))),
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              authenticatedUser: {
+                id: "viewer-id",
+                providerDisplayName: "Bilal Hassan",
+                properties: { Account: { $value: "bilal@acme.dev" } },
+              },
+            }),
+          ),
+        ),
       );
       const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      assert.strictEqual(yield* cli.getViewer({ cwd: "/w" }), "bilal@acme.dev");
+      expect(argsOfCall(0)).toEqual(AzureDevOpsCli.connectionDataArgs);
+    }),
+  );
 
-      const viewer = yield* cli.getViewer({ cwd: "/w" });
+  it.effect("retains the extension viewer fallback when connection data is unavailable", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output("{}"))).mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            JSON.stringify([
+              {
+                ...pullRequestRow,
+                createdBy: { id: "fallback-id", uniqueName: "fallback@example.com" },
+              },
+            ]),
+          ),
+        ),
+      );
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      assert.strictEqual(yield* cli.getViewer({ cwd: "/w" }), "fallback@example.com");
+    }),
+  );
 
-      assert.strictEqual(viewer, "bilal@acme.dev");
-      expect(argsOfCall(0)).toEqual([
-        "account",
-        "show",
-        "--query",
-        "user",
-        "--only-show-errors",
-        "--output",
-        "json",
-      ]);
+  it.effect("rejects anonymous viewers even when the fallback could return a PR author", () =>
+    Effect.gen(function* () {
+      mockedExecute
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(JSON.stringify({ authenticatedUser: { descriptor: "System:PublicAccess" } })),
+          ),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify([
+                { ...pullRequestRow, createdBy: { uniqueName: "someone@example.com" } },
+              ]),
+            ),
+          ),
+        );
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      const error = yield* Effect.flip(cli.getViewer({ cwd: "/w" }));
+      assert.strictEqual(error._tag, "AzureDevOpsViewerAnonymousError");
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+    }),
+  );
+
+  it.effect("does not substitute an identity id for a missing account login", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              authenticatedUser: { id: "viewer-id", providerDisplayName: "Bilal Hassan" },
+            }),
+          ),
+        ),
+      );
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output("[]")));
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+      const error = yield* Effect.flip(cli.getViewer({ cwd: "/w" }));
+      assert.strictEqual(error._tag, "AzureDevOpsViewerUnavailableError");
+    }),
+  );
+
+  it.effect("fails when no sign-in can read pull requests", () =>
+    Effect.gen(function* () {
+      const signedOut = new AzureDevOpsCli.AzureDevOpsCliAuthenticationError({
+        operation: "execute",
+        command: "az",
+        cwd: "/w",
+        argumentCount: 7,
+        cause: new Error("signed out"),
+      });
+      mockedExecute.mockReturnValue(Effect.fail(signedOut));
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+
+      const error = yield* Effect.flip(cli.getViewer({ cwd: "/w" }));
+
+      assert.strictEqual(error._tag, "AzureDevOpsCliAuthenticationError");
     }),
   );
 
