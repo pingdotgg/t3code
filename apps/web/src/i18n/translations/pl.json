@@ -13966,5 +13966,7 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "28802448438c2f76": "Uruchom raz, jeśli pominięto",
+  "cb6a9fca98dcf52b": "Jeśli T3 Code był wtedy wyłączony lub uśpiony, uruchom zadanie raz po jego powrocie zamiast czekać na następny termin."
 }

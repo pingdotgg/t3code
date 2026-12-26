@@ -47,6 +47,81 @@ import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
+it.effect("runs a fixed-time slot missed during sleep once only when the task asks for it", () =>
+  Effect.gen(function* () {
+    const dueAt = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 7, day: 1, hour: 7, minute: 30, second: 0, millisecond: 0 },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+    const dueIso = DateTime.formatIso(DateTime.toUtc(dueAt));
+    const nextWeekIso = DateTime.formatIso(DateTime.toUtc(DateTime.add(dueAt, { days: 7 })));
+    yield* TestClock.setTime(DateTime.toEpochMillis(dueAt) - 1_000);
+
+    const launches = yield* Ref.make(0);
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const serviceLayer = makeScheduledTaskServiceLayer({
+      // Capture the poll pass so the Mac can "sleep" through the slot.
+      scheduler: {
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      },
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
+        launch: (input) =>
+          Ref.update(launches, (n) => n + 1).pipe(
+            Effect.as(makeStubLaunchResult(ThreadId.make("thread-missed-run"), input)),
+          ),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const save = (commandId: string, schedule: Record<string, unknown>) =>
+        decodeUpsertInput({
+          commandId,
+          title: "Weekly review",
+          prompt: "Review the open pull requests.",
+          enabled: true,
+          schedule: {
+            type: "fixed_time",
+            timeOfDay: "07:30",
+            weekdays: [DateTime.toParts(dueAt).weekDay],
+            ...schedule,
+          },
+          projectId: "project-missed-run",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }).pipe(Effect.flatMap(service.upsert));
+
+      const catchUp = yield* save("catch-up", { missedRun: "run_once" });
+      // A client that predates missedRun re-saves without it.
+      const resaved = yield* save("catch-up", {});
+      expect(resaved.task.schedule).toMatchObject({ missedRun: "run_once" });
+      expect(resaved.task.nextRunAt).toBe(dueIso);
+      yield* save("skip", { missedRun: "run_once" });
+      const skipped = yield* save("skip", { missedRun: "skip" });
+      expect(skipped.task.schedule).toMatchObject({ missedRun: "skip" });
+
+      // Asleep through the slot: the scheduler first polls two days later.
+      yield* TestClock.setTime(DateTime.toEpochMillis(dueAt) + 2 * 24 * 60 * 60_000);
+      yield* Effect.flatten(Ref.get(runDueWork));
+      const byId = new Map((yield* service.list()).tasks.map((task) => [task.id, task]));
+
+      expect(yield* Ref.get(launches)).toBe(1);
+      expect(byId.get(catchUp.task.id)).toMatchObject({ runCount: 1, nextRunAt: nextWeekIso });
+      expect(byId.get(skipped.task.id)).toMatchObject({ runCount: 0, nextRunAt: nextWeekIso });
+    }).pipe(Effect.provide(serviceLayer));
+  }),
+);
+
 it.effect("keeps one queued occurrence of a recurring task while its bound thread is busy", () =>
   Effect.gen(function* () {
     const startIso = "2026-07-01T09:00:00.000Z";

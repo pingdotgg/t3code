@@ -12881,5 +12881,7 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "28802448438c2f76": "Kör en gång om missad",
+  "cb6a9fca98dcf52b": "Om T3 Code var avstängt eller i viloläge vid den tiden körs uppgiften en gång när det är tillbaka i stället för att vänta till nästa gång."
 }

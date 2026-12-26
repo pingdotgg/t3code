@@ -13200,5 +13200,7 @@
   "bb1270b2126e33f3": ["Sur ", ["count"], " environnements"],
   "7411bdeb7cecff5d": ["Déconnecter tous les autres clients sur ", ["environment"], " ?"],
   "a3ba97233cdeb61c": ["Déconnecter tous les autres clients sur ", ["count"], " environnements ?"],
-  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."]
+  "5effc6199cade99e": ["Les liens d’autres machines cessent de fonctionner : ", ["machines"], "."],
+  "28802448438c2f76": "Exécuter une fois si manqué",
+  "cb6a9fca98dcf52b": "Si T3 Code était éteint ou en veille à ce moment-là, la tâche s’exécute une fois à son retour au lieu d’attendre la prochaine fois."
 }

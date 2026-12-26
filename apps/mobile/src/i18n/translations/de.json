@@ -8440,5 +8440,8 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "c3b0cbe2d8f3bd88": "Einmal nachholen, falls verpasst",
+  "28802448438c2f76": "Einmal nachholen, falls verpasst",
+  "08be609613f1be70": [" ", "„Einmal nachholen, falls verpasst“ holt den Lauf nach, wenn die Umgebung zu diesem Zeitpunkt aus war oder geschlafen hat."]
 }

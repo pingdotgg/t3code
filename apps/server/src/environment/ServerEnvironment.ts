@@ -303,6 +303,7 @@ export const make = Effect.gen(function* () {
       windowsDrivePaths,
       triage: true,
       oneTimeSchedules: true,
+      missedRunSchedules: true,
       freshContext: true,
       scheduledTaskThreadModes: true,
       scheduledTaskSendMode: true,

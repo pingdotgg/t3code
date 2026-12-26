@@ -7788,5 +7788,8 @@
   "bb1270b2126e33f3": ["On ", ["count"], " environments"],
   "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
-  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
+  "c3b0cbe2d8f3bd88": "Run once if missed",
+  "28802448438c2f76": "Run once if missed",
+  "08be609613f1be70": [" ", "Run once if missed catches up when the environment was off or asleep at that time."]
 }

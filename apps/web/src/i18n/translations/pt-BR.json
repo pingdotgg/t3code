@@ -13101,5 +13101,7 @@
   "bb1270b2126e33f3": ["Em ", ["count"], " ambientes"],
   "7411bdeb7cecff5d": ["Desconectar todos os outros clientes em ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Desconectar todos os outros clientes em ", ["count"], " ambientes?"],
-  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Os vínculos de outras máquinas param de funcionar: ", ["machines"], "."],
+  "28802448438c2f76": "Executar uma vez se perdido",
+  "cb6a9fca98dcf52b": "Se o T3 Code estava desligado ou em suspensão nesse horário, executa uma vez quando voltar em vez de esperar o próximo horário."
 }

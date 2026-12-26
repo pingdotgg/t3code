@@ -8040,5 +8040,8 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "c3b0cbe2d8f3bd88": "Kör en gång om missad",
+  "28802448438c2f76": "Kör en gång om missad",
+  "08be609613f1be70": [" ", "”Kör en gång om missad” tar igen körningen om miljön var avstängd eller i viloläge vid den tiden."]
 }

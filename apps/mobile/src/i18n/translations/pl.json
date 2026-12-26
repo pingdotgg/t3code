@@ -8920,5 +8920,8 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "c3b0cbe2d8f3bd88": "Uruchom raz, jeśli pominięto",
+  "28802448438c2f76": "Uruchom raz, jeśli pominięto",
+  "08be609613f1be70": [" ", "„Uruchom raz, jeśli pominięto” nadrabia uruchomienie, gdy środowisko było wtedy wyłączone lub uśpione."]
 }
