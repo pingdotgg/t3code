@@ -72,6 +72,8 @@ const PENDING_WAIT_MS = 15 * 1_000;
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
 const FOLLOW_MAX_DEFECTS = 3;
+/** How long one finished task's stop may hold up the others owed to the same environment. */
+const FINISHED_STOP_TIMEOUT = Duration.seconds(30);
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
   "t3/peer/RemoteDelegation/FollowRetrySchedule",
@@ -1082,7 +1084,16 @@ const make = Effect.gen(function* () {
         // One Stop can owe thousands of finished tasks a stop at once, which would hold up every
         // thread here, so those take turns. A task that Stop ended itself goes ahead of them.
         yield* remote.stoppedThere === false
-          ? finishedStopLocks.withLock(remote.environmentId, stop)
+          ? finishedStopLocks.withLock(
+              remote.environmentId,
+              Effect.gen(function* () {
+                // A cancel or another Stop may have got there while this one waited.
+                const { task: current } = yield* readTask(parentThreadId, taskId);
+                const owed = current?.remoteChild;
+                if (owed?.stoppedThere !== false || owed.stopCount !== remote.stopCount) return;
+                yield* stop.pipe(Effect.timeout(FINISHED_STOP_TIMEOUT));
+              }),
+            )
           : stop;
         return yield* settled(parentThreadId, taskId);
       }

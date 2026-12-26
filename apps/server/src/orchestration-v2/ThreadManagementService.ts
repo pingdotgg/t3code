@@ -2659,11 +2659,28 @@ const make = Effect.gen(function* () {
     // A coordinator can have thousands of these, so they share one write, after the work still
     // running here. The newest goes first, being likeliest to have follow-up work there.
     if (finishedRemoteTaskIds.length > 0) {
-      yield* (input.remoteDispatch ?? dispatch)({
-        type: "delegated_task.remote.stop",
-        commandId: CommandId.make(`${input.commandId}:stop-finished:${input.threadId}`),
-        parentThreadId: input.threadId,
-        taskIds: finishedRemoteTaskIds.toReversed(),
+      const stopFinished = (commandId: string, taskIds: ReadonlyArray<NodeId>) =>
+        (input.remoteDispatch ?? dispatch)({
+          type: "delegated_task.remote.stop",
+          commandId: CommandId.make(commandId),
+          parentThreadId: input.threadId,
+          taskIds,
+        });
+      yield* Effect.gen(function* () {
+        const { storedEvents } = yield* stopFinished(
+          `${input.commandId}:stop-finished:${input.threadId}`,
+          finishedRemoteTaskIds.toReversed(),
+        );
+        // A retry only replays that write, so a task that finished since the first try needs its own.
+        const stopped = new Set(
+          storedEvents.map(({ event }) =>
+            event.type === "subagent.updated" ? event.payload.id : null,
+          ),
+        );
+        for (const taskId of finishedRemoteTaskIds) {
+          if (stopped.has(taskId)) continue;
+          yield* stopFinished(`${input.commandId}:stop:${taskId}`, [taskId]);
+        }
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Unable to stop finished remote tasks", {
