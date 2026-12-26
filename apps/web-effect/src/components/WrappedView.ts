@@ -3,12 +3,23 @@ import {
   deduplicateWrappedEnvironments,
   type EnvironmentWrappedStatus,
 } from "@t3tools/client-runtime/state/wrapped";
+import { type CardFrame, fit, measure } from "@t3tools/client-runtime/state/wrapped-scene";
+import { buildShareCard } from "@t3tools/client-runtime/state/wrapped-share-card";
 import {
   ENDING,
   LOOKS,
   type SlideLook,
   slidesOf,
 } from "@t3tools/client-runtime/state/wrapped-slides";
+import {
+  captionSize,
+  clamp,
+  finaleLayout,
+  metrics,
+  MIN_GRID_WIDTH,
+  type Vp,
+} from "@t3tools/client-runtime/state/wrapped-stage";
+import { WRAPPED_CSS } from "@t3tools/client-runtime/state/wrapped-styles";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WrappedHistory } from "@t3tools/contracts/wrapped";
 import {
@@ -19,17 +30,19 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
+import * as Mount from "effect/ui/Mount";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlSubscription from "effect/ui/html/HtmlSubscription";
 import { msg } from "gt-i18n";
-import { ChevronLeft, ChevronRight, Pause, Play, RotateCw } from "lucide";
+import { ChevronLeft, ChevronRight, Copy, Download, Pause, Play, RotateCw } from "lucide";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -46,7 +59,15 @@ import {
   refreshDiscoveryOnMount,
 } from "./cloud/cloudConnectionCommands.ts";
 import { RefreshRelayDiscovery } from "./cloud/t3ConnectCommands.ts";
-import { finaleStats, slideHeadline, titleSlide } from "./wrapped/wrappedCopy.ts";
+import { isElectron } from "../lib/desktop.ts";
+import {
+  CardAction,
+  CopyShareCard,
+  SaveShareCard,
+  sceneSvg,
+  shareCopy,
+} from "./wrapped/wrappedCard.ts";
+import { slideHeadline, titleSlide } from "./wrapped/wrappedCopy.ts";
 import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
 // Port of apps/web/src/components/wrapped/WrappedPage.tsx and WrappedStory.tsx: a start page that
@@ -54,6 +75,10 @@ import { StoredWrappedOpened } from "./wrapped/wrappedNotice.ts";
 
 /** How long the start page waits for every machine before it starts without the slow ones. */
 const PATIENCE = "5 seconds";
+/** The length of styles' hg-curtain wipe. */
+const CURTAIN = "480 millis";
+/** How long Copied or Saved shows on the card's button. */
+const NOTE_TIME = "1800 millis";
 
 export const WrappedEnvironment = Schema.Struct({
   environmentId: EnvironmentId,
@@ -68,6 +93,8 @@ export const WrappedProps = Schema.Struct({
   environments: Schema.Array(WrappedEnvironment),
   /** A build with T3 Connect, whose account's machines the start page offers to add. */
   connect: Schema.optional(Schema.Boolean),
+  /** The app's theme, which the share card's frame starts in. */
+  appearance: Schema.optional(Schema.Literals(["dark", "light"])),
 });
 
 export const WrappedEvents = UiSchema.TaggedEnum({
@@ -94,6 +121,15 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   PressedReconnect: {},
   /** The page showed, which marks Wrapped opened as apps/web's route does on entering. */
   Showed: {},
+  MeasuredCanvas: { w: Schema.Number, h: Schema.Number },
+  EndedCurtain: { run: Schema.Number },
+  PressedFrame: { frame: Schema.Literals(["dark", "light"]) },
+  PressedCard: { action: CardAction },
+  CompletedCard: { action: CardAction, ok: Schema.Boolean },
+  ElapsedCardNote: { run: Schema.Number },
+  PressedCanvas: { x: Schema.Number, y: Schema.Number },
+  ReleasedCanvas: { x: Schema.Number, y: Schema.Number },
+  CancelledSwipe: {},
 });
 
 const ReportSchema = Schema.declare(
@@ -120,6 +156,24 @@ const WrappedModel = Schema.Struct({
   connecting: Schema.Array(EnvironmentId),
   /** Reconnect reads a machine whose read failed again: its count is part of the read's args. */
   retries: Schema.Record(Schema.String, Schema.Number),
+  /** The story's measured size; null until it is measured. */
+  size: Schema.NullOr(Schema.Struct({ w: Schema.Number, h: Schema.Number })),
+  /** The slide just left, wiping off in the direction of travel. */
+  curtain: Schema.NullOr(
+    Schema.Struct({
+      from: Schema.Number,
+      dir: Schema.Literals(["next", "prev"]),
+      run: Schema.Number,
+    }),
+  ),
+  /** The share card's frame once picked; the app's theme until then. */
+  frame: Schema.NullOr(Schema.Literals(["dark", "light"])),
+  /** What the last copy or save of the card did, shown on its button for a moment. */
+  note: Schema.NullOr(Schema.Struct({ action: CardAction, ok: Schema.Boolean })),
+  noteRun: Schema.Number,
+  cardBusy: Schema.Boolean,
+  /** Where a press on the story started, for a swipe between slides. */
+  swipe: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
 });
 type WrappedModel = typeof WrappedModel.Type;
 
@@ -221,7 +275,23 @@ const stepTo = ($: { readonly model: WrappedModel }, index: number) => {
   const next = Math.max(0, Math.min(index, slidesOf(playing).length - 1));
   return next === $.model.index
     ? null
-    : { index: next, run: $.model.run + 1, played: 0, playedFrom: null };
+    : {
+        index: next,
+        run: $.model.run + 1,
+        played: 0,
+        playedFrom: null,
+        curtain: {
+          from: $.model.index,
+          dir: next > $.model.index ? ("next" as const) : ("prev" as const),
+          run: $.model.run,
+        },
+      };
+};
+
+/** apps/web's swipe: a mostly sideways move past 44 px. */
+const swipeStep = (from: { readonly x: number; readonly y: number }, x: number, y: number) => {
+  const dx = x - from.x;
+  return Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(y - from.y) * 1.3 ? (dx < 0 ? 1 : -1) : 0;
 };
 
 const WrappedViewBase = Html.component({
@@ -256,6 +326,13 @@ const WrappedViewBase = Html.component({
     discovery: null,
     connecting: [],
     retries: {},
+    size: null,
+    curtain: null,
+    frame: null,
+    note: null,
+    noteRun: 0,
+    cardBusy: false,
+    swipe: null,
   }),
   update: {
     ReceivedDiscovery: ($, { discovery }) => $.evolve({ discovery }),
@@ -325,13 +402,8 @@ const WrappedViewBase = Html.component({
       const { playing } = $.model;
       if (playing === null) return $;
       if ($.model.index === slidesOf(playing).length - 1) {
-        return $.evolve({
-          index: 0,
-          run: $.model.run + 1,
-          paused: false,
-          played: 0,
-          playedFrom: null,
-        });
+        const first = stepTo($, 0);
+        return first === null ? $ : $.evolve({ ...first, paused: false });
       }
       return $.model.paused
         ? $.evolve({ paused: false })
@@ -343,6 +415,35 @@ const WrappedViewBase = Html.component({
         ? $
         : $.evolve({ played: $.model.played + at - $.model.playedFrom, playedFrom: null }),
     Showed: ($) => ($.reads.opened ? $ : $.run(StoredWrappedOpened.set(true))),
+    MeasuredCanvas: ($, size) => $.evolve({ size }),
+    EndedCurtain: ($, { run }) => ($.model.curtain?.run === run ? $.evolve({ curtain: null }) : $),
+    PressedFrame: ($, { frame }) => $.evolve({ frame }),
+    PressedCard: ($, { action }) => {
+      const { playing, size } = $.model;
+      if (playing === null || $.model.cardBusy) return $;
+      const vp = size ?? DEFAULT_SIZE;
+      const m = messagesFor($.reads.i18n.locale);
+      const args = {
+        report: playing,
+        layout: vp.w < vp.h ? ("port" as const) : ("land" as const),
+        frame: $.model.frame ?? $.props.appearance ?? "dark",
+        copy: shareCopy(m, playing, $.reads.i18n.locale),
+      };
+      const done = (ok: boolean) => WrappedMessage.CompletedCard({ action, ok });
+      return $.evolve({ cardBusy: true }).run(
+        (action === "save" ? SaveShareCard : CopyShareCard).make(args).pipe(Command.map(done)),
+      );
+    },
+    CompletedCard: ($, note) => $.evolve({ cardBusy: false, note, noteRun: $.model.noteRun + 1 }),
+    ElapsedCardNote: ($, { run }) => (run === $.model.noteRun ? $.evolve({ note: null }) : $),
+    PressedCanvas: ($, swipe) => $.evolve({ swipe }),
+    CancelledSwipe: ($) => ($.model.swipe === null ? $ : $.evolve({ swipe: null })),
+    ReleasedCanvas: ($, { x, y }) => {
+      const from = $.model.swipe;
+      if (from === null) return $;
+      const next = stepTo($, $.model.index + swipeStep(from, x, y));
+      return next === null ? $.evolve({ swipe: null }) : $.evolve({ ...next, swipe: null });
+    },
     ElapsedSlide: ($) => {
       const next = stepTo($, $.model.index + 1);
       return next === null ? $ : $.evolve(next);
@@ -387,6 +488,16 @@ const WrappedViewBase = Html.component({
               ),
             ),
         ),
+      model.curtain !== null &&
+        Subscription.make("wrapped-curtain", [model.curtain.run], ([run]) =>
+          Stream.fromEffect(Effect.as(Effect.sleep(CURTAIN), WrappedMessage.EndedCurtain({ run }))),
+        ),
+      model.note !== null &&
+        Subscription.make("wrapped-card-note", [model.noteRun], ([run]) =>
+          Stream.fromEffect(
+            Effect.as(Effect.sleep(NOTE_TIME), WrappedMessage.ElapsedCardNote({ run })),
+          ),
+        ),
       HtmlSubscription.onDocument(
         "keydown",
         (press) => {
@@ -410,7 +521,7 @@ const WrappedViewBase = Html.component({
   view: (h, model) => {
     const locale = h.reads.i18n.locale;
     const m = messagesFor(locale);
-    if (model.playing !== null) return storyView(h, model, model.playing, m, locale);
+    if (model.playing !== null) return storyView(h, model, model.playing, h.props, m, locale);
     const start = startState(h.props, model, h.queries.histories);
     const { machines, addable, isTooFew, canStart, canRetry, isBusy } = start;
     const note = (status: EnvironmentWrappedStatus["status"]) => {
@@ -537,10 +648,220 @@ const WrappedViewBase = Html.component({
   },
 });
 
+const DEFAULT_SIZE = { w: 1280, h: 800 };
+
+/** apps/web's WrappedStory slideVars: each slide's palette, and the shared Button's tokens. */
+const slideVars = (look: SlideLook, vp: Vp) => ({
+  "--hz-m": `${look.id === "finale" && vp.portrait ? finaleLayout(vp).edge : vp.m}px`,
+  "--hg-bg": look.bg,
+  "--hg-ink": look.ink,
+  "--hg-dim": look.dim,
+  "--hg-accent": look.accent,
+  "--hg-chrome": look.dark ? "#F5F6F8" : "#111318",
+  "--background": "var(--hg-bg)",
+  "--secondary": "color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome))",
+  "--contrast-secondary-foreground": "var(--hg-chrome)",
+  "--contrast-ring": "var(--hg-chrome)",
+  "--control-radius": "10px",
+});
+
+/** The story's own stylesheet, shared with apps/web, while the story shows. */
+const InstallWrappedStyles = Mount.make("InstallWrappedStyles", { args: {} }, () =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const style = document.createElement("style");
+      style.textContent = WRAPPED_CSS;
+      document.head.append(style);
+      return style;
+    }),
+    (style) => Effect.sync(() => style.remove()),
+  ).pipe(Effect.as(Component.noop)),
+);
+
+/** The story's canvas size, which every slide and the card lay out from. */
+export const MeasureWrappedCanvas = Mount.makeStream(
+  "MeasureWrappedCanvas",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<{ readonly w: number; readonly h: number }>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const read = () =>
+            Queue.offerUnsafe(queue, { w: node.clientWidth, h: node.clientHeight });
+          read();
+          if (typeof ResizeObserver === "undefined") return () => {};
+          const observer = new ResizeObserver(read);
+          observer.observe(node);
+          return () => observer.disconnect();
+        }),
+        (cleanup) => Effect.sync(cleanup),
+      ),
+    ),
+);
+
+const cardView = (
+  h: Html.H<typeof WrappedMessage.Type>,
+  model: WrappedModel,
+  report: WrappedReport,
+  vp: Vp,
+  frame: CardFrame,
+  m: ReturnType<typeof messagesFor>,
+  locale: string,
+) => {
+  const { w, portrait } = vp;
+  const { bar, cw, ch, cx, cy, edge, ctlBottom } = finaleLayout(vp);
+  const caption = m(msg("See you next year."));
+  const scene = buildShareCard(
+    report,
+    portrait ? "port" : "land",
+    frame,
+    shareCopy(m, report, locale),
+  );
+  const gridEdge = portrait ? Math.min(edge, (w - MIN_GRID_WIDTH) / 2) : cx;
+  const saveLabel = bar ? m(msg("Save PNG")) : m(msg("Save"));
+  const copyLabel = bar ? m(msg("Copy Image")) : m(msg("Copy"));
+  // On a narrow phone, long words leave icons alone.
+  const widest = Math.max(
+    ...[m(msg("Close")), copyLabel, saveLabel].map((label) => 42 + measure(label, 13, 500, 0)),
+  );
+  const iconsOnly = !bar && widest * 3 + 16 > w - 2 * gridEdge;
+  const size = bar ? "lg" : "xl";
+  const said = (action: CardAction, label: string) =>
+    model.note?.action === action
+      ? model.note.ok
+        ? action === "copy"
+          ? m(msg("Copied"))
+          : m(msg("Saved"))
+        : m(msg("Failed"))
+      : iconsOnly
+        ? null
+        : label;
+  const noSwipe = WrappedMessage.CancelledSwipe();
+  const close = Button(h, { variant: "secondary", size, onPress: WrappedMessage.PressedClose() })
+    .key("close")
+    .children(m(msg("Close")));
+  const frames = h.div
+    .key("frames")
+    .class("hz-themes")
+    .attr("role", "group")
+    .attr("aria-label", m(msg("Card frame")))
+    .children(
+      ...(
+        [
+          ["dark", "#0B0D12", m(msg("Dark"))],
+          ["light", "#F4F2EC", m(msg("Light"))],
+        ] as const
+      ).map(([id, swatch, label]) =>
+        h.button
+          .key(id)
+          .attr("type", "button")
+          .attr("aria-label", label)
+          .attr("aria-pressed", frame === id ? "true" : "false")
+          .on("click", WrappedMessage.PressedFrame({ frame: id }))
+          .children(h.span.class("hz-swatch").style({ background: swatch }), bar ? label : null),
+      ),
+    );
+  const copy = Button(h, {
+    variant: "secondary",
+    size,
+    onPress: WrappedMessage.PressedCard({ action: "copy" }),
+  })
+    .key("copy")
+    .attr("aria-label", m(msg("Copy Image")))
+    .children(LucideIcon(h, Copy, { size: 16 }), said("copy", copyLabel));
+  const save = Button(h, {
+    variant: "secondary",
+    size,
+    onPress: WrappedMessage.PressedCard({ action: "save" }),
+  })
+    .key("save")
+    .attr("aria-label", saveLabel)
+    .children(LucideIcon(h, Download, { size: 16 }), said("save", saveLabel));
+  return h.div.class("hz-stage").children(
+    h.h2
+      .class("hz-abs")
+      .style({
+        left: `${cx}px`,
+        width: `${cw}px`,
+        top: `${cy - captionSize(vp) * 1.1 - Math.round(clamp(10, vp.h * 0.018, 18))}px`,
+        margin: "0",
+        fontSize: `${fit(caption, captionSize(vp), 700, -0.05, cw)}px`,
+        fontWeight: "700",
+        lineHeight: "1.1",
+        letterSpacing: "-0.05em",
+        whiteSpace: "nowrap",
+      })
+      .children(
+        h.span
+          .class("hz-mask")
+          .children(h.span.class("hz-up").style({ "--d": "260ms" }).children(caption)),
+      ),
+    h.div
+      .class("hz-card-wrap")
+      .style({ left: `${cx}px`, top: `${cy}px` })
+      .children(
+        h.div
+          .class("hz-card")
+          .style({ width: `${cw}px`, height: `${ch}px`, borderRadius: "24px" })
+          .children(
+            sceneSvg(h, scene, m(msg`T3 Code Wrapped ${{ year: String(report.year) }} share card`)),
+          ),
+      ),
+    ...(bar
+      ? [
+          h.div
+            .key("left")
+            .class("hz-ctl-row hz-fade")
+            .style({ left: `${edge}px`, bottom: `${ctlBottom}px`, "--d": "620ms" })
+            .on("pointerdown", noSwipe)
+            .children(close, frames),
+          h.div
+            .key("right")
+            .class("hz-ctl-row hz-fade")
+            .style({ right: `${edge}px`, bottom: `${ctlBottom}px`, "--d": "700ms" })
+            .on("pointerdown", noSwipe)
+            .children(copy, save),
+        ]
+      : [
+          h.div
+            .key("grid")
+            .class("hz-ctl-grid hz-fade")
+            .style({
+              left: `${gridEdge}px`,
+              right: `${gridEdge}px`,
+              top: `${cy + ch + 10}px`,
+              "--d": "620ms",
+            })
+            .on("pointerdown", noSwipe)
+            .children(
+              h.div.class("hz-ctl-actions").children(close, copy, save),
+              Button(h, {
+                variant: "secondary",
+                size,
+                onPress: WrappedMessage.PressedStep({ delta: -1 }),
+              })
+                .attr("aria-label", m(msg("Previous")))
+                .children(
+                  LucideIcon(h, ChevronLeft, { size: 16 }),
+                  iconsOnly ? null : m(msg("Back")),
+                ),
+              frames,
+              Button(h, { variant: "secondary", size, onPress: WrappedMessage.PressedToggle() })
+                .attr("aria-label", m(msg("Replay")))
+                .children(
+                  iconsOnly ? null : m(msg("Replay")),
+                  LucideIcon(h, RotateCw, { size: 16 }),
+                ),
+            ),
+        ]),
+  );
+};
+
 const storyView = (
   h: Html.H<typeof WrappedMessage.Type>,
   model: WrappedModel,
   report: WrappedReport,
+  props: { readonly appearance?: CardFrame | undefined },
   m: ReturnType<typeof messagesFor>,
   locale: string,
 ) => {
@@ -548,25 +869,12 @@ const storyView = (
   const id = slides[model.index] ?? "finale";
   const look = lookOf(report, model.index);
   const last = slides.length - 1;
+  const size = model.size ?? DEFAULT_SIZE;
+  const vp = metrics(size.w, size.h, isElectron);
+  const frame = model.frame ?? props.appearance ?? "dark";
   const body =
     id === "finale"
-      ? [
-          h.h2
-            .class("text-[clamp(32px,6vw,96px)] leading-none font-bold tracking-[-0.05em]")
-            .children(m(msg("See you next year."))),
-          h.dl
-            .class("mt-8 grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3")
-            .children(
-              ...finaleStats(m, report, locale).map((stat) =>
-                h.div
-                  .key(stat.label)
-                  .children(
-                    h.dt.class("text-[clamp(24px,3vw,44px)] font-bold").children(stat.value),
-                    h.dd.class("opacity-75").children(stat.label),
-                  ),
-              ),
-            ),
-        ]
+      ? [cardView(h, model, report, vp, frame, m, locale)]
       : id === "title"
         ? (() => {
             const title = titleSlide(m, report, locale);
@@ -585,45 +893,95 @@ const storyView = (
               )
               .children(slideHeadline(m, id, report, locale)),
           ];
+  const hideTransport = id === "finale" && !finaleLayout(vp).bar;
+  const curtain = model.curtain;
   return h.div
     .attr("data-wrapped", "story")
-    .attr("data-slide", id)
     .attr("lang", locale)
-    .class(
-      "fixed inset-0 z-50 flex flex-col justify-between overflow-hidden px-[clamp(24px,4.4vw,88px)] pt-[clamp(34px,7vh,80px)] pb-[clamp(20px,4vh,44px)] font-sans",
-    )
-    .style({ background: look.bg, color: look.ink })
+    .class("hz-root hg-root")
+    .onMount(InstallWrappedStyles({}))
     .children(
-      h.div.key(`slide:${model.run}`).children(...body),
-      h.div.class("flex justify-center gap-2").children(
-        Button(h, {
-          size: "lg",
-          variant: "secondary",
-          onPress: WrappedMessage.PressedStep({ delta: -1 }),
-        }).children(LucideIcon(h, ChevronLeft, { size: 16 }), m(msg("Back"))),
-        model.index !== last &&
-          Button(h, {
-            size: "lg",
-            variant: "secondary",
-            onPress: WrappedMessage.PressedToggle(),
-          })
-            .attr("aria-pressed", model.paused ? "true" : "false")
+      h.div
+        .class("hz-canvas")
+        .attr("data-slide", id)
+        .attr("data-tone", look.dark ? "dark" : "light")
+        .style(slideVars(look, vp))
+        .onMount(
+          MeasureWrappedCanvas({}).pipe(
+            Mount.map(({ w, h }) => WrappedMessage.MeasuredCanvas({ w, h })),
+          ),
+        )
+        .on("pointerdown", ({ x, y }) => WrappedMessage.PressedCanvas({ x, y }))
+        .on("pointerup", ({ x, y }) => WrappedMessage.ReleasedCanvas({ x, y }))
+        .on("pointercancel", WrappedMessage.CancelledSwipe())
+        .children(
+          h.div
+            .key(`slide:${model.run}`)
+            .class("hz-beat")
             .children(
-              LucideIcon(h, model.paused ? Play : Pause, { size: 16 }),
-              model.paused ? m(msg("Play")) : m(msg("Pause")),
+              id === "finale"
+                ? body
+                : h.div
+                    .class("absolute inset-x-[var(--hz-m)]")
+                    .style({ top: `${vp.top}px` })
+                    .children(...body),
             ),
-        model.index === last
-          ? Button(h, {
-              size: "lg",
-              variant: "secondary",
-              onPress: WrappedMessage.PressedToggle(),
-            }).children(m(msg("Replay")), LucideIcon(h, RotateCw, { size: 16 }))
-          : Button(h, {
-              size: "lg",
-              variant: "secondary",
-              onPress: WrappedMessage.PressedStep({ delta: 1 }),
-            }).children(m(msg("Next")), LucideIcon(h, ChevronRight, { size: 16 })),
-      ),
+          h.div.class("hg-chrome").children(
+            hideTransport
+              ? null
+              : h.div
+                  .class("hz-transport [--control-radius:999px]")
+                  .on("pointerdown", WrappedMessage.CancelledSwipe())
+                  .children(
+                    Button(h, {
+                      size: "xl",
+                      variant: "secondary",
+                      onPress: WrappedMessage.PressedStep({ delta: -1 }),
+                    }).children(LucideIcon(h, ChevronLeft, { size: 16 }), m(msg("Back"))),
+                    model.index !== last &&
+                      Button(h, {
+                        size: "xl",
+                        variant: "secondary",
+                        onPress: WrappedMessage.PressedToggle(),
+                      })
+                        .attr("aria-pressed", model.paused ? "true" : "false")
+                        .children(
+                          h.span
+                            .class("absolute inset-0 overflow-hidden rounded-[inherit]")
+                            .children(
+                              // The slide's time, as a fill that runs once and holds while paused.
+                              h.span
+                                .key(`progress:${model.run}`)
+                                .attr("data-wrapped-progress", model.paused ? "held" : "running")
+                                .class(model.paused ? "hz-pill-prog run hold" : "hz-pill-prog run")
+                                .style({ background: look.accent, "--dur": `${look.dur}ms` }),
+                            ),
+                          LucideIcon(h, model.paused ? Play : Pause, { size: 16 }),
+                          model.paused ? m(msg("Play")) : m(msg("Pause")),
+                        ),
+                    model.index === last
+                      ? Button(h, {
+                          size: "xl",
+                          variant: "secondary",
+                          onPress: WrappedMessage.PressedToggle(),
+                        }).children(m(msg("Replay")), LucideIcon(h, RotateCw, { size: 16 }))
+                      : Button(h, {
+                          size: "xl",
+                          variant: "secondary",
+                          onPress: WrappedMessage.PressedStep({ delta: 1 }),
+                        }).children(m(msg("Next")), LucideIcon(h, ChevronRight, { size: 16 })),
+                  ),
+          ),
+          curtain === null
+            ? null
+            : h.div
+                .key(`curtain:${curtain.run}`)
+                .attr("aria-hidden", "true")
+                .attr("data-wrapped-curtain", curtain.dir)
+                .class(`hg-curtain ${curtain.dir}`)
+                .style(slideVars(lookOf(report, curtain.from), vp))
+                .children(h.div.class("hg-curtain-inner")),
+        ),
     );
 };
 
