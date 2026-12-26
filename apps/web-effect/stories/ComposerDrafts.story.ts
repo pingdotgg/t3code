@@ -21,6 +21,7 @@ import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
@@ -1387,6 +1388,12 @@ it.effect("a prompt stashed with a thread mention keeps it in the stash both app
 );
 
 const PNG_DATA_URL = `data:image/png;base64,${btoa(String.fromCharCode(...ONE_PIXEL_PNG))}`;
+/** The missing picture keeps its chip, so a draft that still held it would save it again. */
+const goneChip = formatComposerContextReference({
+  kind: "image",
+  contextId: toKindScopedComposerContextId("image", "img-2"),
+  label: "gone.png",
+});
 const PICTURE_KEY = `${APPS_WEB_DRAFT_IMAGE_PREFIX}picture-1`;
 /** The keys of apps/web's picture entries the page's storage holds. */
 const pictureKeys = (local: Readonly<Record<string, string>> | undefined) =>
@@ -1414,7 +1421,7 @@ it.effect(
         [{ contentType: "image/png", size: ONE_PIXEL_PNG.length }],
       );
       assert.include(yield* chipTitles, "shot.png");
-      yield* play.mounted(MountPromptEditor, edited(`Look at ${imageChip} now`));
+      yield* play.mounted(MountPromptEditor, edited(`Look at ${imageChip} ${goneChip} now`));
       yield* TestClock.adjust("1 second");
       const saved = (yield* savedDraft) as {
         readonly attachments: ReadonlyArray<{ readonly name: string; readonly dataUrl: unknown }>;
@@ -1431,7 +1438,7 @@ it.effect(
             local: {
               [DRAFTS_KEY]: savedDrafts({
                 [THREAD_DRAFT]: {
-                  prompt: `Look at ${imageChip}`,
+                  prompt: `Look at ${imageChip} ${goneChip}`,
                   attachments: [
                     {
                       id: "img-1",
