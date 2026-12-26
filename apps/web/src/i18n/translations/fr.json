@@ -855,6 +855,7 @@
   "0521142bfed308ba": ["Le point de terminaison distant de l’environnement ", ["url"], " a renvoyé un statut non déclaré ", ["status"], "."],
   "9457c6afcbccb4fb": ["Le point de terminaison distant de l’environnement ", ["url"], " a expiré après ", ["timeoutMs"], " ms."],
   "62111f83eab9de94": ["Le point de terminaison distant de l’environnement a renvoyé une réponse non valide depuis ", ["url"], "."],
+  "55b8bb99f03153ce": ["T3 Code ne parvient pas à joindre ", ["url"], " sur votre réseau local. Si cette machine est allumée, macOS bloque peut-être T3 Code : ouvrez Réglages Système → Confidentialité et sécurité → Réseau local et activez T3 Code. S’il est déjà activé, désactivez-le puis réactivez-le."],
   "35348754fe18ee78": ["Impossible de joindre le point de terminaison distant de l’environnement ", ["url"], " (", ["cause"], ")."],
   "699cbc0e36dd2d82": [["host"], " n’a pas pu établir de connexion WebSocket."],
   "b98f498706dbc6e7": [["host"], " ne répond plus depuis ", ["seconds"], " s."],

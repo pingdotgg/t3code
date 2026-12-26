@@ -845,6 +845,7 @@
   "0521142bfed308ba": ["Remote environment endpoint ", ["url"], " returned undeclared status ", ["status"], "."],
   "9457c6afcbccb4fb": ["Remote environment endpoint ", ["url"], " timed out after ", ["timeoutMs"], "ms."],
   "62111f83eab9de94": ["Remote environment endpoint returned an invalid response from ", ["url"], "."],
+  "55b8bb99f03153ce": ["T3 Code can't reach ", ["url"], " on your local network. If that machine is on, macOS may be blocking T3 Code: open System Settings → Privacy & Security → Local Network and turn T3 Code on. If it is already on, turn it off and on again."],
   "35348754fe18ee78": ["Failed to fetch remote environment endpoint ", ["url"], " (", ["cause"], ")."],
   "699cbc0e36dd2d82": [["host"], " could not establish a WebSocket connection."],
   "b98f498706dbc6e7": [["host"], " stopped responding for ", ["seconds"], "s."],

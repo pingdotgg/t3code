@@ -1170,6 +1170,7 @@
   "0521142bfed308ba": ["Zdalny punkt końcowy środowiska ", ["url"], " zwrócił niezadeklarowany status ", ["status"], "."],
   "9457c6afcbccb4fb": ["Zdalny punkt końcowy środowiska ", ["url"], " przekroczył limit czasu po ", ["timeoutMs"], " ms."],
   "62111f83eab9de94": ["Zdalny punkt końcowy środowiska zwrócił nieprawidłową odpowiedź z ", ["url"], "."],
+  "55b8bb99f03153ce": ["T3 Code nie może połączyć się z ", ["url"], " w Twojej sieci lokalnej. Jeśli ta maszyna jest włączona, macOS może blokować T3 Code: otwórz Ustawienia systemowe → Prywatność i ochrona → Sieć lokalna i włącz T3 Code. Jeśli jest już włączone, wyłącz je i włącz ponownie."],
   "35348754fe18ee78": ["Nie udało się pobrać zdalnego punktu końcowego środowiska ", ["url"], " (", ["cause"], ")."],
   "699cbc0e36dd2d82": [["host"], " nie mógł nawiązać połączenia WebSocket."],
   "b98f498706dbc6e7": [["host"], " nie odpowiadał przez ", ["seconds"], " s."],

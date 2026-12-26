@@ -12,6 +12,7 @@ import {
   type EnvironmentResourceNotFoundError,
 } from "@t3tools/contracts/environmentHttp";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -183,6 +184,13 @@ export const makeEnvironmentHttpApiUrlBuilder = (httpBaseUrl: string) => {
   return builder;
 };
 
+/** Desktop on macOS: whether a failed request looks like Local Network privacy blocking the app. */
+export class LocalNetworkBlockProbe extends Context.Reference<{
+  readonly mayBeBlocked: (url: string) => Effect.Effect<boolean>;
+}>("@t3tools/client-runtime/rpc/http/LocalNetworkBlockProbe", {
+  defaultValue: () => ({ mayBeBlocked: () => Effect.succeed(false) }),
+}) {}
+
 const failRemoteRequest = (
   requestUrl: string,
   cause: unknown,
@@ -219,14 +227,17 @@ const failRemoteRequest = (
       }),
     );
   }
-  return Effect.fail(
-    new RemoteEnvironmentAuthFetchError({
+  return Effect.gen(function* () {
+    const localNetworkBlocked = yield* (yield* LocalNetworkBlockProbe).mayBeBlocked(requestUrl);
+    return yield* new RemoteEnvironmentAuthFetchError({
       ...translatableMessage(
-        msg`Failed to fetch remote environment endpoint ${{ url: requestUrl }} (${{ cause: String(cause) }}).`,
+        localNetworkBlocked
+          ? msg`T3 Code can't reach ${{ url: requestUrl }} on your local network. If that machine is on, macOS may be blocking T3 Code: open System Settings → Privacy & Security → Local Network and turn T3 Code on. If it is already on, turn it off and on again.`
+          : msg`Failed to fetch remote environment endpoint ${{ url: requestUrl }} (${{ cause: String(cause) }}).`,
       ),
       cause,
-    }),
-  );
+    });
+  });
 };
 
 const REMOTE_REQUEST_HEDGE_DELAY = Duration.seconds(2);

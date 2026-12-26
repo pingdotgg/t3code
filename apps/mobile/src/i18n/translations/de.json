@@ -3964,6 +3964,11 @@
   "0521142bfed308ba": ["Der Endpunkt der Remote-Umgebung ", ["url"], " hat den nicht deklarierten Status ", ["status"], " zurückgegeben."],
   "9457c6afcbccb4fb": ["Zeitüberschreitung beim Endpunkt der Remote-Umgebung ", ["url"], " nach ", ["timeoutMs"], " ms."],
   "62111f83eab9de94": ["Der Endpunkt der Remote-Umgebung hat eine ungültige Antwort von ", ["url"], " zurückgegeben."],
+  "55b8bb99f03153ce": [
+    "T3 Code erreicht ",
+    ["url"],
+    " in deinem lokalen Netzwerk nicht. Wenn dieser Rechner eingeschaltet ist, blockiert macOS T3 Code möglicherweise: Öffne Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk und aktiviere T3 Code. Ist es bereits aktiviert, deaktiviere es und aktiviere es erneut."
+  ],
   "35348754fe18ee78": ["Der Endpunkt der Remote-Umgebung ", ["url"], " konnte nicht abgerufen werden (", ["cause"], ")."],
   "699cbc0e36dd2d82": [["host"], " konnte keine WebSocket-Verbindung herstellen."],
   "b98f498706dbc6e7": [["host"], " hat ", ["seconds"], " s lang nicht geantwortet."],

@@ -3936,6 +3936,7 @@
   "0521142bfed308ba": ["O endpoint do ambiente remoto ", ["url"], " retornou o status não declarado ", ["status"], "."],
   "9457c6afcbccb4fb": ["O endpoint do ambiente remoto ", ["url"], " atingiu o tempo limite após ", ["timeoutMs"], " ms."],
   "62111f83eab9de94": ["O endpoint do ambiente remoto retornou uma resposta inválida de ", ["url"], "."],
+  "55b8bb99f03153ce": ["O T3 Code não consegue acessar ", ["url"], " na sua rede local. Se essa máquina estiver ligada, o macOS pode estar bloqueando o T3 Code: abra Ajustes do Sistema → Privacidade e Segurança → Rede Local e ative o T3 Code. Se já estiver ativado, desative e ative novamente."],
   "35348754fe18ee78": ["Falha ao buscar o endpoint do ambiente remoto ", ["url"], " (", ["cause"], ")."],
   "699cbc0e36dd2d82": [["host"], " não conseguiu estabelecer uma conexão WebSocket."],
   "b98f498706dbc6e7": [["host"], " parou de responder por ", ["seconds"], " s."],

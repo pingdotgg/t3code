@@ -3930,6 +3930,7 @@
   "0521142bfed308ba": ["Fjärrmiljöns slutpunkt ", ["url"], " returnerade odeklarerad status ", ["status"], "."],
   "9457c6afcbccb4fb": ["Fjärrmiljöns slutpunkt ", ["url"], " nådde tidsgränsen efter ", ["timeoutMs"], " ms."],
   "62111f83eab9de94": ["Fjärrmiljöns slutpunkt returnerade ett ogiltigt svar från ", ["url"], "."],
+  "55b8bb99f03153ce": ["T3 Code når inte ", ["url"], " i ditt lokala nätverk. Om den datorn är på kan macOS blockera T3 Code: öppna Systeminställningar → Integritet och säkerhet → Lokalt nätverk och slå på T3 Code. Om det redan är på, slå av det och sedan på igen."],
   "35348754fe18ee78": ["Kunde inte hämta fjärrmiljöns slutpunkt ", ["url"], " (", ["cause"], ")."],
   "699cbc0e36dd2d82": [["host"], " kunde inte upprätta en WebSocket-anslutning."],
   "b98f498706dbc6e7": [["host"], " slutade svara i ", ["seconds"], " s."],

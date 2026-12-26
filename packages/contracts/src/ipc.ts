@@ -1277,6 +1277,11 @@ export interface DesktopBridge {
   takeWslImagePaste?: () => Promise<Uint8Array | null>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
+  /**
+   * macOS: whether a failed request to this LAN URL looks like Local Network privacy blocking
+   * T3 Code. A host the system recently failed to reach looks the same.
+   */
+  checkLocalNetworkBlock?: (url: string) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;
   /**
    * Pastes the clipboard in the focused page of the main window, or of the thread pop-out
