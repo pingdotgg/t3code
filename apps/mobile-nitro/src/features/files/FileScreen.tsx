@@ -600,6 +600,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             </Text>
             <Pressable
               onPress={clearSelection}
+              accessibilityTitle={m(msg("Clear line selection"))}
               layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
             >
               <Icon name="xmark" size={14} color={theme.secondary} />

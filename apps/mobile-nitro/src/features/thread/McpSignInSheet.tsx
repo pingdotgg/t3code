@@ -116,6 +116,8 @@ export function openMcpSignInSheet(target: SheetTarget) {
   );
 }
 
+export const isMcpSignInSheetOpen = () => appAtomRegistry.get(sheetTargetAtom) !== null;
+
 const isOpen = (session: number) => appAtomRegistry.get(sheetTargetAtom)?.session === session;
 
 function SheetContent() {
