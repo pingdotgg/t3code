@@ -3,7 +3,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
+import { msg } from "gt-i18n";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { pendingReviewCommentsAtom, removeReviewComment } from "../../state/reviewComments.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -16,6 +18,7 @@ export function PendingReviewComments(props: {
   readonly onOpenReview: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const comments = useAtomValue(pendingReviewCommentsAtom(props.threadRef));
   if (comments.length === 0) return null;
   const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
@@ -48,6 +51,7 @@ export function PendingReviewComments(props: {
           </Pressable>
           <Pressable
             onPress={() => removeReviewComment(props.threadRef, record.contextId)}
+            accessibilityTitle={m(msg`Remove ${{ name: record.label }}`)}
             layout={{ width: 32, height: 36, alignItems: "center", justifyContent: "center" }}
           >
             <Icon name="xmark" size={10} color={theme.secondary} />

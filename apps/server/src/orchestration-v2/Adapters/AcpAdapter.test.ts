@@ -334,6 +334,7 @@ interface OpenAcpOptions {
   readonly interactionMode?: "default" | "plan";
   readonly modelSelection?: ModelSelection;
   readonly initialNativeThreadId?: string;
+  readonly requireExistingSession?: boolean;
   readonly clientTerminals?: AcpAdapterOptions["clientTerminals"];
   readonly flavor?: Partial<AcpAdapterFlavor>;
   readonly testHooks?: AcpAdapterOptions["testHooks"];
@@ -414,6 +415,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     ...(options.initialNativeThreadId === undefined
       ? {}
       : { initialNativeThreadId: options.initialNativeThreadId }),
+    ...(options.requireExistingSession === true ? { requireExistingSession: true } : {}),
   });
   const thread = options.ensureThread === false ? undefined : yield* harness.ensureThread();
 
@@ -770,6 +772,8 @@ describe("AcpAdapter", () => {
       } as const;
       const promptTexts: Array<string> = [];
       let checks = 0;
+      let blankReply: { readonly blankReply?: true } = {};
+      let toolUpdates: ReadonlyArray<EffectAcpSchema.SessionUpdate> = [];
       const watchedChecks: Array<unknown> = [];
       const turnStarts: Array<unknown> = [];
       const acp = yield* openAcpHarness({
@@ -781,6 +785,7 @@ describe("AcpAdapter", () => {
                 ++checks === 2
                   ? undefined
                   : {
+                      ...blankReply,
                       failure: notFound,
                       threadDisposition: "reusable" as const,
                       resumeWith: "continue",
@@ -792,9 +797,10 @@ describe("AcpAdapter", () => {
             }),
         },
         runtime: {
-          onPrompt: (payload) =>
-            Effect.sync(() => {
+          onPrompt: (payload, _options, ctrl) =>
+            Effect.gen(function* () {
               promptTexts.push(promptText(payload));
+              if (promptText(payload) !== "continue") yield* emit(ctrl, ...toolUpdates);
               return END_TURN;
             }),
         },
@@ -810,6 +816,29 @@ describe("AcpAdapter", () => {
       assert.deepEqual(t2.terminal.failure, notFound);
       assert.deepEqual(promptTexts.slice(3), ["continue"], "a turn resumes only once");
       assert.deepEqual(turnStarts, [undefined, watchedChecks[0], undefined, watchedChecks[2]]);
+
+      // A blank reply keeps the runtime, and may follow a T3 tool that worked.
+      blankReply = { blankReply: true };
+      yield* acp.thread.turn("turn 3");
+      const spawned = acp.spawnCount();
+      for (const [toolStatus, status, resends] of [
+        ["completed", "completed", 0],
+        ["failed", "failed", 1],
+      ] as const) {
+        const sent = promptTexts.length;
+        toolUpdates = [
+          u.tcu(`t3-${toolStatus}`, {
+            title: "Run mcp_t3-code_watch_pull_request",
+            status: toolStatus,
+            rawInput: { ServerName: "t3-code", ToolName: "watch_pull_request" },
+          }),
+        ];
+        assert.equal((yield* acp.thread.turn(`${toolStatus} tool`)).terminal.status, status);
+        assert.equal(promptTexts.length - sent - 1, resends);
+      }
+      // A restart would only show when the next turn starts.
+      yield* acp.thread.turn("last turn");
+      assert.equal(acp.spawnCount(), spawned);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -3033,41 +3062,215 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("projects only the tail of long ACP terminal output", () =>
+  it.effect.each([true, false])(
+    "flushes trailing child output at settlement (child ends first: %s)",
+    (settleChild) =>
+      Effect.gen(function* () {
+        let phase: "spawn" | "complete" = "spawn";
+        const acp = yield* openAcpHarness({
+          flavor: { extractSubagentUpdate: makeBgSubagentExtractor(() => phase, "worker") },
+          runtime: {
+            onPrompt: Effect.fn("childOutput.onPrompt")(function* (_p, _o, ctrl) {
+              yield* emit(ctrl, u.tc("tool-call-generic-1", "Worker", "other", "in_progress"));
+              yield* ctrl.emitSessionUpdate(
+                u.tc("report", "Report", "other", "in_progress"),
+                "worker",
+              );
+              yield* ctrl.emitSessionUpdate(u.tcc("report", "x".repeat(16384)), "worker");
+              yield* ctrl.emitSessionUpdate(u.tcc("report", "END"), "worker");
+              if (settleChild) {
+                phase = "complete";
+                yield* emit(ctrl, u.done("tool-call-generic-1"));
+              }
+              return END_TURN;
+            }),
+          },
+        });
+        yield* acp.thread.turn("run");
+        const items = acp.items();
+        const last = items.findLastIndex(
+          (item) => item.nativeItemRef?.nativeId === "task-generic-1:tool:report",
+        );
+        assert.equal(items[last]?.status, "running");
+        assert.isTrue(encodeJson(items[last]).includes("xEND"));
+        if (settleChild)
+          assert.isBelow(
+            last,
+            items.findIndex((item) => item.type === "subagent" && item.status === "completed"),
+          );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "keeps output from running and exited terminals without reopening rows during deferred finalization",
+    () =>
+      Effect.gen(function* () {
+        const scheduled = yield* Deferred.make<Duration.Input>();
+        let sendLate = Effect.void;
+        const acp = yield* openAcpHarness({
+          testHooks: {
+            onDeferredFinalizeScheduled: (delay) =>
+              Deferred.succeed(scheduled, delay).pipe(Effect.asVoid),
+          },
+          flavor: {
+            deferFinalizeForBackgroundWork: true,
+            hasPendingReply: () => Effect.succeed(true),
+            executedModel: () => sendLate.pipe(Effect.as(undefined)),
+          },
+          runtime: {
+            onPrompt: Effect.fn("lateTerminal.onPrompt")(function* (_p, _o, ctrl) {
+              yield* emit(
+                ctrl,
+                u.term("build", { command: "make" }),
+                u.termChunk("build", "x".repeat(16384)),
+                u.tc("linked", "Linked", "execute", "in_progress", {
+                  content: [{ type: "terminal", terminalId: "exited" }],
+                }),
+                u.termChunk("exited", "prefix-"),
+                u.term("exited", { exitStatus: { exitCode: 0 } }),
+              );
+              sendLate = emit(
+                ctrl,
+                u.termChunk("build", "END"),
+                u.term("exited", { exitStatus: { exitCode: 0 } }),
+                u.termChunk("exited", "suffix"),
+              ).pipe(Effect.orDie);
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* acp.thread.startTurn("run");
+        yield* TestClock.adjust(yield* Deferred.await(scheduled));
+        yield* turn.awaitTerminal();
+        const rows = acp.items().filter((item) => item.type === "command_execution");
+        const row = rows.findLast((item) => item.input === "make");
+        assert.isTrue(row?.output?.endsWith("xEND"));
+        assert.equal(row?.status, "completed");
+        const linked = rows.findLast((item) => item.nativeItemRef?.nativeId === "linked");
+        assert.equal(linked?.output, "prefix-suffix");
+        assert.equal(linked?.status, "completed");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["terminal", "content"] as const)(
+    "streams every ACP %s chunk and stores only the final command tail",
+    (source) =>
+      Effect.gen(function* () {
+        const chunks = Array.from(
+          { length: 256 },
+          (_, i) => String(i).padStart(4, "0") + "x".repeat(4091) + "\n",
+        );
+        const terminal = source === "terminal";
+        const acp = yield* openAcpHarness({
+          runtime: {
+            onPrompt: (_p, _o, ctrl) =>
+              emit(
+                ctrl,
+                terminal
+                  ? u.term("build", { command: "make" })
+                  : u.tc("build", "Build", "execute", "in_progress", {
+                      rawInput: { command: "make" },
+                    }),
+                ...chunks.map((chunk) =>
+                  terminal ? u.termChunk("build", chunk) : u.tcc("build", chunk),
+                ),
+                terminal ? u.term("build", { exitStatus: { exitCode: 0 } }) : u.done("build"),
+              ).pipe(Effect.as(END_TURN)),
+          },
+        });
+        yield* acp.thread.turn("run");
+        const rows = acp.items().filter((item) => item.type === "command_execution");
+        const tail = chunks.join("").slice(-320 * 1024);
+        assert.lengthOf(rows, 2);
+        assert.equal(rows.at(-1)?.output, tail);
+        const frames = acp.eventsOf("command_output.delta");
+        assert.deepEqual(
+          frames.map((frame) => frame.chunk),
+          chunks,
+        );
+        assert.deepEqual(
+          frames.filter((frame) => frame.replace),
+          [frames[0]],
+        );
+        assert.equal(frames[1]?.snapshot?.(), chunks.slice(0, 2).join(""));
+        assert.equal(frames.at(-1)?.snapshot?.(), tail);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("stores long tool output as it grows and completes it when the turn ends", () =>
     Effect.gen(function* () {
-      const totalBytes = 1024 * 1024;
+      const chunks = Array.from(
+        { length: 256 },
+        (_, index) => `${String(index).padStart(4, "0")} ${"x".repeat(1018)}\n`,
+      );
       const acp = yield* openAcpHarness({
         runtime: {
-          onPrompt: Effect.fn("longTerm.onPrompt")(function* (_p, _o, ctrl) {
-            yield* ctrl.emitSessionUpdate(u.term("long-output", { command: "print long output" }));
-            for (let line = 0; line * 64 < totalBytes; line += 64) {
-              let chunk = "";
-              for (let i = line + 1; i <= line + 64; i++)
-                chunk += `${String(i).padStart(8, "0")} ${"x".repeat(54)}\n`;
-              yield* ctrl.emitSessionUpdate({
-                sessionUpdate: "terminal_output_chunk",
-                terminalId: "long-output",
-                data: Buffer.from(chunk)
-                  .subarray(0, totalBytes - line * 64)
-                  .toString("base64"),
-              });
-            }
-            yield* ctrl.emitSessionUpdate(u.term("long-output", { exitStatus: { exitCode: 0 } }));
+          onPrompt: Effect.fn("longToolOutput.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.tc("report", "Report", "other", "in_progress"),
+              ...chunks.map((chunk) => u.tcc("report", chunk)),
+              u.done("report"),
+              // This tool has ended, but the terminal it started prints until the turn does.
+              u.tc("server", "Start server", "other", "in_progress", {
+                content: [{ type: "terminal", terminalId: "server-terminal" }],
+              }),
+              u.done("server"),
+              ...chunks.map((chunk) => u.termChunk("server-terminal", chunk)),
+            );
             return END_TURN;
           }),
         },
       });
       yield* acp.thread.turn("run");
-      const outputs = acp
-        .items()
-        .flatMap((i) => (i.type === "command_execution" ? [i.output ?? ""] : []));
-      const full = Array.from(
-        { length: totalBytes / 64 },
-        (_, i) => `${String(i + 1).padStart(8, "0")} ${"x".repeat(54)}\n`,
-      ).join("");
-      assert.isAtLeast(outputs.length, 2);
-      assert.isAtMost(Math.max(...outputs.map((o) => o.length)), 320 * 1024);
-      assert.equal(outputs.at(-1), full.slice(-320 * 1024));
+      for (const nativeId of ["report", "server"]) {
+        const rows = acp.items().filter((item) => item.nativeItemRef?.nativeId === nativeId);
+        const last = rows.at(-1);
+        assert.isBelow(rows.length, 60, nativeId);
+        assert.isTrue(last?.type === "dynamic_tool" && last.status === "completed", nativeId);
+        assert.include(
+          JSON.stringify(last),
+          JSON.stringify(chunks.join("")).slice(1, -1),
+          nativeId,
+        );
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("replaces and clears live output and saves the latest text if the turn fails", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("failedTerm.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.term("unfinished", { command: "make" }),
+              u.termChunk("unfinished", "old"),
+              u.term("unfinished", { output: { data: Buffer.from("new").toString("base64") } }),
+              u.term("unfinished", { output: null }),
+              u.termChunk("unfinished", "one\n"),
+              u.termChunk("unfinished", "two\n"),
+            );
+            return yield* new EffectAcpErrors.AcpRequestError({
+              code: -32603,
+              errorMessage: "provider failed",
+            });
+          }),
+        },
+      });
+      assert.equal((yield* acp.thread.turn("run")).terminal.status, "failed");
+      assert.deepEqual(
+        acp.eventsOf("command_output.delta").map(({ chunk, replace }) => [chunk, replace]),
+        [
+          ["old", true],
+          ["new", true],
+          ["", true],
+          ["one\n", true],
+          ["two\n", undefined],
+        ],
+      );
+      const last = acp.items().findLast((item) => item.type === "command_execution");
+      assert.equal(last?.output, "one\ntwo\n");
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -3304,6 +3507,83 @@ describe("AcpAdapter", () => {
         "completed",
       );
       assert.equal(newCalls, 2);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not resend delivered T3 instructions when the native session is reopened", () =>
+    Effect.gen(function* () {
+      const open = (initialNativeThreadId?: string) =>
+        openAcpHarness({
+          ensureThread: initialNativeThreadId === undefined,
+          ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+          runtime: { onResumeSession: (id) => Effect.succeed(acpStartResult(id)) },
+        });
+      const delivered = yield* Effect.gen(function* () {
+        const acp = yield* open();
+        yield* acp.thread.turn("Say hi");
+        assert.include(promptText(acp.controller().prompts().at(-1)), "<t3_code_instructions>");
+        return acp.thread.currentProviderThread();
+      }).pipe(Effect.scoped);
+
+      const reopened = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+      const providerThread = yield* reopened.harness.session.resumeThread({
+        providerThread: delivered,
+        modelSelection: reopened.modelSelection,
+        runtimePolicy: reopened.runtimePolicy,
+      });
+      assert.equal(providerThread.nativeThreadRef?.nativeId, delivered.nativeThreadRef?.nativeId);
+      yield* reopened.harness.session.startTurn(
+        yield* reopened.turnInputFor(providerThread, "Say bye", 2),
+      );
+      yield* reopened.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
+      const prompt = promptText(reopened.controller().prompts().at(-1));
+      assert.include(prompt, "Say bye");
+      assert.notInclude(prompt, "<t3_code_instructions>");
+      assert.notInclude(prompt, "<runtime_info>");
+
+      // A compaction before the reopened session's first prompt must survive the next reopen too.
+      const idle = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+      yield* idle.harness.session.resumeThread({
+        providerThread: delivered,
+        modelSelection: idle.modelSelection,
+        runtimePolicy: idle.runtimePolicy,
+      });
+      yield* idle.controller().emitSessionUpdate(u.compact("compact-idle", "completed"));
+      const compacted = yield* idle.harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.sessionScoped === true,
+      );
+      const afterCompaction = yield* open(delivered.nativeThreadRef?.nativeId ?? undefined);
+      yield* afterCompaction.harness.session.startTurn(
+        yield* afterCompaction.turnInputFor(compacted.providerThread, "Go on", 3),
+      );
+      yield* afterCompaction.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 3);
+      const resent = promptText(afterCompaction.controller().prompts().at(-1));
+      assert.include(resent, "<t3_code_instructions>");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("[#64835] opening a required session fails instead of starting another one", () =>
+    Effect.gen(function* () {
+      let starts = 0;
+      const opened = yield* openAcpHarness({
+        initialNativeThreadId: "missing-session",
+        requireExistingSession: true,
+        runtime: () => ({
+          onStart: () => {
+            starts += 1;
+            return Effect.fail(
+              acpRequestError({
+                code: -32602,
+                message: "session not found",
+                method: "session/load",
+              }),
+            );
+          },
+        }),
+      }).pipe(Effect.result);
+      assert.equal(opened._tag, "Failure");
+      assert.equal(starts, 1);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -4112,7 +4392,17 @@ describe("AcpAdapter", () => {
           appRunOrdinal: 0,
         },
       });
-      assert.isString(rolledBack.providerThread.nativeThreadRef?.nativeId);
+      assert.isNull(rolledBack.providerThread.nativeThreadRef);
+      assert.deepEqual(
+        (yield* acp.harness.session.readThreadSnapshot({
+          providerThread: rolledBack.providerThread,
+        })).messages,
+        [],
+      );
+      const eventsBeforeSecond = sessionEventCount;
+      yield* acp.harness.session.startTurn(
+        yield* acp.turnInputFor(rolledBack.providerThread, "turn 2", 2, rollbackThreadId),
+      );
       assert.equal(
         acp.runtimeInputs[1]?.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
         "Bearer rollback-target-token",
@@ -4127,16 +4417,6 @@ describe("AcpAdapter", () => {
           (v) => v.name === "T3_ACP_MCP_AUTHORIZATION",
         )?.value,
         "Bearer rollback-target-token",
-      );
-      assert.deepEqual(
-        (yield* acp.harness.session.readThreadSnapshot({
-          providerThread: rolledBack.providerThread,
-        })).messages,
-        [],
-      );
-      const eventsBeforeSecond = sessionEventCount;
-      yield* acp.harness.session.startTurn(
-        yield* acp.turnInputFor(rolledBack.providerThread, "turn 2", 2, rollbackThreadId),
       );
       assert.equal(
         (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2)).status,

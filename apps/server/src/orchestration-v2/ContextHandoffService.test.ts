@@ -547,9 +547,8 @@ const readClearFork = Effect.fn(function* (
             }) as never,
       ),
   };
-  const items = yield* ContextHandoffService.readForkHistoryItems(
+  const { items } = yield* ContextHandoffService.readForkHistoryItems(
     store as never,
-    { thread: sourceThread, runs: sourceRuns, attempts: [] } as never,
     sourceRuns.at(-1)!,
     fork,
   );
