@@ -247,19 +247,21 @@ export const make = (input: {
           : {}),
         startTurn: Effect.fn("Story.StubAdapter.startTurn")(function* (turn) {
           const startedAt = yield* DateTime.now;
-          const name = /^\/(\S+)/u.exec(turn.bareCommand?.message.text ?? "")?.[1];
+          const name = /^\/(\S+)/u.exec(turn.bareCommand?.text ?? "")?.[1];
           const command =
             name !== undefined && input.config.commands?.includes(name)
               ? turn.bareCommand
               : undefined;
-          const sent = command?.message ?? turn.message;
           yield* calls.suspend("startTurn", {
             ...base,
             threadId: turn.threadId,
             runId: turn.runId,
             messageId: turn.message.messageId,
-            text: sent.text,
-            attachments: sent.attachments.map((attachment) => attachment.name),
+            text: command?.text ?? turn.message.text,
+            attachments:
+              command === undefined
+                ? turn.message.attachments.map((attachment) => attachment.name)
+                : [],
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,

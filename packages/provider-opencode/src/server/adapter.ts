@@ -3980,7 +3980,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         });
 
         const resolvePromptParts = Effect.fnUntraced(function* (
-          turnInput: Pick<ProviderAdapter.ProviderAdapterTurnInput, "message" | "resume">,
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
         ) {
           if (turnInput.resume) return [];
           const text = trimMessageText(
@@ -4138,7 +4138,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             system: turnSystemPrompt(turn, selectedVariant),
             ...(selectedVariant === undefined ? {} : { variant: selectedVariant }),
           };
-          const match = (bareCommand?.message.text ?? messageText)
+          const match = (bareCommand?.text ?? messageText)
             .trim()
             .match(/^\/(\S+)(?:\s+([\s\S]*))?$/);
           const command = match
@@ -4172,11 +4172,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             if (sent) recordAppNotes(state.deliveredAppNotes, appNotes);
             return;
           }
-          let commandParts = payload.parts;
           if (bareCommand === undefined) {
             yield* onPromptOffer;
           } else {
-            commandParts = yield* resolvePromptParts(bareCommand);
             if (!turnIsLive(state, turn)) return;
             turn.providerTurn = { ...turn.providerTurn, contextDeferred: true };
             yield* emitProviderTurn(state, turn, "running", null);
@@ -4199,7 +4197,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               : {}),
             ...(payload.agent ? { agent: payload.agent } : {}),
             ...(payload.variant ? { variant: payload.variant } : {}),
-            parts: commandParts?.filter((part) => part.type === "file") ?? [],
+            parts:
+              bareCommand === undefined
+                ? (payload.parts?.filter((part) => part.type === "file") ?? [])
+                : [],
           };
           const request = yield* sdkCall(
             "session.command",
